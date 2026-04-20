@@ -17,11 +17,11 @@ _grep-verified references only. Format: `path/to/file.py:42`. If none found, wri
 
 ## Key Papers
 
-- [[paper-slug]] — one sentence on how this paper relates to or defines this concept
+- _[[paper-slug]] — one sentence on how this paper relates to or defines this concept_
 
 ## Related Concepts
 
-- [[concept-slug]] — one sentence on the relationship
+- _[[concept-slug]] — one sentence on the relationship_
 
 ## Open Questions
 

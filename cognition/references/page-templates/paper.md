@@ -39,8 +39,8 @@ _List known limitations of the approach and assumptions the authors make._
 
 ## Related Concepts
 
-- [[concept-slug]] — one sentence on the relationship
+- _[[concept-slug]] — one sentence on the relationship_
 
 ## Related Papers
 
-- [[paper-slug]] — one sentence on the relationship
+- _[[paper-slug]] — one sentence on the relationship_
