@@ -12,9 +12,11 @@ _One paragraph. What problem does this paper solve and what is the key contribut
 
 ## Key Claims
 
-- Claim 1
-- Claim 2
-- Claim 3
+_List the paper's central claims or contributions, one per bullet._
+
+- 
+- 
+- 
 
 ## Methods / Approach
 
@@ -30,8 +32,10 @@ _grep-verified references only. Format: `path/to/file.py:42`. If none found, wri
 
 ## Limitations & Assumptions
 
-- Limitation 1
-- Assumption 1
+_List known limitations of the approach and assumptions the authors make._
+
+- 
+- 
 
 ## Related Concepts
 
