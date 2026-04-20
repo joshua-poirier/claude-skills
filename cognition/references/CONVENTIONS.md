@@ -84,7 +84,7 @@ The link text is the slug. Readers (and `/cognition-lint`) resolve slugs by look
 
 Use `path/to/file.py:42` (relative to repo root, with optional line number) to point at live source:
 
-    Implemented in `src/model/attention.py:88`.
+    Implemented in `path/to/file.py:42`.
 
 Never use absolute paths. Line numbers are encouraged but optional.
 
