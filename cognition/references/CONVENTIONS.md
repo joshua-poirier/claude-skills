@@ -44,6 +44,8 @@ The index is a Markdown table. One row per tracked artifact. Never delete rows â
 
 ### Example row
 
+| Title | Slug | Type | Category | Added | Tags |
+|-------|------|------|----------|-------|------|
 | Attention Is All You Need | attention-is-all-you-need | paper | â€” | 2026-04-20 | transformers, attention |
 
 ## Log Format (`docs/cognition/log.md`)
