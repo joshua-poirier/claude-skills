@@ -5,7 +5,7 @@
 ### Directory layout
 
     docs/cognition/
-      index.md          ← master index (never delete, append-only log section)
+      index.md          ← master index (never delete rows)
       log.md            ← append-only ingest log
       papers/           ← one file per paper
         <slug>.md
@@ -15,7 +15,7 @@
 ### Slug format
 
 - Lowercase, hyphens only: `attention-is-all-you-need`, `transformer`
-- Papers: first-significant-word + year suffix when needed to disambiguate: `attention-2017`
+- Papers: title-based slug (lowercased title words joined with hyphens); append `-YYYY` only when needed to disambiguate collisions: `attention-is-all-you-need`, `attention-is-all-you-need-2017`
 - Concepts: plain noun phrase: `positional-encoding`
 
 ### Category splits (8-page threshold)
@@ -78,7 +78,7 @@ Use `[[wikilink]]` syntax to reference other pages in the knowledge base:
     See [[transformer]] for the foundational architecture.
     See [[attention-is-all-you-need]] for the original paper.
 
-The link text is the slug. Readers (and `/cognition-lint`) resolve slugs by looking up `docs/cognition/papers/<slug>.md` or `docs/cognition/concepts/<slug>.md`.
+The link text is the slug. Readers (and `/cognition-lint`) resolve slugs by looking up `docs/cognition/papers/<slug>.md` or `docs/cognition/concepts/<slug>.md`. When category subdirectories exist, resolution is recursive — check the root first, then all subdirectories. The index `Category` column is the canonical source of truth for a slug's location.
 
 ### Codebase references
 

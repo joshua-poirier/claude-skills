@@ -1,4 +1,4 @@
-# <Concept Name>
+# [Concept Name]
 
 > **Type:** concept
 > **Category:** <category or —>

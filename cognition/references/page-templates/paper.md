@@ -1,4 +1,4 @@
-# <Title>
+# [Title]
 
 > **Type:** paper
 > **Added:** YYYY-MM-DD
