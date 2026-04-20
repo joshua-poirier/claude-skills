@@ -1,0 +1,18 @@
+{
+  "name": "cognition",
+  "description": "Marketplace for the cognition Claude skills plugin",
+  "owner": {
+    "name": "Lubricate-AI"
+  },
+  "plugins": [
+    {
+      "name": "cognition",
+      "description": "Skills and agents for LLM research, Wikipedia-style knowledge authoring, and cognitive workflows",
+      "source": "./cognition",
+      "author": {
+        "name": "Lubricate-AI"
+      },
+      "keywords": ["cognition", "llm", "research", "knowledge", "skills"]
+    }
+  ]
+}
