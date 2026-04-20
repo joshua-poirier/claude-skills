@@ -28,7 +28,7 @@ _LaTeX inline: $equation$. Block: $$equation$$. Omit section if the paper has no
 
 ## Codebase Connections
 
-_grep-verified references only. Format: `path/to/file.py:42`. If none found, write: "No codebase connections found."_
+_grep-verified references only. Format: `path/to/file.py:42`. If none found, write:_ `_No codebase connections found._`
 
 ## Limitations & Assumptions
 

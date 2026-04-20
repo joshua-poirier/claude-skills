@@ -13,7 +13,7 @@ _One to three paragraphs. Define the concept precisely. Avoid jargon unless defi
 
 ## Codebase Connections
 
-_grep-verified references only. Format: `path/to/file.py:42`. If none found, write: "No codebase connections found."_
+_grep-verified references only. Format: `path/to/file.py:42`. If none found, write:_ `_No codebase connections found._`
 
 ## Key Papers
 
