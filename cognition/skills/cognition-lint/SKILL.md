@@ -45,3 +45,22 @@ Exclude `docs/cognition/index.md` and `docs/cognition/log.md` from results if th
 For each file path, derive the slug by taking the filename stem (the part before `.md`). Store the full set as `disk_slugs`.
 
 Example: `docs/cognition/papers/architectures/transformer.md` → slug `transformer`.
+
+## Step 3 — Check for broken wikilinks
+
+Use the Grep tool to find all wikilinks across the wiki:
+
+- pattern: `\[\[([^\]]+)\]\]`
+- path: `docs/cognition/`
+- glob: `**/*.md`
+- output_mode: `content`
+
+For each match, extract the slug inside `[[...]]`. Resolve it: the link is valid if the slug appears in `disk_slugs`. If not, it is broken.
+
+Collect broken links as:
+
+```
+broken_links: list of { file: <path>, slug: <slug> }
+```
+
+Deduplicate by (file, slug) pair — the same broken link in the same file counts once.
