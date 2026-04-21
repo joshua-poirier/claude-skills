@@ -20,4 +20,4 @@ jobs:
       - name: Auto-Merge dependabot
         uses: fastify/github-action-merge-dependabot@v3
         with:
-          target: all
+          target: minor
