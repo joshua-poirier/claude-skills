@@ -1,4 +1,6 @@
-def search(query: str, wiki_path: str, category: str = "all") -> list[tuple[str, float, str]]:
+def search(
+    query: str, wiki_path: str, category: str = "all"
+) -> list[tuple[str, float, str]]:
     """
     Search docs/cognition/ pages using BM25 relevance ranking.
 

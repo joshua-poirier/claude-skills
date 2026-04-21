@@ -1,4 +1,4 @@
-def analyze(wiki_path: str) -> dict:
+def analyze(wiki_path: str) -> dict[str, object]:
     """
     Analyze the cognition wiki knowledge graph.
 

@@ -1,5 +1,7 @@
 import inspect
+
 import pytest
+
 from cognition.scripts.cognition_search import search
 
 
