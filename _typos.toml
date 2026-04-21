@@ -1,6 +1,0 @@
-[default.extend-words]
-BM25 = "BM25"
-wikilinks = "wikilinks"
-invokable = "invokable"
-mis = "mis"
-Mis = "Mis"
