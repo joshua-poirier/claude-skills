@@ -9,6 +9,5 @@
   "repository": "https://github.com/Lubricate-AI/claude-skills",
   "license": "MIT",
   "keywords": ["cognition", "llm", "research", "knowledge", "skills"],
-  "skills": "./skills/",
-  "agents": "./agents/"
+  "skills": "./skills/"
 }
