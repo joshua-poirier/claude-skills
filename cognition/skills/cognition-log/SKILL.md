@@ -36,7 +36,11 @@ Each entry in the log follows this structure:
 - **Summary:** One sentence describing what was added or changed.
 ```
 
-Split the file into individual entry blocks by splitting on `## ` headings.
+Parse the file into entry blocks by identifying sections that begin with a heading of the form `## YYYY-MM-DD HH:MM — <action>`.
+
+- Treat only those `## ...` sections as entries.
+- Preserve each `## YYYY-MM-DD HH:MM — <action>` heading together with its body so the date/time can be extracted later.
+- Discard any preamble or empty block before the first entry (for example, the leading `# Cognition Log` title).
 
 ### Step 3 — Apply --since filter (if provided)
 
@@ -70,5 +74,5 @@ After all entries, print the count:
 ## Constraints
 
 - **Read-only.** Do not write to any file under any circumstances.
-- Do not modify, reorder, or deduplicate log entries beyond the `--since` filter.
+- Do not modify or deduplicate log entries. After applying the optional `--since` filter, you may reverse the remaining entries for display to satisfy Step 4's reverse-chronological output requirement, but do not perform any other reordering.
 - Do not infer or synthesize information not present in the log file.
