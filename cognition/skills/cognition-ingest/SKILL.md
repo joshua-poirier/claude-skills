@@ -55,8 +55,8 @@ If grep finds nothing for any term, the section will read: `_No codebase connect
 3. For papers only: append `-YYYY` to the slug only when creating a **new** page and the base slug is already in use (found via index or glob above).
 
 **Determine file path (new pages only — skip if Step 4 resolved an existing page):**
-- First, check `docs/cognition/index.md`: if any entries for the target type already use the `Category` column, a sub-category directory is required. Use a matching category if clear from the source; otherwise ask the user which sub-category applies before continuing.
-- Fallback (index missing or no entries for target type): count `.md` files recursively under the target directory. If the count exceeds 8 or sub-category directories already exist, ask the user which sub-category applies.
+- First, check `docs/cognition/index.md`: if any entries for the target type have a `Category` value other than `—`, a sub-category directory is required. Use a matching category if clear from the source; otherwise ask the user which sub-category applies before continuing.
+- Fallback (index missing or no categorized entries for the target type): count `.md` files recursively under the target directory. If the count exceeds 8 or sub-category directories already exist, ask the user which sub-category applies.
 - Otherwise, file goes directly in the root: `docs/cognition/papers/<slug>.md` or `docs/cognition/concepts/<slug>.md`.
 - Note: moving existing files into sub-directories is a separate maintenance task outside the scope of ingest.
 
@@ -89,7 +89,7 @@ Read the template, then fill every section:
 | `Equations` (papers) | LaTeX equations if any; omit section if none |
 | `Codebase Connections` | Grep hits from Step 3 only |
 | `Limitations & Assumptions` (papers) | Known limitations from the paper |
-| `Key Papers` (concepts) | Leave as stub `_To be populated._` unless obvious from source |
+| `Key Papers` (concepts) | Leave the template placeholder bullet `- _[[paper-slug]] — ..._` unless obvious from source |
 | `Related Concepts` | Leave as stub — Step 7 will populate |
 | `Related Papers` | Leave as stub — Step 7 will populate |
 | `Open Questions` | New ingest: generate 2–3 questions that remain open or debated. Update: preserve existing content per Step 5. |
