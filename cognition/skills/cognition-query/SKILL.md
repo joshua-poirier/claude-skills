@@ -63,7 +63,7 @@ If your synthesis reveals a concept that:
 
 …then create a stub concept page and add a row to `docs/cognition/index.md`.
 
-**Slug format reminder:** The slug must be lowercase, hyphens only, plain noun phrase — e.g. `positional-encoding`. See CONVENTIONS.md for the full rule.
+**Slug format reminder:** The slug must be lowercase, hyphens only, plain noun phrase — e.g. `positional-encoding`. See `cognition/references/CONVENTIONS.md` for the full rule.
 
 **Only do this when the concept is substantive enough to warrant its own page.** Do not create pages for every passing mention.
 
@@ -80,7 +80,7 @@ To create the stub:
 
 - **Slug:** `<slug>`
 - **Type:** concept
-- **Source:** gap detected during /cognition-query
+- **Source:** `docs/cognition/index.md`
 - **Summary:** One sentence describing what was added.
 ```
 
