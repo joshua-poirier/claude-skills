@@ -1,6 +1,6 @@
 ---
 name: cognition-ingest
-description: Ingest a paper or concept source (PDF path or URL) into docs/cognition/. Grepping the codebase for connections, writes or updates the wiki page, cross-references related pages, and keeps index.md and log.md consistent.
+description: Ingest a paper or concept source (PDF path or URL) into docs/cognition/. Greps the codebase for connections, writes or updates the wiki page, cross-references related pages, and keeps index.md and log.md consistent.
 ---
 
 **Announce at start:** "I'm using the cognition-ingest skill to ingest [source] into the knowledge base."
@@ -34,7 +34,7 @@ For each key term, notation, identifier, or named algorithm extracted in Step 2:
 
 1. Run a Grep tool call: pattern = the term, path = repo root (`.`), excluding the `docs/cognition/` directory.
 2. Record every hit as `path/to/file:line_number` (relative to repo root, no leading `./`).
-3. Deduplicate: if the same file appears for multiple terms, keep the lowest line number per file.
+3. Deduplicate only exact duplicate hits: if the same `path/to/file:line_number` appears across multiple terms, keep one copy. Preserve distinct line numbers within the same file.
 4. These hits and only these hits become the `Codebase Connections` section of the page. Never fabricate references.
 
 If grep finds nothing for any term, the section will read: `_No codebase connections found._`
