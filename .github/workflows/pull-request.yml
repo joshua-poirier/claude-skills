@@ -2,8 +2,8 @@ name: Pull Request
 
 on:
   pull_request:
-    branches: [ main ]
-    types: [ labeled ]
+    branches: [main]
+    types: [labeled]
 
 permissions:
   contents: read
@@ -50,6 +50,14 @@ jobs:
 
       - name: Run all lint checks
         run: make lint
+
+      - name: Run Safety dependency audit (non-blocking)
+        continue-on-error: true
+        run: |
+          files=$(git ls-files 'requirements*.txt' || true)
+          for f in $files; do
+            uvx safety==3.2.4 check --full-report --file "$f" || true
+          done
 
   unit-tests:
     needs: changes
