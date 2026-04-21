@@ -50,7 +50,7 @@ Flag any slug that maps to more than one path as a **[HIGH]** duplicate-slug fin
 
 - `duplicate_slugs`: list of `{ slug: <slug>, paths: [<path>, ...] }`
 
-Duplicate slugs are a critical naming violation — CONVENTIONS.md requires slugs to be unique across the entire wiki.
+Duplicate slugs are a **[HIGH]** ambiguity issue because they make slug-based wikilink resolution unreliable across the wiki.
 
 ## Step 3 — Check for broken wikilinks
 
@@ -86,7 +86,7 @@ For each active index row (slug, Type, Category), compute the expected on-disk p
 - If Category is set: `docs/cognition/<type>s/<category>/<slug>.md` (e.g., `docs/cognition/papers/architectures/transformer.md`)
 
 Then check `disk_slug_paths`:
-- If the slug is absent entirely → **orphaned**: the page was deleted without updating the index. Mark with `⚠` in the Title column.
+- If the slug is absent entirely → **orphaned**: the page was deleted without updating the index. Report it and recommend the user mark the row with `⚠` in the Title column — cognition-lint does not edit the index.
 - If the slug exists but none of its paths match the expected path → **mis-located**: the file lives at the wrong location relative to the index Type/Category. Report as HIGH — the index or file must be corrected.
 - If the slug exists at the expected path → no issue.
 
