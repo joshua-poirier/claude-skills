@@ -9,7 +9,7 @@ assignees: ''
 ## Skill Information
 
 **Skill Name:** (e.g., tdd, debugging, brainstorming)
-**Current Version:** (check frontmatter in the skill file)
+**Current Version:** (check `cognition/.claude-plugin/plugin.json`)
 **Domain:** (e.g., Development, Data Engineering, Security)
 
 ## Improvement Type
@@ -52,7 +52,7 @@ Detailed description of the proposed improvement.
 - **New Content:**
 
 ### If Adding References:
-- **New Reference File:** references/example.md
+- **New Reference File:** cognition/references/example.md
 - **Content:** Framework, template, or guideline
 - **Purpose:** When and how to use it
 
