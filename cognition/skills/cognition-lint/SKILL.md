@@ -93,13 +93,22 @@ Severity levels:
 - count = 8 or more → **[HIGH]** already at or past threshold, split required
 - count 6–7 → **[MEDIUM]** approaching threshold, plan a split soon
 
-> **Note (future):** `cognition_graph.py` (see issue #8) will enhance this detection by analyzing link density between pages to suggest semantically coherent sub-categories rather than arbitrary splits.
+> **Note (future):** `cognition_graph.py` (see issue #7) will enhance this detection by analyzing link density between pages to suggest semantically coherent sub-categories rather than arbitrary splits.
 
 ## Step 6 — Best-effort contradiction detection
 
 This check is heuristic and may produce false positives. Apply judgment.
 
-For every pair of pages that share at least one tag (from the index Tags column):
+Parse tags using these rules:
+- Use only the index Tags column; do not infer tags from page content or file paths.
+- Split the cell on commas.
+- Trim leading/trailing whitespace from each tag.
+- Normalize tags to lowercase for comparison.
+- Discard empty tags and the placeholder value `—`.
+- A page participates in this step only if it has an active index row and at least one parsed tag.
+- Pages found on disk but missing from the index are treated as having no tags and are excluded from pair generation.
+
+For every pair of participating pages that share at least one parsed tag:
 
 1. Read both pages with the Read tool.
 2. Look for contradictory claims — sentences that assert opposite things about the same concept. Common signals: one page says "X increases Y" while another says "X decreases Y", or one page defines a term differently than another.
@@ -107,7 +116,7 @@ For every pair of pages that share at least one tag (from the index Tags column)
 
 - `contradictions`: list of `{ page_a: <slug>, page_b: <slug>, description: <one sentence> }`
 
-Skip this check if there are more than 30 page pairs — note the skip in the output and recommend running `cognition_graph.py` (issue #8) for scalable analysis.
+Skip this check if there are more than 30 page pairs — note the skip in the output and recommend running `cognition_graph.py` (issue #7) for scalable analysis.
 
 > **Note (future):** The `cognition-linter` sub-agent (see issue #9) will eventually parallelize this scan across page pairs, making it feasible for large wikis.
 
@@ -178,7 +187,7 @@ _(none found, or check skipped — see note in Step 6)_
 | **Total** | **N** |
 ```
 
-After the report, append to `docs/cognition/log.md`:
+After the report, append to `docs/cognition/log.md`. If `log.md` does not exist, create it (a fresh wiki has no log yet — this lint run is the first entry). Do not emit a warning; simply create the file and write the entry.
 
 ```
 ## YYYY-MM-DD HH:MM — lint
