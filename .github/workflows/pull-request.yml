@@ -59,6 +59,16 @@ jobs:
       - name: Run all lint checks
         run: make lint
 
+      - name: Install safety
+        run: pip install safety==3.2.4
+
+      - name: Run Safety dependency audit (non-blocking)
+        run: |
+          files=$(find . -name "requirements*.txt" 2>/dev/null || true)
+          for f in $files; do
+            safety check --full-report --file "$f" || true
+          done
+
   unit-tests:
     needs: changes
     if: needs.changes.outputs.python == 'true'
