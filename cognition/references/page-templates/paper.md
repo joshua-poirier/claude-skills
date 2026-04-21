@@ -1,6 +1,7 @@
 # [Title]
 
 > **Type:** paper
+> **Category:** <category or —>
 > **Added:** YYYY-MM-DD
 > **Tags:** tag1, tag2
 
