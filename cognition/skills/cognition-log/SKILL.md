@@ -30,11 +30,13 @@ Each entry in the log follows this structure:
 ```
 ## YYYY-MM-DD HH:MM — <action>
 
-- **Slug:** `<slug>`
-- **Type:** paper | concept
-- **Source:** <URL or local path>
+- **Slug:** `<slug>` or —
+- **Type:** paper | concept | —
+- **Source:** <URL or local path> or —
 - **Summary:** One sentence describing what was added or changed.
 ```
+
+Field values may be `—` placeholders (as in the initial entry written by `/cognition-init`). Display all field values as-is; strip surrounding backticks from values that are backtick-quoted (e.g. `` `my-slug` `` → `my-slug`).
 
 Parse the file into entry blocks by identifying sections that begin with a heading of the form `## YYYY-MM-DD HH:MM — <action>`.
 
