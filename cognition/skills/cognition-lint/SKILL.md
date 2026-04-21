@@ -94,3 +94,19 @@ Severity levels:
 - count 6–7 → **[MEDIUM]** approaching threshold, plan a split soon
 
 > **Note (future):** `cognition_graph.py` (see issue #8) will enhance this detection by analyzing link density between pages to suggest semantically coherent sub-categories rather than arbitrary splits.
+
+## Step 6 — Best-effort contradiction detection
+
+This check is heuristic and may produce false positives. Apply judgment.
+
+For every pair of pages that share at least one tag (from the index Tags column):
+
+1. Read both pages with the Read tool.
+2. Look for contradictory claims — sentences that assert opposite things about the same concept. Common signals: one page says "X increases Y" while another says "X decreases Y", or one page defines a term differently than another.
+3. If you find a likely contradiction, record it.
+
+- `contradictions`: list of `{ page_a: <slug>, page_b: <slug>, description: <one sentence> }`
+
+Skip this check if there are more than 30 page pairs — note the skip in the output and recommend running `cognition_graph.py` (issue #8) for scalable analysis.
+
+> **Note (future):** The `cognition-linter` sub-agent (see issue #9) will eventually parallelize this scan across page pairs, making it feasible for large wikis.
