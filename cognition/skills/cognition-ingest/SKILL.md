@@ -46,20 +46,26 @@ If grep finds nothing for any term, the section will read: `_No codebase connect
 - Source is a standalone concept, definition, or technique without a canonical paper → `concepts/`
 
 **Derive slug (per CONVENTIONS.md):**
-- Papers: lowercase title words joined with hyphens. Append `-YYYY` only if a file with that slug already exists in `docs/cognition/papers/`.
+- Papers: lowercase title words joined with hyphens.
 - Concepts: lowercase noun phrase joined with hyphens.
 
-**Determine file path:**
-- Count existing `.md` files directly in the target directory (`papers/` or `concepts/`, not counting sub-directories).
-- If the count is ≤ 8, file goes directly in the root: `docs/cognition/papers/<slug>.md` or `docs/cognition/concepts/<slug>.md`.
-- If the count exceeds 8, a sub-category directory is required. Ask the user which sub-category applies before continuing. Note: moving existing files into sub-directories is a separate maintenance task outside the scope of ingest.
+**Resolve existing page by slug:**
+1. Look up the base slug in `docs/cognition/index.md` (canonical location per CONVENTIONS.md). If found, that resolved path is authoritative — carry it into Step 5.
+2. If not in the index, use Glob on `docs/cognition/**/<slug>.md` as a fallback.
+3. For papers only: append `-YYYY` to the slug only when creating a **new** page and the base slug is already in use (found via index or glob above).
+
+**Determine file path (new pages only — skip if Step 4 resolved an existing page):**
+- First, check `docs/cognition/index.md`: if any entries for the target type already use the `Category` column, a sub-category directory is required. Use a matching category if clear from the source; otherwise ask the user which sub-category applies before continuing.
+- Fallback (index missing or no entries for target type): count `.md` files recursively under the target directory. If the count exceeds 8 or sub-category directories already exist, ask the user which sub-category applies.
+- Otherwise, file goes directly in the root: `docs/cognition/papers/<slug>.md` or `docs/cognition/concepts/<slug>.md`.
+- Note: moving existing files into sub-directories is a separate maintenance task outside the scope of ingest.
 
 ### Step 5 — Check for existing page
 
-Use Glob to check whether `<derived-file-path>` already exists.
+Use the resolution from Step 4:
 
-- **Exists:** This is an update run. Read the existing page. Note which sections have content and which are stubs. Preserve user-written content in Open Questions; refresh all auto-generated sections (Summary, Definition, Key Claims, Methods/Approach, Equations, Codebase Connections, Limitations & Assumptions, Key Papers, Related Concepts, Related Papers).
-- **Does not exist:** This is a new ingest. Proceed to Step 6.
+- **Existing page resolved (from index or Glob in Step 4):** This is an update run. Read the existing page at the resolved path. Note which sections have content and which are stubs. Preserve user-written content in Open Questions; refresh all auto-generated sections (Summary, Definition, Key Claims, Methods/Approach, Equations, Codebase Connections, Limitations & Assumptions, Key Papers, Related Concepts, Related Papers).
+- **No existing page resolved:** This is a new ingest. Proceed to Step 6.
 
 ### Step 6 — Write the page
 
@@ -102,7 +108,7 @@ For each selected related page:
 1. Resolve the page path: use Glob on `docs/cognition/**/<slug>.md` to find the file. If not found, skip that page.
 2. Read the page.
 3. Determine the relationship direction:
-   - The new page is a **paper** → add a `[[new-slug]]` entry to the related page's `Related Papers` section. If the related page is a concept and has a `Key Papers` stub (`_To be populated._`), replace the stub with the entry. If neither section exists, skip that page.
+   - The new page is a **paper** → if the related page is a **concept**, add a `[[new-slug]]` entry under its `Key Papers` section, replacing the placeholder bullet (`- _[[paper-slug]] — ...`) if present. If the related page is a **paper**, add the entry to its `Related Papers` section. If the needed section does not exist, skip that page.
    - The new page is a **concept** → add a `[[new-slug]]` entry to the related page's `Related Concepts` section. If the section does not exist, skip that page.
 4. Write one sentence describing the relationship.
 5. Write the updated related page back to disk.
