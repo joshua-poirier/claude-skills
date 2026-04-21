@@ -42,9 +42,15 @@ Use the Glob tool with pattern `docs/cognition/concepts/**/*.md` to find all con
 
 Exclude `docs/cognition/index.md` and `docs/cognition/log.md` from results if they appear.
 
-For each file path, derive the slug by taking the filename stem (the part before `.md`). Store the full set as `disk_slugs`.
+For each file path, derive the slug by taking the filename stem (the part before `.md`). Build a map `disk_slug_paths: { slug → [paths] }` — each slug maps to the list of relative paths where a file with that stem was found. Define `disk_slugs` as the key set of this map.
 
-Example: `docs/cognition/papers/architectures/transformer.md` → slug `transformer`.
+Example: `docs/cognition/papers/architectures/transformer.md` → slug `transformer`, path `docs/cognition/papers/architectures/transformer.md`.
+
+Flag any slug that maps to more than one path as a **[HIGH]** duplicate-slug finding:
+
+- `duplicate_slugs`: list of `{ slug: <slug>, paths: [<path>, ...] }`
+
+Duplicate slugs are a critical naming violation — CONVENTIONS.md requires slugs to be unique across the entire wiki.
 
 ## Step 3 — Check for broken wikilinks
 
@@ -71,13 +77,21 @@ Deduplicate by (file, slug) pair — the same broken link in the same file count
 
 Compute: `missing_from_index = disk_slugs − active_index_slugs`
 
-These are pages that exist on disk but have no active row in the index. They need to be ingested or the stale `⚠` row needs to be resolved.
+For each slug in `missing_from_index`, look up its path(s) in `disk_slug_paths` so the report can show where the file lives. These pages exist on disk but have no active row in the index — they need to be ingested or any stale `⚠` row resolved.
 
-### 4b — Orphaned index entries
+### 4b — Orphaned index entries and mis-located pages
 
-Compute: `orphaned_entries = active_index_slugs − disk_slugs`
+For each active index row (slug, Type, Category), compute the expected on-disk path:
+- If Category is `—`: `docs/cognition/<type>s/<slug>.md` (e.g., `docs/cognition/papers/transformer.md`)
+- If Category is set: `docs/cognition/<type>s/<category>/<slug>.md` (e.g., `docs/cognition/papers/architectures/transformer.md`)
 
-These are active index rows that point to pages that do not exist on disk. The page was likely deleted without updating the index. They should be marked with `⚠` in the Title column.
+Then check `disk_slug_paths`:
+- If the slug is absent entirely → **orphaned**: the page was deleted without updating the index. Mark with `⚠` in the Title column.
+- If the slug exists but none of its paths match the expected path → **mis-located**: the file lives at the wrong location relative to the index Type/Category. Report as HIGH — the index or file must be corrected.
+- If the slug exists at the expected path → no issue.
+
+`orphaned_entries`: list of `{ slug: <slug>, expected_path: <path> }`
+`mislocated_entries`: list of `{ slug: <slug>, expected_path: <path>, actual_paths: [<path>, ...] }`
 
 ## Step 5 — Category split threshold
 
@@ -141,17 +155,35 @@ _(empty table → no broken links found)_
 
 ---
 
+### [HIGH] Duplicate slugs (same stem in multiple locations)
+
+| Slug | Paths |
+|------|-------|
+| `foo` | `papers/foo.md`, `concepts/foo.md` |
+
+_(none → all slugs are unique)_
+
+---
+
 ### [HIGH] Orphaned index entries (active rows with no page on disk)
 
-- `slug-a` — listed in index under Category X, file not found
+- `slug-a` — expected at `docs/cognition/papers/slug-a.md`, file not found
 
 _(none → all active index rows have corresponding files)_
 
 ---
 
+### [HIGH] Mis-located pages (file exists but not at index-implied path)
+
+- `slug-c` — index says `papers/architectures/slug-c.md`, found at `papers/slug-c.md`
+
+_(none → all files are at their index-implied locations)_
+
+---
+
 ### [HIGH] Pages on disk missing from index
 
-- `slug-b` — found at `papers/slug-b.md`, not in index
+- `slug-b` — found at `docs/cognition/papers/slug-b.md`, not in index
 
 _(none → all disk pages are indexed)_
 
