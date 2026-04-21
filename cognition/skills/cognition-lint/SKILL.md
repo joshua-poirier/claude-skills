@@ -34,3 +34,14 @@ If `docs/cognition/index.md` does not exist, immediately report:
 > **[CRITICAL]** `docs/cognition/index.md` not found. Create the index before running cognition-lint.
 
 Then stop.
+
+## Step 2 — Enumerate pages on disk
+
+Use the Glob tool with pattern `docs/cognition/papers/**/*.md` to find all paper files.
+Use the Glob tool with pattern `docs/cognition/concepts/**/*.md` to find all concept files.
+
+Exclude `docs/cognition/index.md` and `docs/cognition/log.md` from results if they appear.
+
+For each file path, derive the slug by taking the filename stem (the part before `.md`). Store the full set as `disk_slugs`.
+
+Example: `docs/cognition/papers/architectures/transformer.md` → slug `transformer`.
