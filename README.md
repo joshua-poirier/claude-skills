@@ -1,6 +1,6 @@
 # cognition
 
-[![CI](https://github.com/Lubricate-AI/claude-skills/actions/workflows/pull-request.yml/badge.svg)](https://github.com/Lubricate-AI/claude-skills/actions/workflows/pull-request.yml)
+[![CI](https://github.com/Lubricate-AI/claude-skills/actions/workflows/pull-request.yml/badge.svg?event=pull_request)](https://github.com/Lubricate-AI/claude-skills/actions/workflows/pull-request.yml)
 [![Plugin version](https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/Lubricate-AI/claude-skills/main/cognition/.claude-plugin/plugin.json&query=$.version&label=version&color=blue)](cognition/.claude-plugin/plugin.json)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Pyright](https://img.shields.io/badge/pyright-checked-informational)](https://github.com/microsoft/pyright)
