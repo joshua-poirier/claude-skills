@@ -64,3 +64,17 @@ broken_links: list of { file: <path>, slug: <slug> }
 ```
 
 Deduplicate by (file, slug) pair — the same broken link in the same file counts once.
+
+## Step 4 — Index integrity checks
+
+### 4a — Pages missing from the index
+
+Compute: `missing_from_index = disk_slugs − active_index_slugs`
+
+These are pages that exist on disk but have no active row in the index. They need to be ingested or the stale `⚠` row needs to be resolved.
+
+### 4b — Orphaned index entries
+
+Compute: `orphaned_entries = active_index_slugs − disk_slugs`
+
+These are active index rows that point to pages that do not exist on disk. The page was likely deleted without updating the index. They should be marked with `⚠` in the Title column.
