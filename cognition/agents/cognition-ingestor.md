@@ -25,7 +25,7 @@ When a new page is ingested, related existing pages may need back-references or 
 | `new_slug` | string | Slug of the newly ingested page (e.g. `attention-is-all-you-need`) |
 | `new_type` | enum | `paper` or `concept` |
 | `new_page_content` | string | Full Markdown content of the new page |
-| `index_rows` | string | Current content of `docs/cognition/index.md` — all rows available for cross-reference scanning |
+| `index_content` | string | Full content of `docs/cognition/index.md` — all rows available for cross-reference scanning |
 
 ## Output Contract
 
