@@ -110,3 +110,81 @@ For every pair of pages that share at least one tag (from the index Tags column)
 Skip this check if there are more than 30 page pairs — note the skip in the output and recommend running `cognition_graph.py` (issue #8) for scalable analysis.
 
 > **Note (future):** The `cognition-linter` sub-agent (see issue #9) will eventually parallelize this scan across page pairs, making it feasible for large wikis.
+
+## Step 7 — Format and emit the punch list
+
+Emit a report in the conversation using this structure:
+
+```markdown
+## Cognition Wiki Health Report
+
+> Scanned: docs/cognition/ | Pages on disk: N | Index entries: M | Date: YYYY-MM-DD
+
+---
+
+### [CRITICAL] Broken wikilinks
+
+| File | Broken link |
+|------|-------------|
+| `path/to/file.md` | `[[slug]]` |
+
+_(empty table → no broken links found)_
+
+---
+
+### [HIGH] Orphaned index entries (active rows with no page on disk)
+
+- `slug-a` — listed in index under Category X, file not found
+
+_(none → all active index rows have corresponding files)_
+
+---
+
+### [HIGH] Pages on disk missing from index
+
+- `slug-b` — found at `papers/slug-b.md`, not in index
+
+_(none → all disk pages are indexed)_
+
+---
+
+### [HIGH / MEDIUM] Category split candidates
+
+| Category | Page count | Severity |
+|----------|-----------|----------|
+| `papers/architectures/` | 9 | HIGH — split required |
+| `concepts/` | 7 | MEDIUM — approaching threshold |
+
+_(none → all categories within threshold)_
+
+---
+
+### [LOW] Possible contradictions (best-effort)
+
+- **`slug-a` vs `slug-b`:** slug-a says attention is O(n²); slug-b says attention is O(n log n).
+
+_(none found, or check skipped — see note in Step 6)_
+
+---
+
+### Summary
+
+| Severity | Issues |
+|----------|--------|
+| CRITICAL | N |
+| HIGH | N |
+| MEDIUM | N |
+| LOW | N |
+| **Total** | **N** |
+```
+
+After the report, append to `docs/cognition/log.md`:
+
+```
+## YYYY-MM-DD HH:MM — lint
+
+- **Slug:** —
+- **Type:** —
+- **Source:** /cognition-lint
+- **Summary:** Lint run completed. Found X critical, Y high, Z medium, W low issues.
+```
