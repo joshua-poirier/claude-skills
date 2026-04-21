@@ -10,24 +10,9 @@
 
 ---
 
-### Task 1: Create fixture wiki for acceptance testing
+### Task 1: ~~Create fixture wiki for acceptance testing~~ (removed)
 
-The acceptance test requires a minimal `docs/cognition/` wiki to query against. We write stubs now so the skill can be verified in Task 3.
-
-**Files:**
-- Create: `docs/cognition/index.md`
-- Create: `docs/cognition/concepts/tolles-lawson.md`
-
-**Step 1: Write the failing acceptance test (manual)**
-
-State the expected output before writing anything:
-
-> Invoking `/cognition-query "how is the Tolles-Lawson model implemented in this codebase?"` should return a prose answer that:
-> - Cites `[[tolles-lawson]]`
-> - Includes a **Sources** section
-> - Contains `_No codebase connections found._` (because no real codebase exists here)
-
-This is our acceptance criterion. We cannot automate it yet — write it down and proceed.
+> **Note:** This task was originally written to commit `docs/cognition/` fixtures into this repo. That was wrong — `docs/cognition/` is the wiki that lives in the *user's* repo (e.g., the magnetic compensation library), not in the plugin. The acceptance test for the skill is a manual review of the skill file's instructions, not a seeded wiki.
 
 **Step 2: Write `docs/cognition/index.md`**
 
