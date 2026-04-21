@@ -1,9 +1,10 @@
+---
 name: Pull Request
 
-on:
+"on":
   pull_request:
-    branches: [ main ]
-    types: [ labeled ]
+    branches: [main]
+    types: [labeled]
 
 permissions:
   contents: read
@@ -50,6 +51,13 @@ jobs:
 
       - name: Run all lint checks
         run: make lint
+
+      - name: Install yamllint
+        run: pip install yamllint==1.35.1
+
+      - name: Run YAML lint
+        run: |
+          find .github/workflows -name "*.yml" -exec yamllint -d '{extends: default, rules: {line-length: {max: 160}}}' {} +
 
   unit-tests:
     needs: changes
