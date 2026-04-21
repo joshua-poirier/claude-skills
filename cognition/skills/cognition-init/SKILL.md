@@ -39,7 +39,7 @@ Expected: `concepts/  papers/`
 **Source:** `<plugin-root>/references/CONVENTIONS.md`
 **Destination:** `docs/cognition/CONVENTIONS.md`
 
-The plugin root is the directory containing this skill file's parent (`cognition/skills/cognition-init/` → `cognition/`). Resolve it at runtime: the skill file lives at `<plugin-root>/skills/cognition-init/SKILL.md`.
+The plugin root is the parent of `skills/`. This file lives at `<plugin-root>/skills/cognition-init/SKILL.md`, so resolve `<plugin-root>` by going up two directories from this file's directory (`cognition/skills/cognition-init/` → `cognition/skills/` → `cognition/`).
 
 1. Check if `docs/cognition/CONVENTIONS.md` already exists.
    - If yes: print `skip: docs/cognition/CONVENTIONS.md already exists` and continue.
@@ -85,7 +85,7 @@ For each template file:
 
 1. Check if `docs/cognition/log.md` already exists.
    - If yes: print `skip: docs/cognition/log.md already exists` and continue.
-2. Get the current date and time (ISO-8601, e.g. `2026-04-20 14:30`).
+2. Get the current date and time in `YYYY-MM-DD HH:MM` format (e.g. `2026-04-20 14:30`).
 3. Write the following content, substituting the actual timestamp:
 
 ```markdown
