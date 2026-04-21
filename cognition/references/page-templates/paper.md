@@ -1,6 +1,7 @@
 # [Title]
 
 > **Type:** paper
+> **Category:** <category or —>
 > **Added:** YYYY-MM-DD
 > **Tags:** tag1, tag2
 
@@ -44,3 +45,8 @@ _List known limitations of the approach and assumptions the authors make._
 ## Related Papers
 
 - _[[paper-slug]] — one sentence on the relationship_
+
+## Open Questions
+
+- _What is still unknown or debated about this paper's claims?_
+- _What would change our understanding?_
