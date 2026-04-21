@@ -92,7 +92,7 @@ Read the template, then fill every section:
 | `Key Papers` (concepts) | Leave the template placeholder bullet `- _[[paper-slug]] — ..._` unless obvious from source |
 | `Related Concepts` | Leave as stub — Step 7 will populate |
 | `Related Papers` | Leave as stub — Step 7 will populate |
-| `Open Questions` | New ingest: generate 2–3 questions that remain open or debated. Update: preserve existing content per Step 5. |
+| `Open Questions` | New ingest: generate 2–3 questions that remain open or debated; if the template does not already include an `Open Questions` section, add that heading before writing the page. Update: preserve existing content per Step 5. |
 
 Write the completed page to the derived file path.
 
@@ -108,7 +108,7 @@ For each selected related page:
 1. Resolve the page path: use Glob on `docs/cognition/**/<slug>.md` to find the file. If not found, skip that page.
 2. Read the page.
 3. Determine the relationship direction:
-   - The new page is a **paper** → if the related page is a **concept**, add a `[[new-slug]]` entry under its `Key Papers` section, replacing the placeholder bullet (`- _[[paper-slug]] — ...`) if present. If the related page is a **paper**, add the entry to its `Related Papers` section. If the needed section does not exist, skip that page.
+   - The new page is a **paper** → if the related page is a **concept**, add a `[[new-slug]]` entry under its `Key Papers` section, replacing the placeholder bullet (`- _[[paper-slug]] — ..._`) if present. If the related page is a **paper**, add the entry to its `Related Papers` section. If the needed section does not exist, skip that page.
    - The new page is a **concept** → add a `[[new-slug]]` entry to the related page's `Related Concepts` section. If the section does not exist, skip that page.
 4. Write one sentence describing the relationship.
 5. Write the updated related page back to disk.
