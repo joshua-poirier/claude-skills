@@ -78,3 +78,19 @@ These are pages that exist on disk but have no active row in the index. They nee
 Compute: `orphaned_entries = active_index_slugs − disk_slugs`
 
 These are active index rows that point to pages that do not exist on disk. The page was likely deleted without updating the index. They should be marked with `⚠` in the Title column.
+
+## Step 5 — Category split threshold
+
+For each category directory under `docs/cognition/papers/` and `docs/cognition/concepts/`, count the number of `.md` files directly within it (non-recursive — only the immediate directory level).
+
+Include the root directories themselves (`papers/` and `concepts/`) as categories with their own counts.
+
+Flag any category where count ≥ 6 (approaching the 8-page threshold):
+
+- `split_candidates`: list of `{ category: <path>, count: <n> }`
+
+Severity levels:
+- count = 8 or more → **[HIGH]** already at or past threshold, split required
+- count 6–7 → **[MEDIUM]** approaching threshold, plan a split soon
+
+> **Note (future):** `cognition_graph.py` (see issue #8) will enhance this detection by analyzing link density between pages to suggest semantically coherent sub-categories rather than arbitrary splits.
