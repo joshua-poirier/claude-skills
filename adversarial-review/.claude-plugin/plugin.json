@@ -1,0 +1,13 @@
+{
+  "name": "adversarial-review",
+  "description": "Local PR review with parallel reviewer agents, adversarial loop, and stable issue ledger",
+  "version": "0.1.0",
+  "author": {
+    "name": "Lubricate-AI"
+  },
+  "homepage": "https://github.com/Lubricate-AI/claude-skills",
+  "repository": "https://github.com/Lubricate-AI/claude-skills",
+  "license": "MIT",
+  "keywords": ["review", "pr", "code-review", "adversarial", "agents"],
+  "skills": "./skills/"
+}

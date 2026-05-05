@@ -1,6 +1,6 @@
 VENV_PATH ?= .venv
-SOURCE_PATH ?= cognition
-TEST_PATH ?= cognition/scripts/tests
+SOURCE_PATH ?= cognition adversarial-review/scripts
+TEST_PATH ?= cognition/scripts/tests adversarial-review/scripts/tests
 
 .PHONY: help install lint lint-python lint-ruff-check lint-ruff-format lint-spellcheck lint-yaml lint-security type-checking format test test-unit coverage
 
@@ -45,4 +45,4 @@ test-unit: ## Run unit tests
 	uv run pytest $(TEST_PATH)
 
 coverage: ## Run tests with coverage report
-	uv run pytest --cov=$(SOURCE_PATH) --cov-report=term-missing $(TEST_PATH)
+	uv run pytest --cov=cognition --cov=adversarial-review/scripts --cov-report=term-missing $(TEST_PATH)

@@ -1,6 +1,6 @@
 {
-  "name": "cognition",
-  "description": "Marketplace for the cognition Claude skills plugin",
+  "name": "lubricate-ai-plugins",
+  "description": "Marketplace for Lubricate-AI Claude skills plugins",
   "owner": {
     "name": "Lubricate-AI"
   },
@@ -13,6 +13,15 @@
         "name": "Lubricate-AI"
       },
       "keywords": ["cognition", "llm", "research", "knowledge", "skills"]
+    },
+    {
+      "name": "adversarial-review",
+      "description": "Local PR review with parallel reviewer agents, adversarial loop, and stable issue ledger",
+      "source": "./adversarial-review",
+      "author": {
+        "name": "Lubricate-AI"
+      },
+      "keywords": ["review", "pr", "code-review", "adversarial", "agents"]
     }
   ]
 }

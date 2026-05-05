@@ -1,0 +1,237 @@
+# Contracts Reference
+
+> For full JSON schemas, see `references/output-schema.md`. For domain categories, see `references/reviewer-domains.md`.
+
+This page summarises the responsibility, constraints, and interface of every agent and skill in the adversarial-review system. Each entry lists what the component **must do**, what it **must NOT do**, and its expected input at a glance.
+
+---
+
+## reviewer-generalist
+
+**Owner:** Agent — `agents/reviewer-generalist.md`
+**Scope:** Correctness, maintainability, and obvious performance smells on the diff.
+
+### Must do
+- Inspect every changed file in the diff.
+- Report bugs, regressions, and unhandled edge cases.
+- Report dead code, poor naming, and readability issues.
+- Report O(n²) loops and repeated I/O calls.
+- Return one JSON payload per round (§1 of `output-schema.md`).
+- When provided prior issues to revisit, emit exactly one `prior_issue_actions` entry per prior issue.
+
+### Must NOT do
+- Assign `id`, `canonical_key`, or `snippet_fingerprint` (controller-owned fields).
+- Decide convergence or issue verdicts.
+- Edit files.
+
+### Input (at a glance)
+```
+{
+  diff,
+  prior_curated_issues_from_self?,   // present from round 2 onward
+  round
+}
+```
+
+---
+
+## reviewer-security
+
+**Owner:** Agent — `agents/reviewer-security.md`
+**Scope:** Security — auth/authz, injection, secrets, crypto, deserialization, request boundaries.
+
+### Must do
+- Inspect the full diff for security issues.
+- Treat `security_path_globs[]` as priority hints, not as a scope restriction.
+- Return one JSON payload per round.
+- Emit one `prior_issue_actions` entry per provided prior issue.
+
+### Must NOT do
+- Report architecture or maintainability issues.
+- Assign `id`, `canonical_key`, or `snippet_fingerprint`.
+- Edit files.
+
+### Input (at a glance)
+```
+{
+  diff,
+  prior_curated_issues_from_self?,
+  round,
+  security_path_globs[]
+}
+```
+
+---
+
+## reviewer-architecture
+
+**Owner:** Agent — `agents/reviewer-architecture.md`
+**Scope:** Diff compliance with repository architecture docs and an explicit scope map.
+
+### Must do
+- Review only files matching the architecture scope map.
+- Use loaded architecture docs as the authoritative standard.
+- Return one JSON payload per round.
+- Emit one `prior_issue_actions` entry per provided prior issue.
+
+### Must NOT do
+- Review files outside the scope map.
+- Invent architectural constraints not present in the loaded docs.
+- Assign `id`, `canonical_key`, or `snippet_fingerprint`.
+- Edit files.
+
+### Input (at a glance)
+```
+{
+  diff,
+  architecture_docs[],
+  prior_curated_issues_from_self?,
+  round
+}
+```
+
+**Skipped when:** no architecture docs are found, or docs are found but the scope map is empty.
+
+---
+
+## meta-critic
+
+**Owner:** Agent — `agents/meta-critic.md`
+**Scope:** Deduplication, severity normalisation, conflict resolution, and curated output assembly.
+
+### Must do
+- Merge overlapping findings into single entries with combined provenance.
+- Normalise severity across all reviewer outputs.
+- Remove low-signal findings that do not meet the quality bar.
+- Resolve conflicts between reviewer findings.
+- Assign `root_cause_category` from the taxonomy in `reviewer-domains.md`.
+- Produce a `round_summary` block.
+- Return JSON conforming to §2 of `output-schema.md`.
+
+### Must NOT do
+- Merge issues that require materially different fixes.
+- Assign `id`, `canonical_key`, or `snippet_fingerprint`.
+- Decide convergence or issue verdicts.
+- Edit files.
+- Publish comments.
+
+### Input (at a glance)
+```
+{
+  round,
+  reviewer_outputs[],
+  skipped_reviewers[]
+}
+```
+
+---
+
+## context-builder (skill)
+
+**Owner:** Skill — `skills/context-builder/SKILL.md`
+**Runs:** Once per round, on the main thread, before reviewer dispatch.
+
+### Must do
+- Run `git diff <base_ref>` and parse the result into a normalised diff payload.
+- Enforce `limits.max_changed_files` and `limits.max_diff_lines`.
+- Load architecture docs and resolve the scope map.
+- Load or derive the security path globs list.
+
+### Must NOT do
+- Compute `snippet_fingerprint` or `canonical_key`.
+- Load the issue ledger.
+
+### Input (at a glance)
+```
+{
+  base_ref,
+  limits: { max_changed_files, max_diff_lines }
+}
+```
+
+**Note:** context-builder also reads `architecture.docs`, `architecture.path_globs`, and `security.path_globs` from `.adversarial-review.yaml` (or uses defaults), then discovers and loads the files itself — they are not passed in as inputs.
+
+---
+
+## review-loop-controller (skill)
+
+**Owner:** Skill — `skills/review-loop-controller/SKILL.md`
+**Runs:** Main thread; owns the ledger and all round transitions.
+
+**Phases:**
+- **Phase A** — Determine eligible reviewers for the round.
+- **Phase B** — Receive reviewer and meta-critic outputs; compute fingerprints and canonical keys; assign stable IDs; reconcile the ledger; recompute convergence.
+- **Phase C** — Read verdicts from implement-review; apply verdict-driven transitions; recompute reviewer eligibility and convergence.
+
+### Must do
+- Own the convergence decision exclusively.
+- Enforce the round cap.
+- Control the publish attempt (gating all comment publication).
+- Compute `snippet_fingerprint` and `canonical_key` for every curated issue.
+- Assign stable, monotonic `id` values to curated issues.
+
+### Must NOT do
+- Delegate convergence decisions to any agent or other skill.
+- Bypass verdict-driven transitions when progressing rounds.
+
+### Input (at a glance)
+```
+{
+  run_config,        // from run.json written by adversarial-review entry point
+  context_payload,   // from context-builder
+  round              // managed internally across phases
+}
+```
+
+---
+
+## implement-review (skill)
+
+**Owner:** Skill — `skills/implement-review/SKILL.md`
+**Runs:** Main thread; edits files; runs after Phase B each round unless `--dry-run` is set.
+
+### Must do
+- Choose a verdict (`accepted`, `modified`, `rejected`, `deferred`) for every open curated issue.
+- Apply file edits for issues with `accepted` or `modified` verdicts.
+- Write all verdicts to `.adversarial-review/verdicts-round-N.json`.
+- When two issues conflict: apply one and record the other as `rejected` or `deferred` with a justification that names the conflicting issue ID.
+
+### Must NOT do
+- Modify the curated ledger directly.
+- Skip any open curated issue.
+- Filter issues by `min_severity` (all open issues must receive a verdict).
+- Publish comments.
+
+### Input (at a glance)
+```
+{
+  round,
+  open_curated_issues[],   // from review-loop-controller Phase B
+  dry_run
+}
+```
+
+---
+
+## adversarial-review entry point (skill)
+
+**Owner:** Skill — `skills/adversarial-review/SKILL.md`
+**Runs:** Main thread; user-facing entry point; thin shim only.
+
+### Must do
+- Parse per-run CLI overrides: `--base`, `--no-comment`, `--max-rounds`, `--reviewers`, `--dry-run`.
+- Wipe and initialise the `.adversarial-review/` working directory.
+- Write `run.json` with the resolved run configuration.
+- Add `.adversarial-review/` to `.gitignore` if not already present.
+- Hand off execution to the `review-loop-controller` skill.
+
+### Must NOT do
+- Perform reviewer dispatch.
+- Perform issue curation or meta-critic work.
+- Perform file editing (implementer work).
+
+### Input (at a glance)
+```
+CLI flags: [--base <ref>] [--no-comment] [--max-rounds <n>]
+           [--reviewers <list>] [--dry-run]
+```

@@ -1,0 +1,158 @@
+# Failure Modes Reference
+
+This file documents every error condition the adversarial-review plugin may encounter and the exact action taken in response. The `review-loop-controller` skill and `adversarial-review` entry-point skill reference this file as the authoritative source for error handling behaviour.
+
+Each entry has a **Condition** (what triggers it) and an **Action** (what the plugin does).
+
+---
+
+## 1. Missing Base Ref
+
+**Condition:** The resolved base ref does not exist locally (e.g., `git rev-parse <ref>` fails or the ref is absent from local object store).
+
+**Action:** Fail immediately with an actionable message:
+
+```
+Base ref '<ref>' not found locally. Run `git fetch origin` then retry, or pass `--base <ref>` to specify a different base.
+```
+
+The plugin never auto-fetches. No network calls are made on the user's behalf to recover from a missing ref.
+
+---
+
+## 2. Empty Diff
+
+**Condition:** `git diff <base_ref>` produces empty output — no changed files between HEAD and the base ref.
+
+**Action:** Exit cleanly (exit code 0) with the message:
+
+```
+Nothing to review — diff against '<base_ref>' is empty.
+```
+
+No working directory is written, no agents are dispatched.
+
+---
+
+## 3. Diff Exceeds Limits
+
+**Condition:** The diff parsed by `context-builder` exceeds `limits.max_changed_files` (default: 100) or `limits.max_diff_lines` (default: 3000) as defined in `.adversarial-review.yaml`.
+
+**Action:** Fail fast (before dispatching any reviewer) with the message:
+
+```
+Diff too large: <N> files / <M> lines (limits: max_changed_files=100, max_diff_lines=3000). Reduce scope or increase limits in `.adversarial-review.yaml`.
+```
+
+`<N>` and `<M>` are the actual counts from the diff. The limit values in the message reflect the effective configured limits, not the defaults, so the user can see exactly what threshold was exceeded.
+
+---
+
+## 4. No Architecture Docs / Empty Scope Map
+
+**Condition A:** No architecture docs are found when `context-builder` scans the repository.
+
+**Condition B:** Architecture docs are found but the derived scope map is empty (the token extraction grammar yielded no glob patterns from the doc content).
+
+**Action:** Mark `architecture` as `skipped` in the round summary:
+
+- Condition A → reason: `no-architecture-docs`
+- Condition B → reason: `no-derivable-scope-map`
+
+The remaining eligible reviewers continue normally. This is not an error; it is an expected degraded-mode execution.
+
+---
+
+## 5. Empty Eligible Reviewer Set
+
+**Condition:** After applying all skip rules, `--reviewers` filters, and architecture-doc checks, no reviewers are eligible to run for the current round.
+
+**Action:** Fail with guidance:
+
+```
+No eligible reviewers. Check that at least one reviewer is not excluded by --reviewers and that architecture docs exist if architecture reviewer is the only one requested.
+```
+
+The run aborts. No agents are dispatched.
+
+---
+
+## 6. Reviewer Returns Malformed JSON or Times Out
+
+**Condition:** A reviewer agent's output cannot be parsed as valid JSON, or the parsed object does not conform to the Raw Reviewer Issue schema (§1 of `output-schema.md`), or the reviewer agent times out or fails to return any output.
+
+**Action:** Mark that reviewer `blocked` with reason `malformed-json`. Capture the raw output (if any) and the parse error or timeout detail in the run summary. The round continues if at least one other reviewer produced valid output and fed the meta-critic. If no reviewer produced valid output this round, treat the round as having no reviewer input and evaluate convergence accordingly (the controller does not auto-advance to the next round on a blank input).
+
+---
+
+## 7. Missing `prior_issue_actions` Entry
+
+**Condition A:** A reviewer's output is missing a `prior_issue_actions` entry for one or more prior issues the controller instructed it to revisit.
+
+**Condition B:** A `prior_issue_actions` entry has `disposition: superseded` but `replacement_source_issue_id` does not match any `source_issue_id` in the same payload's `issues[]` (dangling reference).
+
+**Action:** Mark that reviewer `blocked` with reason `missing-prior-issue-actions`. The reviewer's entire output for this round is discarded. The round continues with the remaining non-blocked reviewers. The blocked reviewer's prior open issues carry forward in the ledger unchanged. The round counter increments normally. Prior open issues in the ledger are unchanged for this round. The round cap check applies normally.
+
+---
+
+## 8. Meta-Critic Returns Malformed JSON
+
+**Condition:** The meta-critic agent's output cannot be parsed as valid JSON, or the parsed object does not conform to the Meta-Critic Output schema (§2 of `output-schema.md`).
+
+**Action:** Fail the round. Meta-critic output is required to proceed. Report the raw output verbatim in the run summary for debugging:
+
+```
+Meta-critic error (round <N>): output could not be parsed. Raw output follows.
+<raw output>
+```
+
+The run aborts. No ledger update is applied for this round.
+
+---
+
+## 9. Implementer Missing Verdict
+
+**Condition:** `.adversarial-review/verdicts-round-N.json` is missing, cannot be parsed, or is missing a verdict for one or more `open` curated issues the implementer was given.
+
+**Action:** Fail the round with:
+
+```
+Implementer error: missing verdict for issue(s) <id list>.
+```
+
+`<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round.
+
+---
+
+## 10. GitHub CLI Not Found / Not Authenticated / No Open PR
+
+**Condition:** Any publish pre-condition is false at publish time:
+- `gh` binary is not found on `PATH`, or
+- `gh auth status` indicates the user is not authenticated, or
+- No open pull request exists for the current branch.
+
+**Action:** Skip the publish step. Record publish status as `skipped:<reason>` in the run summary, where `<reason>` is one of `gh-not-found`, `gh-not-authenticated`, or `no-open-pr`. The local review outcome (SUCCESS or FAILURE) is not affected by a skipped publish.
+
+---
+
+## 11. Publish Fails
+
+**Condition:** `gh pr comment` exits with a non-zero status (e.g., network error, API rate limit, permission denied).
+
+**Action:** Record publish status as `failed` in the run summary, including the exit code and stderr output from `gh`. The local review outcome is SUCCESS — a publish failure does not retroactively change the review result. The curated ledger and any applied file edits are unaffected.
+
+---
+
+## 12. `--no-comment` Flag (User-Directed Publish Suppression)
+
+**Condition:** `--no-comment` was passed on the command line (equivalent to `publish_summary=never` for this run).
+
+**Action:** Skip publish unconditionally. Record publish status as `skipped:disabled` in the run summary. This is a normal, user-directed outcome — do not report it as an error or warning.
+
+---
+
+## 13. Dry-Run Mode
+
+**Condition:** The `--dry-run` CLI flag is passed, or `review.mode: dry-run` is set in `.adversarial-review.yaml`.
+
+**Action:** Execute a single-round inspection only. After Phase B of round 1 completes, print the curated ledger to stdout and stop. No file edits are made. No publish attempt is made. Record publish status as `skipped:dry-run` in the run summary. The `.adversarial-review/` working directory is written (for inspection), but `implement-review` is not invoked and `verdicts-round-1.json` is not created.

@@ -1,0 +1,191 @@
+# Output Schema Reference
+
+This file is the single source of truth for all JSON data structures used in the adversarial-review plugin. Agent prompts and the controller skill reference this file directly instead of defining schemas inline.
+
+---
+
+## 1. Raw Reviewer Issue (per-reviewer agent output)
+
+Each reviewer agent (generalist, security, architecture) emits a single JSON object with this shape.
+
+```json
+{
+  "reviewer": "generalist | security | architecture",
+  "issues": [
+    {
+      "source_issue_id": "string — unique within this payload and round",
+      "severity": "critical | high | medium | low | info",
+      "title": "string — one line",
+      "explanation": "string — why this matters",
+      "suggestion": "string — concrete fix",
+      "location": {
+        "file": "string — repo-relative path",
+        "side": "new | old",
+        "start_line": "integer",
+        "end_line": "integer"
+      }
+    }
+  ],
+  "prior_issue_actions": [
+    {
+      "issue_id": "AR-<timestamp>-<seq> — stable ID from controller",
+      "disposition": "still_applies | superseded | withdrawn",
+      "replacement_source_issue_id": "string — required when disposition=superseded; must match a source_issue_id in issues[]",
+      "justification": "string — required when disposition=withdrawn"
+    }
+  ]
+}
+```
+
+**Rules:**
+
+- `prior_issue_actions` is present only when the controller provided prior curated issues to revisit.
+- One action per prior issue provided — omitting an action causes the controller to mark the reviewer `blocked` with reason `missing-prior-issue-actions`.
+- `replacement_source_issue_id` must reference a `source_issue_id` in the same payload's `issues[]`; a dangling reference causes `blocked`.
+- Reviewers do NOT compute `snippet_fingerprint` or `canonical_key`.
+
+---
+
+## 2. Meta-Critic Output
+
+The meta-critic agent consolidates raw reviewer issues into a deduplicated, prioritized list.
+
+```json
+{
+  "curated_issues": [
+    {
+      "root_cause_category": "string — from reviewer-domains.md vocabulary",
+      "severity": "critical | high | medium | low | info",
+      "title": "string — one line",
+      "explanation": "string — merged explanation",
+      "suggestion": "string — merged concrete fix",
+      "location": {
+        "file": "string — repo-relative path",
+        "side": "new | old",
+        "start_line": "integer",
+        "end_line": "integer"
+      },
+      "sources": [
+        {
+          "reviewer": "generalist | security | architecture",
+          "source_issue_id": "string",
+          "round": "integer"
+        }
+      ]
+    }
+  ],
+  "round_summary": "string — one paragraph narrative",
+  "conflicts_resolved": [
+    {
+      "conflicting_sources": [
+        { "reviewer": "string", "source_issue_id": "string" }
+      ],
+      "resolution": "string — how the conflict was resolved"
+    }
+  ]
+}
+```
+
+**Rules:**
+
+- `root_cause_category` MUST be from `references/reviewer-domains.md`.
+- `conflicts_resolved` may be an empty array.
+- The meta-critic does NOT assign `id`, `canonical_key`, or `snippet_fingerprint`.
+
+---
+
+## 3. Curated Issue (controller-owned ledger record)
+
+The controller promotes meta-critic output into stable ledger records with computed identity fields.
+
+```json
+{
+  "id": "AR-<run-timestamp>-<seq>",
+  "canonical_key": "sha1:<hex>",
+  "root_cause_category": "string — from reviewer-domains.md",
+  "severity": "critical | high | medium | low | info",
+  "title": "string",
+  "explanation": "string",
+  "suggestion": "string",
+  "location": {
+    "file": "string",
+    "side": "new | old",
+    "start_line": "integer",
+    "end_line": "integer",
+    "snippet_fingerprint": "sha1:<hex>"
+  },
+  "sources": [...],
+  "status": "open | accepted | modified | rejected | deferred | resolved | withdrawn",
+  "first_seen_round": "integer",
+  "last_seen_round": "integer"
+}
+```
+
+### 3.1 ID Format
+
+```
+AR-<run-timestamp>-<seq>
+```
+
+- `run-timestamp`: `YYYYMMDDTHHmmss` in UTC (e.g., `20260504T153022`).
+- `seq`: zero-padded to 3 digits, incrementing per issue within the run (e.g., `001`, `002`, `042`).
+
+Example: `AR-20260504T153022-001`
+
+### 3.2 canonical_key Computation (controller only)
+
+```
+canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)
+```
+
+where:
+
+```
+snippet_fingerprint = sha1(normalize(diff_snippet(file, start_line, end_line)))
+```
+
+**Normalization** collapses all whitespace runs to single spaces and strips leading/trailing whitespace per line.
+
+The controller is the only component that computes `canonical_key` and `snippet_fingerprint`. Reviewer agents and the meta-critic must not compute or emit these fields.
+
+---
+
+## 4. Issue Verdict (implementer output)
+
+The implementer agent emits one verdict object per issue it was asked to address. The full array is written to `.adversarial-review/verdicts-round-N.json`.
+
+```json
+{
+  "issue_id": "AR-<timestamp>-<seq>",
+  "verdict": "accepted | modified | rejected | deferred",
+  "justification": "string — required for rejected and deferred",
+  "implementer_notes": "string — required for modified, optional for accepted"
+}
+```
+
+**Note:** Written as a JSON array to `.adversarial-review/verdicts-round-N.json`.
+
+---
+
+## 5. Run State Files
+
+Two files under `.adversarial-review/` track mutable run state. Both are managed exclusively by the controller.
+
+### run.json
+
+```json
+{
+  "run_id": "YYYYMMDDTHHmmss",
+  "base_ref": "string",
+  "started_at": "ISO-8601",
+  "mode": "apply | dry-run",
+  "publish_summary": "auto | always | never  — resolved value for this run (never when --no-comment passed)",
+  "current_round": "integer",
+  "max_rounds": "integer — round cap for this run; resolved from --max-rounds flag, .adversarial-review.yaml review.max_rounds, or default 5",
+  "reviewers": "array of strings | null — reviewer subset from --reviewers flag (e.g. [\"generalist\",\"security\"]), or null if flag was not passed"
+}
+```
+
+### ledger.json
+
+A JSON array of Curated Issue objects (schema §3). The controller rewrites `ledger.json` at the end of phases B and C each round, reflecting any status updates applied during that round. The `run_id` in `run.json` is the timestamp component embedded in every curated issue `id` for that run (e.g. `run_id: "20260504T153022"` → issue ids `AR-20260504T153022-001`, etc.).

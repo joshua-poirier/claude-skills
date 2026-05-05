@@ -1,0 +1,115 @@
+---
+name: context-builder
+description: Use when starting each review round to build the normalized diff payload before reviewer dispatch.
+---
+
+## Overview
+
+Builds the structured diff payload for a single review round: parses the git diff, enforces size limits, discovers architecture docs, derives the scope map, and resolves security globs. Called once per round by `review-loop-controller` before any reviewer is dispatched.
+
+## Step 1 — Read config
+
+Read `.adversarial-review/run.json` to get `base_ref` and `current_round` (which becomes the `round` field in the returned `diff_payload`).
+
+Read `.adversarial-review.yaml` if it exists; use these defaults for any missing keys:
+
+| Key | Default |
+|-----|---------|
+| `limits.max_changed_files` | `100` |
+| `limits.max_diff_lines` | `3000` |
+| `security.path_globs` | `["**/auth/**", "**/authn/**", "**/authz/**", "**/crypto/**", "**/secrets/**"]` |
+| `architecture.docs` | `["docs/architecture/**", "docs/adr/**", "docs/solutions-evaluation/**"]` |
+| `architecture.path_globs` | `[]` (scope map is derived purely from architecture doc content when this is empty) |
+
+## Step 2 — Run git diff
+
+```bash
+git diff <base_ref>
+```
+
+If the output is empty, report:
+
+```
+Nothing to review — diff against '<base_ref>' is empty.
+```
+
+and stop. Do not proceed to any further step.
+
+## Step 3 — Parse the diff
+
+Use `adversarial-review/scripts/normalize_diff.py` `parse_diff()` function to parse raw diff text into the structured payload:
+
+```json
+{
+  "base_ref": "origin/main",
+  "round": 1,
+  "files": [
+    { "path": "src/foo.py", "side": "new", "hunks": [{ "start_line": 10, "end_line": 14, "content": [...] }], "renamed_from": null }
+  ]
+}
+```
+
+Each `FileEntry` in `files` includes a `renamed_from` field. When a file was renamed, `path` is the new filename and `renamed_from` is the old filename. For all other files, `renamed_from` is `null`. `path` is always the canonical identifier for the file — reviewers MUST use `path` (not `renamed_from`) as `location.file` in any findings. `renamed_from` is informational context only and may be referenced in a finding's `explanation` to help readers understand the change.
+
+## Step 4 — Enforce size limits
+
+Count `len(payload["files"])` and total lines across all hunk `content` arrays.
+
+If either count exceeds the configured limit, fail fast per `adversarial-review/references/failure-modes.md` FM-3 — **before dispatching any reviewer**:
+
+```
+Diff too large: <N> files / <M> lines (limits: max_changed_files=<max_files>, max_diff_lines=<max_lines>). Reduce scope or increase limits in `.adversarial-review.yaml`.
+```
+
+Replace `<N>`, `<M>`, `<max_files>`, and `<max_lines>` with the actual counts and effective configured limits.
+
+## Step 5 — Discover architecture docs
+
+For each glob pattern in `architecture.docs`:
+
+1. Use the Glob tool to find matching files.
+2. Read each matched file.
+3. Collect results as: `[{ "path": "docs/architecture/overview.md", "content": "..." }]`
+
+If no files are found across all patterns, set `architecture_docs = []`.
+
+## Step 6 — Derive architecture scope map
+
+Apply the following token extraction grammar to the full text of all architecture docs:
+
+**Accept** (prefer backtick-quoted spans first, then bare tokens):
+- Glob patterns containing `**`, `*`, or `?`
+- Directory paths with 2 or more segments ending in `/`
+- Relative file paths with 2 or more segments ending in a known extension: `.py .ts .tsx .js .jsx .go .rs .java .rb .kt .swift .cpp .c .h .hpp .scala .sql .yml .yaml .toml .json`
+
+**Reject:**
+- Tokens containing `://`
+- Tokens starting with `/`
+- Single-segment names (no path separator)
+
+Take the union of all accepted tokens with any `architecture.path_globs` entries from config.
+
+Store the result as `architecture_scope_map: list[str]`. An empty list means `architecture` will be skipped this round (see `adversarial-review/references/failure-modes.md` FM-4).
+
+## Step 7 — Resolve security path globs
+
+Use `security.path_globs` from config if set, else use the defaults from Step 1.
+
+## Step 8 — Return payload to controller
+
+Return the following structure to the controller:
+
+```json
+{
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...] },
+  "architecture_docs": [...],
+  "architecture_scope_map": [...],
+  "security_path_globs": [...]
+}
+```
+
+## Important constraints
+
+- Do NOT compute `snippet_fingerprint` or `canonical_key` — the controller computes these in Phase B for each curated issue location using `normalize_diff.snippet_fingerprint()` after the meta-critic produces output.
+- Do NOT load or read the issue ledger (`ledger.json`) — ledger reconciliation belongs to the controller, not context-building.
+- Enforce size limits in Step 4 BEFORE dispatching any reviewers — this is the FM-3 fail-fast gate.

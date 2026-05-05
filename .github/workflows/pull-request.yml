@@ -24,6 +24,7 @@ jobs:
           filters: |
             python:
               - 'cognition/**/*.py'
+              - 'adversarial-review/scripts/**/*.py'
               - 'pyproject.toml'
               - 'uv.lock'
               - 'Makefile'
