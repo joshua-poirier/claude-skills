@@ -28,7 +28,11 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> dict:
             m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
             if m:
                 start = int(m.group(1))
-                current_hunk = {"start_line": start, "end_line": start - 1, "content": []}
+                current_hunk = {
+                    "start_line": start,
+                    "end_line": start - 1,
+                    "content": [],
+                }
 
         elif current_hunk is not None:
             if line.startswith("+") or line.startswith(" "):
@@ -56,7 +60,9 @@ def snippet_fingerprint(content_lines: list[str]) -> str:
     return "sha1:" + hashlib.sha1(normalized.encode()).hexdigest()
 
 
-def diff_snippet(payload: dict, file_path: str, start_line: int, end_line: int) -> list[str]:
+def diff_snippet(
+    payload: dict, file_path: str, start_line: int, end_line: int
+) -> list[str]:
     """Extract content lines from a parsed diff payload for a given file/line range."""
     for file in payload["files"]:
         if file["path"] == file_path:

@@ -1,7 +1,4 @@
-import hashlib
-import pytest
-from normalize_diff import parse_diff, snippet_fingerprint, diff_snippet
-
+from normalize_diff import diff_snippet, parse_diff, snippet_fingerprint
 
 SIMPLE_DIFF = """\
 diff --git a/src/foo.py b/src/foo.py
