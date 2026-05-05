@@ -17,6 +17,7 @@ Read `.adversarial-review.yaml` if it exists; use these defaults for any missing
 | `limits.max_diff_lines` | `3000` |
 | `security.path_globs` | `["**/auth/**", "**/authn/**", "**/authz/**", "**/crypto/**", "**/secrets/**"]` |
 | `architecture.docs` | `["docs/architecture/**", "docs/adr/**", "docs/solutions-evaluation/**"]` |
+| `architecture.path_globs` | `[]` (scope map is derived purely from architecture doc content when this is empty) |
 
 ## Step 2 — Run git diff
 

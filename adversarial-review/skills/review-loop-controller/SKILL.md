@@ -9,8 +9,8 @@ I'm using the review-loop-controller skill to orchestrate the adversarial review
 
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
-1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`.
-2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`.
+1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, and `max_rounds` (if present).
+2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
 
@@ -76,7 +76,9 @@ Dispatch all eligible reviewers using the Agent tool with `run_in_background=tru
 
 If a reviewer returns malformed JSON or times out — mark it `blocked` (reason: `malformed-json`), capture the raw output and parse error in the run summary; continue per FM-6 of `references/failure-modes.md`. If no reviewer produced valid output this round, evaluate convergence without advancing to the next round.
 
-If a reviewer's output passes JSON parsing but is missing a `prior_issue_actions` entry for any prior issue it was given — mark it `blocked` (reason: `missing-prior-issue-actions`) and discard its entire output for this round per FM-7.
+If a reviewer's output passes JSON parsing but is missing a `prior_issue_actions` entry for any prior issue it was given — mark it `blocked` (reason: `missing-prior-issue-actions`) and discard its entire output for this round per FM-7 Condition A.
+
+Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it returned a `superseded` disposition where `replacement_source_issue_id` does not match any `source_issue_id` in that reviewer's `issues[]` array for this round. This is a dangling reference (FM-7 Condition B) and must be caught before Phase B reconciliation.
 
 ---
 
@@ -143,6 +145,14 @@ If `mode == "dry-run"`:
 
 ## Round N — Implementer phase (apply mode only)
 
+Before invoking the implementer, record the current HEAD commit SHA as `prior_round_baseline`:
+
+```bash
+git rev-parse HEAD
+```
+
+This SHA is used in Phase C4 to diff only what the implementer changed this round.
+
 Invoke the `implement-review` skill with:
 - All open curated issues from the ledger (all severities — no `min_severity` filter; the implementer must verdict every open issue)
 - Round number N
@@ -201,9 +211,40 @@ Determine outcome per `references/iteration-policy.md` §Run Outcomes:
 | `converged-with-blocked-reviewers` | Converged, but >= 1 reviewer's final status is `blocked` |
 | `cap-hit` | Round cap reached with >= 1 open issue >= min_severity |
 
-Print the summary in the shape defined in `references/output-schema.md` §5 (the PR comment shape), plus `Publish status: <status>`.
+Print the terminal summary in this shape:
 
-If any reviewer was `blocked` for the entire run, list them explicitly by name in the summary.
+```
+## Adversarial Review
+
+Outcome: <converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit>
+Rounds run: <int>
+
+Verdicts:
+- accepted: <count>
+- modified: <count>
+- rejected: <count>
+- deferred: <count>
+
+Open issue IDs:
+- AR-<id> (if any open issues remain)
+
+<details>
+<summary>Per-round summaries</summary>
+Round 1: <meta-critic round_summary>
+Round 2: <meta-critic round_summary>
+</details>
+
+<details>
+<summary>Details</summary>
+Per-reviewer rounds: generalist=<int>, security=<int>, architecture=<int|skipped>
+Blocked reviewers: <list or "none">
+Per-issue verdicts, reviewers, and justifications
+</details>
+
+Publish status: <status>
+```
+
+If any reviewer was `blocked` for the entire run, list them explicitly by name in the terminal output.
 
 Issues below `min_severity` are included in the terminal summary but do not affect the outcome determination.
 
@@ -212,8 +253,8 @@ Issues below `min_severity` are included in the terminal summary but do not affe
 ## GitHub publishing
 
 1. Check `publish_summary != never` — else record `skipped:disabled` and stop.
-2. `gh --version` exits 0 — else record `skipped:no-gh` and stop.
-3. `gh auth status` exits 0 — else record `skipped:not-authenticated` and stop.
+2. `gh --version` exits 0 — else record `skipped:gh-not-found` and stop.
+3. `gh auth status` exits 0 — else record `skipped:gh-not-authenticated` and stop.
 4. `gh pr view --json number,url,state` → `state == "OPEN"` — else record `skipped:no-open-pr` and stop.
 5. `mode != "dry-run"` — else record `skipped:dry-run` and stop.
 6. If all checks pass: run `gh pr comment --body "<summary>"`. A non-zero exit → record `failed` (include exit code and stderr). Publish failure does NOT fail the run — the local review outcome is unaffected.

@@ -77,11 +77,11 @@ The run aborts. No agents are dispatched.
 
 ---
 
-## 6. Reviewer Returns Malformed JSON
+## 6. Reviewer Returns Malformed JSON or Times Out
 
-**Condition:** A reviewer agent's output cannot be parsed as valid JSON, or the parsed object does not conform to the Raw Reviewer Issue schema (§1 of `output-schema.md`).
+**Condition:** A reviewer agent's output cannot be parsed as valid JSON, or the parsed object does not conform to the Raw Reviewer Issue schema (§1 of `output-schema.md`), or the reviewer agent times out or fails to return any output.
 
-**Action:** Mark that reviewer `blocked` with reason `malformed-json`. Capture the raw output and the parse error detail in the run summary. The round continues if at least one other reviewer produced valid output and fed the meta-critic. If no reviewer produced valid output this round, treat the round as having no reviewer input and evaluate convergence accordingly (the controller does not auto-advance to the next round on a blank input).
+**Action:** Mark that reviewer `blocked` with reason `malformed-json`. Capture the raw output (if any) and the parse error or timeout detail in the run summary. The round continues if at least one other reviewer produced valid output and fed the meta-critic. If no reviewer produced valid output this round, treat the round as having no reviewer input and evaluate convergence accordingly (the controller does not auto-advance to the next round on a blank input).
 
 ---
 

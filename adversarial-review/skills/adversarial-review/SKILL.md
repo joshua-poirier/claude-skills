@@ -74,7 +74,8 @@ Write `.adversarial-review/run.json`:
   "started_at": "<ISO-8601 timestamp>",
   "mode": "apply | dry-run",
   "publish_summary": "auto | always | never",
-  "current_round": 1
+  "current_round": 1,
+  "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>
 }
 ```
 
