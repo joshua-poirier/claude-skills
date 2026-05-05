@@ -49,7 +49,12 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
             raw_path = line[4:]
             new_path = raw_path[2:] if raw_path.startswith("b/") else raw_path
             if new_path == "/dev/null" and old_path:
-                current_file = {"path": old_path, "side": "old", "hunks": [], "renamed_from": None}
+                current_file = {
+                    "path": old_path,
+                    "side": "old",
+                    "hunks": [],
+                    "renamed_from": None,
+                }
             else:
                 is_rename = (
                     old_path is not None

@@ -9,7 +9,7 @@ Builds the structured diff payload for a single review round: parses the git dif
 
 ## Step 1 — Read config
 
-Read `.adversarial-review/run.json` to get `base_ref` and `round`.
+Read `.adversarial-review/run.json` to get `base_ref` and `current_round` (which becomes the `round` field in the returned `diff_payload`).
 
 Read `.adversarial-review.yaml` if it exists; use these defaults for any missing keys:
 

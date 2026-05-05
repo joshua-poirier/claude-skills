@@ -54,7 +54,7 @@ Diff too large: <N> files / <M> lines (limits: max_changed_files=100, max_diff_l
 
 **Condition B:** Architecture docs are found but the derived scope map is empty (no files in the diff match any documented architecture boundary).
 
-**Action:** Mark `reviewer-architecture` as `skipped` in the round summary:
+**Action:** Mark `architecture` as `skipped` in the round summary:
 
 - Condition A → reason: `no-architecture-docs`
 - Condition B → reason: `no-derivable-scope-map`

@@ -7,12 +7,15 @@ DEFAULT_BASE_REF = "origin/main"
 
 
 def load_config(config_path: str) -> dict[str, Any]:
-    """Load .adversarial-review.yaml; return empty dict if file is missing."""
+    """Load .adversarial-review.yaml; return empty dict if file is missing or malformed."""
     path = pathlib.Path(config_path)
     if not path.exists():
         return {}
     with path.open() as f:
-        raw: Any = yaml.safe_load(f)
+        try:
+            raw: Any = yaml.safe_load(f)
+        except yaml.YAMLError:
+            return {}
     if not isinstance(raw, dict):
         return {}
     return dict[str, Any](raw)
@@ -26,4 +29,7 @@ def resolve_base_ref(
     if cli_base:
         return cli_base
     config = load_config(config_path)
-    return config.get("review", {}).get("base_ref", DEFAULT_BASE_REF)
+    review = config.get("review", {})
+    if not isinstance(review, dict):
+        return DEFAULT_BASE_REF
+    return review.get("base_ref", DEFAULT_BASE_REF)

@@ -78,7 +78,7 @@ Write `.adversarial-review/run.json`:
   "publish_summary": "auto | always | never",
   "current_round": 1,
   "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>,
-  "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"], or null if flag was not passed>
+  "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"]; or list from .adversarial-review.yaml review.reviewers if flag was not passed and config sets it; or null if neither is set>
 }
 ```
 
