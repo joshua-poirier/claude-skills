@@ -1,0 +1,219 @@
+---
+name: review-loop-controller
+description: Use when the adversarial-review entry-point hands off control after run initialisation. Orchestrates reviewer fan-out, meta-critic curation, ledger reconciliation, implementer invocation, convergence checking, and optional GitHub publish.
+---
+
+I'm using the review-loop-controller skill to orchestrate the adversarial review loop.
+
+## Pre-flight
+
+After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
+
+1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`.
+2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`.
+3. Severity ordering: `critical > high > medium > low > info`.
+4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
+
+---
+
+## Round N — Phase A: Context and eligibility
+
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`.
+
+**Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
+
+```
+Nothing to review — diff against '<base_ref>' is empty.
+```
+
+**Step A3:** Apply skip rules:
+- `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
+- `architecture_docs` non-empty but `architecture_scope_map` empty → mark architecture `skipped` (reason: `no-derivable-scope-map`)
+- `--reviewers` flag excludes a reviewer → mark it `skipped` (reason: `excluded-by-reviewers-flag`)
+
+**Step A4:** If no eligible reviewers remain — fail per FM-5 of `references/failure-modes.md`:
+
+```
+No eligible reviewers. Check that at least one reviewer is not excluded by --reviewers and that architecture docs exist if architecture reviewer is the only one requested.
+```
+
+---
+
+## Round N — Reviewer Dispatch (parallel)
+
+Dispatch all eligible reviewers using the Agent tool with `run_in_background=true`. Wait for ALL to complete before continuing.
+
+**generalist input:**
+```json
+{
+  "diff": "<diff_payload>",
+  "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
+  "round": N
+}
+```
+
+**security input:**
+```json
+{
+  "diff": "<diff_payload>",
+  "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
+  "round": N,
+  "security_path_globs": ["..."]
+}
+```
+
+**architecture input** (diff pre-filtered to scope-map files only):
+```json
+{
+  "diff": "<diff_payload filtered to scope-map files>",
+  "architecture_docs": ["..."],
+  "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
+  "round": N
+}
+```
+
+`prior_curated_issues_from_self` is omitted in round 1. From round 2 onward, pass only open ledger issues whose `sources[]` include that reviewer.
+
+If a reviewer returns malformed JSON or times out — mark it `blocked` (reason: `malformed-json`), capture the raw output and parse error in the run summary; continue per FM-6 of `references/failure-modes.md`. If no reviewer produced valid output this round, evaluate convergence without advancing to the next round.
+
+If a reviewer's output passes JSON parsing but is missing a `prior_issue_actions` entry for any prior issue it was given — mark it `blocked` (reason: `missing-prior-issue-actions`) and discard its entire output for this round per FM-7.
+
+---
+
+## Round N — Meta-critic
+
+Dispatch the meta-critic agent in the foreground (wait for result). Input:
+```json
+{
+  "round": N,
+  "reviewer_outputs": ["<non-blocked reviewer outputs>"],
+  "skipped_reviewers": ["<names of skipped reviewers>"]
+}
+```
+
+If meta-critic returns malformed JSON — fail the round per FM-8 of `references/failure-modes.md`:
+
+```
+Meta-critic error (round <N>): output could not be parsed. Raw output follows.
+<raw output>
+```
+
+The run aborts. No ledger update is applied for this round.
+
+---
+
+## Round N — Phase B: Ledger update
+
+**B1: Compute snippet fingerprints** — for each curated issue from the meta-critic, use `adversarial-review/scripts/normalize_diff.py` `diff_snippet()` and `snippet_fingerprint()` to compute `snippet_fingerprint` for the issue location.
+
+**B2: Compute canonical keys** — `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` using Python's `hashlib.sha1`. Prefix result with `sha1:`.
+
+**B3: Assign stable IDs and reconcile ledger** — follow the full algorithm in `references/iteration-policy.md` §Ledger Reconciliation Stage 1, executed in this order:
+
+1. **Exact carry-forward:** new curated issue matches a prior ledger entry by `canonical_key` → carry forward the prior `id`; preserve provenance; set `status=open`; update `last_seen_round`.
+2. **Reviewer-directed continuity:** process `prior_issue_actions[]` from each re-running reviewer:
+   - `still_applies` → keep issue alive under same `id`; if reviewer also emitted a new raw finding, carry `id` even when `canonical_key` changed.
+   - `superseded` → same as `still_applies`; continuity transfers to the curated issue built from `replacement_source_issue_id`.
+   - `withdrawn` → remove that reviewer as an active source for the prior issue.
+   - When attributable reviewers disagree: `still_applies` or `superseded` from any one reviewer keeps the issue alive.
+3. **Reviewer-driven closure:**
+   - All attributable re-running reviewers withdrew with no replacement → `status=withdrawn`.
+   - Prior `accepted` or `modified` issue; attributable reviewers re-ran and did not re-affirm → `status=resolved` (implementer fixed it).
+   - Prior `rejected` or `deferred` → NOT resolved by reviewer silence; stays as-is unless explicitly withdrawn.
+
+Exact-match `canonical_key` wins when both paths would apply to the same new issue.
+
+New issues (no prior match) get `id = AR-<run_id>-<seq>` where `seq` is zero-padded to 3 digits, incrementing per issue within the run (e.g. `AR-20260504T153022-001`). Set `first_seen_round = N`, `last_seen_round = N`, `status=open`.
+
+**B4: Write ledger** — write the full updated array to `.adversarial-review/ledger.json`.
+
+**B5: Recompute convergence** — per `references/iteration-policy.md` §Convergence. A reviewer is `converged` when no `open` curated issue at or above `min_severity` is attributable to it.
+
+---
+
+## Dry-run exit
+
+If `mode == "dry-run"`:
+- Print all curated issues with `id`, `severity`, `title`, `location`.
+- Print the meta-critic's `round_summary`.
+- Print: `Dry-run: stopping after first curation pass. No file edits or publish attempts.`
+- Stop. Do not proceed to the implementer phase. Record publish status as `skipped:dry-run`.
+
+---
+
+## Round N — Implementer phase (apply mode only)
+
+Invoke the `implement-review` skill with:
+- All open curated issues from the ledger (all severities — no `min_severity` filter; the implementer must verdict every open issue)
+- Round number N
+- Verdicts path: `.adversarial-review/verdicts-round-N.json`
+
+Wait for `implement-review` to complete before proceeding.
+
+---
+
+## Round N — Phase C: Post-implementer update
+
+**C1:** Read `.adversarial-review/verdicts-round-N.json`. If missing or malformed — fail the round per FM-9 of `references/failure-modes.md`:
+
+```
+Implementer error: missing verdict for issue(s) <id list>.
+```
+
+Verify every `open` issue the implementer was given has a verdict entry. `<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round.
+
+**C2:** Apply verdict-driven transitions — per `references/iteration-policy.md` §Ledger Reconciliation Stage 2. For each `open` issue with a verdict: set `status` to `accepted | modified | rejected | deferred`.
+
+**C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
+
+**C4:** Recompute convergence and eligibility. Run `git diff <prior_round_baseline>` to determine which files the implementer touched. Re-engage converged reviewers per `references/iteration-policy.md` §Re-Engagement Rules:
+
+| Reviewer | Re-engages when implementer touched... |
+|---|---|
+| generalist | any changed file |
+| security | files matching configured or default security path globs |
+| architecture | files matching the architecture scope map |
+
+A non-converged reviewer always runs next round regardless of which files changed. A `blocked` reviewer remains excluded for the rest of the run.
+
+---
+
+## Convergence / cap check
+
+```
+if every reviewer is converged/skipped/blocked AND no open issue >= min_severity:
+    → STOP (determine outcome, produce terminal summary)
+if N == max_rounds:
+    → STOP (cap-hit)
+N += 1, loop back to Round N — Phase A
+```
+
+---
+
+## Terminal summary
+
+Determine outcome per `references/iteration-policy.md` §Run Outcomes:
+
+| Outcome | Condition |
+|---|---|
+| `converged-clean` | Every reviewer converged/skipped; no open issue >= min_severity |
+| `converged-with-unresolved-issues` | Converged, but >= 1 issue is `deferred` or `rejected` |
+| `converged-with-blocked-reviewers` | Converged, but >= 1 reviewer's final status is `blocked` |
+| `cap-hit` | Round cap reached with >= 1 open issue >= min_severity |
+
+Print the summary in the shape defined in `references/output-schema.md` §5 (the PR comment shape), plus `Publish status: <status>`.
+
+If any reviewer was `blocked` for the entire run, list them explicitly by name in the summary.
+
+Issues below `min_severity` are included in the terminal summary but do not affect the outcome determination.
+
+---
+
+## GitHub publishing
+
+1. Check `publish_summary != never` — else record `skipped:disabled` and stop.
+2. `gh --version` exits 0 — else record `skipped:no-gh` and stop.
+3. `gh auth status` exits 0 — else record `skipped:not-authenticated` and stop.
+4. `gh pr view --json number,url,state` → `state == "OPEN"` — else record `skipped:no-open-pr` and stop.
+5. `mode != "dry-run"` — else record `skipped:dry-run` and stop.
+6. If all checks pass: run `gh pr comment --body "<summary>"`. A non-zero exit → record `failed` (include exit code and stderr). Publish failure does NOT fail the run — the local review outcome is unaffected.
