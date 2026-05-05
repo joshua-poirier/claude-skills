@@ -1,21 +1,15 @@
 import pathlib
 
-try:
-    import yaml
-except ImportError:
-    yaml = None  # type: ignore[assignment]
-
+import yaml
 
 DEFAULT_BASE_REF = "origin/main"
 
 
 def load_config(config_path: str) -> dict:
-    """Load .adversarial-review.yaml; return empty dict if missing or unreadable."""
+    """Load .adversarial-review.yaml; return empty dict if file is missing."""
     path = pathlib.Path(config_path)
     if not path.exists():
         return {}
-    if yaml is None:
-        raise RuntimeError("PyYAML is required: uv add pyyaml")
     with path.open() as f:
         return yaml.safe_load(f) or {}
 
