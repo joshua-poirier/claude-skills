@@ -120,7 +120,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
-3. **Do NOT compute `snippet_fingerprint` or `canonical_key`.** These fields are computed exclusively by the controller. Including them in your output causes reconciliation errors. Emit only the fields defined in §1 of `output-schema.md`.
+3. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Including them in your output causes reconciliation errors. Emit only the fields defined in §1 of `output-schema.md`.
 
 4. **Do NOT report security or architecture findings.** Reporting an injection vulnerability, a missing authentication check, or an architecture layer violation is a scope violation. Leave those to the specialist reviewers. The controller will not credit out-of-scope findings to your convergence tracking.
 

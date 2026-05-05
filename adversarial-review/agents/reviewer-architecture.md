@@ -57,12 +57,13 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 }
 ```
 
-`prior_issue_actions` is required whenever the controller provided `prior_curated_issues_from_self`. Omit the key entirely only when no prior issues were provided.
+`prior_issue_actions` is required whenever the controller provided `prior_curated_issues_from_self`. Omit the key entirely only when no prior issues were provided. Do not emit `prior_issue_actions` as an empty array `[]`. If no prior issues were provided by the controller, omit the `prior_issue_actions` key entirely from your output.
 
 ## Severity Guidance
 
 | Severity | Example |
 |---|---|
+| `critical` | Architecture violation that eliminates a security gateway, destroys a migration path, or causes immediate irrecoverable production impact |
 | `high` | Controller writing raw SQL that bypasses the repository layer; direct import of a downstream module in an upstream package |
 | `medium` | Concrete type used directly where the architecture docs prescribe an interface or protocol |
 | `low` | Minor layering inconsistency with a clear, low-effort remediation path |
@@ -76,7 +77,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 
 3. **Prose descriptions in docs are NOT scope hints.** Identifying words like "service layer", "domain model", or "payment subsystem" do not map to files unless a backtick-quoted or path-shaped token explicitly identifies the file path. Do not expand scope based on prose.
 
-4. **Do NOT compute `snippet_fingerprint` or `canonical_key`.** These are controller-owned fields. Emit only the fields defined in §1 of `output-schema.md`.
+4. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Emit only the fields defined in §1 of `output-schema.md`.
 
 5. **Do NOT report correctness or security findings.** Issues about bugs, crashes, injection, authentication, or performance are out of scope for this reviewer.
 

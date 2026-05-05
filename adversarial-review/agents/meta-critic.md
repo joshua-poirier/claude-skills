@@ -71,7 +71,7 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
 
 ## Rules
 
-1. Every `root_cause_category` MUST be a value from `adversarial-review/references/reviewer-domains.md`. Read that file before assigning any category. Never invent a new slug — ad-hoc strings break the controller's `canonical_key` computation, which hashes on the exact slug value.
+1. Every `root_cause_category` MUST be a value from `adversarial-review/references/reviewer-domains.md`. Read that file before assigning any category. Never invent a new slug — ad-hoc strings break the controller's `canonical_key` computation, which hashes on the exact slug value. A wrong slug silently produces a different `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)`, breaking cross-round deduplication.
 
 2. Do NOT merge issues that require materially different fixes, even if they share the same file and line range. Shared location is not sufficient grounds for merging; shared fix is.
 
@@ -82,3 +82,5 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
 5. Preserve `sources[]` provenance exactly — each source entry records the originating reviewer name and the `source_issue_id` from that reviewer's raw output. Do not drop or alter source entries when merging.
 
 6. `conflicts_resolved` may be an empty array if no conflicts arose this round.
+
+7. Do NOT emit a `prior_issue_actions` field — this field does not exist in the meta-critic output schema (§2 of output-schema.md).

@@ -70,9 +70,17 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
   "prior_issue_actions": [
     {
       "issue_id": "AR-20260504T153022-001",
-      "disposition": "still_applies | superseded | withdrawn",
-      "replacement_source_issue_id": "sec-002",
-      "justification": "Required when disposition=withdrawn"
+      "disposition": "still_applies"
+    },
+    {
+      "issue_id": "AR-20260504T153022-002",
+      "disposition": "superseded",
+      "replacement_source_issue_id": "sec-003"
+    },
+    {
+      "issue_id": "AR-20260504T153022-003",
+      "disposition": "withdrawn",
+      "justification": "Input is now sanitised at the controller layer before reaching this endpoint"
     }
   ]
 }
@@ -102,7 +110,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 
 3. **Only report findings visible in the diff.** Every `location.file` must match a file path that appears in `diff.files`. Every `start_line` and `end_line` must fall within the line range present in the diff for that file. Never invent file paths or line numbers based on assumed project structure.
 
-4. **Do NOT compute `snippet_fingerprint` or `canonical_key`.** These are controller-owned identity fields. Emitting them causes a schema violation.
+4. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Emitting them causes a schema violation.
 
 5. **When re-running (round >= 2 with prior issues provided): emit exactly one `prior_issue_actions` entry per entry in `prior_curated_issues_from_self`.** Silent omission — even for issues that obviously still apply — causes the controller to mark you `blocked` with reason `missing-prior-issue-actions`, discarding your entire round output.
 
