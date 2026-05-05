@@ -89,7 +89,7 @@ Apply the following token extraction grammar to the full text of all architectur
 
 Take the union of all accepted tokens with any `architecture.path_globs` entries from config.
 
-Store the result as `architecture_scope_map: list[str]`. An empty list means `reviewer-architecture` will be skipped this round (see `adversarial-review/references/failure-modes.md` FM-4).
+Store the result as `architecture_scope_map: list[str]`. An empty list means `architecture` will be skipped this round (see `adversarial-review/references/failure-modes.md` FM-4).
 
 ## Step 7 — Resolve security path globs
 

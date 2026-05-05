@@ -7,7 +7,7 @@ DEFAULT_BASE_REF = "origin/main"
 
 
 def load_config(config_path: str) -> dict[str, Any]:
-    """Load .adversarial-review.yaml; return empty dict if file is missing or malformed."""
+    """Load .adversarial-review.yaml; return {} if missing or malformed."""
     path = pathlib.Path(config_path)
     if not path.exists():
         return {}
