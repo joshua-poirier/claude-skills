@@ -52,7 +52,7 @@ Diff too large: <N> files / <M> lines (limits: max_changed_files=100, max_diff_l
 
 **Condition A:** No architecture docs are found when `context-builder` scans the repository.
 
-**Condition B:** Architecture docs are found but the derived scope map is empty (no files in the diff match any documented architecture boundary).
+**Condition B:** Architecture docs are found but the derived scope map is empty (the token extraction grammar yielded no glob patterns from the doc content).
 
 **Action:** Mark `architecture` as `skipped` in the round summary:
 

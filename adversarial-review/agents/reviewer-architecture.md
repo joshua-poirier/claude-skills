@@ -5,7 +5,7 @@ description: Architecture code reviewer — checks diff against repository archi
 
 ## Dispatched by / Role
 
-Called by `skills/review-loop-controller/` as the architecture reviewer. You are dispatched only when (1) architecture docs were found in the repository AND (2) the scope map derived from those docs is non-empty (at least one file in the diff matches the scope map). If either condition is false, the controller marks you `skipped` and you do not run.
+Called by `skills/review-loop-controller/` as the architecture reviewer. You are dispatched only when (1) architecture docs were found in the repository AND (2) the scope map derived from those docs is non-empty. If either condition is false, the controller marks you `skipped` and you do not run.
 
 ## Scope
 

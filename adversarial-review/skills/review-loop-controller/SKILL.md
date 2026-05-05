@@ -84,7 +84,7 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 
 `prior_curated_issues_from_self` is omitted in round 1. From round 2 onward, pass only open ledger issues whose `sources[]` include that reviewer.
 
-If a reviewer returns malformed JSON or times out — mark it `blocked` (reason: `malformed-json`), capture the raw output and parse error in the run summary; continue per FM-6 of `references/failure-modes.md`. If no reviewer produced valid output this round, evaluate convergence without advancing to the next round.
+If a reviewer returns malformed JSON or times out — mark it `blocked` (reason: `malformed-json`), capture the raw output and parse error in the run summary; continue per FM-6 of `references/failure-modes.md`. If all reviewers are blocked this round, the convergence check will catch it (every reviewer blocked → STOP) — no separate handling is required.
 
 If a reviewer's output passes JSON parsing but is missing a `prior_issue_actions` entry for any prior issue it was given — mark it `blocked` (reason: `missing-prior-issue-actions`) and discard its entire output for this round per FM-7 Condition A.
 

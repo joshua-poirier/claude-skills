@@ -65,7 +65,7 @@ Replace `<N>`, `<M>`, `<max_files>`, and `<max_lines>` with the actual counts an
 
 ## Step 5 — Discover architecture docs
 
-For each glob pattern in `architecture.docs` (and any patterns in `architecture.path_globs` from config, if present):
+For each glob pattern in `architecture.docs`:
 
 1. Use the Glob tool to find matching files.
 2. Read each matched file.

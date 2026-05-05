@@ -32,4 +32,5 @@ def resolve_base_ref(
     review = config.get("review", {})
     if not isinstance(review, dict):
         return DEFAULT_BASE_REF
-    return review.get("base_ref", DEFAULT_BASE_REF)
+    result = review.get("base_ref", DEFAULT_BASE_REF)
+    return result if isinstance(result, str) and result else DEFAULT_BASE_REF
