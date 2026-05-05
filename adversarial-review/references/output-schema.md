@@ -179,10 +179,11 @@ Two files under `.adversarial-review/` track mutable run state. Both are managed
   "base_ref": "string",
   "started_at": "ISO-8601",
   "mode": "apply | dry-run",
+  "publish_summary": "auto | always | never  — resolved value for this run (never when --no-comment passed)",
   "current_round": "integer"
 }
 ```
 
 ### ledger.json
 
-A JSON array of Curated Issue objects (schema §3). The controller rewrites `ledger.json` at the end of phases B and C each round, reflecting any status updates applied during that round.
+A JSON array of Curated Issue objects (schema §3). The controller rewrites `ledger.json` at the end of phases B and C each round, reflecting any status updates applied during that round. The `run_id` in `run.json` is the timestamp component embedded in every curated issue `id` for that run (e.g. `run_id: "20260504T153022"` → issue ids `AR-20260504T153022-001`, etc.).

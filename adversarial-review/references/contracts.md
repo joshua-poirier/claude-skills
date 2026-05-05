@@ -149,6 +149,8 @@ This page summarises the responsibility, constraints, and interface of every age
 }
 ```
 
+**Note:** context-builder also reads `architecture.docs`, `architecture.path_globs`, and `security.path_globs` from `.adversarial-review.yaml` (or uses defaults), then discovers and loads the files itself — they are not passed in as inputs.
+
 ---
 
 ## review-loop-controller (skill)

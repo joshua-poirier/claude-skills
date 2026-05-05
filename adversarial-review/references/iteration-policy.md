@@ -76,5 +76,5 @@ Exact-match canonical_key wins when both paths apply to the same new issue.
 |---------|-----------|
 | `converged-clean` | Every reviewer converged/skipped; no open issue >= min_severity |
 | `converged-with-unresolved-issues` | Converged, but >= 1 issue is `deferred` or `rejected` |
-| `converged-with-blocked-reviewers` | Converged, but >= 1 reviewer was `blocked` the entire run |
+| `converged-with-blocked-reviewers` | Converged, but >= 1 reviewer's final status is `blocked` |
 | `cap-hit` | Round cap reached with >= 1 open issue >= min_severity |

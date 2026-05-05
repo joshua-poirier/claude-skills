@@ -3,10 +3,12 @@
 **This vocabulary is mandatory.** The meta-critic MUST select `root_cause_category` values exclusively from the slugs defined in this document. Ad-hoc strings break cross-round deduplication because the controller computes:
 
 ```
-canonical_key = sha1(file | root_cause_category | snippet_fingerprint)
+canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)
 ```
 
-The vocabulary is intentionally specific — use `authz-missing-resource-check`, not `auth` or `authz`. When no slug fits precisely, select the closest match and note the nuance in `notes`.
+(`|` is a literal pipe character used as a delimiter between components.)
+
+The vocabulary is intentionally specific — use `authz-missing-resource-check`, not `auth` or `authz`. When no slug fits precisely, select the closest match and note the mismatch in `conflicts_resolved` (meta-critic) or in the `explanation` field (reviewer).
 
 ---
 

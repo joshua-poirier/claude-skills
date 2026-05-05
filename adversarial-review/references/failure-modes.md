@@ -91,7 +91,7 @@ The run aborts. No agents are dispatched.
 
 **Condition B:** A `prior_issue_actions` entry has `disposition: superseded` but `replacement_source_issue_id` does not match any `source_issue_id` in the same payload's `issues[]` (dangling reference).
 
-**Action:** Mark that reviewer `blocked` with reason `missing-prior-issue-actions`. The reviewer's entire output for this round is discarded. The round continues with the remaining non-blocked reviewers. The blocked reviewer's prior open issues carry forward in the ledger unchanged.
+**Action:** Mark that reviewer `blocked` with reason `missing-prior-issue-actions`. The reviewer's entire output for this round is discarded. The round continues with the remaining non-blocked reviewers. The blocked reviewer's prior open issues carry forward in the ledger unchanged. The round counter increments normally. Prior open issues in the ledger are unchanged for this round. The round cap check applies normally.
 
 ---
 
@@ -143,7 +143,15 @@ Implementer error: missing verdict for issue(s) <id list>.
 
 ---
 
-## 12. Dry-Run Mode
+## 12. `--no-comment` Flag (User-Directed Publish Suppression)
+
+**Condition:** `--no-comment` was passed on the command line (equivalent to `publish_summary=never` for this run).
+
+**Action:** Skip publish unconditionally. Record publish status as `skipped:disabled` in the run summary. This is a normal, user-directed outcome — do not report it as an error or warning.
+
+---
+
+## 13. Dry-Run Mode
 
 **Condition:** The `--dry-run` CLI flag is passed, or `review.mode: dry-run` is set in `.adversarial-review.yaml`.
 
