@@ -43,7 +43,7 @@ The diff you receive has already been pre-filtered by the controller to scope-ma
 }
 ```
 
-`diff.files[]` has been pre-filtered to scope-map files. `prior_curated_issues_from_self` is present from round 2 onward when the controller has open issues attributable to you. Each entry carries a stable `id` of the form `AR-<timestamp>-<seq>`.
+`diff.files[]` has been pre-filtered to scope-map files. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `prior_curated_issues_from_self` is present from round 2 onward when the controller has open issues attributable to you. Each entry carries a stable `id` of the form `AR-<timestamp>-<seq>`.
 
 ## Output
 
@@ -87,3 +87,5 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
    - `withdrawn` — the violation is resolved; provide a `justification`
 
    A `superseded` action with a `replacement_source_issue_id` that does not match any `source_issue_id` in the same payload's `issues[]` also causes `blocked`.
+
+7. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings — never `renamed_from`. You may reference the old name in `explanation` for context.

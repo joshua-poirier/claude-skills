@@ -1,15 +1,17 @@
 ---
 name: review-loop-controller
-description: Use when the adversarial-review entry-point hands off control after run initialisation. Orchestrates reviewer fan-out, meta-critic curation, ledger reconciliation, implementer invocation, convergence checking, and optional GitHub publish.
+description: Use when the adversarial-review entry-point hands off control after run initialisation to begin the multi-round review loop.
 ---
 
-I'm using the review-loop-controller skill to orchestrate the adversarial review loop.
+## Overview
+
+Orchestrates the full adversarial review loop: context building, parallel reviewer dispatch, meta-critic curation, ledger reconciliation, implementer invocation, convergence checking, and optional GitHub publish. Owns all logic after `adversarial-review` completes init.
 
 ## Pre-flight
 
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
-1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, and `max_rounds` (if present).
+1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), and `reviewers` (JSON array of requested reviewer names, or null if not set).
 2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
@@ -29,7 +31,7 @@ Nothing to review — diff against '<base_ref>' is empty.
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
 - `architecture_docs` non-empty but `architecture_scope_map` empty → mark architecture `skipped` (reason: `no-derivable-scope-map`)
-- `--reviewers` flag excludes a reviewer → mark it `skipped` (reason: `excluded-by-reviewers-flag`)
+- `reviewers` in `run.json` is non-null and a reviewer's name is not in that list → mark it `skipped` (reason: `excluded-by-reviewers-flag`). When `reviewers` is null, no reviewer is excluded by this rule.
 
 **Step A4:** If no eligible reviewers remain — fail per FM-5 of `references/failure-modes.md`:
 
@@ -41,7 +43,13 @@ No eligible reviewers. Check that at least one reviewer is not excluded by --rev
 
 ## Round N — Reviewer Dispatch (parallel)
 
-Dispatch all eligible reviewers using the Agent tool with `run_in_background=true`. Wait for ALL to complete before continuing.
+**Dispatch mechanics:** Reviewer agents are prompt files, not registered skills. To dispatch one:
+1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
+2. Strip the YAML frontmatter block — everything between the opening `---` and closing `---` lines, inclusive.
+3. Append the structured JSON input (see below) to the stripped prompt text.
+4. Call the Agent tool with `subagent_type="general-purpose"`, the assembled prompt as the prompt argument, and `run_in_background=true`.
+
+Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
 **generalist input:**
 ```json
@@ -61,6 +69,8 @@ Dispatch all eligible reviewers using the Agent tool with `run_in_background=tru
   "security_path_globs": ["..."]
 }
 ```
+
+**Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern. Pass the resulting subset as the `diff` value below.
 
 **architecture input** (diff pre-filtered to scope-map files only):
 ```json
@@ -83,6 +93,8 @@ Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it ret
 ---
 
 ## Round N — Meta-critic
+
+**Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"` in the foreground (no `run_in_background`).
 
 Dispatch the meta-critic agent in the foreground (wait for result). Input:
 ```json
@@ -195,8 +207,22 @@ if every reviewer is converged/skipped/blocked AND no open issue >= min_severity
     → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
     → STOP (cap-hit)
-N += 1, loop back to Round N — Phase A
+N += 1
 ```
+
+Update `run.json` with the new round number before looping:
+
+```bash
+python3 -c "
+import json, pathlib
+p = pathlib.Path('.adversarial-review/run.json')
+d = json.loads(p.read_text())
+d['current_round'] = N
+p.write_text(json.dumps(d, indent=2))
+"
+```
+
+Loop back to Round N — Phase A
 
 ---
 

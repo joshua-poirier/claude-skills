@@ -46,6 +46,20 @@ index 333..444 100644
  lineC
 """
 
+RENAMED_FILE_DIFF = """\
+diff --git a/src/old_name.py b/src/new_name.py
+similarity index 75%
+rename from src/old_name.py
+rename to src/new_name.py
+index abc..def 100644
+--- a/src/old_name.py
++++ b/src/new_name.py
+@@ -1,4 +1,5 @@
+ def foo():
++    pass
+     return 1
+"""
+
 DELETED_FILE_DIFF = """\
 diff --git a/src/auth.py b/src/auth.py
 index 111..222 100644
@@ -145,6 +159,20 @@ def test_parse_deleted_file_uses_old_path_and_side():
     assert len(deleted["hunks"]) == 1
     assert deleted["hunks"][0]["start_line"] == 5
     assert deleted["hunks"][0]["end_line"] == 7
+
+
+def test_parse_renamed_file_records_old_path():
+    result = parse_diff(RENAMED_FILE_DIFF, base_ref="origin/main", round=1)
+    assert len(result["files"]) == 1
+    renamed = result["files"][0]
+    assert renamed["path"] == "src/new_name.py"
+    assert renamed["side"] == "new"
+    assert renamed["renamed_from"] == "src/old_name.py"
+
+
+def test_parse_non_renamed_file_has_no_renamed_from():
+    result = parse_diff(SIMPLE_DIFF, base_ref="origin/main", round=1)
+    assert result["files"][0].get("renamed_from") is None
 
 
 def test_diff_snippet_extracts_deleted_lines():

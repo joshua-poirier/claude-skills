@@ -41,7 +41,7 @@ Inspect the **full diff** for the following classes of security issue:
 }
 ```
 
-`prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings.
+Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings.
 
 ---
 
@@ -119,3 +119,5 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 7. **When disposition is `superseded`: `replacement_source_issue_id` must match a `source_issue_id` in the `issues[]` array of this same payload.** A dangling reference causes `blocked`.
 
 8. **When disposition is `withdrawn`: `justification` is required.** Explain why the prior finding no longer applies (e.g., "The vulnerable deserialization path was removed in this round's diff").
+
+9. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings — never `renamed_from`. You may reference the old name in `explanation` for context.

@@ -180,7 +180,9 @@ Two files under `.adversarial-review/` track mutable run state. Both are managed
   "started_at": "ISO-8601",
   "mode": "apply | dry-run",
   "publish_summary": "auto | always | never  — resolved value for this run (never when --no-comment passed)",
-  "current_round": "integer"
+  "current_round": "integer",
+  "max_rounds": "integer — round cap for this run; resolved from --max-rounds flag, .adversarial-review.yaml review.max_rounds, or default 5",
+  "reviewers": "array of strings | null — reviewer subset from --reviewers flag (e.g. [\"generalist\",\"security\"]), or null if flag was not passed"
 }
 ```
 

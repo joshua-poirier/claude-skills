@@ -49,7 +49,7 @@ You receive a JSON object with this shape:
 }
 ```
 
-- `diff.files` contains the normalised diff payload produced by `context-builder`. Every file path and line number in your output MUST be drawn from this payload — never inferred, guessed, or recalled from training data.
+- `diff.files` contains the normalised diff payload produced by `context-builder`. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. Every file path and line number in your output MUST be drawn from this payload — never inferred, guessed, or recalled from training data.
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 
 ---
@@ -134,3 +134,5 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 7. **Prefer concrete suggestions over vague advice.** A suggestion like "wrap this call in a try/except and propagate the error to the caller" is actionable. "Consider better error handling" is not.
 
 8. **Do not emit `prior_issue_actions` as an empty array.** Either the array has one entry per provided prior issue, or the key is omitted entirely. An empty array is a schema violation.
+
+9. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings — never `renamed_from`. You may reference the old name in `explanation` for context.

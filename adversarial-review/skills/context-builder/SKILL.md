@@ -1,9 +1,11 @@
 ---
 name: context-builder
-description: Use when starting each review round to build the normalized diff payload. Runs once per round before reviewer dispatch. Enforces size limits, discovers architecture docs, derives scope map, resolves security globs.
+description: Use when starting each review round to build the normalized diff payload before reviewer dispatch.
 ---
 
-I'm using the context-builder skill to build the diff payload for round N.
+## Overview
+
+Builds the structured diff payload for a single review round: parses the git diff, enforces size limits, discovers architecture docs, derives the scope map, and resolves security globs. Called once per round by `review-loop-controller` before any reviewer is dispatched.
 
 ## Step 1 — Read config
 
@@ -42,10 +44,12 @@ Use `adversarial-review/scripts/normalize_diff.py` `parse_diff()` function to pa
   "base_ref": "origin/main",
   "round": 1,
   "files": [
-    { "path": "src/foo.py", "side": "new", "hunks": [{ "start_line": 10, "end_line": 14, "content": [...] }] }
+    { "path": "src/foo.py", "side": "new", "hunks": [{ "start_line": 10, "end_line": 14, "content": [...] }], "renamed_from": null }
   ]
 }
 ```
+
+Each `FileEntry` in `files` includes a `renamed_from` field. When a file was renamed, `path` is the new filename and `renamed_from` is the old filename. For all other files, `renamed_from` is `null`. `path` is always the canonical identifier for the file — reviewers MUST use `path` (not `renamed_from`) as `location.file` in any findings. `renamed_from` is informational context only and may be referenced in a finding's `explanation` to help readers understand the change.
 
 ## Step 4 — Enforce size limits
 

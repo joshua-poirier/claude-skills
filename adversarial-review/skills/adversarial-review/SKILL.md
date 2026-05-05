@@ -1,9 +1,11 @@
 ---
 name: adversarial-review
-description: Use when the user invokes /adversarial-review or asks to review the current branch. Entry-point shim: parses per-run overrides, initialises run state, then hands off to review-loop-controller. Does not perform reviewer dispatch, curation, or implementation.
+description: Use when the user invokes /adversarial-review or asks to review the current branch changes.
 ---
 
-I'm using the adversarial-review skill to review changes against `<base_ref>`.
+## Overview
+
+Thin entry-point shim: parse overrides → init run state → hand off to `review-loop-controller`. Owns no reviewer dispatch, curation, or ledger logic.
 
 ## Role and Boundaries
 
@@ -75,7 +77,8 @@ Write `.adversarial-review/run.json`:
   "mode": "apply | dry-run",
   "publish_summary": "auto | always | never",
   "current_round": 1,
-  "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>
+  "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>,
+  "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"], or null if flag was not passed>
 }
 ```
 

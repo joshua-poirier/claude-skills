@@ -13,6 +13,7 @@ class FileEntry(TypedDict):
     path: str | None
     side: str
     hunks: list[HunkEntry]
+    renamed_from: str | None
 
 
 class DiffPayload(TypedDict):
@@ -48,9 +49,19 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
             raw_path = line[4:]
             new_path = raw_path[2:] if raw_path.startswith("b/") else raw_path
             if new_path == "/dev/null" and old_path:
-                current_file = {"path": old_path, "side": "old", "hunks": []}
+                current_file = {"path": old_path, "side": "old", "hunks": [], "renamed_from": None}
             else:
-                current_file = {"path": new_path, "side": "new", "hunks": []}
+                is_rename = (
+                    old_path is not None
+                    and old_path != "/dev/null"
+                    and old_path != new_path
+                )
+                current_file = {
+                    "path": new_path,
+                    "side": "new",
+                    "hunks": [],
+                    "renamed_from": old_path if is_rename else None,
+                }
 
         elif line.startswith("@@ "):
             if current_hunk is not None and current_file is not None:
