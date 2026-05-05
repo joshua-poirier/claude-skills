@@ -46,6 +46,17 @@ index 333..444 100644
  lineC
 """
 
+DELETED_FILE_DIFF = """\
+diff --git a/src/auth.py b/src/auth.py
+index 111..222 100644
+--- a/src/auth.py
++++ /dev/null
+@@ -5,3 +0,0 @@
+-if not is_admin(user):
+-    return forbidden()
+-do_sensitive_thing()
+"""
+
 
 def test_parse_empty_diff():
     result = parse_diff("", base_ref="origin/main", round=1)
@@ -123,3 +134,24 @@ def test_snippet_fingerprint_empty_lines():
     fp1 = snippet_fingerprint(["def foo():", "    return 1"])
     fp2 = snippet_fingerprint(["def foo():", "", "    return 1", "   "])
     assert fp1 == fp2
+
+
+def test_parse_deleted_file_uses_old_path_and_side():
+    result = parse_diff(DELETED_FILE_DIFF, base_ref="origin/main", round=1)
+    assert len(result["files"]) == 1
+    deleted = result["files"][0]
+    assert deleted["path"] == "src/auth.py"
+    assert deleted["side"] == "old"
+    assert len(deleted["hunks"]) == 1
+    assert deleted["hunks"][0]["start_line"] == 5
+    assert deleted["hunks"][0]["end_line"] == 7
+
+
+def test_diff_snippet_extracts_deleted_lines():
+    payload = parse_diff(DELETED_FILE_DIFF, base_ref="origin/main", round=1)
+    lines = diff_snippet(payload, "src/auth.py", start_line=5, end_line=7)
+    assert lines == [
+        "if not is_admin(user):",
+        "    return forbidden()",
+        "do_sensitive_thing()",
+    ]

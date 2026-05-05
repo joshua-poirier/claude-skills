@@ -1,17 +1,21 @@
 import pathlib
+from typing import Any
 
 import yaml
 
 DEFAULT_BASE_REF = "origin/main"
 
 
-def load_config(config_path: str) -> dict:
+def load_config(config_path: str) -> dict[str, Any]:
     """Load .adversarial-review.yaml; return empty dict if file is missing."""
     path = pathlib.Path(config_path)
     if not path.exists():
         return {}
     with path.open() as f:
-        return yaml.safe_load(f) or {}
+        raw: Any = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        return {}
+    return dict[str, Any](raw)
 
 
 def resolve_base_ref(
