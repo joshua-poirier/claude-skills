@@ -1,6 +1,6 @@
 import hashlib
 import pytest
-from adversarial_review.scripts.normalize_diff import parse_diff, snippet_fingerprint, diff_snippet
+from normalize_diff import parse_diff, snippet_fingerprint, diff_snippet
 
 
 SIMPLE_DIFF = """\
@@ -119,3 +119,10 @@ def test_diff_snippet_missing_file_returns_empty():
     payload = parse_diff(SIMPLE_DIFF, base_ref="origin/main", round=1)
     lines = diff_snippet(payload, "src/nonexistent.py", start_line=1, end_line=5)
     assert lines == []
+
+
+def test_snippet_fingerprint_empty_lines():
+    """Empty/whitespace-only lines are ignored in fingerprint computation."""
+    fp1 = snippet_fingerprint(["def foo():", "    return 1"])
+    fp2 = snippet_fingerprint(["def foo():", "", "    return 1", "   "])
+    assert fp1 == fp2
