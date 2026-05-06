@@ -22,10 +22,12 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    - `architecture` = `sonnet`
    - `meta_critic` = `opus`
 
-   **`resolve_model(reviewer, round)` helper** — used during reviewer and meta-critic dispatch:
+   If the `models` key is partially present, missing keys fall back to built-in defaults individually — do not replace the whole block.
+
+   Define a **`resolve_model(reviewer, round)` helper** for use during reviewer and meta-critic dispatch:
    - If `reviewer == "generalist"` and `round == 1`: return `models.generalist.round_1`
    - If `reviewer == "generalist"` and `round > 1`: return `models.generalist.default`
-   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `meta_critic`)
+   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `meta_critic`; `round` is accepted but ignored for non-generalist reviewers)
 
 ---
 
