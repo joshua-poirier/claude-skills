@@ -66,7 +66,7 @@ This page summarises the responsibility, constraints, and interface of every age
 ## reviewer-architecture
 
 **Owner:** Agent — `agents/reviewer-architecture.md`
-**Scope:** Diff compliance with repository architecture docs and an explicit scope map.
+**Scope:** Diff compliance with repository architecture docs. The controller pre-filters the diff to scope-map files before dispatch (normal path); when no diff files match the scope map, the full unfiltered diff is passed instead (fallback path).
 
 ### Must do
 - Review only files present in the received diff (pre-filtered to scope-map files on the normal path; full unfiltered diff on the fallback path).

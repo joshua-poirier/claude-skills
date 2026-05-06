@@ -84,9 +84,7 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 
 If the resulting filtered file list is **non-empty**, pass it as the `diff` value below (normal path).
 
-If the filtered file list is **empty** (no diff files matched any scope map pattern), fall back to passing the full unfiltered `diff_payload` as the `diff` value, and set the `notes` field of the architecture reviewer input to:
-
-> Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.
+If the filtered file list is **empty** (no diff files matched any scope map pattern), fall back to passing the full unfiltered `diff_payload` as the `diff` value, and set the `notes` field of the architecture reviewer input to the exact string `"Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass."` (as shown in the fallback JSON example below).
 
 Do **not** skip the architecture reviewer in this case — it remains eligible and its output is processed normally through the meta-critic and ledger.
 
