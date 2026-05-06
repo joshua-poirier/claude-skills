@@ -1,0 +1,87 @@
+from changelog_checker import parse_changelog
+
+
+MINIMAL_CHANGELOG = """
+## [Unreleased]
+
+### Removed
+
+- `foo.bar` module deleted
+- `foo.baz` module deleted
+"""
+
+CHANGELOG_WITH_MULTIPLE_SECTIONS = """
+## [Unreleased]
+
+### Added
+
+- New widget
+
+### Removed
+
+- `alpha.beta` removed
+
+### Changed
+
+- Something changed
+
+## [1.0.0]
+
+### Removed
+
+- Old stuff
+"""
+
+CHANGELOG_NO_UNRELEASED = """
+## [1.0.0]
+
+### Removed
+
+- `foo.bar` removed
+"""
+
+CHANGELOG_NO_REMOVED = """
+## [Unreleased]
+
+### Added
+
+- Something new
+"""
+
+CHANGELOG_UNRELEASED_NO_BRACKET = """
+## Unreleased
+
+### Removed
+
+- `no.bracket` removed
+"""
+
+
+def test_parse_changelog_basic():
+    result = parse_changelog(MINIMAL_CHANGELOG)
+    assert result == ["`foo.bar` module deleted", "`foo.baz` module deleted"]
+
+
+def test_parse_changelog_stops_at_next_h2():
+    result = parse_changelog(CHANGELOG_WITH_MULTIPLE_SECTIONS)
+    assert result == ["`alpha.beta` removed"]
+
+
+def test_parse_changelog_no_unreleased_returns_empty():
+    result = parse_changelog(CHANGELOG_NO_UNRELEASED)
+    assert result == []
+
+
+def test_parse_changelog_no_removed_section_returns_empty():
+    result = parse_changelog(CHANGELOG_NO_REMOVED)
+    assert result == []
+
+
+def test_parse_changelog_empty_string_returns_empty():
+    result = parse_changelog("")
+    assert result == []
+
+
+def test_parse_changelog_accepts_unreleased_without_brackets():
+    result = parse_changelog(CHANGELOG_UNRELEASED_NO_BRACKET)
+    assert result == ["`no.bracket` removed"]
