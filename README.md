@@ -12,23 +12,69 @@ A Claude skills plugin providing LLM research workflows, Wikipedia-style knowled
 
 ## Installation
 
-Add to your Claude Code project by referencing this marketplace in your plugin configuration:
+### Via the marketplace
+
+Add this marketplace to your Claude Code project settings (`.claude/settings.json`):
 
 ```json
 {
-  "marketplace": "https://github.com/Lubricate-AI/claude-skills"
+  "plugins": {
+    "marketplace": "https://github.com/Lubricate-AI/claude-skills"
+  }
 }
 ```
 
-Or install locally by cloning this repo and pointing your `.claude/settings.json` at it:
+Then install individual plugins by name:
+
+```bash
+/plugins install cognition
+/plugins install adversarial-review
+```
+
+### Via direct plugin install
+
+Clone this repo and point your `.claude/settings.json` at the plugin directory you want:
+
+```bash
+git clone https://github.com/Lubricate-AI/claude-skills.git ~/claude-skills
+```
 
 ```json
 {
   "plugins": [
-    { "source": "/path/to/claude-skills/cognition" }
+    { "source": "/Users/you/claude-skills/cognition" },
+    { "source": "/Users/you/claude-skills/adversarial-review" }
   ]
 }
 ```
+
+Available plugins:
+
+| Plugin | Description |
+|--------|-------------|
+| `cognition` | LLM research workflows and Wikipedia-style knowledge authoring |
+| `adversarial-review` | Multi-agent PR review with parallel reviewers and adversarial loop |
+
+## Updating
+
+### Marketplace install
+
+Re-run the install command to pull the latest version of a plugin:
+
+```bash
+/plugins install cognition
+/plugins install adversarial-review
+```
+
+### Direct plugin install
+
+Pull the latest changes in the cloned repo:
+
+```bash
+cd ~/claude-skills && git pull
+```
+
+Plugin changes take effect the next time Claude Code loads (restart or reload the window).
 
 ## Plugin Overview
 
