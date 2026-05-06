@@ -23,6 +23,45 @@ class DiffPayload(TypedDict):
     acceptance_criteria: NotRequired[list[str]]
 
 
+def parse_acceptance_criteria(issue_body: str) -> list[str]:
+    """Extract acceptance criteria checklist items from issue body markdown.
+
+    Looks for lines matching '- [ ] <text>' under an '## Acceptance Criteria'
+    heading, or top-level '- [ ]' checklist items if no heading exists.
+    Returns empty list if none found.
+    """
+    if not issue_body:
+        return []
+
+    lines = issue_body.splitlines()
+    criteria = []
+    in_acceptance_section = False
+    found_heading = False
+
+    for line in lines:
+        # Check for any heading
+        if line.strip().startswith("##"):
+            if line.strip().startswith("## Acceptance Criteria"):
+                in_acceptance_section = True
+                found_heading = True
+            else:
+                in_acceptance_section = False
+            continue
+
+        # Extract checklist items only if in acceptance section or heading found
+        if line.strip().startswith("- [ ]"):
+            text = line.strip()[5:].strip()
+            # If we found the heading, only extract while in section
+            if found_heading:
+                if in_acceptance_section:
+                    criteria.append(text)
+            else:
+                # If no heading found yet, collect all checklist items
+                criteria.append(text)
+
+    return criteria
+
+
 def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
     """Parse git diff output into a structured payload for reviewer agents."""
     files: list[FileEntry] = []
@@ -131,3 +170,73 @@ def diff_snippet(
                     length = end_line - start_line + 1
                     return hunk["content"][offset : offset + length]
     return []
+
+
+# Manual test for parse_acceptance_criteria
+if __name__ == "__main__":
+    # Test case 1: Body with ## Acceptance Criteria section and multiple items
+    test1 = """
+## Description
+Some description here.
+
+## Acceptance Criteria
+- [ ] Feature is implemented correctly
+- [ ] All tests pass
+- [ ] Documentation is updated
+
+## Other Section
+Some other content
+"""
+    result1 = parse_acceptance_criteria(test1)
+    assert result1 == [
+        "Feature is implemented correctly",
+        "All tests pass",
+        "Documentation is updated",
+    ], f"Test 1 failed: {result1}"
+    print("✓ Test 1 passed: Extraction with heading")
+
+    # Test case 2: Stops at next heading
+    test2 = """
+## Acceptance Criteria
+- [ ] First criteria
+- [ ] Second criteria
+
+## Implementation Notes
+- [ ] This should not be included
+"""
+    result2 = parse_acceptance_criteria(test2)
+    assert result2 == ["First criteria", "Second criteria"], f"Test 2 failed: {result2}"
+    print("✓ Test 2 passed: Stops at next heading")
+
+    # Test case 3: Empty body returns empty list
+    test3 = ""
+    result3 = parse_acceptance_criteria(test3)
+    assert result3 == [], f"Test 3 failed: {result3}"
+    print("✓ Test 3 passed: Empty body returns []")
+
+    # Test case 4: No heading, top-level checklist items
+    test4 = """
+Some description without a heading.
+- [ ] Top level item 1
+- [ ] Top level item 2
+
+## Some Section
+More content
+"""
+    result4 = parse_acceptance_criteria(test4)
+    assert result4 == ["Top level item 1", "Top level item 2"], f"Test 4 failed: {result4}"
+    print("✓ Test 4 passed: Top-level items without heading")
+
+    # Test case 5: No criteria found
+    test5 = """
+## Description
+Just a description with no checklist items.
+
+## Other Section
+No criteria here either
+"""
+    result5 = parse_acceptance_criteria(test5)
+    assert result5 == [], f"Test 5 failed: {result5}"
+    print("✓ Test 5 passed: No criteria found")
+
+    print("\nAll manual tests passed!")
