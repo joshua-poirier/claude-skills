@@ -213,6 +213,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - Control the publish attempt (gating all comment publication).
 - Compute `snippet_fingerprint` and `canonical_key` for every curated issue.
 - Assign stable, monotonic `id` values to curated issues.
+- Resolve model per reviewer and round using `resolve_model(reviewer, round)` from `models` config (or built-in defaults) and pass it to each Agent dispatch.
 
 ### Must NOT do
 - Delegate convergence decisions to any agent or other skill.
