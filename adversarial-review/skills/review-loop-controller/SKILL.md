@@ -60,7 +60,7 @@ No eligible reviewers. Check that at least one reviewer is not excluded by --rev
 1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
 2. Strip the YAML frontmatter block — everything between the opening `---` and closing `---` lines, inclusive.
 3. Append the structured JSON input (see below) to the stripped prompt text.
-4. Call the Agent tool with `subagent_type="general-purpose"`, the assembled prompt as the prompt argument, and `run_in_background=true`.
+4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
