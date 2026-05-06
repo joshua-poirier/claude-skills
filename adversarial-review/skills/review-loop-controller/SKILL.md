@@ -15,6 +15,17 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
+5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
+   - `generalist.round_1` = `haiku`
+   - `generalist.default` = `sonnet`
+   - `security` = `sonnet`
+   - `architecture` = `sonnet`
+   - `meta_critic` = `opus`
+
+   **`resolve_model(reviewer, round)` helper** — used during reviewer and meta-critic dispatch:
+   - If `reviewer == "generalist"` and `round == 1`: return `models.generalist.round_1`
+   - If `reviewer == "generalist"` and `round > 1`: return `models.generalist.default`
+   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `meta_critic`)
 
 ---
 
