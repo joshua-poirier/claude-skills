@@ -57,10 +57,9 @@ limits:
   max_changed_files: 100
   max_diff_lines: 3000
 
-# Built-in defaults already implement the strategy below; the models block
-# is only needed to override them.
-models:
-  generalist:
+# Built-in defaults use this strategy; the models block overrides per-project.
+models:                    # valid values: haiku, sonnet, opus
+  generalist:              # supports round_1/default sub-keys; others take a flat model
     round_1: haiku        # cheap triage pass
     default: sonnet       # deeper analysis from round 2 onward
   security: sonnet
