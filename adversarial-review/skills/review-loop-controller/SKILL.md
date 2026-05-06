@@ -80,14 +80,21 @@ If the filtered file list is **empty** (no diff files matched any scope map patt
 
 Do **not** skip the architecture reviewer in this case — it remains eligible and its output is processed normally through the meta-critic and ledger.
 
-**architecture input** (diff pre-filtered to scope-map files; or full diff with caveat note when filter yields zero files):
-
-Omit the `notes` key entirely when the normal filtered-diff path is taken.
-
+**architecture input — normal path** (filtered diff is non-empty):
 ```json
 {
-  "diff": "<diff_payload filtered to scope-map files, or full diff_payload>",
-  "notes": "<caveat note>",
+  "diff": "<diff_payload filtered to scope-map files>",
+  "architecture_docs": ["..."],
+  "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
+  "round": N
+}
+```
+
+**architecture input — fallback path** (filtered diff is empty; full diff used instead):
+```json
+{
+  "diff": "<full diff_payload>",
+  "notes": "Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.",
   "architecture_docs": ["..."],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N

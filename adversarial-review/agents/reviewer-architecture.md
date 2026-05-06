@@ -35,6 +35,7 @@ In the normal path, the diff you receive has already been pre-filtered by the co
     "round": 1,
     "files": [...]
   },
+  "notes": "<present only in fallback path — omitted on normal pre-filtered path>",
   "architecture_docs": [
     { "path": "docs/architecture/overview.md", "content": "..." }
   ],
