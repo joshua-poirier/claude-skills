@@ -29,6 +29,17 @@ Report the following categories of finding:
 - Readability problems severe enough to impede future change
 - O(n²) or worse algorithms where a better-complexity approach clearly exists
 - Repeated I/O (network, disk, database) inside a loop that could be batched
+- Implicit resource creation — when code opens a file or database, does the
+  connect/open call silently create the resource if it doesn't exist? If so,
+  does the code validate existence first so that a missing resource raises a
+  clear error rather than appearing as empty data? Common cases: `duckdb.connect`,
+  `sqlite3.connect`, `open()` in write modes, LMDB env opens.
+- Public API surface completeness — if a file adds multiple functions that
+  together form a cohesive API (a "writer", a "client", a "codec"), are all of
+  them re-exported from the package's public surface (e.g., Python `__init__.py`
+  / `__all__`, TypeScript `index.ts`, Rust `pub use`)? A cohesive API where
+  half the surface requires internal imports is a maintainability and stability
+  risk.
 
 **Do NOT report:**
 
