@@ -1,10 +1,12 @@
 # adversarial-review/scripts/tests/test_check_deletion_integrity.py
+import pytest
 from check_deletion_integrity import check_deletion_integrity
 
 
-def _make_runner(deleted_files, present_in_index):
+def _make_runner(deleted_files: list[str], present_in_index: list[str]):
     """Return a fake shell runner for check_deletion_integrity."""
-    def run_shell(cmd):
+
+    def run_shell(cmd: list[str]) -> str:
         if "--diff-filter=D" in cmd:
             return "\n".join(deleted_files)
         # git ls-files <path> returns the path if tracked, empty if not
@@ -55,3 +57,11 @@ def test_mix_absent_and_present():
     )
     result = check_deletion_integrity("origin/main", runner)
     assert result == ["keep.py"]
+
+
+def test_run_shell_error_propagates():
+    def failing_runner(cmd: list[str]) -> str:
+        raise RuntimeError("git not found")
+
+    with pytest.raises(RuntimeError, match="git not found"):
+        check_deletion_integrity("origin/main", failing_runner)

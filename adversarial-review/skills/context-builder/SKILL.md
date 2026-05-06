@@ -37,7 +37,7 @@ and stop. Do not proceed to any further step.
 
 ## Step 3 — Deletion integrity check
 
-After obtaining a non-empty diff, verify that every file the diff marks as deleted is actually absent from the working tree. A merge with the base branch can silently restore deleted files with no conflict markers, causing the diff to look correct while the working tree is not.
+After obtaining a non-empty diff, verify that every file the diff marks as deleted is actually absent from the index. A merge with the base branch can silently restore deleted files with no conflict markers, causing the diff to look correct while the index is not.
 
 ```bash
 git diff <base_ref> --diff-filter=D --name-only
@@ -55,7 +55,7 @@ If the command returns the path (non-empty output), the file has been restored b
 
 ```
 Warning: the following files are shown as deleted in the diff but are present
-in the working tree (likely restored by a merge with the base branch):
+in the index (likely restored by a merge with the base branch):
   - <path1>
   - <path2>
 Run `git rm <path>` for each and commit before re-running the review.
