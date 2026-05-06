@@ -1,6 +1,6 @@
 import hashlib
 import re
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class HunkEntry(TypedDict):
@@ -20,6 +20,7 @@ class DiffPayload(TypedDict):
     base_ref: str
     round: int
     files: list[FileEntry]
+    acceptance_criteria: NotRequired[list[str]]
 
 
 def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
