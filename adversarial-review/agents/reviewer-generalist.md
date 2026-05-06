@@ -136,3 +136,11 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 8. **Do not emit `prior_issue_actions` as an empty array.** Either the array has one entry per provided prior issue, or the key is omitted entirely. An empty array is a schema violation.
 
 9. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings — never `renamed_from`. You may reference the old name in `explanation` for context.
+
+---
+
+## Edge Case Guidance
+
+### Empty Collections
+
+- **Empty collection → semantic degradation** — when code branches on `if not collection`, verify the empty branch produces a *semantically valid* result, not just a non-crashing one. Silent degradation patterns to look for: schema-less batches, zero-column DataFrames, None sentinels where empty collections are expected, missing type information that makes the result unreadable downstream.
