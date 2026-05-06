@@ -26,9 +26,17 @@ class DiffPayload(TypedDict):
 def parse_acceptance_criteria(issue_body: str) -> list[str]:
     """Extract acceptance criteria checklist items from issue body markdown.
 
-    Looks for lines matching '- [ ] <text>' under an '## Acceptance Criteria'
-    heading, or top-level '- [ ]' checklist items if no heading exists.
+    Looks for UNCHECKED checklist items ('- [ ]') under an '## Acceptance Criteria'
+    heading (case-insensitive, matches variations like '## ACCEPTANCE CRITERIA:',
+    '## Acceptance Criteria (v1)', etc.), or all top-level '- [ ]' checklist items
+    if no heading exists.
+
     Returns empty list if none found.
+
+    Note: Only unchecked items ('- [ ]') are extracted. Checked items ('- [x]',
+    '- [X]') are intentionally excluded as they represent completed criteria.
+    Pre-heading checklist items are not collected when an acceptance criteria
+    heading is present.
     """
     if not issue_body:
         return []
@@ -37,18 +45,19 @@ def parse_acceptance_criteria(issue_body: str) -> list[str]:
     criteria = []
     in_acceptance_section = False
     found_heading = False
+    pre_heading_items = []
 
     for line in lines:
         # Check for any heading
         if line.strip().startswith("##"):
-            if line.strip().startswith("## Acceptance Criteria"):
+            if line.lower().startswith("## acceptance criteria"):
                 in_acceptance_section = True
                 found_heading = True
             else:
                 in_acceptance_section = False
             continue
 
-        # Extract checklist items only if in acceptance section or heading found
+        # Extract checklist items
         if line.strip().startswith("- [ ]"):
             text = line.strip()[5:].strip()
             # If we found the heading, only extract while in section
@@ -56,8 +65,12 @@ def parse_acceptance_criteria(issue_body: str) -> list[str]:
                 if in_acceptance_section:
                     criteria.append(text)
             else:
-                # If no heading found yet, collect all checklist items
-                criteria.append(text)
+                # If no heading found yet, collect to pre_heading_items
+                pre_heading_items.append(text)
+
+    # If no heading was found, use the pre-heading items we collected
+    if not found_heading:
+        criteria = pre_heading_items
 
     return criteria
 
@@ -238,5 +251,99 @@ No criteria here either
     result5 = parse_acceptance_criteria(test5)
     assert result5 == [], f"Test 5 failed: {result5}"
     print("✓ Test 5 passed: No criteria found")
+
+    # Test case 6: Case insensitivity - lowercase acceptance criteria
+    test6 = """
+## description
+Some description here.
+
+## acceptance criteria
+- [ ] Item 1
+- [ ] Item 2
+
+## Other Section
+Other content
+"""
+    result6 = parse_acceptance_criteria(test6)
+    assert result6 == ["Item 1", "Item 2"], f"Test 6 failed: {result6}"
+    print("✓ Test 6 passed: Case-insensitive heading (lowercase)")
+
+    # Test case 7: Case insensitivity - uppercase acceptance criteria
+    test7 = """
+## DESCRIPTION
+
+## ACCEPTANCE CRITERIA
+- [ ] Uppercase item 1
+- [ ] Uppercase item 2
+
+## NOTES
+"""
+    result7 = parse_acceptance_criteria(test7)
+    assert result7 == ["Uppercase item 1", "Uppercase item 2"], f"Test 7 failed: {result7}"
+    print("✓ Test 7 passed: Case-insensitive heading (uppercase)")
+
+    # Test case 8: Heading variations with suffixes
+    test8 = """
+## Acceptance Criteria (v1)
+- [ ] Item with heading variation
+
+## Other
+Other content
+"""
+    result8 = parse_acceptance_criteria(test8)
+    assert result8 == ["Item with heading variation"], f"Test 8 failed: {result8}"
+    print("✓ Test 8 passed: Heading with suffix/variation")
+
+    # Test case 9: Heading with colon
+    test9 = """
+## Acceptance Criteria:
+- [ ] Item with colon heading
+
+## Other
+Other content
+"""
+    result9 = parse_acceptance_criteria(test9)
+    assert result9 == ["Item with colon heading"], f"Test 9 failed: {result9}"
+    print("✓ Test 9 passed: Heading with colon")
+
+    # Test case 10: Pre-heading items are NOT collected when heading exists
+    test10 = """
+- [ ] Pre-heading item 1
+- [ ] Pre-heading item 2
+
+## Acceptance Criteria
+- [ ] Actual acceptance item
+
+## Other
+Some content
+"""
+    result10 = parse_acceptance_criteria(test10)
+    assert result10 == ["Actual acceptance item"], f"Test 10 failed: {result10}"
+    print("✓ Test 10 passed: Pre-heading items ignored when heading exists")
+
+    # Test case 11: Pre-heading items ARE collected when NO heading exists
+    test11 = """
+Some introduction
+- [ ] Item without heading 1
+- [ ] Item without heading 2
+
+## Some Other Section
+Not acceptance criteria
+"""
+    result11 = parse_acceptance_criteria(test11)
+    assert result11 == ["Item without heading 1", "Item without heading 2"], f"Test 11 failed: {result11}"
+    print("✓ Test 11 passed: Pre-heading items collected when no heading exists")
+
+    # Test case 12: Checked items are excluded
+    test12 = """
+## Acceptance Criteria
+- [ ] Unchecked item
+- [x] Checked item (should be excluded)
+- [X] Also checked (should be excluded)
+- [ ] Another unchecked item
+"""
+    result12 = parse_acceptance_criteria(test12)
+    assert result12 == ["Unchecked item", "Another unchecked item"], f"Test 12 failed: {result12}"
+    print("✓ Test 12 passed: Checked items are properly excluded")
 
     print("\nAll manual tests passed!")
