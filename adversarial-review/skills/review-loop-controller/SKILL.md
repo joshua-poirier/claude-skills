@@ -20,7 +20,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ## Round N — Phase A: Context and eligibility
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`.
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. The payload may optionally include an `acceptance_criteria` field if a linked issue was found and successfully parsed.
 
 **Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
 
@@ -56,9 +56,12 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 {
   "diff": "<diff_payload>",
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
-  "round": N
+  "round": N,
+  "acceptance_criteria": [...]
 }
 ```
+
+Note: `acceptance_criteria` is present only if context-builder found a linked issue.
 
 **security input:**
 ```json
@@ -66,9 +69,12 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
   "diff": "<diff_payload>",
   "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
   "round": N,
-  "security_path_globs": ["..."]
+  "security_path_globs": ["..."],
+  "acceptance_criteria": [...]
 }
 ```
+
+Note: `acceptance_criteria` is present only if context-builder found a linked issue.
 
 **Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern. Pass the resulting subset as the `diff` value below.
 
@@ -78,9 +84,12 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
   "diff": "<diff_payload filtered to scope-map files>",
   "architecture_docs": ["..."],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
-  "round": N
+  "round": N,
+  "acceptance_criteria": [...]
 }
 ```
+
+Note: `acceptance_criteria` is present only if context-builder found a linked issue.
 
 `prior_curated_issues_from_self` is omitted in round 1. From round 2 onward, pass only open ledger issues whose `sources[]` include that reviewer.
 
