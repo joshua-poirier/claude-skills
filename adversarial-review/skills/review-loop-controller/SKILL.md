@@ -54,42 +54,48 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 **generalist input:**
 ```json
 {
-  "diff": "<diff_payload>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
-  "round": N,
-  "acceptance_criteria": [...]
+  "round": N
 }
 ```
-
-Note: `acceptance_criteria` is present only if context-builder found a linked issue.
 
 **security input:**
 ```json
 {
-  "diff": "<diff_payload>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
   "round": N,
-  "security_path_globs": ["..."],
-  "acceptance_criteria": [...]
+  "security_path_globs": ["..."]
 }
 ```
-
-Note: `acceptance_criteria` is present only if context-builder found a linked issue.
 
 **Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern. Pass the resulting subset as the `diff` value below.
 
 **architecture input** (diff pre-filtered to scope-map files only):
 ```json
 {
-  "diff": "<diff_payload filtered to scope-map files>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "architecture_docs": ["..."],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
-  "round": N,
-  "acceptance_criteria": [...]
+  "round": N
 }
 ```
-
-Note: `acceptance_criteria` is present only if context-builder found a linked issue.
 
 `prior_curated_issues_from_self` is omitted in round 1. From round 2 onward, pass only open ledger issues whose `sources[]` include that reviewer.
 

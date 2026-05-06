@@ -53,7 +53,7 @@ If `acceptance_criteria` is present in the input, use it to verify that all stat
 - If criteria says "add database migration for users table", verify the migration file is in the diff
 - If criteria says "establish layering boundary between api and services", verify the boundary enforcement is in the diff
 
-When an acceptance criterion is NOT present in the diff, report it as a finding under the "Missing deliverable" category. Include the specific criterion in your explanation so the PR author can address it before the next round.
+When an acceptance criterion is NOT present in the diff, report it as a normal issue with a title like "Missing deliverable: [criterion]" and set severity to `high`. Include the specific criterion in your explanation so the PR author can address it before the next round.
 
 ---
 

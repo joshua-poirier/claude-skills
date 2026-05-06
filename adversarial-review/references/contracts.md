@@ -157,20 +157,20 @@ The context-builder returns a `diff_payload` object with the following structure
 
 ```json
 {
-  "base_ref": "string — merge base reference (e.g. origin/main)",
-  "round": "integer — current review round",
+  "base_ref": "origin/main",
+  "round": 1,
   "files": [
     {
       "path": "string — repo-relative path (canonical identifier)",
       "side": "new | old",
       "hunks": [
         {
-          "start_line": "integer",
-          "end_line": "integer",
+          "start_line": 10,
+          "end_line": 14,
           "content": [...]
         }
       ],
-      "renamed_from": "string | null — old filename if file was renamed"
+      "renamed_from": null
     }
   ],
   "acceptance_criteria": [
@@ -178,6 +178,8 @@ The context-builder returns a `diff_payload` object with the following structure
   ]
 }
 ```
+
+Note: The `acceptance_criteria` field is optional and omitted when no linked issue is found.
 
 #### acceptance_criteria (optional)
 

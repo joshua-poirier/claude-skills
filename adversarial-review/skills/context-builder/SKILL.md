@@ -105,7 +105,7 @@ Attempt to enrich the payload with acceptance criteria from a linked issue.
 4. If match found and `gh` is available:
    - Run: `gh issue view <issue_number> --json body`
    - If the command succeeds, parse the JSON response to extract `body`
-   - Import `parse_acceptance_criteria` from `adversarial-review/scripts/normalize_diff.py`
+   - Use the helper functions from `skills/context-builder/extract_acceptance_criteria.py` (or import `parse_acceptance_criteria` from the scripts module using sys.path injection to handle the hyphenated package name)
    - Call `parse_acceptance_criteria(body)` to extract checklist items
    - If the result is non-empty, include `"acceptance_criteria": [...]` in the returned payload
 
