@@ -170,3 +170,59 @@ def test_extract_entrypoint_groups_multiple_items():
 
 def test_extract_entrypoint_groups_empty():
     assert extract_entrypoint_groups([]) == []
+
+
+from unittest.mock import patch, MagicMock
+from changelog_checker import check_module_still_exists, check_entrypoint_still_registered
+
+
+def _make_run(stdout: str, returncode: int = 0):
+    m = MagicMock()
+    m.stdout = stdout
+    m.returncode = returncode
+    return m
+
+
+def test_check_module_still_exists_returns_message_when_found():
+    with patch("changelog_checker.subprocess.run") as mock_run:
+        mock_run.return_value = _make_run("foo/bar.py\n")
+        result = check_module_still_exists("foo.bar")
+    assert result is not None
+    assert "foo.bar" in result
+    assert "foo/bar.py" in result
+
+
+def test_check_module_still_exists_returns_none_when_absent():
+    with patch("changelog_checker.subprocess.run") as mock_run:
+        mock_run.return_value = _make_run("")
+        result = check_module_still_exists("foo.bar")
+    assert result is None
+
+
+def test_check_module_still_exists_handles_subprocess_error():
+    with patch("changelog_checker.subprocess.run", side_effect=OSError()):
+        result = check_module_still_exists("foo.bar")
+    assert result is None
+
+
+def test_check_entrypoint_still_registered_returns_message_when_found():
+    grep_output = 'storage/duckdb/pyproject.toml:[project.entry-points."substra.data_store"]'
+    with patch("changelog_checker.subprocess.run") as mock_run:
+        mock_run.return_value = _make_run(grep_output, returncode=0)
+        result = check_entrypoint_still_registered("substra.data_store")
+    assert result is not None
+    assert "substra.data_store" in result
+    assert "storage/duckdb/pyproject.toml" in result
+
+
+def test_check_entrypoint_still_registered_returns_none_when_absent():
+    with patch("changelog_checker.subprocess.run") as mock_run:
+        mock_run.return_value = _make_run("", returncode=1)
+        result = check_entrypoint_still_registered("substra.data_store")
+    assert result is None
+
+
+def test_check_entrypoint_still_registered_handles_subprocess_error():
+    with patch("changelog_checker.subprocess.run", side_effect=OSError()):
+        result = check_entrypoint_still_registered("my.group")
+    assert result is None

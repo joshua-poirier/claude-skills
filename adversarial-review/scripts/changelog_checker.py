@@ -1,4 +1,5 @@
 import re
+import subprocess
 
 
 def parse_changelog(text: str) -> list[str]:
@@ -76,3 +77,47 @@ def extract_entrypoint_groups(items: list[str]) -> list[str]:
                 seen.add(name)
                 results.append(name)
     return results
+
+
+def _module_to_paths(module_name: str) -> list[str]:
+    """Convert dot-separated module name to candidate filesystem paths."""
+    parts = module_name.replace('.', '/')
+    return [f"{parts}.py", f"{parts}/__init__.py"]
+
+
+def check_module_still_exists(module_name: str) -> str | None:
+    """Return inconsistency message if module's path is still tracked in git, else None."""
+    paths = _module_to_paths(module_name)
+    try:
+        result = subprocess.run(
+            ["git", "ls-files"] + paths,
+            capture_output=True, text=True, timeout=10
+        )
+        found = [p for p in paths if p in result.stdout]
+        if found:
+            return (
+                f"CHANGELOG claims `{module_name}` was removed, "
+                f"but git still tracks: {', '.join(found)}"
+            )
+        return None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_entrypoint_still_registered(group_name: str) -> str | None:
+    """Return inconsistency message if entry-point group still appears in any pyproject.toml."""
+    try:
+        result = subprocess.run(
+            ["grep", "-r", "--include=pyproject.toml", "-l",
+             f'project.entry-points."{group_name}"', "."],
+            capture_output=True, text=True, timeout=10
+        )
+        files = [f.strip() for f in result.stdout.splitlines() if f.strip()]
+        if files:
+            return (
+                f"CHANGELOG claims `{group_name}` entry-point group was retired, "
+                f"but still registered in: {', '.join(files)}"
+            )
+        return None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
