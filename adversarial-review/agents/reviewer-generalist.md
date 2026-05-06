@@ -23,6 +23,11 @@ Report the following categories of finding:
 - Readability problems severe enough to impede future change
 - O(n²) or worse algorithms where a better-complexity approach clearly exists
 - Repeated I/O (network, disk, database) inside a loop that could be batched
+- **Implicit resource creation** — when code opens a file, database, or network
+  socket, does the connect/open call silently create the resource if it doesn't
+  exist? If so, does the code validate existence first so that a missing resource
+  raises a clear error rather than appearing as empty data? Common cases:
+  `duckdb.connect`, `sqlite3.connect`, `open()` in write modes, LMDB env opens.
 
 **Do NOT report:**
 
