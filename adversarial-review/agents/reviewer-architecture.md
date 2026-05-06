@@ -33,7 +33,8 @@ In the normal path, the diff you receive has already been pre-filtered by the co
   "diff": {
     "base_ref": "...",
     "round": 1,
-    "files": [...]
+    "files": [...],
+    "acceptance_criteria": ["criterion1", "criterion2"]
   },
   "notes": "<present only in fallback path — omitted on normal pre-filtered path>",
   "architecture_docs": [
@@ -44,7 +45,18 @@ In the normal path, the diff you receive has already been pre-filtered by the co
 }
 ```
 
-In the normal path, `diff.files[]` has been pre-filtered to scope-map files; in the fallback path the full unfiltered diff is provided and a `notes` field is present. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `prior_curated_issues_from_self` is present from round 2 onward when the controller has open issues attributable to you. Each entry carries a stable `id` of the form `AR-<timestamp>-<seq>`.
+In the normal path, `diff.files[]` has been pre-filtered to scope-map files; in the fallback path the full unfiltered diff is provided and a `notes` field is present. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller has open issues attributable to you. Each entry carries a stable `id` of the form `AR-<timestamp>-<seq>`.
+
+## Acceptance Criteria Verification (when present)
+
+If `acceptance_criteria` is present in the input, use it to verify that all stated deliverables appear in the diff. Examples:
+- If criteria says "implement the PaymentGateway interface", verify the interface implementation is present in the diff
+- If criteria says "add database migration for users table", verify the migration file is in the diff
+- If criteria says "establish layering boundary between api and services", verify the boundary enforcement is in the diff
+
+When an acceptance criterion is NOT present in the diff, report it as a normal issue with a title like "Missing deliverable: [criterion]" and set severity to `high`. Include the specific criterion in your explanation so the PR author can address it before the next round.
+
+---
 
 ## Output
 

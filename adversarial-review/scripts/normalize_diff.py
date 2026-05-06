@@ -1,6 +1,6 @@
 import hashlib
 import re
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class HunkEntry(TypedDict):
@@ -20,6 +20,60 @@ class DiffPayload(TypedDict):
     base_ref: str
     round: int
     files: list[FileEntry]
+    acceptance_criteria: NotRequired[list[str]]
+
+
+def parse_acceptance_criteria(issue_body: str) -> list[str]:
+    """Extract acceptance criteria checklist items from issue body markdown.
+
+    Looks for UNCHECKED checklist items ('- [ ]') under an '## Acceptance Criteria'
+    heading (case-insensitive, matches variations like '## ACCEPTANCE CRITERIA:',
+    '## Acceptance Criteria (v1)', etc.), or all top-level '- [ ]' checklist items
+    if no heading exists.
+
+    Returns empty list if none found.
+
+    Note: Only unchecked items ('- [ ]') are extracted. Checked items ('- [x]',
+    '- [X]') are intentionally excluded as they represent completed criteria.
+    Pre-heading checklist items are not collected when an acceptance criteria
+    heading is present.
+    """
+    if not issue_body:
+        return []
+
+    lines = issue_body.splitlines()
+    criteria = []
+    in_acceptance_section = False
+    found_heading = False
+    pre_heading_items = []
+
+    for line in lines:
+        stripped = line.strip()
+        # Check for exactly ## heading (not ### or deeper)
+        if stripped.startswith("##") and not stripped.startswith("###"):
+            if stripped.lower().startswith("## acceptance criteria"):
+                in_acceptance_section = True
+                found_heading = True
+            else:
+                in_acceptance_section = False
+            continue
+
+        # Extract checklist items
+        if line.strip().startswith("- [ ]"):
+            text = line.strip()[5:].strip()
+            # If we found the heading, only extract while in section
+            if found_heading:
+                if in_acceptance_section:
+                    criteria.append(text)
+            else:
+                # If no heading found yet, collect to pre_heading_items
+                pre_heading_items.append(text)
+
+    # If no heading was found, use the pre-heading items we collected
+    if not found_heading:
+        criteria = pre_heading_items
+
+    return criteria
 
 
 def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:

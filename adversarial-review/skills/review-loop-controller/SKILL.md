@@ -20,7 +20,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ## Round N — Phase A: Context and eligibility
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`.
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. The payload may optionally include an `acceptance_criteria` field if a linked issue was found and successfully parsed.
 
 **Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
 
@@ -54,7 +54,12 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 **generalist input:**
 ```json
 {
-  "diff": "<diff_payload>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
   "round": N
 }
@@ -63,7 +68,12 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 **security input:**
 ```json
 {
-  "diff": "<diff_payload>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
   "round": N,
   "security_path_globs": ["..."]
@@ -83,7 +93,12 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
 **architecture input — normal path** (filtered diff is non-empty):
 ```json
 {
-  "diff": "<diff_payload filtered to scope-map files>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "architecture_docs": ["..."],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N

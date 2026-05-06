@@ -151,6 +151,46 @@ This page summarises the responsibility, constraints, and interface of every age
 
 **Note:** context-builder also reads `architecture.docs`, `architecture.path_globs`, and `security.path_globs` from `.adversarial-review.yaml` (or uses defaults), then discovers and loads the files itself — they are not passed in as inputs.
 
+### Output: diff_payload structure
+
+The context-builder returns a `diff_payload` object with the following structure:
+
+```json
+{
+  "base_ref": "origin/main",
+  "round": 1,
+  "files": [
+    {
+      "path": "string — repo-relative path (canonical identifier)",
+      "side": "new | old",
+      "hunks": [
+        {
+          "start_line": 10,
+          "end_line": 14,
+          "content": [...]
+        }
+      ],
+      "renamed_from": null
+    }
+  ],
+  "acceptance_criteria": [
+    "string — deliverable from linked GitHub issue"
+  ]
+}
+```
+
+Note: The `acceptance_criteria` field is optional and omitted when no linked issue is found.
+
+#### acceptance_criteria (optional)
+
+- **Type**: `list[str]` or omitted
+- **Source**: Extracted from linked GitHub issue by context-builder if:
+  - A commit message contains `Closes|Fixes|Refs #<number>`
+  - `gh` CLI is available and authenticated
+  - The issue body contains `- [ ]` checklist items
+- **Usage**: Passed through to reviewer agents to verify all stated deliverables appear in the diff
+- **When omitted**: If no linked issue is found or extraction fails (silently skipped — not a failure)
+
 ---
 
 ## review-loop-controller (skill)
