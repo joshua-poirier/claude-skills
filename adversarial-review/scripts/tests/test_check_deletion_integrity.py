@@ -1,0 +1,57 @@
+# adversarial-review/scripts/tests/test_check_deletion_integrity.py
+from check_deletion_integrity import check_deletion_integrity
+
+
+def _make_runner(deleted_files, present_in_index):
+    """Return a fake shell runner for check_deletion_integrity."""
+    def run_shell(cmd):
+        if "--diff-filter=D" in cmd:
+            return "\n".join(deleted_files)
+        # git ls-files <path> returns the path if tracked, empty if not
+        for path in present_in_index:
+            if cmd[-1] == path:
+                return path
+        return ""
+    return run_shell
+
+
+def test_no_deleted_files_returns_empty():
+    runner = _make_runner(deleted_files=[], present_in_index=[])
+    result = check_deletion_integrity("origin/main", runner)
+    assert result == []
+
+
+def test_deleted_file_absent_from_index_returns_empty():
+    runner = _make_runner(
+        deleted_files=["src/foo.py"],
+        present_in_index=[],
+    )
+    result = check_deletion_integrity("origin/main", runner)
+    assert result == []
+
+
+def test_deleted_file_present_in_index_is_returned():
+    runner = _make_runner(
+        deleted_files=["src/foo.py"],
+        present_in_index=["src/foo.py"],
+    )
+    result = check_deletion_integrity("origin/main", runner)
+    assert result == ["src/foo.py"]
+
+
+def test_multiple_offenders_all_returned():
+    runner = _make_runner(
+        deleted_files=["a.py", "b.py", "c.py"],
+        present_in_index=["a.py", "c.py"],
+    )
+    result = check_deletion_integrity("origin/main", runner)
+    assert sorted(result) == ["a.py", "c.py"]
+
+
+def test_mix_absent_and_present():
+    runner = _make_runner(
+        deleted_files=["keep.py", "gone.py"],
+        present_in_index=["keep.py"],
+    )
+    result = check_deletion_integrity("origin/main", runner)
+    assert result == ["keep.py"]

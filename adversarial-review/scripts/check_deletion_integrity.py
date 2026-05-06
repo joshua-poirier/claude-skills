@@ -1,0 +1,35 @@
+from __future__ import annotations
+import subprocess
+
+
+def _default_runner(cmd: list[str]) -> str:
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    return result.stdout.strip()
+
+
+def check_deletion_integrity(
+    base_ref: str,
+    run_shell=None,
+) -> list[str]:
+    """Return paths that the diff marks as deleted but are still in the index.
+
+    Args:
+        base_ref: The git ref to diff against (e.g. 'origin/main').
+        run_shell: Optional callable (list[str]) -> str for testing. Defaults to subprocess.
+
+    Returns:
+        List of merge-reintroduced paths (empty on a clean branch).
+    """
+    if run_shell is None:
+        run_shell = _default_runner
+
+    raw = run_shell(["git", "diff", base_ref, "--diff-filter=D", "--name-only"])
+    deleted_paths = [p for p in raw.splitlines() if p.strip()]
+
+    offenders = []
+    for path in deleted_paths:
+        in_index = run_shell(["git", "ls-files", path])
+        if in_index:
+            offenders.append(path)
+
+    return offenders
