@@ -138,3 +138,35 @@ def test_extract_module_names_empty():
 def test_extract_module_names_ignores_trailing_dot():
     items = ["`foo.bar.` removed"]
     assert extract_module_names(items) == []
+
+
+from changelog_checker import extract_entrypoint_groups
+
+
+def test_extract_entrypoint_groups_quoted_after_keyword():
+    items = ['the `substra.data_store` entry-point group was retired']
+    assert extract_entrypoint_groups(items) == ["substra.data_store"]
+
+
+def test_extract_entrypoint_groups_underscore_variant():
+    items = ['entry_point group `my.plugin` removed']
+    assert extract_entrypoint_groups(items) == ["my.plugin"]
+
+
+def test_extract_entrypoint_groups_no_keyword():
+    # Dotted name without entry-point context → not an entry-point
+    items = ['`foo.bar` module deleted']
+    assert extract_entrypoint_groups(items) == []
+
+
+def test_extract_entrypoint_groups_multiple_items():
+    items = [
+        '`foo.ep` entry-point group retired',
+        'unrelated item',
+        'entry point `bar.ep` removed',
+    ]
+    assert extract_entrypoint_groups(items) == ["foo.ep", "bar.ep"]
+
+
+def test_extract_entrypoint_groups_empty():
+    assert extract_entrypoint_groups([]) == []

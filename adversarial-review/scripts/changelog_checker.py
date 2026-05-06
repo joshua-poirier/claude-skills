@@ -59,3 +59,20 @@ def extract_module_names(items: list[str]) -> list[str]:
                 seen.add(name)
                 results.append(name)
     return results
+
+
+def extract_entrypoint_groups(items: list[str]) -> list[str]:
+    """Extract entry-point group names when item contains 'entry-point'/'entry_point'/'entry point'."""
+    ep_keyword = re.compile(r'entry[_\- ]points?', re.IGNORECASE)
+    name_pattern = re.compile(r'`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`')
+    seen: set[str] = set()
+    results: list[str] = []
+    for item in items:
+        if not ep_keyword.search(item):
+            continue
+        for match in name_pattern.finditer(item):
+            name = match.group(1)
+            if name not in seen:
+                seen.add(name)
+                results.append(name)
+    return results
