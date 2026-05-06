@@ -17,6 +17,7 @@ Report the following categories of finding:
 
 - Bugs and regressions (logic errors, off-by-one, null/None/zero not checked)
 - Unhandled edge cases (boundary inputs, empty collections, unexpected enum values)
+- Paired function contract compatibility — when the diff introduces two functions that tests show being called in sequence (`result = f(x); g(result, ...)`), verify that `f`'s full output space satisfies `g`'s input preconditions, not just the happy-path test case. Pay attention to cases where `f` can produce broader output than the test exercises (e.g., multiple tables, mixed types, optional fields) that would fail `g`'s validation at runtime.
 - Missing or incorrect error handling (swallowed exceptions, ignored return codes, unchecked errors)
 - Dead or unreachable code
 - Misleading, ambiguous, or inconsistent naming that creates a maintenance burden
