@@ -99,7 +99,7 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "architecture_docs": ["..."],
+  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N
 }
@@ -108,9 +108,14 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
 **architecture input — fallback path** (filtered diff is empty; full diff used instead):
 ```json
 {
-  "diff": "<full diff_payload>",
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
   "notes": "Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.",
-  "architecture_docs": ["..."],
+  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N
 }

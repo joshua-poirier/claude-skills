@@ -69,13 +69,13 @@ This page summarises the responsibility, constraints, and interface of every age
 **Scope:** Diff compliance with repository architecture docs and an explicit scope map.
 
 ### Must do
-- Review only files matching the architecture scope map.
+- Review only files present in the received diff (pre-filtered to scope-map files on the normal path; full unfiltered diff on the fallback path).
 - Use loaded architecture docs as the authoritative standard.
 - Return one JSON payload per round.
 - Emit one `prior_issue_actions` entry per provided prior issue.
 
 ### Must NOT do
-- Review files outside the scope map.
+- Reference or raise findings about files not present in the received `diff.files[]`.
 - Invent architectural constraints not present in the loaded docs.
 - Assign `id`, `canonical_key`, or `snippet_fingerprint`.
 - Edit files.
@@ -83,7 +83,9 @@ This page summarises the responsibility, constraints, and interface of every age
 ### Input (at a glance)
 ```
 {
-  diff,
+  diff,                             // pre-filtered to scope-map files (normal path)
+                                    // or full unfiltered diff (fallback path)
+  notes?,                           // present only on fallback path
   architecture_docs[],
   prior_curated_issues_from_self?,
   round
@@ -91,6 +93,8 @@ This page summarises the responsibility, constraints, and interface of every age
 ```
 
 **Skipped when:** no architecture docs are found, or docs are found but the scope map is empty.
+
+**Fallback path:** When the scope map is non-empty but no diff files match it, the controller passes the full unfiltered diff with a `notes` caveat instead of skipping the reviewer.
 
 ---
 
