@@ -65,7 +65,7 @@ models:                    # valid values: haiku, sonnet, opus
     default: sonnet       # deeper analysis from round 2 onward
   security: sonnet
   architecture: sonnet
-  meta_critic: opus
+  meta_critic: opus          # note: underscore (snake_case), not hyphen — matches all other config keys
 ```
 
 ## Reviewers
