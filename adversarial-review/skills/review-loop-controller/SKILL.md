@@ -80,9 +80,15 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 }
 ```
 
-**Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern. Pass the resulting subset as the `diff` value below.
+**Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern.
 
-**architecture input** (diff pre-filtered to scope-map files only):
+If the resulting filtered file list is **non-empty**, pass it as the `diff` value below (normal path).
+
+If the filtered file list is **empty** (no diff files matched any scope map pattern), fall back to passing the full unfiltered `diff_payload` as the `diff` value, and set the `notes` field of the architecture reviewer input to the exact string `"Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass."` (as shown in the fallback JSON example below).
+
+Do **not** skip the architecture reviewer in this case — it remains eligible and its output is processed normally through the meta-critic and ledger.
+
+**architecture input — normal path** (filtered diff is non-empty):
 ```json
 {
   "diff": {
@@ -91,7 +97,23 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "architecture_docs": ["..."],
+  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
+  "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
+  "round": N
+}
+```
+
+**architecture input — fallback path** (filtered diff is empty; full diff used instead):
+```json
+{
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
+  "notes": "Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.",
+  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N
 }
