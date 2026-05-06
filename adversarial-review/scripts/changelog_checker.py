@@ -43,3 +43,19 @@ def parse_changelog(text: str) -> list[str]:
             items.append(stripped[2:])
 
     return items
+
+
+def extract_module_names(items: list[str]) -> list[str]:
+    """Extract backtick-quoted Python module paths (contains at least one dot, no ://)."""
+    pattern = re.compile(r'`([a-zA-Z_][a-zA-Z0-9_.]*\.[a-zA-Z0-9_.]+)`')
+    seen: set[str] = set()
+    results: list[str] = []
+    for item in items:
+        for match in pattern.finditer(item):
+            name = match.group(1)
+            if '://' in name:
+                continue
+            if name not in seen:
+                seen.add(name)
+                results.append(name)
+    return results

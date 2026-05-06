@@ -1,4 +1,4 @@
-from changelog_checker import parse_changelog
+from changelog_checker import parse_changelog, extract_module_names
 
 
 MINIMAL_CHANGELOG = """
@@ -103,3 +103,33 @@ CHANGELOG_H4_INSIDE_REMOVED = """
 def test_parse_changelog_ignores_items_under_h4():
     result = parse_changelog(CHANGELOG_H4_INSIDE_REMOVED)
     assert result == ["`real.removal` deleted"]
+
+
+def test_extract_module_names_single():
+    items = ["`foo.bar` module was deleted"]
+    assert extract_module_names(items) == ["foo.bar"]
+
+
+def test_extract_module_names_multiple_in_one_item():
+    items = ["`foo.bar` and `foo.baz` both removed"]
+    assert sorted(extract_module_names(items)) == ["foo.bar", "foo.baz"]
+
+
+def test_extract_module_names_multiple_items():
+    items = ["`alpha.beta` deleted", "`gamma.delta` removed"]
+    assert extract_module_names(items) == ["alpha.beta", "gamma.delta"]
+
+
+def test_extract_module_names_ignores_single_segment():
+    # Single-segment identifiers (no dot) are NOT module paths
+    items = ["`factories` removed"]
+    assert extract_module_names(items) == []
+
+
+def test_extract_module_names_ignores_urls():
+    items = ["`https://example.com` removed"]
+    assert extract_module_names(items) == []
+
+
+def test_extract_module_names_empty():
+    assert extract_module_names([]) == []
