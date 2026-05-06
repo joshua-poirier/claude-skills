@@ -34,8 +34,8 @@ def parse_changelog(text: str) -> list[str]:
             in_removed = True
             continue
 
-        # Any other ### heading ends the Removed sub-section
-        if re.match(r'^###\s+', stripped):
+        # Any other ### (or deeper) heading ends the Removed sub-section
+        if re.match(r'^#{3,}\s+', stripped):
             in_removed = False
             continue
 

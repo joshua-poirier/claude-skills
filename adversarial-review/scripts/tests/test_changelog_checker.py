@@ -85,3 +85,21 @@ def test_parse_changelog_empty_string_returns_empty():
 def test_parse_changelog_accepts_unreleased_without_brackets():
     result = parse_changelog(CHANGELOG_UNRELEASED_NO_BRACKET)
     assert result == ["`no.bracket` removed"]
+
+
+CHANGELOG_H4_INSIDE_REMOVED = """
+## [Unreleased]
+
+### Removed
+
+- `real.removal` deleted
+
+#### Details
+
+- Some sub-bullet detail
+"""
+
+
+def test_parse_changelog_ignores_items_under_h4():
+    result = parse_changelog(CHANGELOG_H4_INSIDE_REMOVED)
+    assert result == ["`real.removal` deleted"]
