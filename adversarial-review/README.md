@@ -56,6 +56,16 @@ security:
 limits:
   max_changed_files: 100
   max_diff_lines: 3000
+
+# Built-in defaults already implement the strategy below; the models block
+# is only needed to override them.
+models:
+  generalist:
+    round_1: haiku        # cheap triage pass
+    default: sonnet       # deeper analysis from round 2 onward
+  security: sonnet
+  architecture: sonnet
+  meta_critic: opus
 ```
 
 ## Reviewers
