@@ -47,14 +47,6 @@ def get_acceptance_criteria(issue_number: int) -> Optional[list[str]]:
     if body is None:
         return None
 
-    # Import here to avoid circular dependency at module load time
-    # Use sys.path injection to handle hyphenated package name (adversarial-review/)
-    import sys
-    from pathlib import Path
-    scripts_path = Path(__file__).parent.parent.parent / "scripts"
-    if str(scripts_path) not in sys.path:
-        sys.path.insert(0, str(scripts_path))
-
     from normalize_diff import parse_acceptance_criteria
     criteria = parse_acceptance_criteria(body)
     return criteria if criteria else None

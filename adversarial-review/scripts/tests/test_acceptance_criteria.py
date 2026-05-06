@@ -1,4 +1,3 @@
-import pytest
 from normalize_diff import parse_acceptance_criteria
 
 
@@ -244,15 +243,16 @@ Content
         assert result == ["First", "Second", "Third"]
 
     def test_parse_acceptance_criteria_leading_whitespace_on_items(self):
-        """Items with leading whitespace (indentation) are not captured."""
+        """Items with leading whitespace (indentation) are also captured."""
         body = """## Acceptance Criteria
 - [ ] Proper item
   - [ ] This is indented
 - [ ] Another proper item
 """
         result = parse_acceptance_criteria(body)
-        # Function strips leading whitespace before checking for "- [ ]", so both should work
+        # Function strips leading whitespace before checking for "- [ ]", so indented items are captured too
         assert "Proper item" in result
+        assert "This is indented" in result
         assert "Another proper item" in result
 
     def test_parse_acceptance_criteria_description_section_before(self):
