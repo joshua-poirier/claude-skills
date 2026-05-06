@@ -35,7 +35,37 @@ Nothing to review — diff against '<base_ref>' is empty.
 
 and stop. Do not proceed to any further step.
 
-## Step 3 — Parse the diff
+## Step 3 — Deletion integrity check
+
+After obtaining a non-empty diff, verify that every file the diff marks as deleted is actually absent from the working tree. A merge with the base branch can silently restore deleted files with no conflict markers, causing the diff to look correct while the working tree is not.
+
+```bash
+git diff <base_ref> --diff-filter=D --name-only
+```
+
+For each path in that output, run:
+
+```bash
+git ls-files <path>
+```
+
+If the command returns the path (non-empty output), the file has been restored by a merge and is not actually deleted.
+
+**If any paths are present in the index**, abort immediately with FM-class messaging:
+
+```
+Warning: the following files are shown as deleted in the diff but are present
+in the working tree (likely restored by a merge with the base branch):
+  - <path1>
+  - <path2>
+Run `git rm <path>` for each and commit before re-running the review.
+```
+
+Do not dispatch any reviewer. This is a hard gate — reviewing stale state produces misleading results.
+
+**If all paths are confirmed absent**, continue normally to Step 4.
+
+## Step 4 — Parse the diff
 
 Use `adversarial-review/scripts/normalize_diff.py` `parse_diff()` function to parse raw diff text into the structured payload:
 
@@ -51,7 +81,7 @@ Use `adversarial-review/scripts/normalize_diff.py` `parse_diff()` function to pa
 
 Each `FileEntry` in `files` includes a `renamed_from` field. When a file was renamed, `path` is the new filename and `renamed_from` is the old filename. For all other files, `renamed_from` is `null`. `path` is always the canonical identifier for the file — reviewers MUST use `path` (not `renamed_from`) as `location.file` in any findings. `renamed_from` is informational context only and may be referenced in a finding's `explanation` to help readers understand the change.
 
-## Step 4 — Enforce size limits
+## Step 5 — Enforce size limits
 
 Count `len(payload["files"])` and total lines across all hunk `content` arrays.
 
@@ -63,7 +93,7 @@ Diff too large: <N> files / <M> lines (limits: max_changed_files=<max_files>, ma
 
 Replace `<N>`, `<M>`, `<max_files>`, and `<max_lines>` with the actual counts and effective configured limits.
 
-## Step 5 — Discover architecture docs
+## Step 6 — Discover architecture docs
 
 For each glob pattern in `architecture.docs`:
 
@@ -73,7 +103,7 @@ For each glob pattern in `architecture.docs`:
 
 If no files are found across all patterns, set `architecture_docs = []`.
 
-## Step 6 — Derive architecture scope map
+## Step 7 — Derive architecture scope map
 
 Apply the following token extraction grammar to the full text of all architecture docs:
 
@@ -91,11 +121,11 @@ Take the union of all accepted tokens with any `architecture.path_globs` entries
 
 Store the result as `architecture_scope_map: list[str]`. An empty list means `architecture` will be skipped this round (see `adversarial-review/references/failure-modes.md` FM-4).
 
-## Step 7 — Resolve security path globs
+## Step 8 — Resolve security path globs
 
 Use `security.path_globs` from config if set, else use the defaults from Step 1.
 
-## Step 8 — Extract linked issue acceptance criteria (optional)
+## Step 9 — Extract linked issue acceptance criteria (optional)
 
 Attempt to enrich the payload with acceptance criteria from a linked issue.
 
@@ -111,7 +141,7 @@ Attempt to enrich the payload with acceptance criteria from a linked issue.
 
 If any step fails (no regex match, gh unavailable, parsing error), silently omit the field — this is enrichment, not a gate.
 
-## Step 9 — Return payload to controller
+## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
@@ -128,4 +158,4 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
 
 - Do NOT compute `snippet_fingerprint` or `canonical_key` — the controller computes these in Phase B for each curated issue location using `normalize_diff.snippet_fingerprint()` after the meta-critic produces output.
 - Do NOT load or read the issue ledger (`ledger.json`) — ledger reconciliation belongs to the controller, not context-building.
-- Enforce size limits in Step 4 BEFORE dispatching any reviewers — this is the FM-3 fail-fast gate.
+- Enforce size limits in Step 5 BEFORE dispatching any reviewers — this is the FM-3 fail-fast gate.
