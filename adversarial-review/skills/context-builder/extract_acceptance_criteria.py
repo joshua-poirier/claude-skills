@@ -48,6 +48,6 @@ def get_acceptance_criteria(issue_number: int) -> Optional[list[str]]:
         return None
 
     # Import here to avoid circular dependency at module load time
-    from adversarial_review.scripts.normalize_diff import parse_acceptance_criteria
+    from ...scripts.normalize_diff import parse_acceptance_criteria
     criteria = parse_acceptance_criteria(body)
     return criteria if criteria else None
