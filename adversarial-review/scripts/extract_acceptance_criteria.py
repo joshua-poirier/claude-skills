@@ -10,6 +10,8 @@ def extract_linked_issue_number(commit_messages: str) -> Optional[int]:
     Pattern: (Closes|Fixes|Refs) #<number>
     Returns the issue number or None if not found.
     """
+    if not commit_messages:
+        return None
     pattern = r'(?:Closes|Fixes|Refs)\s+#(\d+)'
     match = re.search(pattern, commit_messages, re.IGNORECASE)
     if match:

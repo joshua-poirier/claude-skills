@@ -224,9 +224,10 @@ Content
 """
         result = parse_acceptance_criteria(body)
         # The function should extract all [ ] items in the section until next heading
-        assert len(result) >= 2
+        assert len(result) == 3
         assert "Item one" in result
         assert "Item two" in result
+        assert "Item three" in result
 
     def test_parse_acceptance_criteria_whitespace_only_lines(self):
         """Handle sections with blank lines and whitespace."""
