@@ -95,13 +95,29 @@ Store the result as `architecture_scope_map: list[str]`. An empty list means `ar
 
 Use `security.path_globs` from config if set, else use the defaults from Step 1.
 
-## Step 8 — Return payload to controller
+## Step 8 — Extract linked issue acceptance criteria (optional)
 
-Return the following structure to the controller:
+Attempt to enrich the payload with acceptance criteria from a linked issue.
+
+1. Extract recent commit messages (from `git log -n 20 --pretty=%B`)
+2. Use regex to find the first match of `(Closes|Fixes|Refs)\s+#(\d+)` (case-insensitive)
+3. If no match found or `gh` is unavailable/unauthenticated, skip silently (omit the field)
+4. If match found and `gh` is available:
+   - Run: `gh issue view <issue_number> --json body`
+   - If the command succeeds, parse the JSON response to extract `body`
+   - Import `parse_acceptance_criteria` from `adversarial-review/scripts/normalize_diff.py`
+   - Call `parse_acceptance_criteria(body)` to extract checklist items
+   - If the result is non-empty, include `"acceptance_criteria": [...]` in the returned payload
+
+If any step fails (no regex match, gh unavailable, parsing error), silently omit the field — this is enrichment, not a gate.
+
+## Step 9 — Return payload to controller
+
+Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1", "Item 2"] },
   "architecture_docs": [...],
   "architecture_scope_map": [...],
   "security_path_globs": [...]
