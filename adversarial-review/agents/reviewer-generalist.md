@@ -23,11 +23,11 @@ Report the following categories of finding:
   test case. Pay attention to cases where `f` can produce broader output than the test
   exercises (e.g., multiple tables, mixed types, optional fields) that would fail
   `g`'s validation at runtime.
-- Missing or incorrect error handling (swallowed exceptions, ignored return codes, unchecked errors)
+- Missing or incorrect error handling (swallowed exceptions where no handler exists, ignored return codes, unchecked errors — for overly-broad handlers that catch exceptions from the wrong subsystem, see the bullet below)
 - **Overly-broad exception catches** — when a `try` block spans operations from
   multiple subsystems (e.g. catalog client + storage backend + converter), check
-  whether a bare `except SomeException:` handler is wide enough to swallow
-  unrelated exceptions from other subsystems in the block. Flag cases where the
+  whether an `except SomeException:` handler is wide enough to swallow
+  unrelated exceptions from other subsystems in the block. Flag cases only where the
   caught type (`NotImplementedError`, `Exception`, `ValueError`) is a common
   base class that multiple subsystems within the same block could plausibly raise,
   and the handler substitutes a generic message that would hide the real failure.
