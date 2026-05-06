@@ -15,6 +15,19 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
+5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
+   - `generalist.round_1` = `haiku`
+   - `generalist.default` = `sonnet`
+   - `security` = `sonnet`
+   - `architecture` = `sonnet`
+   - `meta_critic` = `opus`  ← snake_case config key; the agent file is `meta-critic.md` (hyphen) but config keys follow the project's snake_case convention throughout
+
+   If the `models` key is partially present, missing keys fall back to built-in defaults individually — do not replace the whole block.
+
+   Define a **`resolve_model(reviewer, round)` helper** for use during reviewer and meta-critic dispatch:
+   - If `reviewer == "generalist"` and `round == 1`: return `models.generalist.round_1`
+   - If `reviewer == "generalist"` and `round > 1`: return `models.generalist.default`
+   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `meta_critic`; `round` is accepted but ignored for non-generalist reviewers)
 
 ---
 
@@ -47,7 +60,7 @@ No eligible reviewers. Check that at least one reviewer is not excluded by --rev
 1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
 2. Strip the YAML frontmatter block — everything between the opening `---` and closing `---` lines, inclusive.
 3. Append the structured JSON input (see below) to the stripped prompt text.
-4. Call the Agent tool with `subagent_type="general-purpose"`, the assembled prompt as the prompt argument, and `run_in_background=true`.
+4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
@@ -131,7 +144,7 @@ Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it ret
 
 ## Round N — Meta-critic
 
-**Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"` in the foreground (no `run_in_background`).
+**Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("meta_critic", N)` (`N` is passed for call-site consistency; `round` is ignored for `meta_critic`) in the foreground (no `run_in_background`).
 
 Dispatch the meta-critic agent in the foreground (wait for result). Input:
 ```json

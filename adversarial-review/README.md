@@ -56,6 +56,16 @@ security:
 limits:
   max_changed_files: 100
   max_diff_lines: 3000
+
+# Override built-in defaults per-project. Only specify the keys you want to change;
+# omitted keys fall back to built-in defaults individually (deep-merge, not block replacement).
+models:                    # valid values: haiku, sonnet, opus
+  generalist:              # supports round_1/default sub-keys; others take a flat model
+    round_1: haiku        # cheap triage pass
+    default: sonnet       # deeper analysis from round 2 onward
+  security: sonnet
+  architecture: sonnet
+  meta_critic: opus          # note: underscore (snake_case), not hyphen — matches all other config keys
 ```
 
 ## Reviewers
