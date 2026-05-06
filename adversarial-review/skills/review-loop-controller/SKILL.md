@@ -70,12 +70,21 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
 }
 ```
 
-**Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern. Pass the resulting subset as the `diff` value below.
+**Architecture diff filtering:** Before constructing the architecture reviewer input, filter `diff_payload.files` to only entries whose `path` matches at least one pattern in `architecture_scope_map`. Use `fnmatch.fnmatch` semantics: for each file, iterate over all patterns; include the file if `fnmatch.fnmatch(file_path, pattern)` is true for any pattern.
 
-**architecture input** (diff pre-filtered to scope-map files only):
+If the resulting filtered file list is **non-empty**, pass it as the `diff` value below (normal path).
+
+If the filtered file list is **empty** (no diff files matched any scope map pattern), but `architecture_docs` is non-empty, fall back to passing the full unfiltered `diff_payload` as the `diff` value, and set the `notes` field of the architecture reviewer input to:
+
+> Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.
+
+Do **not** skip the architecture reviewer in this case — it remains eligible and its output is processed normally through the meta-critic and ledger.
+
+**architecture input** (diff pre-filtered to scope-map files; or full diff with caveat note when filter yields zero files):
 ```json
 {
-  "diff": "<diff_payload filtered to scope-map files>",
+  "diff": "<diff_payload filtered to scope-map files, or full diff_payload>",
+  "notes": "<caveat note if fallback; omit key entirely when filtered diff is non-empty>",
   "architecture_docs": ["..."],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N
