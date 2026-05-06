@@ -133,3 +133,8 @@ def test_extract_module_names_ignores_urls():
 
 def test_extract_module_names_empty():
     assert extract_module_names([]) == []
+
+
+def test_extract_module_names_ignores_trailing_dot():
+    items = ["`foo.bar.` removed"]
+    assert extract_module_names(items) == []
