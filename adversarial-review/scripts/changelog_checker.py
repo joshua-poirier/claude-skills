@@ -1,5 +1,6 @@
 import re
 import subprocess
+from pathlib import Path
 
 
 def parse_changelog(text: str) -> list[str]:
@@ -121,3 +122,50 @@ def check_entrypoint_still_registered(group_name: str) -> str | None:
         return None
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def _find_changelog(diff_file_paths: list[str]) -> Path | None:
+    """Return path to CHANGELOG.md/CHANGES.md — repo root first, then diff files."""
+    for name in ("CHANGELOG.md", "CHANGES.md"):
+        p = Path(name)
+        if p.exists():
+            return p
+    for f in diff_file_paths:
+        p = Path(f)
+        if p.name in ("CHANGELOG.md", "CHANGES.md") and p.exists():
+            return p
+    return None
+
+
+def run_changelog_checks(diff_file_paths: list[str]) -> list[str]:
+    """Find changelog, parse Removed items, run filesystem checks, return inconsistencies."""
+    changelog_path = _find_changelog(diff_file_paths)
+    if changelog_path is None:
+        return []
+
+    try:
+        text = changelog_path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+
+    items = parse_changelog(text)
+    if not items:
+        return []
+
+    inconsistencies: list[str] = []
+
+    entrypoint_names = set(extract_entrypoint_groups(items))
+
+    for module_name in extract_module_names(items):
+        if module_name in entrypoint_names:
+            continue
+        msg = check_module_still_exists(module_name)
+        if msg:
+            inconsistencies.append(msg)
+
+    for group_name in entrypoint_names:
+        msg = check_entrypoint_still_registered(group_name)
+        if msg:
+            inconsistencies.append(msg)
+
+    return inconsistencies

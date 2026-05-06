@@ -226,3 +226,110 @@ def test_check_entrypoint_still_registered_handles_subprocess_error():
     with patch("changelog_checker.subprocess.run", side_effect=OSError()):
         result = check_entrypoint_still_registered("my.group")
     assert result is None
+
+
+import os
+from changelog_checker import run_changelog_checks
+
+
+SAMPLE_CHANGELOG = """
+## [Unreleased]
+
+### Removed
+
+- `mypackage.utils` module deleted
+- the `mypackage.plugins` entry-point group was retired
+"""
+
+
+def test_run_changelog_checks_returns_empty_when_no_changelog(tmp_path):
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        result = run_changelog_checks([])
+        assert result == []
+    finally:
+        os.chdir(orig)
+
+
+def test_run_changelog_checks_reads_root_changelog(tmp_path):
+    (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with patch("changelog_checker.check_module_still_exists", return_value=None), \
+             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+            result = run_changelog_checks([])
+        assert result == []
+    finally:
+        os.chdir(orig)
+
+
+def test_run_changelog_checks_detects_module_inconsistency(tmp_path):
+    (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with patch("changelog_checker.check_module_still_exists",
+                   return_value="CHANGELOG claims `mypackage.utils` was removed, but git still tracks: mypackage/utils.py"), \
+             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+            result = run_changelog_checks([])
+        assert len(result) == 1
+        assert "mypackage.utils" in result[0]
+    finally:
+        os.chdir(orig)
+
+
+def test_run_changelog_checks_detects_entrypoint_inconsistency(tmp_path):
+    (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with patch("changelog_checker.check_module_still_exists", return_value=None), \
+             patch("changelog_checker.check_entrypoint_still_registered",
+                   return_value="CHANGELOG claims `mypackage.plugins` entry-point group was retired, but still registered in: pyproject.toml"):
+            result = run_changelog_checks([])
+        assert len(result) == 1
+        assert "mypackage.plugins" in result[0]
+    finally:
+        os.chdir(orig)
+
+
+def test_run_changelog_checks_uses_changes_md_fallback(tmp_path):
+    (tmp_path / "CHANGES.md").write_text(SAMPLE_CHANGELOG)
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with patch("changelog_checker.check_module_still_exists", return_value=None), \
+             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+            result = run_changelog_checks([])
+        assert result == []
+    finally:
+        os.chdir(orig)
+
+
+def test_run_changelog_checks_uses_diff_file_when_no_root(tmp_path):
+    """If no root CHANGELOG, use a CHANGELOG.md that appears in the diff file list."""
+    subdir = tmp_path / "sub"
+    subdir.mkdir()
+    (subdir / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with patch("changelog_checker.check_module_still_exists", return_value=None), \
+             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+            result = run_changelog_checks(["sub/CHANGELOG.md"])
+        assert result == []
+    finally:
+        os.chdir(orig)
+
+
+def test_run_changelog_checks_silently_handles_read_error(tmp_path):
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        # No CHANGELOG.md exists; diff_file_paths points to a non-existent file
+        result = run_changelog_checks(["nonexistent/CHANGELOG.md"])
+        assert result == []
+    finally:
+        os.chdir(orig)
