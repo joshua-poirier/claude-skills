@@ -57,7 +57,8 @@ limits:
   max_changed_files: 100
   max_diff_lines: 3000
 
-# Override built-in defaults per-project with this block.
+# Override built-in defaults per-project. Only specify the keys you want to change;
+# omitted keys fall back to built-in defaults individually (deep-merge, not block replacement).
 models:                    # valid values: haiku, sonnet, opus
   generalist:              # supports round_1/default sub-keys; others take a flat model
     round_1: haiku        # cheap triage pass
