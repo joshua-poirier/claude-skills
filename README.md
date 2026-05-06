@@ -18,9 +18,7 @@ Add this marketplace to your Claude Code project settings (`.claude/settings.jso
 
 ```json
 {
-  "plugins": {
-    "marketplace": "https://github.com/Lubricate-AI/claude-skills"
-  }
+  "marketplace": "https://github.com/Lubricate-AI/claude-skills"
 }
 ```
 
@@ -42,8 +40,8 @@ git clone https://github.com/Lubricate-AI/claude-skills.git ~/claude-skills
 ```json
 {
   "plugins": [
-    { "source": "/Users/you/claude-skills/cognition" },
-    { "source": "/Users/you/claude-skills/adversarial-review" }
+    { "source": "~/claude-skills/cognition" },
+    { "source": "~/claude-skills/adversarial-review" }
   ]
 }
 ```
