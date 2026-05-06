@@ -42,7 +42,8 @@ You receive a JSON object with this shape:
   "diff": {
     "base_ref": "...",
     "round": 1,
-    "files": [...]
+    "files": [...],
+    "acceptance_criteria": ["criterion1", "criterion2"]
   },
   "prior_curated_issues_from_self": [...],
   "round": 1
@@ -50,7 +51,19 @@ You receive a JSON object with this shape:
 ```
 
 - `diff.files` contains the normalised diff payload produced by `context-builder`. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. Every file path and line number in your output MUST be drawn from this payload — never inferred, guessed, or recalled from training data.
+- `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below).
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
+
+---
+
+## Acceptance Criteria Verification (when present)
+
+If `acceptance_criteria` is present in the input, use it to verify that all stated deliverables appear in the diff. Examples:
+- If criteria says "re-export `write_workspace_rows`", verify the export is present in the diff
+- If criteria says "add validation for user input", verify validation logic is added
+- If criteria says "update database schema", verify schema migration is in the diff
+
+When an acceptance criterion is NOT present in the diff, report it as a finding under the "Missing deliverable" category. Include the specific criterion in your explanation so the PR author can address it before the next round.
 
 ---
 

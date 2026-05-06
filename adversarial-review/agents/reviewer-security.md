@@ -33,7 +33,8 @@ Inspect the **full diff** for the following classes of security issue:
   "diff": {
     "base_ref": "...",
     "round": 1,
-    "files": [...]
+    "files": [...],
+    "acceptance_criteria": ["criterion1", "criterion2"]
   },
   "prior_curated_issues_from_self": [...],
   "round": 1,
@@ -41,7 +42,18 @@ Inspect the **full diff** for the following classes of security issue:
 }
 ```
 
-Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings.
+Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings.
+
+---
+
+## Acceptance Criteria Verification (when present)
+
+If `acceptance_criteria` is present in the input, use it to verify that all stated deliverables appear in the diff. Examples:
+- If criteria says "add authentication check for user input", verify the auth check is present in the diff
+- If criteria says "encrypt sensitive data at rest", verify encryption logic is added
+- If criteria says "rotate API keys", verify key rotation mechanism is in the diff
+
+When an acceptance criterion is NOT present in the diff, report it as a finding under the "Missing deliverable" category. Include the specific criterion in your explanation so the PR author can address it before the next round.
 
 ---
 
