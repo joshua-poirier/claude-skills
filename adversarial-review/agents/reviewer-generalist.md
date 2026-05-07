@@ -51,6 +51,12 @@ Report the following categories of finding:
   / `__all__`, TypeScript `index.ts`, Rust `pub use`)? A cohesive API where
   half the surface requires internal imports is a maintainability and stability
   risk.
+- **Cross-file coupling** — when the diff touches multiple files that reference shared
+  values (config keys, constants, resource IDs, region names, table names), check
+  whether those values are required to stay in sync. Flag cases where a value is
+  hardcoded in file A but variable/overridable in file B: a caller overriding file B's
+  default will silently break file A. Only reason across files that appear in
+  `diff.files` — do not consult the full repository.
 
 **Do NOT report:**
 
