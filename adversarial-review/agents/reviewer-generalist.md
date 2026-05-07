@@ -199,7 +199,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 ### Cross-file Coupling
 
 When the diff modifies two or more files that reference the same logical value, verify
-that hardcoded literals in one file cannot silently diverge from parameterised values
+that hardcoded literals in one file do not silently diverge from parameterised values
 in another.
 
 **Example pattern (IaC backend vs. module variables):**
@@ -222,8 +222,15 @@ Report this as a `medium` finding targeting the file that hardcodes the value
 (`terraform/backend.tf`), with a suggestion to replace the literal with a variable
 reference (`var.aws_region`, `var.dynamodb_table_name`).
 
+If the hardcoded value in `terraform/backend.tf` has *already diverged* from the live
+variable (e.g., the deployer previously applied `aws_region = "eu-west-1"` and only
+`bootstrap/variables.tf` was updated to reflect that), flag the finding as `high` —
+state locks and remote state would target different regions, producing a broken apply.
+
 **Other contexts where this pattern commonly appears:**
 
 - Service config files referencing a shared constant file changed in the same diff
 - API client files and matching server-side endpoint or base-URL configs
 - Multi-stage pipeline configs where stage A names an artifact produced by stage B
+
+Apply the same `medium`/`high` severity rules and anchor `location.file` to the file containing the hardcoded value.
