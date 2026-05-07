@@ -195,3 +195,35 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 ### Empty Collections
 
 - **Empty collection → semantic degradation** — when code branches on `if not collection`, verify the empty branch produces a *semantically valid* result, not just a non-crashing one. Silent degradation patterns to look for: schema-less batches, zero-column DataFrames, None sentinels where empty collections are expected, missing type information that makes the result unreadable downstream.
+
+### Cross-file Coupling
+
+When the diff modifies two or more files that reference the same logical value, verify
+that hardcoded literals in one file cannot silently diverge from parameterised values
+in another.
+
+**Example pattern (IaC backend vs. module variables):**
+
+`terraform/backend.tf` (hardcoded):
+```hcl
+region         = "us-east-1"
+dynamodb_table = "my-lock-table"
+```
+
+`bootstrap/variables.tf` (parameterised):
+```hcl
+variable "aws_region"           { default = "us-east-1" }
+variable "dynamodb_table_name"  { default = "my-lock-table" }
+```
+
+If a deployer overrides `aws_region = "eu-west-1"` in their `.tfvars`, the backend
+stays pinned to `"us-east-1"` — silent divergence with no error at apply time.
+Report this as a `medium` finding targeting the file that hardcodes the value
+(`terraform/backend.tf`), with a suggestion to replace the literal with a variable
+reference (`var.aws_region`, `var.dynamodb_table_name`).
+
+**Other contexts where this pattern commonly appears:**
+
+- Service config files referencing a shared constant file changed in the same diff
+- API client files and matching server-side endpoint or base-URL configs
+- Multi-stage pipeline configs where stage A names an artifact produced by stage B
