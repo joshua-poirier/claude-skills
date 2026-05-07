@@ -65,3 +65,25 @@ def test_run_shell_error_propagates():
 
     with pytest.raises(RuntimeError, match="git not found"):
         check_deletion_integrity("origin/main", failing_runner)
+
+
+def test_ls_files_uses_end_of_options_separator():
+    # Paths starting with '-' must be preceded by '--' to prevent option injection.
+    # This test fails if the implementation drops the '--' separator.
+    commands_seen: list[list[str]] = []
+
+    def run_shell(cmd: list[str]) -> str:
+        commands_seen.append(cmd)
+        if "--diff-filter=D" in cmd:
+            return "-deleted-file.py"
+        return "-deleted-file.py"
+
+    check_deletion_integrity("origin/main", run_shell)
+
+    ls_files_calls = [c for c in commands_seen if "ls-files" in c]
+    assert ls_files_calls, "Expected at least one git ls-files call"
+    for cmd in ls_files_calls:
+        assert "--" in cmd, f"'--' separator missing from ls-files command: {cmd}"
+        assert cmd.index("--") < cmd.index("-deleted-file.py"), (
+            f"'--' must precede the path in: {cmd}"
+        )

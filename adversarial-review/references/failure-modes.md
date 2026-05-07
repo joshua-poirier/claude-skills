@@ -155,6 +155,8 @@ Implementer error: missing verdict for issue(s) <id list>.
 
 **Condition:** The `--dry-run` CLI flag is passed, or `review.mode: dry-run` is set in `.adversarial-review.yaml`.
 
+**Action:** Execute a single-round inspection only. After Phase B of round 1 completes, print the curated ledger to stdout and stop. No file edits are made. No publish attempt is made. Record publish status as `skipped:dry-run` in the run summary. The `.adversarial-review/` working directory is written (for inspection), but `implement-review` is not invoked and `verdicts-round-1.json` is not created.
+
 ---
 
 ## 14. Merge-Reintroduced Deletions
@@ -172,5 +174,3 @@ Run `git rm <path>` for each and commit before re-running the review.
 ```
 
 Replace `<path1>`, `<path2>`, … with the actual offending paths. No agents are dispatched. The run exits without writing any review output. This is a hard gate — reviewing stale state produces misleading results.
-
-**Action:** Execute a single-round inspection only. After Phase B of round 1 completes, print the curated ledger to stdout and stop. No file edits are made. No publish attempt is made. Record publish status as `skipped:dry-run` in the run summary. The `.adversarial-review/` working directory is written (for inspection), but `implement-review` is not invoked and `verdicts-round-1.json` is not created.
