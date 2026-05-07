@@ -115,13 +115,13 @@ def check_entrypoint_still_registered(group_name: str) -> str | None:
     try:
         result = subprocess.run(  # nosec B603 B607
             [
+                "git",
                 "grep",
-                "-r",
-                "--include=pyproject.toml",
                 "-l",
                 "-F",
                 f'project.entry-points."{group_name}"',
-                ".",
+                "--",
+                "**/pyproject.toml",
             ],
             capture_output=True,
             text=True,
