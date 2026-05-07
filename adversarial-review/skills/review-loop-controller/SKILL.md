@@ -335,6 +335,8 @@ Verdicts:
 Open issue IDs:
 - AR-<id> (if any open issues remain)
 
+Head drift: <"none" if head_drifted is false; "detected — review may have operated on stale state" if head_drifted is true>
+
 <details>
 <summary>Per-round summaries</summary>
 Round 1: <meta-critic round_summary>
