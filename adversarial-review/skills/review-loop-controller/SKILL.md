@@ -33,7 +33,11 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ## Round N — Phase A: Context and eligibility
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. The payload may optionally include an `acceptance_criteria` field if a linked issue was found and successfully parsed.
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. Two optional enrichment fields may also be present:
+- `acceptance_criteria` — a list of strings nested **inside** `diff_payload` (i.e., `diff_payload["acceptance_criteria"]`), populated from a linked issue if one was found.
+- `changelog_inconsistencies` — a list of strings at the **top level** of the context-builder output (alongside `diff_payload`, `architecture_docs`, etc.), populated by Step 6b changelog checks.
+
+Both fields are optional — treat them as absent when not present.
 
 **Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
 
@@ -73,6 +77,7 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
+  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
   "round": N
 }
@@ -87,6 +92,7 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
+  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
   "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
   "round": N,
   "security_path_globs": ["..."]
@@ -110,6 +116,7 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
+  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N
@@ -125,6 +132,7 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
+  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
   "notes": "Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.",
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
