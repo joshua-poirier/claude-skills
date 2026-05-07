@@ -30,6 +30,7 @@ This is a thin shim. Its only jobs are **parse → init → hand off**. Do not p
 | `--max-rounds N` | Override round cap |
 | `--reviewers a,b,c` | Run a subset of reviewers (e.g. `generalist,security`) |
 | `--dry-run` | Inspection-only: no file edits, no publish, stops after first curation |
+| `--strict-head` | Turn HEAD drift warning into a hard abort; useful for CI |
 
 If no arguments are provided, apply defaults from `.adversarial-review.yaml` or built-in defaults.
 
