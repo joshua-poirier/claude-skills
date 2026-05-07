@@ -241,6 +241,18 @@ Invoke the `implement-review` skill with:
 
 Wait for `implement-review` to complete before proceeding.
 
+After `implement-review` completes, update `head_sha` in `run.json` to the current HEAD so that legitimate advances within the review loop (implementer commits) do not trigger false drift warnings on the next round's Phase A0:
+
+```python
+python3 -c "
+import json, pathlib, subprocess
+p = pathlib.Path('.adversarial-review/run.json')
+d = json.loads(p.read_text())
+d['head_sha'] = subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode().strip()
+p.write_text(json.dumps(d, indent=2))
+"
+```
+
 ---
 
 ## Round N — Phase C: Post-implementer update
