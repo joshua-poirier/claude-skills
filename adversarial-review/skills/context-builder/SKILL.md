@@ -37,21 +37,23 @@ and stop. Do not proceed to any further step.
 
 ## Step 3 — Deletion integrity check
 
-After obtaining a non-empty diff, verify that every file the diff marks as deleted is actually absent from the index. A merge with the base branch can silently restore deleted files with no conflict markers, causing the diff to look correct while the index is not.
+After obtaining a non-empty diff, use `adversarial-review/scripts/check_deletion_integrity.py` `check_deletion_integrity(base_ref)` to verify that every file the diff marks as deleted is actually absent from the index. A merge with the base branch can silently restore deleted files with no conflict markers, causing the diff to look correct while the index is not.
+
+The helper runs:
 
 ```bash
 git diff <base_ref> --diff-filter=D --name-only
 ```
 
-For each path in that output, run:
+Then for each path in that output:
 
 ```bash
-git ls-files <path>
+git ls-files -- <path>
 ```
 
-If the command returns the path (non-empty output), the file has been restored by a merge and is not actually deleted.
+The `--` end-of-options marker prevents paths beginning with `-` from being interpreted as git options. If the command returns the path (non-empty output), the file has been restored by a merge and is not actually deleted.
 
-**If any paths are present in the index**, abort immediately with FM-class messaging:
+**If any paths are present in the index**, abort immediately per FM-14:
 
 ```
 Warning: the following files are shown as deleted in the diff but are present

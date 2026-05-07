@@ -10,7 +10,7 @@ def _default_runner(cmd: list[str]) -> str:
         raise RuntimeError(
             f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
         )
-    return result.stdout.strip()
+    return result.stdout.rstrip("\n")
 
 
 def check_deletion_integrity(
@@ -35,7 +35,7 @@ def check_deletion_integrity(
 
     offenders = []
     for path in deleted_paths:
-        in_index = run_shell(["git", "ls-files", path])
+        in_index = run_shell(["git", "ls-files", "--", path])
         if in_index:
             offenders.append(path)
 
