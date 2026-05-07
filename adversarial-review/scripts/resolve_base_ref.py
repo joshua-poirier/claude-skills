@@ -1,5 +1,5 @@
 import pathlib
-from typing import Any
+from typing import Any, cast
 
 import yaml
 
@@ -32,5 +32,6 @@ def resolve_base_ref(
     review = config.get("review", {})
     if not isinstance(review, dict):
         return DEFAULT_BASE_REF
-    result = review.get("base_ref", DEFAULT_BASE_REF)
+    typed_review = cast(dict[str, object], review)
+    result = typed_review.get("base_ref", DEFAULT_BASE_REF)
     return result if isinstance(result, str) and result else DEFAULT_BASE_REF

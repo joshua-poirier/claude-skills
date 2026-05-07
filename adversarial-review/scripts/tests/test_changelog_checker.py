@@ -1,5 +1,19 @@
-from changelog_checker import parse_changelog, extract_module_names
+import os
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
+from changelog_checker import (
+    check_entrypoint_still_registered,
+    check_module_still_exists,
+    extract_entrypoint_groups,
+    extract_module_names,
+    parse_changelog,
+    run_changelog_checks,
+)
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
 
 MINIMAL_CHANGELOG = """
 ## [Unreleased]
@@ -56,6 +70,36 @@ CHANGELOG_UNRELEASED_NO_BRACKET = """
 - `no.bracket` removed
 """
 
+CHANGELOG_H4_INSIDE_REMOVED = """
+## [Unreleased]
+
+### Removed
+
+- `real.removal` deleted
+
+#### Details
+
+- Some sub-bullet detail
+"""
+
+SAMPLE_CHANGELOG = """
+## [Unreleased]
+
+### Removed
+
+- `mypackage.utils` module deleted
+- the `mypackage.plugins` entry-point group was retired
+"""
+
+# Patch target shortcuts
+_MOD = "changelog_checker.check_module_still_exists"
+_EP = "changelog_checker.check_entrypoint_still_registered"
+
+
+# ---------------------------------------------------------------------------
+# parse_changelog
+# ---------------------------------------------------------------------------
+
 
 def test_parse_changelog_basic():
     result = parse_changelog(MINIMAL_CHANGELOG)
@@ -87,22 +131,14 @@ def test_parse_changelog_accepts_unreleased_without_brackets():
     assert result == ["`no.bracket` removed"]
 
 
-CHANGELOG_H4_INSIDE_REMOVED = """
-## [Unreleased]
-
-### Removed
-
-- `real.removal` deleted
-
-#### Details
-
-- Some sub-bullet detail
-"""
-
-
 def test_parse_changelog_ignores_items_under_h4():
     result = parse_changelog(CHANGELOG_H4_INSIDE_REMOVED)
     assert result == ["`real.removal` deleted"]
+
+
+# ---------------------------------------------------------------------------
+# extract_module_names
+# ---------------------------------------------------------------------------
 
 
 def test_extract_module_names_single():
@@ -140,30 +176,32 @@ def test_extract_module_names_ignores_trailing_dot():
     assert extract_module_names(items) == []
 
 
-from changelog_checker import extract_entrypoint_groups
+# ---------------------------------------------------------------------------
+# extract_entrypoint_groups
+# ---------------------------------------------------------------------------
 
 
 def test_extract_entrypoint_groups_quoted_after_keyword():
-    items = ['the `substra.data_store` entry-point group was retired']
+    items = ["the `substra.data_store` entry-point group was retired"]
     assert extract_entrypoint_groups(items) == ["substra.data_store"]
 
 
 def test_extract_entrypoint_groups_underscore_variant():
-    items = ['entry_point group `my.plugin` removed']
+    items = ["entry_point group `my.plugin` removed"]
     assert extract_entrypoint_groups(items) == ["my.plugin"]
 
 
 def test_extract_entrypoint_groups_no_keyword():
     # Dotted name without entry-point context → not an entry-point
-    items = ['`foo.bar` module deleted']
+    items = ["`foo.bar` module deleted"]
     assert extract_entrypoint_groups(items) == []
 
 
 def test_extract_entrypoint_groups_multiple_items():
     items = [
-        '`foo.ep` entry-point group retired',
-        'unrelated item',
-        'entry point `bar.ep` removed',
+        "`foo.ep` entry-point group retired",
+        "unrelated item",
+        "entry point `bar.ep` removed",
     ]
     assert extract_entrypoint_groups(items) == ["foo.ep", "bar.ep"]
 
@@ -172,11 +210,12 @@ def test_extract_entrypoint_groups_empty():
     assert extract_entrypoint_groups([]) == []
 
 
-from unittest.mock import patch, MagicMock
-from changelog_checker import check_module_still_exists, check_entrypoint_still_registered
+# ---------------------------------------------------------------------------
+# check_module_still_exists / check_entrypoint_still_registered
+# ---------------------------------------------------------------------------
 
 
-def _make_run(stdout: str, returncode: int = 0):
+def _make_run(stdout: str, returncode: int = 0) -> MagicMock:
     m = MagicMock()
     m.stdout = stdout
     m.returncode = returncode
@@ -206,7 +245,9 @@ def test_check_module_still_exists_handles_subprocess_error():
 
 
 def test_check_entrypoint_still_registered_returns_message_when_found():
-    grep_output = 'storage/duckdb/pyproject.toml:[project.entry-points."substra.data_store"]'
+    grep_output = (
+        'storage/duckdb/pyproject.toml:[project.entry-points."substra.data_store"]'
+    )
     with patch("changelog_checker.subprocess.run") as mock_run:
         mock_run.return_value = _make_run(grep_output, returncode=0)
         result = check_entrypoint_still_registered("substra.data_store")
@@ -228,21 +269,12 @@ def test_check_entrypoint_still_registered_handles_subprocess_error():
     assert result is None
 
 
-import os
-from changelog_checker import run_changelog_checks
+# ---------------------------------------------------------------------------
+# run_changelog_checks
+# ---------------------------------------------------------------------------
 
 
-SAMPLE_CHANGELOG = """
-## [Unreleased]
-
-### Removed
-
-- `mypackage.utils` module deleted
-- the `mypackage.plugins` entry-point group was retired
-"""
-
-
-def test_run_changelog_checks_returns_empty_when_no_changelog(tmp_path):
+def test_run_changelog_checks_returns_empty_when_no_changelog(tmp_path: Path):
     orig = os.getcwd()
     os.chdir(tmp_path)
     try:
@@ -252,27 +284,28 @@ def test_run_changelog_checks_returns_empty_when_no_changelog(tmp_path):
         os.chdir(orig)
 
 
-def test_run_changelog_checks_reads_root_changelog(tmp_path):
+def test_run_changelog_checks_reads_root_changelog(tmp_path: Path):
     (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
     orig = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with patch("changelog_checker.check_module_still_exists", return_value=None), \
-             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+        with patch(_MOD, return_value=None), patch(_EP, return_value=None):
             result = run_changelog_checks([])
         assert result == []
     finally:
         os.chdir(orig)
 
 
-def test_run_changelog_checks_detects_module_inconsistency(tmp_path):
+def test_run_changelog_checks_detects_module_inconsistency(tmp_path: Path):
     (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
     orig = os.getcwd()
     os.chdir(tmp_path)
+    msg = (
+        "CHANGELOG claims `mypackage.utils` was removed, "
+        "but git still tracks: mypackage/utils.py"
+    )
     try:
-        with patch("changelog_checker.check_module_still_exists",
-                   return_value="CHANGELOG claims `mypackage.utils` was removed, but git still tracks: mypackage/utils.py"), \
-             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+        with patch(_MOD, return_value=msg), patch(_EP, return_value=None):
             result = run_changelog_checks([])
         assert len(result) == 1
         assert "mypackage.utils" in result[0]
@@ -280,14 +313,16 @@ def test_run_changelog_checks_detects_module_inconsistency(tmp_path):
         os.chdir(orig)
 
 
-def test_run_changelog_checks_detects_entrypoint_inconsistency(tmp_path):
+def test_run_changelog_checks_detects_entrypoint_inconsistency(tmp_path: Path):
     (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
     orig = os.getcwd()
     os.chdir(tmp_path)
+    msg = (
+        "CHANGELOG claims `mypackage.plugins` entry-point group was retired, "
+        "but still registered in: pyproject.toml"
+    )
     try:
-        with patch("changelog_checker.check_module_still_exists", return_value=None), \
-             patch("changelog_checker.check_entrypoint_still_registered",
-                   return_value="CHANGELOG claims `mypackage.plugins` entry-point group was retired, but still registered in: pyproject.toml"):
+        with patch(_MOD, return_value=None), patch(_EP, return_value=msg):
             result = run_changelog_checks([])
         assert len(result) == 1
         assert "mypackage.plugins" in result[0]
@@ -295,20 +330,19 @@ def test_run_changelog_checks_detects_entrypoint_inconsistency(tmp_path):
         os.chdir(orig)
 
 
-def test_run_changelog_checks_uses_changes_md_fallback(tmp_path):
+def test_run_changelog_checks_uses_changes_md_fallback(tmp_path: Path):
     (tmp_path / "CHANGES.md").write_text(SAMPLE_CHANGELOG)
     orig = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with patch("changelog_checker.check_module_still_exists", return_value=None), \
-             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+        with patch(_MOD, return_value=None), patch(_EP, return_value=None):
             result = run_changelog_checks([])
         assert result == []
     finally:
         os.chdir(orig)
 
 
-def test_run_changelog_checks_uses_diff_file_when_no_root(tmp_path):
+def test_run_changelog_checks_uses_diff_file_when_no_root(tmp_path: Path):
     """If no root CHANGELOG, use a CHANGELOG.md that appears in the diff file list."""
     subdir = tmp_path / "sub"
     subdir.mkdir()
@@ -316,32 +350,29 @@ def test_run_changelog_checks_uses_diff_file_when_no_root(tmp_path):
     orig = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with patch("changelog_checker.check_module_still_exists", return_value=None), \
-             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+        with patch(_MOD, return_value=None), patch(_EP, return_value=None):
             result = run_changelog_checks(["sub/CHANGELOG.md"])
         assert result == []
     finally:
         os.chdir(orig)
 
 
-def test_run_changelog_checks_silently_handles_read_error(tmp_path):
+def test_run_changelog_checks_silently_handles_read_error(tmp_path: Path):
     orig = os.getcwd()
     os.chdir(tmp_path)
     try:
-        # No CHANGELOG.md exists; diff_file_paths points to a non-existent file
         result = run_changelog_checks(["nonexistent/CHANGELOG.md"])
         assert result == []
     finally:
         os.chdir(orig)
 
 
-def test_run_changelog_checks_skips_module_check_for_entrypoint_names(tmp_path):
+def test_run_changelog_checks_skips_module_check_for_entrypoint_names(tmp_path: Path):
     (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
     orig = os.getcwd()
     os.chdir(tmp_path)
     try:
-        with patch("changelog_checker.check_module_still_exists") as mock_mod, \
-             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+        with patch(_MOD) as mock_mod, patch(_EP, return_value=None):
             mock_mod.return_value = None
             run_changelog_checks([])
         called_with = [call.args[0] for call in mock_mod.call_args_list]

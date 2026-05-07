@@ -1,10 +1,13 @@
 import re
-import subprocess
+import subprocess  # nosec B404
 from pathlib import Path
 
 
 def parse_changelog(text: str) -> list[str]:
-    """Extract bullet items from ### Removed under ## [Unreleased] (or ## Unreleased)."""
+    """Extract bullet items from ### Removed under ## [Unreleased] (or ## Unreleased).
+
+    Returns an empty list if no such section is found.
+    """
     if not text:
         return []
 
@@ -17,13 +20,13 @@ def parse_changelog(text: str) -> list[str]:
         stripped = line.strip()
 
         # Match ## [Unreleased] or ## Unreleased (case-insensitive, optional brackets)
-        if re.match(r'^##\s+\[?unreleased\]?$', stripped, re.IGNORECASE):
+        if re.match(r"^##\s+\[?unreleased\]?$", stripped, re.IGNORECASE):
             in_unreleased = True
             in_removed = False
             continue
 
         # Any other ## heading ends the unreleased section
-        if re.match(r'^##\s+', stripped) and not re.match(r'^###', stripped):
+        if re.match(r"^##\s+", stripped) and not re.match(r"^###", stripped):
             if in_unreleased:
                 break
             continue
@@ -32,30 +35,30 @@ def parse_changelog(text: str) -> list[str]:
             continue
 
         # ### Removed heading (case-insensitive)
-        if re.match(r'^###\s+removed$', stripped, re.IGNORECASE):
+        if re.match(r"^###\s+removed$", stripped, re.IGNORECASE):
             in_removed = True
             continue
 
         # Any other ### (or deeper) heading ends the Removed sub-section
-        if re.match(r'^#{3,}\s+', stripped):
+        if re.match(r"^#{3,}\s+", stripped):
             in_removed = False
             continue
 
-        if in_removed and stripped.startswith('- '):
+        if in_removed and stripped.startswith("- "):
             items.append(stripped[2:])
 
     return items
 
 
 def extract_module_names(items: list[str]) -> list[str]:
-    """Extract backtick-quoted Python module paths (contains at least one dot, no ://)."""
-    pattern = re.compile(r'`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`')
+    """Extract backtick-quoted Python module paths (at least one dot, no ://)."""
+    pattern = re.compile(r"`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`")
     seen: set[str] = set()
     results: list[str] = []
     for item in items:
         for match in pattern.finditer(item):
             name = match.group(1)
-            if '://' in name:  # defense-in-depth: unreachable with current regex
+            if "://" in name:  # defense-in-depth: unreachable with current regex
                 continue
             if name not in seen:
                 seen.add(name)
@@ -64,9 +67,11 @@ def extract_module_names(items: list[str]) -> list[str]:
 
 
 def extract_entrypoint_groups(items: list[str]) -> list[str]:
-    """Extract entry-point group names when item contains 'entry-point'/'entry_point'/'entry point'."""
-    ep_keyword = re.compile(r'entry[_\- ]points?', re.IGNORECASE)
-    name_pattern = re.compile(r'`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`')
+    """Extract entry-point group names from items containing entry-point keywords."""
+    ep_keyword = re.compile(r"entry[_\- ]points?", re.IGNORECASE)
+    name_pattern = re.compile(
+        r"`([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)`"
+    )
     seen: set[str] = set()
     results: list[str] = []
     for item in items:
@@ -82,17 +87,16 @@ def extract_entrypoint_groups(items: list[str]) -> list[str]:
 
 def _module_to_paths(module_name: str) -> list[str]:
     """Convert dot-separated module name to candidate filesystem paths."""
-    parts = module_name.replace('.', '/')
+    parts = module_name.replace(".", "/")
     return [f"{parts}.py", f"{parts}/__init__.py"]
 
 
 def check_module_still_exists(module_name: str) -> str | None:
-    """Return inconsistency message if module's path is still tracked in git, else None."""
+    """Return message if module path is still tracked in git, else None."""
     paths = _module_to_paths(module_name)
     try:
-        result = subprocess.run(
-            ["git", "ls-files"] + paths,
-            capture_output=True, text=True, timeout=10
+        result = subprocess.run(  # nosec B603 B607
+            ["git", "ls-files"] + paths, capture_output=True, text=True, timeout=10
         )
         found = [p for p in paths if p in result.stdout]
         if found:
@@ -106,12 +110,20 @@ def check_module_still_exists(module_name: str) -> str | None:
 
 
 def check_entrypoint_still_registered(group_name: str) -> str | None:
-    """Return inconsistency message if entry-point group still appears in any pyproject.toml."""
+    """Return message if entry-point group still appears in any pyproject.toml."""
     try:
-        result = subprocess.run(
-            ["grep", "-r", "--include=pyproject.toml", "-l",
-             f'project.entry-points."{group_name}"', "."],
-            capture_output=True, text=True, timeout=10
+        result = subprocess.run(  # nosec B603 B607
+            [
+                "grep",
+                "-r",
+                "--include=pyproject.toml",
+                "-l",
+                f'project.entry-points."{group_name}"',
+                ".",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         files = [f.strip() for f in result.stdout.splitlines() if f.strip()]
         if files:
@@ -138,10 +150,10 @@ def _find_changelog(diff_file_paths: list[str]) -> Path | None:
 
 
 def run_changelog_checks(diff_file_paths: list[str]) -> list[str]:
-    """Find changelog, parse Removed items, run filesystem checks, return inconsistencies.
+    """Find changelog, parse Removed items, run checks, return inconsistencies.
 
-    Entry-point group names are excluded from the module-existence check to avoid treating
-    routing keys as Python module paths.
+    Entry-point group names are excluded from the module-existence check to avoid
+    treating routing keys as Python module paths.
     """
     changelog_path = _find_changelog(diff_file_paths)
     if changelog_path is None:
