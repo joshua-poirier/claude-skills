@@ -33,7 +33,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ## Round N — Phase A: Context and eligibility
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. The payload may optionally include `acceptance_criteria` (from a linked issue) and `changelog_inconsistencies` (from Step 5b changelog checks). Both fields are optional — treat them as absent when not present.
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. The payload may optionally include `acceptance_criteria` (from a linked issue) and `changelog_inconsistencies` (from Step 6b changelog checks). Both fields are optional — treat them as absent when not present.
 
 **Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
 
