@@ -52,11 +52,15 @@ Report the following categories of finding:
   half the surface requires internal imports is a maintainability and stability
   risk.
 - **Cross-file coupling** — when the diff touches multiple files that reference shared
-  values (config keys, constants, resource IDs, region names, table names), check
+  values (constants, config keys, table names, resource IDs, region names), check
   whether those values are required to stay in sync. Flag cases where a value is
   hardcoded in file A but variable/overridable in file B: a caller overriding file B's
-  default will silently break file A. Only reason across files that appear in
-  `diff.files` — do not consult the full repository.
+  default will silently break file A because file A still uses the hardcoded value.
+  Anchor `location.file` to the file containing the hardcoded value (file A). Flag as
+  `medium` when both files appear in the diff and the hardcoded value still matches
+  the current default (latent divergence risk); flag as `high` if divergence would
+  produce incorrect behaviour on a common deployment path. Only reason across files
+  that appear in `diff.files` — do not consult the full repository.
 
 **Do NOT report:**
 
