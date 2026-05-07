@@ -33,19 +33,20 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ## Round N — Phase A: Context and eligibility
 
-**Step A0: HEAD drift check** — Before any other Phase A work, compare the current branch HEAD to the stamped `head_sha`. Run:
+**Step A0: HEAD drift check** — Before any other Phase A work, compare the current branch HEAD to `head_sha` (already extracted from `run.json` at Pre-flight). If `head_sha` is absent or `null` (backward compatibility with runs started by an older entry-point that does not stamp `head_sha`), skip the drift check and proceed to Step A1.
+
+Otherwise, run:
 
 ```bash
 current=$(git rev-parse HEAD)
-stamped=$(jq -r .head_sha .adversarial-review/run.json)
 ```
 
-If `current != stamped`:
+If `current != head_sha`:
 - Set `head_drifted = true`.
 - Emit this structured warning to the terminal:
   ```
   Warning: branch HEAD has advanced since this review was initialised.
-    Review HEAD : <stamped>
+    Review HEAD : <head_sha>
     Current HEAD: <current>
   The review may be operating on stale state. Re-run /adversarial-review to review the current branch.
   ```
@@ -243,7 +244,7 @@ Wait for `implement-review` to complete before proceeding.
 
 After `implement-review` completes, update `head_sha` in `run.json` to the current HEAD so that legitimate advances within the review loop (implementer commits) do not trigger false drift warnings on the next round's Phase A0:
 
-```python
+```bash
 python3 -c "
 import json, pathlib, subprocess
 p = pathlib.Path('.adversarial-review/run.json')
