@@ -49,7 +49,7 @@ If `current != stamped`:
     Current HEAD: <current>
   The review may be operating on stale state. Re-run /adversarial-review to review the current branch.
   ```
-- If `strict_head` is `true`: abort the run immediately. Do not proceed to Phase A1 or any subsequent phase.
+- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase.
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
 **Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. The payload may optionally include an `acceptance_criteria` field if a linked issue was found and successfully parsed.
