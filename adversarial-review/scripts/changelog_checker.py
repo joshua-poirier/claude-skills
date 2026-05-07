@@ -98,7 +98,8 @@ def check_module_still_exists(module_name: str) -> str | None:
         result = subprocess.run(  # nosec B603 B607
             ["git", "ls-files"] + paths, capture_output=True, text=True, timeout=10
         )
-        found = [p for p in paths if p in result.stdout]
+        tracked = set(result.stdout.splitlines())
+        found = [p for p in paths if p in tracked]
         if found:
             return (
                 f"CHANGELOG claims `{module_name}` was removed, "

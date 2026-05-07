@@ -238,6 +238,14 @@ def test_check_module_still_exists_returns_none_when_absent():
     assert result is None
 
 
+def test_check_module_still_exists_no_false_positive_on_prefix():
+    # "foo/bar.py.bak" contains "foo/bar.py" as a substring — must not match
+    with patch("changelog_checker.subprocess.run") as mock_run:
+        mock_run.return_value = _make_run("foo/bar.py.bak\n")
+        result = check_module_still_exists("foo.bar")
+    assert result is None
+
+
 def test_check_module_still_exists_handles_subprocess_error():
     with patch("changelog_checker.subprocess.run", side_effect=OSError()):
         result = check_module_still_exists("foo.bar")
