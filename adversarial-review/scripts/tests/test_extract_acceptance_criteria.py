@@ -1,5 +1,5 @@
 import json
-import subprocess
+import subprocess  # nosec B404
 from unittest.mock import MagicMock, patch
 
 from extract_acceptance_criteria import (
@@ -78,11 +78,11 @@ class TestExtractLinkedIssueNumber:
         assert result is None
 
 
-class TestFetchIssueBOdy:
+class TestFetchIssueBody:
     """Test fetching issue body via gh CLI."""
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_success(self, mock_run):
+    def test_fetch_issue_body_success(self, mock_run: MagicMock):
         """Successfully fetch issue body."""
         mock_result = MagicMock()
         mock_result.returncode = 0
@@ -99,14 +99,14 @@ class TestFetchIssueBOdy:
         )
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_gh_not_found(self, mock_run):
+    def test_fetch_issue_body_gh_not_found(self, mock_run: MagicMock):
         """Return None when gh command not found."""
         mock_run.side_effect = FileNotFoundError()
         result = fetch_issue_body(123)
         assert result is None
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_non_zero_exit(self, mock_run):
+    def test_fetch_issue_body_non_zero_exit(self, mock_run: MagicMock):
         """Return None when gh returns non-zero exit code."""
         mock_result = MagicMock()
         mock_result.returncode = 1
@@ -116,7 +116,7 @@ class TestFetchIssueBOdy:
         assert result is None
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_invalid_json(self, mock_run):
+    def test_fetch_issue_body_invalid_json(self, mock_run: MagicMock):
         """Return None when JSON response is invalid."""
         mock_result = MagicMock()
         mock_result.returncode = 0
@@ -127,21 +127,21 @@ class TestFetchIssueBOdy:
         assert result is None
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_timeout(self, mock_run):
+    def test_fetch_issue_body_timeout(self, mock_run: MagicMock):
         """Return None when gh command times out."""
         mock_run.side_effect = subprocess.TimeoutExpired("gh", 5)
         result = fetch_issue_body(123)
         assert result is None
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_os_error(self, mock_run):
+    def test_fetch_issue_body_os_error(self, mock_run: MagicMock):
         """Return None on generic OS error."""
         mock_run.side_effect = OSError("Permission denied")
         result = fetch_issue_body(123)
         assert result is None
 
     @patch("subprocess.run")
-    def test_fetch_issue_body_missing_body_field(self, mock_run):
+    def test_fetch_issue_body_missing_body_field(self, mock_run: MagicMock):
         """Return None when response JSON has no body field."""
         mock_result = MagicMock()
         mock_result.returncode = 0
@@ -156,7 +156,7 @@ class TestGetAcceptanceCriteria:
     """Test extraction of acceptance criteria from linked issue."""
 
     @patch("extract_acceptance_criteria.fetch_issue_body")
-    def test_get_acceptance_criteria_success(self, mock_fetch):
+    def test_get_acceptance_criteria_success(self, mock_fetch: MagicMock):
         """Successfully extract criteria from issue."""
         issue_body = """## Acceptance Criteria
 - [ ] Item 1
@@ -168,14 +168,14 @@ class TestGetAcceptanceCriteria:
         assert result == ["Item 1", "Item 2"]
 
     @patch("extract_acceptance_criteria.fetch_issue_body")
-    def test_get_acceptance_criteria_fetch_fails(self, mock_fetch):
+    def test_get_acceptance_criteria_fetch_fails(self, mock_fetch: MagicMock):
         """Return None when fetch fails."""
         mock_fetch.return_value = None
         result = get_acceptance_criteria(123)
         assert result is None
 
     @patch("extract_acceptance_criteria.fetch_issue_body")
-    def test_get_acceptance_criteria_no_criteria_in_body(self, mock_fetch):
+    def test_get_acceptance_criteria_no_criteria_in_body(self, mock_fetch: MagicMock):
         """Return None when body has no criteria."""
         issue_body = "Just a regular issue with no acceptance criteria."
         mock_fetch.return_value = issue_body

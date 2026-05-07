@@ -16,7 +16,7 @@ class TestParseAcceptanceCriteria:
         assert result == [
             "First requirement",
             "Second requirement",
-            "Third requirement"
+            "Third requirement",
         ]
 
     def test_parse_acceptance_criteria_stops_at_next_heading(self):
@@ -104,8 +104,10 @@ Other content
         result = parse_acceptance_criteria(body)
         assert result == ["Item with colon heading"]
 
-    def test_parse_acceptance_criteria_pre_heading_items_ignored_when_heading_exists(self):
-        """Pre-heading items NOT collected when acceptance criteria heading is present."""
+    def test_parse_acceptance_criteria_pre_heading_items_ignored_when_heading_exists(  # noqa: E501
+        self,
+    ):
+        """Pre-heading items NOT collected when heading is present."""
         body = """- [ ] Pre-heading item 1
 - [ ] Pre-heading item 2
 
@@ -118,7 +120,9 @@ Some content
         result = parse_acceptance_criteria(body)
         assert result == ["Actual acceptance item"]
 
-    def test_parse_acceptance_criteria_pre_heading_items_collected_without_heading(self):
+    def test_parse_acceptance_criteria_pre_heading_items_collected_without_heading(  # noqa: E501
+        self,
+    ):
         """Pre-heading items ARE collected when NO heading exists."""
         body = """Some introduction
 - [ ] Item without heading 1
@@ -169,7 +173,8 @@ No checklist items here.
         assert result == []
 
     def test_parse_acceptance_criteria_multiple_sections(self):
-        """Extract only from acceptance criteria section when multiple similar sections exist."""
+        """Extract only from acceptance criteria section when multiple similar
+        sections exist."""
         body = """## Requirements
 - [ ] Requirement 1
 - [ ] Requirement 2
@@ -251,7 +256,7 @@ Content
 - [ ] Another proper item
 """
         result = parse_acceptance_criteria(body)
-        # Function strips leading whitespace before checking for "- [ ]", so indented items are captured too
+        # strips leading whitespace before "- [ ]", so indented items are captured
         assert "Proper item" in result
         assert "This is indented" in result
         assert "Another proper item" in result

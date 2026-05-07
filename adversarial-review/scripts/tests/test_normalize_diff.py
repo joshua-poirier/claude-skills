@@ -191,7 +191,7 @@ def test_diff_payload_with_acceptance_criteria():
         "base_ref": "origin/main",
         "round": 1,
         "files": [],
-        "acceptance_criteria": ["Item 1", "Item 2"]
+        "acceptance_criteria": ["Item 1", "Item 2"],
     }
     # This should not raise a TypedDict validation error
     assert payload["acceptance_criteria"] == ["Item 1", "Item 2"]
@@ -199,10 +199,6 @@ def test_diff_payload_with_acceptance_criteria():
 
 def test_diff_payload_without_acceptance_criteria():
     """Verify DiffPayload works without acceptance_criteria field (optional)."""
-    payload = {
-        "base_ref": "origin/main",
-        "round": 1,
-        "files": []
-    }
+    payload: dict[str, object] = {"base_ref": "origin/main", "round": 1, "files": []}
     # Should work fine — acceptance_criteria is optional
     assert "acceptance_criteria" not in payload

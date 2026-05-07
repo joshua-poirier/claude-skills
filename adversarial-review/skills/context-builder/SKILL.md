@@ -105,6 +105,20 @@ For each glob pattern in `architecture.docs`:
 
 If no files are found across all patterns, set `architecture_docs = []`.
 
+## Step 6b — Detect changelog inconsistencies (optional enrichment)
+
+This step is enrichment only. If parsing fails or no changelog is found, omit the field silently and continue.
+
+1. Extract `file["path"]` from each entry in `diff_payload["files"]` to produce a list of path strings (each `FileEntry` is an object with `path`, `side`, `hunks`, and `renamed_from` fields — only `path` is needed here).
+2. Call `run_changelog_checks(diff_file_paths)` from `adversarial-review/scripts/changelog_checker.py`, passing the collected paths. This function:
+   - Looks for `CHANGELOG.md` or `CHANGES.md` in the repo root first, then in the diff file list.
+   - Parses `### Removed` items under `## [Unreleased]` (or `## Unreleased`).
+   - Checks each claimed module deletion via `git ls-files`.
+   - Checks each claimed entry-point retirement by grepping all `pyproject.toml` files.
+   - Returns a list of human-readable inconsistency strings.
+3. If the result list is non-empty, store as `changelog_inconsistencies`.
+4. If the result list is empty or any exception is raised, omit `changelog_inconsistencies` entirely.
+
 ## Step 7 — Derive architecture scope map
 
 Apply the following token extraction grammar to the full text of all architecture docs:
@@ -149,12 +163,15 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1", "Item 2"] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"] },
   "architecture_docs": [...],
   "architecture_scope_map": [...],
-  "security_path_globs": [...]
+  "security_path_globs": [...],
+  "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"]
 }
 ```
+
+The `changelog_inconsistencies` field is optional. Omit it entirely (do not set to `[]`) when no inconsistencies were found or when the step was skipped.
 
 ## Important constraints
 

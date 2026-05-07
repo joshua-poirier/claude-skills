@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404
 from collections.abc import Callable
 
 
 def _default_runner(cmd: list[str]) -> str:
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True)  # nosec B603 B607
     if result.returncode != 0:
         raise RuntimeError(
             f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
@@ -33,7 +33,7 @@ def check_deletion_integrity(
     raw = run_shell(["git", "diff", base_ref, "--diff-filter=D", "--name-only"])
     deleted_paths = [p for p in raw.splitlines() if p.strip()]
 
-    offenders = []
+    offenders: list[str] = []
     for path in deleted_paths:
         in_index = run_shell(["git", "ls-files", "--", path])
         if in_index:

@@ -42,10 +42,10 @@ def parse_acceptance_criteria(issue_body: str) -> list[str]:
         return []
 
     lines = issue_body.splitlines()
-    criteria = []
+    criteria: list[str] = []
     in_acceptance_section = False
     found_heading = False
-    pre_heading_items = []
+    pre_heading_items: list[str] = []
 
     for line in lines:
         stripped = line.strip()

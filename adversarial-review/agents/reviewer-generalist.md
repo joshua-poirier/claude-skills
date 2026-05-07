@@ -51,6 +51,17 @@ Report the following categories of finding:
   / `__all__`, TypeScript `index.ts`, Rust `pub use`)? A cohesive API where
   half the surface requires internal imports is a maintainability and stability
   risk.
+- **Cross-file coupling** — when the diff touches multiple files that reference shared
+  values (constants, config keys, table names, resource IDs, region names), check
+  whether those values are required to stay in sync. Flag cases where a value is
+  hardcoded in file A but variable/overridable in file B: a caller overriding file B's
+  default will silently break file A because file A still uses the hardcoded value.
+  Anchor `location.file` to the file containing the hardcoded value (file A). Flag as
+  `medium` when both files appear in the diff and the hardcoded value still matches
+  the default defined in the parameterised file in this diff (latent divergence risk);
+  flag as `high` when the hardcoded value already diverges from that default (current
+  breakage). Only reason across files that appear in `diff.files` — do not consult the
+  full repository.
 
 **Do NOT report:**
 
@@ -185,3 +196,43 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 ### Empty Collections
 
 - **Empty collection → semantic degradation** — when code branches on `if not collection`, verify the empty branch produces a *semantically valid* result, not just a non-crashing one. Silent degradation patterns to look for: schema-less batches, zero-column DataFrames, None sentinels where empty collections are expected, missing type information that makes the result unreadable downstream.
+
+### Cross-file Coupling
+
+When the diff modifies two or more files that reference the same logical value, verify
+that hardcoded literals in one file do not silently diverge from parameterised values
+in another.
+
+**Example pattern (IaC backend vs. module variables):**
+
+`terraform/backend.tf` (hardcoded):
+```hcl
+region         = "us-east-1"
+dynamodb_table = "my-lock-table"
+```
+
+`bootstrap/variables.tf` (parameterised):
+```hcl
+variable "aws_region"           { default = "us-east-1" }
+variable "dynamodb_table_name"  { default = "my-lock-table" }
+```
+
+If the two files are present in the diff and the literals still match their variable
+defaults, report as `medium`: the values are in sync now but any override of the
+variable will silently diverge. Suggest extracting the backend values to a
+`-backend-config` file or validating their consistency in CI (Terraform backend blocks
+do not support variable interpolation, so `var.*` references cannot be used here).
+
+If the hardcoded value in `terraform/backend.tf` has *already diverged* from the
+default in `bootstrap/variables.tf` as it appears in this diff (e.g., the diff updates
+`aws_region` default to `"eu-west-1"` but leaves the backend hardcoded at
+`"us-east-1"`), flag the finding as `high` — state locks and remote state would target
+different regions, producing a broken apply.
+
+**Other contexts where this pattern commonly appears:**
+
+- Service config files referencing a shared constant file changed in the same diff
+- API client files and matching server-side endpoint or base-URL configs
+- Multi-stage pipeline configs where stage A names an artifact produced by stage B
+
+Apply the same severity rules (`medium` = values currently match the default in this diff but diverge on override; `high` = already diverged in this diff) and anchor `location.file` to the file containing the hardcoded value.
