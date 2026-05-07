@@ -138,7 +138,11 @@ def _find_changelog(diff_file_paths: list[str]) -> Path | None:
 
 
 def run_changelog_checks(diff_file_paths: list[str]) -> list[str]:
-    """Find changelog, parse Removed items, run filesystem checks, return inconsistencies."""
+    """Find changelog, parse Removed items, run filesystem checks, return inconsistencies.
+
+    Entry-point group names are excluded from the module-existence check to avoid treating
+    routing keys as Python module paths.
+    """
     changelog_path = _find_changelog(diff_file_paths)
     if changelog_path is None:
         return []

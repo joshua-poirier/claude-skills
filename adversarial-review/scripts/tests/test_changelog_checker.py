@@ -333,3 +333,19 @@ def test_run_changelog_checks_silently_handles_read_error(tmp_path):
         assert result == []
     finally:
         os.chdir(orig)
+
+
+def test_run_changelog_checks_skips_module_check_for_entrypoint_names(tmp_path):
+    (tmp_path / "CHANGELOG.md").write_text(SAMPLE_CHANGELOG)
+    orig = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        with patch("changelog_checker.check_module_still_exists") as mock_mod, \
+             patch("changelog_checker.check_entrypoint_still_registered", return_value=None):
+            mock_mod.return_value = None
+            run_changelog_checks([])
+        called_with = [call.args[0] for call in mock_mod.call_args_list]
+        assert "mypackage.plugins" not in called_with
+        assert "mypackage.utils" in called_with
+    finally:
+        os.chdir(orig)
