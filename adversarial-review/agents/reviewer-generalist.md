@@ -58,9 +58,10 @@ Report the following categories of finding:
   default will silently break file A because file A still uses the hardcoded value.
   Anchor `location.file` to the file containing the hardcoded value (file A). Flag as
   `medium` when both files appear in the diff and the hardcoded value still matches
-  the current default (latent divergence risk); flag as `high` if divergence would
-  produce incorrect behaviour on a common deployment path. Only reason across files
-  that appear in `diff.files` — do not consult the full repository.
+  the default defined in the parameterised file in this diff (latent divergence risk);
+  flag as `high` when the hardcoded value already diverges from that default (current
+  breakage). Only reason across files that appear in `diff.files` — do not consult the
+  full repository.
 
 **Do NOT report:**
 
@@ -216,16 +217,17 @@ variable "aws_region"           { default = "us-east-1" }
 variable "dynamodb_table_name"  { default = "my-lock-table" }
 ```
 
-If a deployer overrides `aws_region = "eu-west-1"` in their `.tfvars`, the backend
-stays pinned to `"us-east-1"` — silent divergence with no error at apply time.
-Report this as a `medium` finding targeting the file that hardcodes the value
-(`terraform/backend.tf`), with a suggestion to replace the literal with a variable
-reference (`var.aws_region`, `var.dynamodb_table_name`).
+If the two files are present in the diff and the literals still match their variable
+defaults, report as `medium`: the values are in sync now but any override of the
+variable will silently diverge. Suggest extracting the backend values to a
+`-backend-config` file or validating their consistency in CI (Terraform backend blocks
+do not support variable interpolation, so `var.*` references cannot be used here).
 
-If the hardcoded value in `terraform/backend.tf` has *already diverged* from the live
-variable (e.g., the deployer previously applied `aws_region = "eu-west-1"` and only
-`bootstrap/variables.tf` was updated to reflect that), flag the finding as `high` —
-state locks and remote state would target different regions, producing a broken apply.
+If the hardcoded value in `terraform/backend.tf` has *already diverged* from the
+default in `bootstrap/variables.tf` as it appears in this diff (e.g., the diff updates
+`aws_region` default to `"eu-west-1"` but leaves the backend hardcoded at
+`"us-east-1"`), flag the finding as `high` — state locks and remote state would target
+different regions, producing a broken apply.
 
 **Other contexts where this pattern commonly appears:**
 
@@ -233,4 +235,4 @@ state locks and remote state would target different regions, producing a broken 
 - API client files and matching server-side endpoint or base-URL configs
 - Multi-stage pipeline configs where stage A names an artifact produced by stage B
 
-Apply the same `medium`/`high` severity rules and anchor `location.file` to the file containing the hardcoded value.
+Apply the same severity rules (`medium` = values currently match the default in this diff but diverge on override; `high` = already diverged in this diff) and anchor `location.file` to the file containing the hardcoded value.
