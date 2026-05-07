@@ -30,6 +30,7 @@ This is a thin shim. Its only jobs are **parse → init → hand off**. Do not p
 | `--max-rounds N` | Override round cap |
 | `--reviewers a,b,c` | Run a subset of reviewers (e.g. `generalist,security`) |
 | `--dry-run` | Inspection-only: no file edits, no publish, stops after first curation |
+| `--strict-head` | Turn HEAD drift warning into a hard abort; useful for CI |
 
 If no arguments are provided, apply defaults from `.adversarial-review.yaml` or built-in defaults.
 
@@ -73,12 +74,14 @@ Write `.adversarial-review/run.json`:
 {
   "run_id": "<YYYYMMDDTHHmmss UTC>",
   "base_ref": "<resolved ref>",
+  "head_sha": "<output of git rev-parse HEAD>",
   "started_at": "<ISO-8601 timestamp>",
   "mode": "apply | dry-run",
   "publish_summary": "auto | always | never",
   "current_round": 1,
   "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>,
-  "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"]; or list from .adversarial-review.yaml review.reviewers if flag was not passed and config sets it; or null if neither is set>
+  "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"]; or list from .adversarial-review.yaml review.reviewers if flag was not passed and config sets it; or null if neither is set>,
+  "strict_head": <true if --strict-head was passed, false otherwise>
 }
 ```
 
@@ -87,6 +90,8 @@ Set field values from the parsed overrides:
 - `mode`: `"dry-run"` if `--dry-run` was passed, otherwise `"apply"`
 - `publish_summary`: `"never"` if `--no-comment` was passed; otherwise read from `.adversarial-review.yaml` `review.publish_summary`, defaulting to `"auto"`
 - `current_round`: always `1` (the controller owns round transitions)
+- `head_sha`: output of `git rev-parse HEAD` captured at the moment of init (after the wipe and mkdir)
+- `strict_head`: `true` if `--strict-head` was passed, otherwise `false`
 
 ---
 

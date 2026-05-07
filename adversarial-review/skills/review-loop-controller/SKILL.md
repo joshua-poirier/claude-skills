@@ -11,7 +11,7 @@ Orchestrates the full adversarial review loop: context building, parallel review
 
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
-1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), and `reviewers` (JSON array of requested reviewer names, or null if not set).
+1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), `reviewers` (JSON array of requested reviewer names, or null if not set), `head_sha` (the branch HEAD at init), and `strict_head` (boolean, defaults to `false` if absent for backward compatibility). Also initialise `head_drifted = false` — a session-local flag set to `true` if drift is detected at any point during the run.
 2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
@@ -32,6 +32,26 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 ---
 
 ## Round N — Phase A: Context and eligibility
+
+**Step A0: HEAD drift check** — Before any other Phase A work, compare the current branch HEAD to `head_sha` (already extracted from `run.json` at Pre-flight). If `head_sha` is absent or `null` (backward compatibility with runs started by an older entry-point that does not stamp `head_sha`), skip the drift check and proceed to Step A1.
+
+Otherwise, run:
+
+```bash
+current=$(git rev-parse HEAD)
+```
+
+If `current != head_sha`:
+- Set `head_drifted = true`.
+- Emit this structured warning to the terminal:
+  ```
+  Warning: branch HEAD has advanced since this review was initialised.
+    Review HEAD : <head_sha>
+    Current HEAD: <current>
+  The review may be operating on stale state. Re-run /adversarial-review to review the current branch.
+  ```
+- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase.
+- If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
 **Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. Two optional enrichment fields may also be present:
 - `acceptance_criteria` — a list of strings nested **inside** `diff_payload` (i.e., `diff_payload["acceptance_criteria"]`), populated from a linked issue if one was found.
@@ -230,6 +250,18 @@ Invoke the `implement-review` skill with:
 
 Wait for `implement-review` to complete before proceeding.
 
+After `implement-review` completes, update `head_sha` in `run.json` to the current HEAD so that legitimate advances within the review loop (implementer commits) do not trigger false drift warnings on the next round's Phase A0:
+
+```bash
+python3 -c "
+import json, pathlib, subprocess
+p = pathlib.Path('.adversarial-review/run.json')
+d = json.loads(p.read_text())
+d['head_sha'] = subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode().strip()
+p.write_text(json.dumps(d, indent=2))
+"
+```
+
 ---
 
 ## Round N — Phase C: Post-implementer update
@@ -311,6 +343,8 @@ Verdicts:
 
 Open issue IDs:
 - AR-<id> (if any open issues remain)
+
+Head drift: <"none" if head_drifted is false; "detected — review may have operated on stale state" if head_drifted is true>
 
 <details>
 <summary>Per-round summaries</summary>
