@@ -11,7 +11,7 @@ Orchestrates the full adversarial review loop: context building, parallel review
 
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
-1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), and `reviewers` (JSON array of requested reviewer names, or null if not set).
+1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), `reviewers` (JSON array of requested reviewer names, or null if not set), `head_sha` (the branch HEAD at init), and `strict_head` (boolean, defaults to `false` if absent for backward compatibility). Also initialise `head_drifted = false` — a session-local flag set to `true` if drift is detected at any point during the run.
 2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
