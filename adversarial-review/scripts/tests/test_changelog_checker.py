@@ -253,15 +253,15 @@ def test_check_module_still_exists_handles_subprocess_error():
 
 
 def test_check_entrypoint_still_registered_returns_message_when_found():
-    grep_output = (
-        'storage/duckdb/pyproject.toml:[project.entry-points."substra.data_store"]'
-    )
+    # grep -l outputs bare file paths (one per line), not file:match pairs
+    grep_output = "storage/duckdb/pyproject.toml\n"
     with patch("changelog_checker.subprocess.run") as mock_run:
         mock_run.return_value = _make_run(grep_output, returncode=0)
         result = check_entrypoint_still_registered("substra.data_store")
     assert result is not None
     assert "substra.data_store" in result
     assert "storage/duckdb/pyproject.toml" in result
+    assert result.endswith("but still registered in: storage/duckdb/pyproject.toml")
 
 
 def test_check_entrypoint_still_registered_returns_none_when_absent():

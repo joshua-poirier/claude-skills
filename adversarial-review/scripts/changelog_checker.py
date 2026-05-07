@@ -119,6 +119,7 @@ def check_entrypoint_still_registered(group_name: str) -> str | None:
                 "-r",
                 "--include=pyproject.toml",
                 "-l",
+                "-F",
                 f'project.entry-points."{group_name}"',
                 ".",
             ],
@@ -180,7 +181,7 @@ def run_changelog_checks(diff_file_paths: list[str]) -> list[str]:
         if msg:
             inconsistencies.append(msg)
 
-    for group_name in entrypoint_names:
+    for group_name in sorted(entrypoint_names):
         msg = check_entrypoint_still_registered(group_name)
         if msg:
             inconsistencies.append(msg)
