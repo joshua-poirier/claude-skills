@@ -178,6 +178,7 @@ Dispatch the meta-critic agent in the foreground (wait for result). Input:
 ```json
 {
   "round": N,
+  "diff": "<diff_payload from Step A1>",
   "reviewer_outputs": ["<non-blocked reviewer outputs>"],
   "skipped_reviewers": ["<names of skipped reviewers>"]
 }
