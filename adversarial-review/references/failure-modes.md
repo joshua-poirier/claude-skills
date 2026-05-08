@@ -110,7 +110,7 @@ Meta-critic error (round <N>): output could not be parsed. Raw output follows.
 
 The run aborts. No ledger update is applied for this round.
 
-**Phase D exception:** When the Phase D meta-critic (not the main-round meta-critic) returns malformed output or zero curated issues, do NOT abort the run. Log a warning, skip Phase D step D5, and proceed to the Convergence / cap check with the pre-Phase-D ledger state intact.
+**Phase D exception:** When the Phase D meta-critic (not the main-round meta-critic) returns malformed output, do NOT abort the run. Log a warning, skip Phase D step D5, and proceed to the Convergence / cap check with the pre-Phase-D ledger state intact. A valid response with zero curated issues is a normal no-op outcome (no new findings) and must not trigger a warning — skip D5 silently in that case.
 
 ---
 

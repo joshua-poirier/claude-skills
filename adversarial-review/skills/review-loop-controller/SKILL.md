@@ -295,16 +295,22 @@ A non-converged reviewer always runs next round regardless of which files change
 **D1: Skip conditions** — Phase D is skipped when any of the following are true:
 
 - `mode == "dry-run"` (unreachable in practice — the dry-run exit hard-stops before the implementer phase; retained as a defensive check)
-- `git diff <prior_round_baseline> --name-only` produces no output (implementer made no working-tree changes)
-- All verdicts in `.adversarial-review/verdicts-round-N.json` have `verdict` of `rejected` or `deferred`
+- The implementer made no working-tree changes: `git diff <prior_round_baseline> --name-only` produces no output AND `git ls-files --others --exclude-standard` produces no output
 
 ```bash
 git diff <prior_round_baseline> --name-only
+git ls-files --others --exclude-standard
 ```
 
 If any skip condition is met, proceed directly to the Convergence / cap check.
 
-**D2: Build implementer diff payload** — Run:
+**D2: Build implementer diff payload** — First, stage any newly created untracked files with intent-to-add so they appear in the diff:
+
+```bash
+git add -N $(git ls-files --others --exclude-standard 2>/dev/null)
+```
+
+Then run:
 
 ```bash
 git diff <prior_round_baseline>
@@ -350,7 +356,7 @@ Note: security and architecture are not dispatched in Phase D regardless of thei
 
 1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic.
 2. If `canonical_key` matches an existing ledger entry — skip (issue already tracked; do not duplicate).
-3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` following the same `AR-<run_id>-<seq>` format.
+3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`).
 
 Write the updated ledger to `.adversarial-review/ledger.json`.
 
