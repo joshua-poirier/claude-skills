@@ -77,9 +77,9 @@ After the implementer makes changes and verdicts are applied (Stage 2), a target
 **Trigger:** Phase D runs when all three conditions hold:
 - `mode == "apply"`
 - At least one verdict was `accepted` or `modified`
-- `git diff <prior_round_baseline>..HEAD` is non-empty
+- `git diff <prior_round_baseline>` is non-empty (working-tree changes vs baseline)
 
-**Scope:** Only the `generalist` reviewer runs in Phase D, on only the implementer diff (`git diff <prior_round_baseline>..HEAD`). Security and architecture reviewers are not dispatched in Phase D; they remain subject to normal C4 re-engagement rules.
+**Scope:** Only the `generalist` reviewer runs in Phase D, on only the implementer diff (`git diff <prior_round_baseline>`). Security and architecture reviewers are not dispatched in Phase D; they remain subject to normal C4 re-engagement rules.
 
 **Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped.
 

@@ -295,11 +295,11 @@ A non-converged reviewer always runs next round regardless of which files change
 **D1: Skip conditions** — Phase D is skipped when any of the following are true:
 
 - `mode == "dry-run"` (unreachable in practice — the dry-run exit hard-stops before the implementer phase; retained as a defensive check)
-- `git diff <prior_round_baseline>..HEAD --name-only` produces no output (implementer made no file changes)
+- `git diff <prior_round_baseline> --name-only` produces no output (implementer made no working-tree changes)
 - All verdicts in `.adversarial-review/verdicts-round-N.json` have `verdict` of `rejected` or `deferred`
 
 ```bash
-git diff <prior_round_baseline>..HEAD --name-only
+git diff <prior_round_baseline> --name-only
 ```
 
 If any skip condition is met, proceed directly to the Convergence / cap check.
@@ -307,7 +307,7 @@ If any skip condition is met, proceed directly to the Convergence / cap check.
 **D2: Build implementer diff payload** — Run:
 
 ```bash
-git diff <prior_round_baseline>..HEAD
+git diff <prior_round_baseline>
 ```
 
 Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §Output: diff_payload structure). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).

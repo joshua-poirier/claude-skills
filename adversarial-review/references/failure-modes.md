@@ -83,6 +83,8 @@ The run aborts. No agents are dispatched.
 
 **Action:** Mark that reviewer `blocked` with reason `malformed-json`. Capture the raw output (if any) and the parse error or timeout detail in the run summary. The round continues if at least one other reviewer produced valid output and fed the meta-critic. If no reviewer produced valid output this round, treat the round as having no reviewer input and evaluate convergence accordingly (the controller does not auto-advance to the next round on a blank input).
 
+**Phase D exception:** When the Phase D generalist (not a main-round reviewer) returns malformed output, do NOT mark the reviewer `blocked`. Log a warning, skip Phase D steps D4–D5, and proceed to the Convergence / cap check. Phase D is a supplementary pass; its failure must not affect the reviewer's eligibility in subsequent rounds.
+
 ---
 
 ## 7. Missing `prior_issue_actions` Entry
@@ -107,6 +109,8 @@ Meta-critic error (round <N>): output could not be parsed. Raw output follows.
 ```
 
 The run aborts. No ledger update is applied for this round.
+
+**Phase D exception:** When the Phase D meta-critic (not the main-round meta-critic) returns malformed output or zero curated issues, do NOT abort the run. Log a warning, skip Phase D step D5, and proceed to the Convergence / cap check with the pre-Phase-D ledger state intact.
 
 ---
 
