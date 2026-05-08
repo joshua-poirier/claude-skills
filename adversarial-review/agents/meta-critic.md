@@ -27,8 +27,9 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
     "round": 1,
     "files": [
       {
-        "path": "string — repo-relative",
+        "path": "string — repo-relative path, or null for deleted files",
         "side": "new | old",
+        "renamed_from": "string — previous path if renamed, otherwise null",
         "hunks": [
           { "start_line": "integer", "end_line": "integer", "content": ["string — diff lines"] }
         ]
