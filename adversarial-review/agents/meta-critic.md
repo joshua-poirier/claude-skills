@@ -12,15 +12,22 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
 1. Merge overlapping findings across reviewers into one curated issue with combined `sources[]` provenance — but do NOT merge issues that require materially different fixes even if they point at the same file and line range. Two issues are candidates for merging only if the same fix would address both.
 2. Normalize severity — when reviewers disagree on severity for the same issue, use the highest severity reported.
 3. Remove low-signal findings: vague suggestions with no actionable fix, and findings that clearly duplicate a higher-severity finding without adding new information.
-4. Resolve conflicts — when reviewers recommend incompatible fixes for the same issue, pick the safer or more conservative approach. Record every such resolution in `conflicts_resolved[]`.
-5. Assign `root_cause_category` from the controlled vocabulary in `adversarial-review/references/reviewer-domains.md`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
-6. Write a `round_summary` — one paragraph describing what reviewers found this round, what was merged or removed, and the most important open issues remaining.
+4. Before discarding a finding due to a factual location error — do NOT silently discard. When a finding's `location.file` is absent from `diff.files`, or `location.start_line` falls outside the changed line ranges for that file in the diff, check whether the underlying concern survives at a correct location in the diff. If a valid location exists: emit a new curated issue at that location, list the original `source_issue_id` in `sources[]`, and note the reformulation in `explanation` (e.g. "Reformulated from arch-003: original location claim was incorrect; concern about breaking API change preserved at correct location."). If no valid location exists: discard cleanly. In both cases, record the decision in `conflicts_resolved[]` — see Rule 8.
+5. Resolve conflicts — when reviewers recommend incompatible fixes for the same issue, pick the safer or more conservative approach. Record every such resolution in `conflicts_resolved[]`.
+6. Assign `root_cause_category` from the controlled vocabulary in `adversarial-review/references/reviewer-domains.md`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
+7. Write a `round_summary` — one paragraph describing what reviewers found this round, what was merged or removed, and the most important open issues remaining.
 
 ## Input
 
 ```json
 {
   "round": 1,
+  "diff": {
+    "base_ref": "...",
+    "files": [
+      { "path": "string — repo-relative", "hunks": [...] }
+    ]
+  },
   "reviewer_outputs": [
     { "reviewer": "generalist", "issues": [...], "prior_issue_actions": [...] },
     { "reviewer": "security", "issues": [...], "prior_issue_actions": [...] }
@@ -28,6 +35,8 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
   "skipped_reviewers": ["architecture"]
 }
 ```
+
+The `diff.files[].path` values are the ground truth for which files actually changed. Use them to validate reviewer-reported locations.
 
 ## Output
 
@@ -84,3 +93,16 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
 6. `conflicts_resolved` may be an empty array if no conflicts arose this round.
 
 7. Do NOT emit a `prior_issue_actions` field — this field does not exist in the meta-critic output schema (§2 of output-schema.md).
+
+8. Location validation and reformulation: before discarding any finding, check that `location.file` appears in `diff.files[].path` and that `location.start_line` falls within the changed line ranges of that file. If the location is invalid, follow Responsibility 4 — search the diff for a location where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
+
+   ```json
+   {
+     "conflicting_sources": [
+       { "reviewer": "architecture", "source_issue_id": "arch-003" }
+     ],
+     "resolution": "arch-003 claimed __init__.py line 8 imports from substra_sdk.metadata, but that path does not exist in the diff. Underlying concern (breaking public-API change requires CHANGELOG.md entry) survives at CHANGELOG.md. Reformulated as a new curated issue citing arch-003 as source."
+   }
+   ```
+
+   If no reformulation is possible, record the discard reasoning in `resolution` and omit the reformulated issue. Never silently discard a finding with a factual location error — always record the decision in `conflicts_resolved[]`.
