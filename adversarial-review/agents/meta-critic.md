@@ -25,7 +25,9 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
   "diff": {
     "base_ref": "...",
     "files": [
-      { "path": "string — repo-relative", "hunks": [...] }
+      { "path": "string — repo-relative", "hunks": [
+        { "new_start": "integer", "new_lines": "integer", "lines": ["string — unified-diff lines including context"] }
+      ] }
     ]
   },
   "reviewer_outputs": [
@@ -94,7 +96,7 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
 
 7. Do NOT emit a `prior_issue_actions` field — this field does not exist in the meta-critic output schema (§2 of output-schema.md).
 
-8. Location validation and reformulation: before discarding any finding, check that `location.file` appears in `diff.files[].path` and that `location.start_line` falls within the changed line ranges of that file. If the location is invalid, follow Responsibility 4 — search the diff for a location where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
+8. Location validation and reformulation: before discarding any finding, check that `location.file` appears in `diff.files[].path` and that `location.start_line` falls within a changed line range for that file — if either condition fails, the location is invalid. If the location is invalid, follow Responsibility 4 — search the diff for a location where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
 
    ```json
    {
@@ -102,6 +104,22 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
        { "reviewer": "architecture", "source_issue_id": "arch-003" }
      ],
      "resolution": "arch-003 claimed __init__.py line 8 imports from substra_sdk.metadata, but that path does not exist in the diff. Underlying concern (breaking public-API change requires CHANGELOG.md entry) survives at CHANGELOG.md. Reformulated as a new curated issue citing arch-003 as source."
+   }
+   ```
+
+   The corresponding reformulated curated issue emitted alongside this entry must carry the original finding in `sources[]`:
+
+   ```json
+   {
+     "root_cause_category": "architecture-api-contract-violation",
+     "severity": "high",
+     "title": "Breaking MetadataStore API change missing from CHANGELOG.md",
+     "explanation": "Reformulated from arch-003: original location claim was incorrect (file not in diff). Underlying concern — MetadataStore now resolves to a different class, a breaking public-API change — survives at CHANGELOG.md.",
+     "suggestion": "Add a '### Changed → **Breaking:**' entry to CHANGELOG.md documenting the MetadataStore class change.",
+     "location": { "file": "CHANGELOG.md", "side": "new", "start_line": 1, "end_line": 1 },
+     "sources": [
+       { "reviewer": "architecture", "source_issue_id": "arch-003", "round": 1 }
+     ]
    }
    ```
 
