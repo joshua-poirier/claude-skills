@@ -310,7 +310,7 @@ If any skip condition is met, proceed directly to the Convergence / cap check.
 git diff <prior_round_baseline>..HEAD
 ```
 
-Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §context-builder Output). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).
+Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §Output: diff_payload structure). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).
 
 **D3: Dispatch generalist on implementer diff** — Use the same dispatch mechanics as the Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool). Build the generalist input:
 
