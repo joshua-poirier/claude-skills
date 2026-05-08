@@ -294,7 +294,7 @@ A non-converged reviewer always runs next round regardless of which files change
 
 **D1: Skip conditions** — Phase D is skipped when any of the following are true:
 
-- `mode == "dry-run"` (the dry-run exit already stopped before the implementer; this guard is belt-and-suspenders)
+- `mode == "dry-run"` (unreachable in practice — the dry-run exit hard-stops before the implementer phase; retained as a defensive check)
 - `git diff <prior_round_baseline>..HEAD --name-only` produces no output (implementer made no file changes)
 - All verdicts in `.adversarial-review/verdicts-round-N.json` have `verdict` of `rejected` or `deferred`
 
@@ -310,7 +310,7 @@ If any skip condition is met, proceed directly to the Convergence / cap check.
 git diff <prior_round_baseline>..HEAD
 ```
 
-Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §context-builder Output). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round).
+Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §context-builder Output). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).
 
 **D3: Dispatch generalist on implementer diff** — Use the same dispatch mechanics as the Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool). Build the generalist input:
 
@@ -328,7 +328,7 @@ Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structur
 
 Use `resolve_model("generalist", N)` for model selection. Dispatch in the **foreground** (no `run_in_background`) — Phase D is a sequential pass.
 
-Omit `prior_curated_issues_from_self` — this is a fresh pass on newly-written code, not a re-evaluation of prior issues.
+Omit `prior_curated_issues_from_self` — this is a fresh pass on newly-written code, not a re-evaluation of prior issues. Also omit `acceptance_criteria` and `changelog_inconsistencies` — this pass reviews implementer-written code, not the original PR context.
 
 If the generalist returns malformed JSON — log a warning and skip D4–D5. Phase D errors are non-fatal: proceed to the Convergence / cap check without aborting the run.
 
@@ -344,6 +344,8 @@ If the generalist returns malformed JSON — log a warning and skip D4–D5. Pha
 
 Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON or zero curated issues — skip D5 and proceed to the Convergence / cap check.
 
+Note: security and architecture are not dispatched in Phase D regardless of their overall run eligibility — Phase D is always a generalist-only pass.
+
 **D5: Integrate new findings into ledger** — For each curated issue from D4:
 
 1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic.
@@ -352,7 +354,7 @@ Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON
 
 Write the updated ledger to `.adversarial-review/ledger.json`.
 
-Recompute convergence — if any new open issue at or above `min_severity` was added, the generalist is no longer converged and the run will continue to round N+1.
+Recompute convergence using the B5 formula: the generalist is `converged` when no `open` curated issue at or above `min_severity` is attributable to it. Apply this formula now — if new open issues were added in step 3, the generalist will no longer be converged and the run will continue to round N+1.
 
 ---
 
