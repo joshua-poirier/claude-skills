@@ -12,7 +12,7 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
 1. Merge overlapping findings across reviewers into one curated issue with combined `sources[]` provenance — but do NOT merge issues that require materially different fixes even if they point at the same file and line range. Two issues are candidates for merging only if the same fix would address both.
 2. Normalize severity — when reviewers disagree on severity for the same issue, use the highest severity reported.
 3. Remove low-signal findings: vague suggestions with no actionable fix, and findings that clearly duplicate a higher-severity finding without adding new information.
-4. Before discarding a finding due to a factual location error — do NOT silently discard. When a finding's `location.file` is absent from `diff.files`, or `location.start_line` falls outside the changed line ranges for that file in the diff, check whether the underlying concern survives at a correct location in the diff. If a valid location exists: emit a new curated issue at that location, list the original `source_issue_id` in `sources[]`, and note the reformulation in `explanation` (e.g. "Reformulated from arch-003: original location claim was incorrect; concern about breaking API change preserved at correct location."). If no valid location exists: discard cleanly. In both cases, record the decision in `conflicts_resolved[]` — see Rule 8.
+4. Before discarding a finding due to a factual location error — do NOT silently discard. When a finding's `location.file` is absent from `diff.files`, or the full `location.start_line..location.end_line` range does not fall within any single hunk's `start_line..end_line` for that file in the diff, check whether the underlying concern survives at a correct location in the diff. If a valid location exists: emit a new curated issue at that location, list the original `source_issue_id` in `sources[]`, and note the reformulation in `explanation` (e.g. "Reformulated from arch-003: original location claim was incorrect; concern about breaking API change preserved at correct location."). If no valid location exists: discard cleanly. In both cases, record the decision in `conflicts_resolved[]` — see Rule 8.
 5. Resolve conflicts — when reviewers recommend incompatible fixes for the same issue, pick the safer or more conservative approach. Record every such resolution in `conflicts_resolved[]`.
 6. Assign `root_cause_category` from the controlled vocabulary in `adversarial-review/references/reviewer-domains.md`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
 7. Write a `round_summary` — one paragraph describing what reviewers found this round, what was merged or removed, and the most important open issues remaining.
@@ -24,11 +24,17 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
   "round": 1,
   "diff": {
     "base_ref": "...",
+    "round": 1,
     "files": [
-      { "path": "string — repo-relative", "hunks": [
-        { "new_start": "integer", "new_lines": "integer", "lines": ["string — unified-diff lines including context"] }
-      ] }
-    ]
+      {
+        "path": "string — repo-relative",
+        "side": "new | old",
+        "hunks": [
+          { "start_line": "integer", "end_line": "integer", "content": ["string — diff lines"] }
+        ]
+      }
+    ],
+    "acceptance_criteria": ["string — optional, omitted when absent"]
   },
   "reviewer_outputs": [
     { "reviewer": "generalist", "issues": [...], "prior_issue_actions": [...] },
@@ -92,11 +98,11 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
 
 5. Preserve `sources[]` provenance exactly — each source entry records the originating reviewer name and the `source_issue_id` from that reviewer's raw output. Do not drop or alter source entries when merging.
 
-6. `conflicts_resolved` may be an empty array if no conflicts arose this round.
+6. `conflicts_resolved` may be an empty array when no conflicts or location errors arose this round.
 
 7. Do NOT emit a `prior_issue_actions` field — this field does not exist in the meta-critic output schema (§2 of output-schema.md).
 
-8. Location validation and reformulation: before discarding any finding, check that `location.file` appears in `diff.files[].path` and that `location.start_line` falls within a changed line range for that file — if either condition fails, the location is invalid. If the location is invalid, follow Responsibility 4 — search the diff for a location where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
+8. Location validation and reformulation: before discarding any finding, check that `location.file` appears in `diff.files[].path` and that the full `location.start_line..location.end_line` range falls within a single hunk's `start_line..end_line` for that file — if either condition fails, the location is invalid. If the location is invalid, follow Responsibility 4 — search the diff for a location where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
 
    ```json
    {
