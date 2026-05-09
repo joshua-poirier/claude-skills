@@ -69,7 +69,26 @@ Do not dispatch any reviewer. This is a hard gate — reviewing stale state prod
 
 ## Step 4 — Parse the diff
 
-Use `adversarial-review/scripts/normalize_diff.py` `parse_diff()` function to parse raw diff text into the structured payload:
+**Before calling `parse_diff()`**, verify the script exists at its absolute path.
+
+When this skill runs, the runtime provides a "Base directory for this skill" line in context (e.g., `Base directory for this skill: /path/to/skills/context-builder`). Resolve the script path as:
+
+```
+<base_dir>/../../scripts/normalize_diff.py
+```
+
+Use the Read tool on that absolute path to confirm the file exists. Do NOT fall back to a relative path or attempt to locate the script relative to the repository under review.
+
+If the file is **not found**, stop immediately per FM-16:
+
+```
+adversarial-review/scripts/normalize_diff.py not found.
+This script is required to parse the diff. See adversarial-review/scripts/README.md for setup.
+```
+
+Do NOT fall back to manual diff assembly. Do not dispatch any reviewer.
+
+If the file **is found**, call `parse_diff()` using that absolute path to parse raw diff text into the structured payload:
 
 ```json
 {

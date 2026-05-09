@@ -194,3 +194,18 @@ Warning: post-apply reviewer returned malformed output (round <N>). Skipping pos
 ```
 
 The run is NOT aborted. All issues accumulated in previous phases remain in the ledger unchanged. Phase C5 (convergence recomputation) proceeds normally. The malformed output is captured in the run summary for debugging. The `review-loop-controller` skill references this condition as FM-15.
+
+---
+
+## 16. Missing `normalize_diff.py`
+
+**Condition:** `adversarial-review/scripts/normalize_diff.py` is not found at the absolute path derived from the plugin's install location (see Step 4 of `context-builder/SKILL.md` for derivation).
+
+**Action:** Abort immediately with:
+
+```
+adversarial-review/scripts/normalize_diff.py not found.
+This script is required to parse the diff. See adversarial-review/scripts/README.md for setup.
+```
+
+Do not fall back to manual diff assembly. Do not dispatch any reviewer. Truncated diff content produces false positives and false negatives that are worse than an explicit failure.
