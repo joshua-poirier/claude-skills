@@ -7,7 +7,7 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 | Script | Purpose |
 |--------|---------|
 | `normalize_diff.py` | Parses raw `git diff` output into the structured `DiffPayload` used by all reviewers. Required by `context-builder`. |
-| `check_deletion_integrity.py` | Verifies that files marked as deleted in the diff are truly absent from the git index. |
+| `check_deletion_integrity.py` | Detects files marked as deleted in the diff that are still present in the git index (merge-reintroduced paths). |
 | `changelog_checker.py` | Detects inconsistencies between `CHANGELOG.md` entries and actual repository state. |
 | `extract_acceptance_criteria.py` | Parses acceptance criteria from linked GitHub issue bodies. |
 | `resolve_base_ref.py` | Resolves git base refs for diff computation. |
