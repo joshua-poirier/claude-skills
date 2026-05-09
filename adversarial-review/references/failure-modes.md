@@ -178,3 +178,19 @@ Run `git rm <path>` for each and commit before re-running the review.
 ```
 
 Replace `<path1>`, `<path2>`, … with the actual offending paths. No agents are dispatched. The run exits without writing any review output. This is a hard gate — reviewing stale state produces misleading results.
+
+---
+
+## 15. Post-Apply Reviewer Returns Malformed Output
+
+**Phase:** C4
+
+**Condition:** The post-apply-generalist agent's output cannot be parsed as valid JSON, or the parsed object is missing the `issues` key.
+
+**Action:** Emit a warning and skip the remainder of Phase C4 for this round:
+
+```
+Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
+```
+
+The run is NOT aborted. All issues accumulated in previous phases remain in the ledger unchanged. Phase C5 (convergence recomputation) proceeds normally. The malformed output is captured in the run summary for debugging. The `review-loop-controller` skill references this condition as FM-15.

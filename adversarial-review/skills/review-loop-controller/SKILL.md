@@ -82,7 +82,7 @@ No eligible reviewers. Check that at least one reviewer is not excluded by --rev
 
 **Dispatch mechanics:** Reviewer agents are prompt files, not registered skills. To dispatch one:
 1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
-2. Strip the YAML frontmatter block — everything between the opening `---` and closing `---` lines, inclusive.
+2. Strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body).
 3. Append the structured JSON input (see below) to the stripped prompt text.
 4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
@@ -242,7 +242,7 @@ Before invoking the implementer, record the current HEAD commit SHA as `prior_ro
 git rev-parse HEAD
 ```
 
-This SHA is used in Phase C4 to diff only what the implementer changed this round.
+This SHA is used in Phase C4 (post-apply pass) and Phase C5 (re-engagement eligibility) to diff what the implementer changed this round.
 
 Invoke the `implement-review` skill with:
 - All open curated issues from the ledger (all severities — no `min_severity` filter; the implementer must verdict every open issue)
@@ -279,7 +279,93 @@ Verify every `open` issue the implementer was given has a verdict entry. `<id li
 
 **C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
 
-**C4:** Recompute convergence and eligibility. Run `git diff <prior_round_baseline>` to determine which files the implementer touched. Re-engage converged reviewers per `references/iteration-policy.md` §Re-Engagement Rules:
+**C4:** Post-apply re-review pass. Run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
+
+If `DiffPayload.files` is non-empty:
+
+1. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
+
+2. Build the input:
+   ```json
+   {
+     "diff": {
+       "base_ref": "<prior_round_baseline>",
+       "round": N,
+       "files": [...]
+     },
+     "existing_ledger_issues": [
+       { "id": "AR-...", "title": "...", "location": { "file": "...", "start_line": N, "end_line": N } }
+     ],
+     "round": N
+   }
+   ```
+   `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
+
+3. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`).
+
+4. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, and skip the rest of Phase C4 (do not abort the run):
+   ```
+   Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
+   ```
+
+5. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 6g each time a new issue is appended.
+
+6. For each issue in the agent's `issues[]` array:
+
+   a. **Validate `root_cause_category`:** If the value is not in the controlled vocabulary loaded in step 1 — drop this issue and emit a warning:
+      ```
+      Warning: post-apply reviewer emitted unknown root_cause_category "<value>" (round <N>, issue <i>). Dropping.
+      ```
+      Do not add the issue to the ledger.
+
+   b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`. If `diff_snippet()` returns an empty list (file or line range not found in the diff), drop the issue and emit a warning: `Warning: post-apply reviewer emitted location not found in diff (round <N>, issue <i>). Dropping.`
+
+   c. Compute `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` using Python's `hashlib.sha1`. Prefix result with `sha1:` (same format as Phase B2 — e.g. `sha1:abc123...`).
+
+   d. If `canonical_key` is in `seen_canonical_keys` — skip this issue (already tracked, either from a prior ledger entry or an earlier issue in this batch).
+
+   e. Assign a new `id = AR-<run_id>-<seq>` where `seq` continues the run-wide sequence counter (the same counter used in Phase B3 — do not reset it), zero-padded to 3 digits (e.g. `AR-20260504T153022-007`).
+
+   f. Create a curated issue:
+      ```json
+      {
+        "id": "AR-<run_id>-<seq>",
+        "canonical_key": "sha1:<hex>",
+        "root_cause_category": "<from agent output>",
+        "severity": "<from agent output>",
+        "title": "<from agent output>",
+        "explanation": "<from agent output>",
+        "suggestion": "<from agent output>",
+        "location": {
+          "file": "<from agent output>",
+          "side": "<from agent output>",
+          "start_line": 42,
+          "end_line": 45,
+          "snippet_fingerprint": "sha1:<hex>"
+        },
+        "sources": [
+          {
+            "reviewer": "generalist",
+            "source_issue_id": "post-apply-<N>-<i>",
+            "round": N
+          }
+        ],
+        "status": "open",
+        "first_seen_round": N,
+        "last_seen_round": N
+      }
+      ```
+      `side` is taken from agent output (not hardcoded). Valid values are `"new"` and `"old"` — if the agent emits any other value, drop the issue and emit a warning. `severity` must be one of `"critical"`, `"high"`, `"medium"`, `"low"`, `"info"` — if the agent emits any other value, drop the issue and emit a warning. `<i>` is the 0-based index of this issue in the agent's `issues[]` array.
+
+      **Attribution note:** Issues are attributed to `reviewer: "generalist"`. This means the next-round generalist will receive them in `prior_curated_issues_from_self` and must emit `prior_issue_actions` for them. This is intentional — the regressions exist in files that are part of the full PR diff, so the generalist can evaluate them in full-PR context on the next round.
+
+   g. Append this curated issue to the ledger array. Add `canonical_key` to `seen_canonical_keys`.
+
+7. Write the updated ledger to `.adversarial-review/ledger.json`. If `issues[]` was empty or all issues were dropped by validation/deduplication, the ledger is written unchanged — this is a no-op but keeps the phase's completion boundary clean.
+
+After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in C4 are already in the ledger and will be counted by C5's convergence check.
+
+**C5:** Recompute convergence and eligibility. Run `git diff <prior_round_baseline>` to determine which files the implementer touched. Re-engage converged reviewers per `references/iteration-policy.md` §Re-Engagement Rules:
 
 | Reviewer | Re-engages when implementer touched... |
 |---|---|
