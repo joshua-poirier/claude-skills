@@ -123,6 +123,7 @@ This page summarises the responsibility, constraints, and interface of every age
 ```
 {
   round,
+  diff,
   reviewer_outputs[],
   skipped_reviewers[]
 }

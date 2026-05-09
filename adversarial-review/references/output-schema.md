@@ -89,8 +89,9 @@ The meta-critic agent consolidates raw reviewer issues into a deduplicated, prio
 **Rules:**
 
 - `root_cause_category` MUST be from `references/reviewer-domains.md`.
-- `conflicts_resolved` may be an empty array.
+- `conflicts_resolved` may be an empty array when no conflicts or location errors arose this round.
 - The meta-critic does NOT assign `id`, `canonical_key`, or `snippet_fingerprint`.
+- When a finding is discarded or reformulated due to a factual location error (the claimed `location.file` is absent from both `diff.files[].path` and `diff.files[].renamed_from` (note: a match via `renamed_from` is a tolerated pre-rename reference — reviewers are expected to use canonical `path` per the context-builder contract, but the meta-critic normalizes silently rather than treating it as an error), or the full `location.start_line..location.end_line` range does not fall within any single hunk's `start_line..end_line` for the resolved canonical `path`), a `conflicts_resolved` entry MUST be emitted regardless of whether a reformulation was found. The `resolution` string must state: what was wrong with the original location, whether a reformulation was found, and if so, the full target location (`file`, `side`, `start_line..end_line`). If a reformulated curated issue was emitted, its `sources[]` must reference the original `source_issue_id` so the provenance chain is preserved. See also: `adversarial-review/agents/meta-critic.md` Rule 8 for a worked example.
 
 ---
 
