@@ -206,6 +206,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - **Phase A** — Determine eligible reviewers for the round.
 - **Phase B** — Receive reviewer and meta-critic outputs; compute fingerprints and canonical keys; assign stable IDs; reconcile the ledger; recompute convergence.
 - **Phase C** — Read verdicts from implement-review; apply verdict-driven transitions; recompute reviewer eligibility and convergence.
+- **Phase D** — Run generalist on the implementer diff before convergence is evaluated; integrate any new findings into the ledger as open issues.
 
 ### Must do
 - Own the convergence decision exclusively.

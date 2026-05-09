@@ -290,6 +290,82 @@ A non-converged reviewer always runs next round regardless of which files change
 
 ---
 
+## Round N — Phase D: Post-implementer diff review (apply mode only)
+
+**D1: Skip conditions** — Phase D is skipped when any of the following are true:
+
+- `mode == "dry-run"` (unreachable in practice — the dry-run exit hard-stops before the implementer phase; retained as a defensive check)
+- The implementer made no working-tree changes: `git diff <prior_round_baseline> --name-only` produces no output AND `git ls-files --others --exclude-standard` produces no output
+
+```bash
+git diff <prior_round_baseline> --name-only
+git ls-files --others --exclude-standard
+```
+
+If any skip condition is met, proceed directly to the Convergence / cap check.
+
+**D2: Build implementer diff payload** — First, stage any newly created untracked files with intent-to-add so they appear in the diff. Use a loop to avoid passing an empty pathspec to `git add -N` (which would exit non-zero when no untracked files exist):
+
+```bash
+git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
+```
+
+Then run:
+
+```bash
+git diff <prior_round_baseline>
+```
+
+Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §Output: diff_payload structure). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).
+
+**D3: Dispatch generalist on implementer diff** — Use the same dispatch mechanics as the Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool). Build the generalist input:
+
+```json
+{
+  "diff": {
+    "base_ref": "<prior_round_baseline>",
+    "round": N,
+    "files": [...]
+  },
+  "round": N,
+  "notes": "This is a targeted review of code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+}
+```
+
+Use `resolve_model("generalist", N)` for model selection. Dispatch in the **foreground** (no `run_in_background`) — Phase D is a sequential pass.
+
+Omit `prior_curated_issues_from_self` — this is a fresh pass on newly-written code, not a re-evaluation of prior issues. Also omit `acceptance_criteria` and `changelog_inconsistencies` — this pass reviews implementer-written code, not the original PR context.
+
+If the generalist returns malformed JSON — log a warning and skip D4–D5. Phase D errors are non-fatal: proceed to the Convergence / cap check without aborting the run.
+
+**D4: Meta-critic curation of post-implementer findings** — Dispatch the meta-critic in the foreground using the same dispatch mechanics. Input:
+
+```json
+{
+  "round": N,
+  "reviewer_outputs": ["<generalist output from D3>"],
+  "skipped_reviewers": ["security", "architecture"]
+}
+```
+
+`reviewer_outputs` must contain the **parsed JSON object** returned by the D3 generalist (a structured reviewer output conforming to §1 of `output-schema.md`), not the raw response string.
+
+Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON or zero curated issues — skip D5 and proceed to the Convergence / cap check.
+
+Note: security and architecture are not dispatched in Phase D regardless of their overall run eligibility — Phase D is always a generalist-only pass.
+
+**D5: Integrate new findings into ledger** — For each curated issue from D4:
+
+1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic.
+2. If `canonical_key` matches an existing ledger entry — skip (issue already tracked; do not duplicate).
+3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`).
+
+Write the updated ledger to `.adversarial-review/ledger.json`.
+
+Recompute convergence using the B5 formula: the generalist is `converged` when no `open` curated issue at or above `min_severity` is attributable to it. Apply this formula now — if new open issues were added in step 3, the generalist will no longer be converged and the run will continue to round N+1.
+
+---
+
 ## Convergence / cap check
 
 ```

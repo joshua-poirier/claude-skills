@@ -70,6 +70,24 @@ Exact-match canonical_key wins when both paths apply to the same new issue.
 
 ---
 
+## Post-Implementer Diff Review (Phase D)
+
+After the implementer makes changes and verdicts are applied (Stage 2), a targeted review pass runs on the implementer diff before convergence is evaluated.
+
+**Trigger:** Phase D runs when both conditions hold:
+- `mode == "apply"`
+- The implementer made working-tree changes: `git diff <prior_round_baseline>` is non-empty, or `git ls-files --others --exclude-standard` is non-empty. (New untracked files are staged via a guarded loop before diffing — see SKILL.md Phase D D2.)
+
+**Scope:** Only the `generalist` reviewer runs in Phase D, on only the implementer diff (`git diff <prior_round_baseline>`). Security and architecture reviewers are not dispatched in Phase D; they remain subject to normal C4 re-engagement rules.
+
+**Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped.
+
+**Effect on convergence:** If Phase D adds any open issue at or above `min_severity`, the generalist is no longer converged (per the B5 formula) and the run continues to round N+1.
+
+**Non-fatal errors:** If the Phase D generalist or meta-critic returns malformed output, a warning is logged and Phase D is skipped for this round. The convergence check proceeds with the pre-Phase-D ledger state.
+
+---
+
 ## Run Outcomes
 
 | Outcome | Condition |
