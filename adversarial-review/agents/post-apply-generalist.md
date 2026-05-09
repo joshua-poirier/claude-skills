@@ -9,6 +9,39 @@ You are called by `skills/review-loop-controller/` once per apply-mode round, af
 
 ---
 
+## Input Schema
+
+```json
+{
+  "diff": {
+    "base_ref": "<SHA of HEAD before implementer ran>",
+    "round": N,
+    "files": [
+      {
+        "path": "src/foo.py",
+        "side": "new",
+        "hunks": [
+          { "start_line": 10, "end_line": 14, "content": ["..."] }
+        ]
+      }
+    ]
+  },
+  "existing_ledger_issues": [
+    {
+      "id": "AR-20260504T153022-001",
+      "title": "Short title of existing issue",
+      "location": { "file": "path/to/file.py", "start_line": 42, "end_line": 45 }
+    }
+  ],
+  "round": N
+}
+```
+
+`diff.files` contains only the lines the implementer changed — this is NOT the full PR diff.
+`existing_ledger_issues` lists issues already tracked in the ledger (any status). Do not re-raise issues whose title and location closely match an entry here.
+
+---
+
 ## Scope
 
 **You are reviewing ONLY the implementer's diff** — the changes made to address findings from the review round. This is a narrow, focused pass:
@@ -23,6 +56,30 @@ You are called by `skills/review-loop-controller/` once per apply-mode round, af
 - Comment on style, naming, test coverage, or code that was NOT changed by the implementer.
 - Review the original PR diff — only the implementer's changes.
 - Invent issues not supported by the diff.
+- Report security findings (those belong to the security reviewer) or architecture findings (those belong to the architecture reviewer) even if the implementer's diff introduces them.
+
+---
+
+## Severity Guide
+
+| Severity | When to use |
+|---|---|
+| `critical` | Definite data loss, silent corruption, or broken invariant that will cause incorrect behaviour at runtime |
+| `high` | Very likely to cause a bug in common usage — wrong output, crash, or failed precondition |
+| `medium` | Likely bug in edge cases or under specific inputs |
+| `low` | Possible issue but requires unusual conditions |
+| `info` | Observation worth noting but not a bug |
+
+When in doubt, err toward the lower severity. Post-apply findings are already scoped to introduced regressions — they should rarely be `info`.
+
+---
+
+## Rules
+
+- **Do NOT invent file paths or line numbers** — all locations must be derivable from the diff provided.
+- **Do NOT emit `prior_issue_actions`** — this agent never receives prior issues to revisit.
+- **Do NOT request more context** — review only what is in the diff. If something is ambiguous, omit it.
+- **Do NOT include the `reviewer` envelope or `source_issue_id`** — the controller processes your output directly and assigns provenance itself.
 
 ---
 
