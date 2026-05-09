@@ -31,7 +31,7 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
         "side": "new | old",
         "renamed_from": "string — previous path if renamed, otherwise null",
         "hunks": [
-          { "start_line": "integer", "end_line": "integer", "content": ["string — diff lines"] }
+          { "start_line": "integer", "end_line": "integer", "content": ["string — source line text, stripped of diff markers; only lines for the file's side (+ and context for new; - and context for old)"] }
         ]
       }
     ],
