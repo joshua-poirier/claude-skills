@@ -37,7 +37,7 @@ You are called by `skills/review-loop-controller/` once per apply-mode round, af
 }
 ```
 
-`diff.files` contains only the lines the implementer changed — this is NOT the full PR diff.
+`diff.files` contains only the hunks from `git diff <prior_round_baseline>..HEAD` (including context lines around each changed area) — this is NOT the full PR diff.
 `existing_ledger_issues` lists issues already tracked in the ledger (any status). Do not re-raise issues whose title and location closely match an entry here.
 
 ---

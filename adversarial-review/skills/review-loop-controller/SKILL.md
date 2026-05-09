@@ -319,11 +319,11 @@ If `DiffPayload.files` is non-empty:
 
    b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`. If `diff_snippet()` returns an empty list (file or line range not found in the diff), drop the issue and emit a warning: `Warning: post-apply reviewer emitted location not found in diff (round <N>, issue <i>). Dropping.`
 
-   c. Compute `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` (same formula as Phase B2).
+   c. Compute `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` using Python's `hashlib.sha1`. Prefix result with `sha1:` (same format as Phase B2 — e.g. `sha1:abc123...`).
 
    d. If `canonical_key` is in `seen_canonical_keys` — skip this issue (already tracked, either from a prior ledger entry or an earlier issue in this batch).
 
-   e. Assign a new `id = AR-<run_id>-<seq>` where `seq` continues the run-wide sequence counter (the same counter used in Phase B3 — do not reset it).
+   e. Assign a new `id = AR-<run_id>-<seq>` where `seq` continues the run-wide sequence counter (the same counter used in Phase B3 — do not reset it), zero-padded to 3 digits (e.g. `AR-20260504T153022-007`).
 
    f. Create a curated issue:
       ```json
