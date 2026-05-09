@@ -304,10 +304,10 @@ git ls-files --others --exclude-standard
 
 If any skip condition is met, proceed directly to the Convergence / cap check.
 
-**D2: Build implementer diff payload** — First, stage any newly created untracked files with intent-to-add so they appear in the diff:
+**D2: Build implementer diff payload** — First, stage any newly created untracked files with intent-to-add so they appear in the diff. Use a loop to avoid passing an empty pathspec to `git add -N` (which would exit non-zero when no untracked files exist):
 
 ```bash
-git add -N $(git ls-files --others --exclude-standard 2>/dev/null)
+git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
 ```
 
 Then run:
@@ -347,6 +347,8 @@ If the generalist returns malformed JSON — log a warning and skip D4–D5. Pha
   "skipped_reviewers": ["security", "architecture"]
 }
 ```
+
+`reviewer_outputs` must contain the **parsed JSON object** returned by the D3 generalist (a structured reviewer output conforming to §1 of `output-schema.md`), not the raw response string.
 
 Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON or zero curated issues — skip D5 and proceed to the Convergence / cap check.
 
