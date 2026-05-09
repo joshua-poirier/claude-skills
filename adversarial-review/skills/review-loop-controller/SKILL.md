@@ -300,14 +300,16 @@ If `DiffPayload.files` is non-empty:
    ```
    `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
 
-3. Read `adversarial-review/agents/post-apply-generalist.md`, strip the YAML frontmatter block (everything between the opening `---` and closing `---` lines, inclusive), append the JSON input, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", N)` (round-1 post-apply uses `haiku` — appropriate for the smaller implementer diff), in the **foreground** (no `run_in_background`).
+3. Read `adversarial-review/agents/post-apply-generalist.md`, strip the YAML frontmatter block (everything between the opening `---` and closing `---` lines, inclusive), append the JSON input, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to force `haiku` — the implementer diff is narrow on every round, regardless of which round it is), in the **foreground** (no `run_in_background`).
 
 4. If the agent returns malformed JSON or a missing `issues` key — emit a warning and skip the rest of Phase C4 (do not abort the run):
    ```
    Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
    ```
 
-5. For each issue in the agent's `issues[]` array:
+5. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 5g each time a new issue is appended.
+
+6. For each issue in the agent's `issues[]` array:
 
    a. **Validate `root_cause_category`:** If the value is not in the controlled vocabulary loaded in step 1 — drop this issue and emit a warning:
       ```
@@ -315,11 +317,11 @@ If `DiffPayload.files` is non-empty:
       ```
       Do not add the issue to the ledger.
 
-   b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`.
+   b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`. If `diff_snippet()` returns an empty list (file or line range not found in the diff), drop the issue and emit a warning: `Warning: post-apply reviewer emitted location not found in diff (round <N>, issue <i>). Dropping.`
 
    c. Compute `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` (same formula as Phase B2).
 
-   d. If any existing ledger entry has the same `canonical_key` — skip this issue (already tracked).
+   d. If `canonical_key` is in `seen_canonical_keys` — skip this issue (already tracked, either from a prior ledger entry or an earlier issue in this batch).
 
    e. Assign a new `id = AR-<run_id>-<seq>` where `seq` continues the run-wide sequence counter (the same counter used in Phase B3 — do not reset it).
 
@@ -352,13 +354,13 @@ If `DiffPayload.files` is non-empty:
         "last_seen_round": N
       }
       ```
-      `side` is taken from agent output (not hardcoded). `<i>` is the 0-based index of this issue in the agent's `issues[]` array.
+      `side` is taken from agent output (not hardcoded). Valid values are `"new"` and `"old"` — if the agent emits any other value, drop the issue and emit a warning. `<i>` is the 0-based index of this issue in the agent's `issues[]` array.
 
       **Attribution note:** Issues are attributed to `reviewer: "generalist"`. This means the next-round generalist will receive them in `prior_curated_issues_from_self` and must emit `prior_issue_actions` for them. This is intentional — the regressions exist in files that are part of the full PR diff, so the generalist can evaluate them in full-PR context on the next round.
 
-   g. Append this curated issue to the ledger array.
+   g. Append this curated issue to the ledger array. Add `canonical_key` to `seen_canonical_keys`.
 
-6. Write the updated ledger to `.adversarial-review/ledger.json`.
+7. Write the updated ledger to `.adversarial-review/ledger.json`. If `issues[]` was empty or all issues were dropped by validation/deduplication, the ledger is written unchanged — this is a no-op but keeps the phase's completion boundary clean.
 
 After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in C4 are already in the ledger and will be counted by C5's convergence check.
 
