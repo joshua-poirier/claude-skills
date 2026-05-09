@@ -82,7 +82,7 @@ No eligible reviewers. Check that at least one reviewer is not excluded by --rev
 
 **Dispatch mechanics:** Reviewer agents are prompt files, not registered skills. To dispatch one:
 1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
-2. Strip the YAML frontmatter block — everything between the opening `---` and closing `---` lines, inclusive.
+2. Strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body).
 3. Append the structured JSON input (see below) to the stripped prompt text.
 4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
@@ -354,7 +354,7 @@ If `DiffPayload.files` is non-empty:
         "last_seen_round": N
       }
       ```
-      `side` is taken from agent output (not hardcoded). Valid values are `"new"` and `"old"` — if the agent emits any other value, drop the issue and emit a warning. `<i>` is the 0-based index of this issue in the agent's `issues[]` array.
+      `side` is taken from agent output (not hardcoded). Valid values are `"new"` and `"old"` — if the agent emits any other value, drop the issue and emit a warning. `severity` must be one of `"critical"`, `"high"`, `"medium"`, `"low"`, `"info"` — if the agent emits any other value, drop the issue and emit a warning. `<i>` is the 0-based index of this issue in the agent's `issues[]` array.
 
       **Attribution note:** Issues are attributed to `reviewer: "generalist"`. This means the next-round generalist will receive them in `prior_curated_issues_from_self` and must emit `prior_issue_actions` for them. This is intentional — the regressions exist in files that are part of the full PR diff, so the generalist can evaluate them in full-PR context on the next round.
 
