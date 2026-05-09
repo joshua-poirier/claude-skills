@@ -282,7 +282,7 @@ Verify every `open` issue the implementer was given has a verdict entry. `<id li
 
 If `DiffPayload.files` is non-empty:
 
-1. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table). Store as a set for O(1) lookup.
+1. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
 
 2. Build the input:
    ```json
