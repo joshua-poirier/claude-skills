@@ -300,14 +300,14 @@ If `DiffPayload.files` is non-empty:
    ```
    `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
 
-3. Read `adversarial-review/agents/post-apply-generalist.md`, strip the YAML frontmatter block (everything between the opening `---` and closing `---` lines, inclusive), append the JSON input, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to force `haiku` — the implementer diff is narrow on every round, regardless of which round it is), in the **foreground** (no `run_in_background`).
+3. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to force `haiku` — the implementer diff is narrow on every round, regardless of which round it is), in the **foreground** (no `run_in_background`).
 
-4. If the agent returns malformed JSON or a missing `issues` key — emit a warning and skip the rest of Phase C4 (do not abort the run):
+4. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, and skip the rest of Phase C4 (do not abort the run):
    ```
    Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
    ```
 
-5. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 5g each time a new issue is appended.
+5. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 6g each time a new issue is appended.
 
 6. For each issue in the agent's `issues[]` array:
 
@@ -338,8 +338,8 @@ If `DiffPayload.files` is non-empty:
         "location": {
           "file": "<from agent output>",
           "side": "<from agent output>",
-          "start_line": "<from agent output>",
-          "end_line": "<from agent output>",
+          "start_line": 42,
+          "end_line": 45,
           "snippet_fingerprint": "sha1:<hex>"
         },
         "sources": [

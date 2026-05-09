@@ -111,10 +111,3 @@ Return a single JSON object — no prose, no markdown fences:
 
 If you find no new correctness bugs, return `{ "issues": [] }`.
 
----
-
-## Input
-
-```json
-<INPUT>
-```
