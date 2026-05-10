@@ -22,6 +22,15 @@
         "name": "Lubricate-AI"
       },
       "keywords": ["review", "pr", "code-review", "adversarial", "agents"]
+    },
+    {
+      "name": "adversarial-plan-review",
+      "description": "Multi-agent review of implementation plans with parallel reviewers, adversarial loop, and structured plan revision",
+      "source": "./adversarial-plan-review",
+      "author": {
+        "name": "Lubricate-AI"
+      },
+      "keywords": ["plan", "review", "adversarial", "agents", "planning"]
     }
   ]
 }
