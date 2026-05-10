@@ -137,7 +137,7 @@ The controller promotes meta-critic output into stable ledger records with compu
     "excerpt": "string",
     "excerpt_fingerprint": "sha1:<hex>"
   },
-  "sources": ["..."],
+  "sources": [...],
   "status": "open | accepted | modified | rejected | deferred | resolved | withdrawn",
   "first_seen_round": "integer",
   "last_seen_round": "integer"
