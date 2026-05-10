@@ -1,0 +1,13 @@
+{
+  "name": "adversarial-plan-review",
+  "description": "Multi-agent review of implementation plans with parallel reviewers, adversarial loop, and structured plan revision",
+  "version": "0.1.0",
+  "author": {
+    "name": "Lubricate-AI"
+  },
+  "homepage": "https://github.com/Lubricate-AI/claude-skills",
+  "repository": "https://github.com/Lubricate-AI/claude-skills",
+  "license": "MIT",
+  "keywords": ["plan", "review", "adversarial", "agents", "planning"],
+  "skills": "./skills/"
+}

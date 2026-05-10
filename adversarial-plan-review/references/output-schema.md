@@ -1,0 +1,195 @@
+# Output Schema Reference
+
+This file is the single source of truth for all JSON data structures used in the adversarial-plan-review plugin. Agent prompts and the controller skill reference this file directly instead of defining schemas inline.
+
+---
+
+## 1. Raw Reviewer Issue (per-reviewer agent output)
+
+Each reviewer agent (completeness, feasibility, alternatives, scope, risk) emits a single JSON object with this shape.
+
+```json
+{
+  "reviewer": "completeness | feasibility | alternatives | scope | risk",
+  "issues": [
+    {
+      "source_issue_id": "string — unique within this payload and round",
+      "severity": "critical | high | medium | low | info",
+      "title": "string — one line",
+      "explanation": "string — why this matters for the plan",
+      "suggestion": "string — concrete improvement to the plan",
+      "location": {
+        "section": "string — plan section heading (e.g., 'Task 3: Implement auth')",
+        "excerpt": "string — verbatim quote from the plan (≤ 200 chars)"
+      }
+    }
+  ],
+  "prior_issue_actions": [
+    {
+      "issue_id": "APR-<timestamp>-<seq> — stable ID from controller",
+      "disposition": "still_applies | superseded | withdrawn",
+      "replacement_source_issue_id": "string — required when disposition=superseded; must match a source_issue_id in issues[]",
+      "justification": "string — required when disposition=withdrawn"
+    }
+  ]
+}
+```
+
+**Rules:**
+
+- `prior_issue_actions` is present only when the controller provided prior curated issues to revisit.
+- One action per prior issue provided — omitting an action causes the controller to mark the reviewer `blocked` with reason `missing-prior-issue-actions`.
+- `replacement_source_issue_id` must reference a `source_issue_id` in the same payload's `issues[]`; a dangling reference causes `blocked`.
+- Reviewers do NOT compute `excerpt_fingerprint` or `canonical_key`.
+
+---
+
+## 2. Meta-Critic Output
+
+The meta-critic agent consolidates raw reviewer issues into a deduplicated, prioritized list.
+
+```json
+{
+  "curated_issues": [
+    {
+      "root_cause_category": "string — from reviewer-domains.md vocabulary",
+      "severity": "critical | high | medium | low | info",
+      "title": "string — one line",
+      "explanation": "string — merged explanation",
+      "suggestion": "string — merged concrete improvement",
+      "location": {
+        "section": "string — plan section heading",
+        "excerpt": "string — verbatim quote from the plan (≤ 200 chars)"
+      },
+      "sources": [
+        {
+          "reviewer": "completeness | feasibility | alternatives | scope | risk",
+          "source_issue_id": "string",
+          "round": "integer"
+        }
+      ]
+    }
+  ],
+  "round_summary": "string — one paragraph narrative",
+  "conflicts_resolved": [
+    {
+      "conflicting_sources": [
+        { "reviewer": "string", "source_issue_id": "string" }
+      ],
+      "resolution": "string — how the conflict was resolved"
+    }
+  ]
+}
+```
+
+**Rules:**
+
+- `root_cause_category` MUST be from `references/reviewer-domains.md`.
+- `conflicts_resolved` may be an empty array when no conflicts arose this round.
+- The meta-critic does NOT assign `id`, `canonical_key`, or `excerpt_fingerprint`.
+
+---
+
+## 3. Plan-Reviser Output
+
+The plan-reviser agent receives the curated issue ledger and emits a verdict for each issue plus the revised plan text where applicable.
+
+```json
+{
+  "verdicts": [
+    {
+      "issue_id": "APR-<timestamp>-<seq> — stable ID from controller",
+      "root_cause_category": "string — from curated issue",
+      "title": "string — from curated issue title",
+      "verdict": "accepted | modified | rejected | deferred",
+      "justification": "string — required for rejected and deferred",
+      "revised_content": "string — required for accepted and modified; the rewritten plan section or task text"
+    }
+  ],
+  "revision_summary": "string — overall narrative of what changed and why"
+}
+```
+
+**Rules:**
+
+- One verdict per curated issue provided — omitting a verdict causes the controller to treat the issue as unresolved.
+- `justification` is required when `verdict` is `rejected` or `deferred`; optional otherwise.
+- `revised_content` is required when `verdict` is `accepted` or `modified`; must be omitted or null when `verdict` is `rejected` or `deferred`.
+- The plan-reviser writes the full array to `.adversarial-plan-review/verdicts-round-N.json`.
+
+---
+
+## 4. Curated Issue (controller-owned ledger record)
+
+The controller promotes meta-critic output into stable ledger records with computed identity fields.
+
+```json
+{
+  "id": "APR-<run-timestamp>-<seq>",
+  "canonical_key": "sha1:<hex>",
+  "root_cause_category": "string — from reviewer-domains.md",
+  "severity": "critical | high | medium | low | info",
+  "title": "string",
+  "explanation": "string",
+  "suggestion": "string",
+  "location": {
+    "section": "string",
+    "excerpt": "string",
+    "excerpt_fingerprint": "sha1:<hex>"
+  },
+  "sources": [...],
+  "status": "open | accepted | modified | rejected | deferred | resolved | withdrawn",
+  "first_seen_round": "integer",
+  "last_seen_round": "integer"
+}
+```
+
+### 4.1 ID Format
+
+```
+APR-<run-timestamp>-<seq>
+```
+
+- `run-timestamp`: `YYYYMMDDTHHmmss` in UTC (e.g., `20260510T143022`).
+- `seq`: zero-padded to 3 digits, incrementing per issue within the run (e.g., `001`, `002`, `042`).
+
+Example: `APR-20260510T143022-001`
+
+### 4.2 canonical_key Computation (controller only)
+
+```
+canonical_key = sha1(section + "|" + root_cause_category + "|" + excerpt_fingerprint)
+```
+
+where:
+
+```
+excerpt_fingerprint = sha1(normalize(excerpt))
+```
+
+**Normalization** collapses all whitespace runs to single spaces and strips leading/trailing whitespace.
+
+The controller is the only component that computes `canonical_key` and `excerpt_fingerprint`. Reviewer agents and the meta-critic must not compute or emit these fields.
+
+---
+
+## 5. Run State Files
+
+Two files under `.adversarial-plan-review/` track mutable run state. Both are managed exclusively by the controller.
+
+### run.json
+
+```json
+{
+  "run_id": "YYYYMMDDTHHmmss",
+  "plan_path": "string — repo-relative path to the plan file under review",
+  "started_at": "ISO-8601",
+  "mode": "apply | dry-run",
+  "current_round": "integer",
+  "max_rounds": "integer — round cap for this run"
+}
+```
+
+### ledger.json
+
+A JSON array of Curated Issue objects (schema §4). The controller rewrites `ledger.json` at the end of each round, reflecting status updates. The `run_id` in `run.json` is the timestamp component embedded in every curated issue `id` for that run (e.g. `run_id: "20260510T143022"` → issue ids `APR-20260510T143022-001`, etc.).
