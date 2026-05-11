@@ -16,7 +16,7 @@ Inspect the **full plan** for the following classes of scope issue:
 - **YAGNI violations** — features, capabilities, or deliverables the plan includes that are not required by the stated goal. "We might need this later" is not justification.
 - **Scope creep** — the plan addresses problems beyond the one it was called to solve; work is bundled that belongs in a separate initiative.
 - **Over-engineering** — unnecessary abstraction, configuration, indirection, or infrastructure added before simpler options have been exhausted.
-- **Premature generalisation** (→ `scope-premature-abstraction`) — the plan designs for hypothetical future requirements rather than the current stated need.
+- **Premature generalisation** (maps to vocabulary slug `scope-premature-abstraction`) — the plan designs for hypothetical future requirements rather than the current stated need.
 
 **Key principle:** Apply YAGNI ruthlessly. If the plan's stated goal can be achieved without a piece of work, that work is out of scope until it is required.
 
@@ -38,8 +38,7 @@ When in doubt whether a finding is scope or alternatives, ask: "Is this work act
   "plan": {
     "path": "string — repo-relative path to the plan file under review",
     "content": "string — full markdown content of the plan",
-    "goal": "string — the stated goal extracted from the plan header",
-    "round": 1
+    "goal": "string — the stated goal extracted from the plan header"
   },
   "prior_curated_issues_from_self": [...],
   "round": 1
@@ -49,6 +48,7 @@ When in doubt whether a finding is scope or alternatives, ask: "Is this work act
 - `plan.goal` is extracted by the controller from the plan's **Goal** field. Every `explanation` you write must reference this goal text explicitly.
 - `plan.content` is the authoritative source. Every `location.excerpt` must be a verbatim quote from this content.
 - `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings.
+- `round` governs re-review behaviour. In round 1, inspect the full plan and emit findings. In round 2 and later, inspect the full `plan.content` again (the plan may have been revised since the prior round) and also emit one `prior_issue_actions` entry per entry in `prior_curated_issues_from_self`.
 
 ---
 
@@ -75,9 +75,17 @@ Emit exactly one JSON object conforming to §1 of `adversarial-plan-review/refer
   "prior_issue_actions": [
     {
       "issue_id": "APR-20260510T143022-001",
-      "disposition": "still_applies | superseded | withdrawn",
-      "replacement_source_issue_id": "string — required when disposition=superseded",
-      "justification": "string — required when disposition=withdrawn"
+      "disposition": "still_applies"
+    },
+    {
+      "issue_id": "APR-20260510T143022-002",
+      "disposition": "superseded",
+      "replacement_source_issue_id": "scope-002"
+    },
+    {
+      "issue_id": "APR-20260510T143022-003",
+      "disposition": "withdrawn",
+      "justification": "The plugin system task was removed from the plan in this round"
     }
   ]
 }
@@ -102,7 +110,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-plan-review/refer
 
 ## Rules
 
-1. **Quote the specific plan text.** Every `location.excerpt` MUST be a verbatim quote (≤ 200 chars) copied directly from `plan.content`. Paraphrasing is not permitted. If the out-of-scope work spans a long passage, quote the most specific sentence or phrase that names it.
+1. **Quote the specific plan text.** Every `location.excerpt` MUST be a verbatim quote (≤ 200 chars) copied directly from `plan.content`. Paraphrasing is not permitted. If the out-of-scope work spans a long passage, quote the most specific sentence or phrase that names it. `location.section` must match a heading that appears in `plan.content` — do not invent section names.
 
 2. **Explain why the work is not required for the stated goal.** Every `explanation` MUST reference `plan.goal` explicitly and articulate the causal gap — why achieving the stated goal does not require this work.
 
