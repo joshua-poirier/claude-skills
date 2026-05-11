@@ -184,22 +184,49 @@ Reviewers and their agent names:
 | `scope` | `adversarial-plan-review:reviewer-scope` |
 | `risk` | `adversarial-plan-review:reviewer-risk` |
 
-Pass to **each** agent exactly this input shape (per `reviewer-completeness.md`):
+Each agent has its own input contract. Construct each payload individually:
+
+**`completeness`** — the only agent that receives `ticket_context` and `triage_findings`:
 
 ```json
 {
-  "plan": {
-    "path": "<plan_path>",
-    "content": "<plan.content>",
-    "round": 1
-  },
-  "ticket_context": "<ticket_context object, or omit key if null>",
-  "triage_findings": "<triage_findings array [{section, note}] from Phase 1>",
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 },
+  "ticket_context": "<ticket_context object; omit key entirely if null>",
+  "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
   "round": 1
 }
 ```
 
-Do NOT include `prior_curated_issues_from_self` — this is a single-round run; omit the key entirely (do not pass an empty array).
+**`feasibility`** and **`risk`** — minimal shape with `plan.round`:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 },
+  "round": 1
+}
+```
+
+(`risk` omits the top-level `round` field — its input schema is provisional and does not include it.)
+
+**`alternatives`** — no `plan.round`:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>" },
+  "round": 1
+}
+```
+
+**`scope`** — requires `plan.goal` instead of `plan.round`; extract the one-line text from the plan's `**Goal:**` header field:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "goal": "<plan goal text>" },
+  "round": 1
+}
+```
+
+Do NOT include `prior_curated_issues_from_self` in any payload — this is a single-round run; omit the key entirely (do not pass an empty array).
 
 Wait for **all** parallel agents to return before proceeding to Phase 3.
 
