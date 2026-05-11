@@ -58,6 +58,8 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
 
 The `plan.content` string is the ground truth for which section headings actually exist. Use it to validate reviewer-reported `location.section` values.
 
+`triage_findings` is an optional field — it may be absent or an empty array. Treat an absent value as an empty array. When present and non-empty, use the observations as orientation context only (see Rule 9).
+
 ## Output
 
 Exactly one JSON object conforming to §2 of `adversarial-plan-review/references/output-schema.md`:
