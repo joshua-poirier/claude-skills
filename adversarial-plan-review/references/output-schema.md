@@ -120,7 +120,7 @@ The object below shows all possible fields. `implementer_notes` and `revised_con
 - `revised_content` is required when `verdict` is `accepted` or `modified` and `mode` is `dry-run`; omit otherwise.
 - `justification` is required when `verdict` is `rejected` or `deferred`; optional otherwise.
 - Copy `root_cause_category` and `title` verbatim from the curated issue — do not rephrase.
-- The plan-reviser writes the full array to `.adversarial-plan-review/verdicts-round-N.json`.
+- The plan-reviser writes the full §3 output object (including `revision_summary`) to `.adversarial-plan-review/verdicts-round-{N}.json`.
 - When no open findings are provided, emit `{"verdicts": [], "revision_summary": "No findings to evaluate this round."}` — `revision_summary` is always required.
 - If `run.mode` is absent or not one of `apply | dry-run`, treat it as `apply`.
 - When `verdict` is `accepted` or `modified` and the required field (`implementer_notes` in apply mode, `revised_content` in dry-run mode) is absent, the controller marks the run `blocked` with reason `missing-required-verdict-field`.

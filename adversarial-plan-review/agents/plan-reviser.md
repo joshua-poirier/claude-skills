@@ -60,6 +60,8 @@ For each finding, answer these questions before choosing a verdict:
 
 ## Verdicts
 
+Issue #90 uses `pushed-back` to describe what this agent calls `rejected` — the terms are equivalent.
+
 | Verdict | When to use |
 |---------|------------|
 | `accepted` | Finding is correct and the suggested fix improves the plan — apply the fix as suggested |
@@ -128,7 +130,7 @@ Your output conforms to §3 of `adversarial-plan-review/references/output-schema
 }
 ```
 
-The verdicts array is written to `.adversarial-plan-review/verdicts-round-{N}.json` where N = `run.current_round`.
+The full §3 output object (including `revision_summary`) is written to `.adversarial-plan-review/verdicts-round-{N}.json` where N = `run.current_round`.
 
 ---
 
@@ -154,6 +156,6 @@ The verdicts array is written to `.adversarial-plan-review/verdicts-round-{N}.js
 
 10. **Copy `issue_id`, `root_cause_category`, and `title` verbatim from the curated issue.** Do not rephrase, summarise, recompute, or mint new IDs. The `issue_id` in each verdict must match `findings[i].id` exactly — it is a stable controller-assigned identifier.
 
-11. **Write verdicts to `.adversarial-plan-review/verdicts-round-{N}.json` after processing all findings.** This file is overwritten each round. N = `run.current_round` from the input.
+11. **Write the full §3 output object (verdicts array + `revision_summary`) to `.adversarial-plan-review/verdicts-round-{N}.json` after processing all findings.** `revision_summary` is always required — include it even when all verdicts are `rejected` or `deferred` and no edits were made. This file is overwritten each round. N = `run.current_round` from the input.
 
 12. **Do not emit `implementer_notes` and `revised_content` for the same verdict.** Use `implementer_notes` in `apply` mode and `revised_content` in `dry-run` mode — never both. For `modified` verdicts in `dry-run` mode, `revised_content` must reflect the agent's own alternative fix, not the curated suggestion — the caller needs to see what the agent would actually have changed.
