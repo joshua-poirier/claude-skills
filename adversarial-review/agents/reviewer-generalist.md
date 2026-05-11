@@ -82,7 +82,15 @@ You receive a JSON object with this shape:
     "base_ref": "...",
     "round": 1,
     "files": [...],
-    "acceptance_criteria": ["criterion1", "criterion2"]
+    "acceptance_criteria": ["criterion1", "criterion2"],
+    "shared_symbols": [
+      {
+        "value": "data/bronze.db",
+        "kind": "path_literal",
+        "files": ["run.py", "sync.py"],
+        "note": "Path literal appears in 2 changed files. Changes to one may silently affect the other."
+      }
+    ]
   },
   "prior_curated_issues_from_self": [...],
   "round": 1
@@ -91,6 +99,7 @@ You receive a JSON object with this shape:
 
 - `diff.files` contains the normalised diff payload produced by `context-builder`. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. Every file path and line number in your output MUST be drawn from this payload — never inferred, guessed, or recalled from training data.
 - `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below).
+- `diff.shared_symbols` is an optional array identifying values (path literals or config attributes) that appear in two or more changed files. Use this map to check for cross-file aliasing bugs (see "Cross-file Aliasing via Shared Symbols" below).
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 
 ---
@@ -236,3 +245,22 @@ different regions, producing a broken apply.
 - Multi-stage pipeline configs where stage A names an artifact produced by stage B
 
 Apply the same severity rules (`medium` = values currently match the default in this diff but diverge on override; `high` = already diverged in this diff) and anchor `location.file` to the file containing the hardcoded value.
+
+### Cross-file Aliasing via Shared Symbols
+
+When `diff.shared_symbols` is present, each entry identifies a value — a path literal or config attribute — that appears in two or more changed files. Use this map to check whether the files' operations are aliased in ways that cause unintended side effects.
+
+For each entry:
+
+- **`kind: "path_literal"`** — the same file path is referenced by both files. Examine the hunks to determine whether one file *writes to* that path and another file *reads from* it (or both write to it). Flag cases where:
+  - File A writes to the path and file B reads from it in a way that creates a feedback loop (e.g., a sync job writing its own output path back as input)
+  - Both files write to the same path without coordination
+- **`kind: "variable_reference"`** — the same config attribute (e.g., `settings.duckdb_path`) is used by both files. Verify that both usages are intentionally operating on the same runtime resource and that aliasing is correct.
+
+**Severity guidance:**
+- `high` — aliasing produces deterministic data corruption or a guaranteed feedback loop on any invocation
+- `medium` — aliasing creates a latent ordering dependency or race that fails only under specific conditions
+
+**Example:** If `sync.py` passes `settings.duckdb_path` as the write target and `run.py` passes `settings.duckdb_path` as the read source, a second run of `sync.py` may process its own output — flag this as `high` with the location anchored to the file that writes.
+
+Only reason across files listed in `diff.shared_symbols[].files` — do not consult files outside the diff.
