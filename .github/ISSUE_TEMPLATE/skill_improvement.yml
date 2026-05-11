@@ -1,0 +1,90 @@
+name: Skill Improvement
+description: Suggest improvements to an existing skill
+labels: ["enhancement"]
+body:
+  - type: input
+    id: skill_name
+    attributes:
+      label: Skill name
+      placeholder: e.g. tdd, debugging, brainstorming
+    validations:
+      required: true
+
+  - type: input
+    id: skill_version
+    attributes:
+      label: Current skill version
+      description: Check `cognition/.claude-plugin/plugin.json` or the skill's frontmatter.
+      placeholder: e.g. 4.3.1
+    validations:
+      required: false
+
+  - type: dropdown
+    id: improvement_type
+    attributes:
+      label: Improvement type
+      options:
+        - add-step-or-workflow
+        - enhance-existing-instructions
+        - add-references-or-examples
+        - improve-docs-or-descriptions
+        - update-frameworks-or-best-practices
+        - fix-outdated-or-incorrect-info
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: current_limitation
+    attributes:
+      label: Current limitation
+      description: What is currently missing or could be better? Describe the gap.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_enhancement
+    attributes:
+      label: Proposed enhancement
+      description: What should be added or improved? Be specific about the new behaviour.
+    validations:
+      required: true
+
+  - type: textarea
+    id: before_after
+    attributes:
+      label: Before / after example
+      description: Show the current workflow vs. the improved workflow (optional).
+      placeholder: |
+        **Before:**
+        Current workflow or limitation
+
+        **After:**
+        Improved workflow or capability
+    validations:
+      required: false
+
+  - type: textarea
+    id: value_proposition
+    attributes:
+      label: Value proposition
+      description: Why is this improvement valuable? Who benefits and how? (optional)
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: implementation_willingness
+    attributes:
+      label: Implementation willingness
+      options:
+        - label: I'm willing to implement this improvement myself
+        - label: I need help implementing this
+        - label: I'm suggesting for someone else to implement
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Related skills, links to relevant resources, user feedback, or industry best practices (optional).
+    validations:
+      required: false
