@@ -116,8 +116,8 @@ The object below shows all possible fields. `implementer_notes` and `revised_con
 **Rules:**
 
 - One verdict per curated issue provided — omitting a verdict causes the controller to treat the issue as unresolved.
-- `implementer_notes` is required when `verdict` is `accepted` or `modified` and `mode` is `apply`; omit otherwise.
-- `revised_content` is required when `verdict` is `accepted` or `modified` and `mode` is `dry-run`; omit otherwise.
+- `implementer_notes` is required when `verdict` is `accepted` or `modified` and `run.mode` is `apply`; omit otherwise.
+- `revised_content` is required when `verdict` is `accepted` or `modified` and `run.mode` is `dry-run`; omit otherwise.
 - `justification` is required when `verdict` is `rejected` or `deferred`; optional otherwise.
 - Copy `root_cause_category` and `title` verbatim from the curated issue — do not rephrase.
 - The plan-reviser writes the full §3 output object (including `revision_summary`) to `.adversarial-plan-review/verdicts-round-{N}.json`.
