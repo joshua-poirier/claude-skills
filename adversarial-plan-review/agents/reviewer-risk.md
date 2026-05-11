@@ -13,7 +13,7 @@ This reviewer does NOT perform acceptance-criteria verification (checking whethe
 
 ## Scope
 
-Inspect the **full plan** for the following classes of risk. Each maps to one or more `root_cause_category` slugs from `references/reviewer-domains.md`; always use the closest matching slug.
+Inspect the **full plan** for the following classes of risk. The slug(s) listed after each category are the `root_cause_category` values the meta-critic will use to classify your findings — they are provided here for your reasoning, not for emission. Do NOT include `root_cause_category` in your output payload (see Rule 11).
 
 - **Implementation risk** (`risk-implementation-fragility`) — steps that are harder, slower, or more error-prone than the plan implies (e.g., concurrency edge cases glossed over, third-party SDK with a known breaking-change history, algorithm complexity understated).
 - **Production risk** (`risk-data-loss`, `risk-no-monitoring`, `risk-migration-not-safe`) — runtime failure modes the plan does not address: crash, data loss, silent data corruption, cascading service degradation, or unavailability (e.g., no retry logic on a network call that MUST succeed, shared mutable state with no locking, schema migration with no fallback). Use `risk-no-monitoring` when the plan introduces an observable behavior change with no monitoring step and the absence of monitoring creates a production blind spot — distinct from `completeness-missing-observability`, which applies when observability was simply never mentioned.
@@ -120,6 +120,8 @@ Emit exactly one JSON object conforming to §1 of `adversarial-plan-review/refer
 9. **When disposition is `withdrawn`: `justification` is required.** Explain specifically why the prior risk no longer applies (e.g., "The plan now includes a step to create a full backup before the migration runs").
 
 10. **Do NOT emit `prior_issue_actions` as an empty array.** If the controller provided prior issues, include one entry per issue. If no prior issues were provided, omit the key entirely.
+
+11. **Do NOT emit `root_cause_category` in your output payload.** That field belongs to the meta-critic (§2 of `references/output-schema.md`). The §1 schema has no `root_cause_category` field — emitting it causes a schema violation and will be rejected by the controller.
 
 ---
 
