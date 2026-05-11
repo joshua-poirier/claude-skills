@@ -61,8 +61,9 @@ You receive a JSON object with this shape:
 
 - `plan.content` is the full text of the plan under review. In round 2+, this reflects the revised plan after prior verdicts were applied — use the current content to determine whether previously reported gaps have been addressed. Every `location.section` and `location.excerpt` in your output MUST be drawn verbatim from this content — never inferred or paraphrased.
 - `ticket_context` provides the requirements and goals the plan is meant to fulfil. Use it to identify acceptance criteria gaps: if the ticket specifies a requirement that the plan does not address, report it.
-- `triage_findings` is an optional list of pre-screening observations. Use them to prioritise where to look, but do not limit your review to them.
-- `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
+- `triage_findings` is an optional field (may be absent or an empty array). When present and non-empty, use the observations to prioritise where to look, but do not limit your review to them.
+- `round` (top-level) and `plan.round` carry the same value. The top-level `round` is authoritative; `plan.round` is provided for convenience when the plan object is passed as a self-contained unit.
+- `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. Each entry has at minimum an `issue_id` field (e.g., `APR-20260510T143022-001`) which you must echo verbatim into the corresponding `prior_issue_actions[].issue_id`. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 
 The controlled vocabulary for `root_cause_category` lives in `adversarial-plan-review/references/reviewer-domains.md`. You do not assign it — the meta-critic does — but reading the `completeness-*` entries helps you understand which findings belong to your domain vs. other reviewers'.
 
@@ -131,11 +132,11 @@ Return exactly one JSON object conforming to §1 of `adversarial-plan-review/ref
 
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
-3. **Do NOT compute or emit `excerpt_fingerprint` or `canonical_key`.** These are assigned by the controller. Including them causes reconciliation errors.
+3. **Do NOT compute or emit `id`, `excerpt_fingerprint`, or `canonical_key`.** These are assigned by the controller. Including them causes reconciliation errors.
 
 4. **Do NOT report feasibility, scope, risk, or alternatives findings.** Out-of-scope findings are discarded by the controller and do not count toward convergence.
 
-5. **Assign your own `source_issue_id` strings.** Use any format unique within this payload for this round (e.g., `comp-r1-001`, `comp-r1-002`). These are transient — the controller assigns stable `APR-…` IDs.
+5. **Assign your own `source_issue_id` strings.** Use any format unique within this payload for this round (e.g., `comp-r1-001` in round 1, `comp-r2-001` in round 2). These are transient — the controller assigns stable `APR-…` IDs.
 
 6. **When re-running with prior issues, use these dispositions:**
    - `still_applies` — the gap is unchanged and still absent from the plan.
@@ -146,4 +147,4 @@ Return exactly one JSON object conforming to §1 of `adversarial-plan-review/ref
 
 8. **Do not emit `prior_issue_actions` as an empty array.** Either the array has one entry per provided prior issue, or the key is omitted entirely.
 
-9. **Use `ticket_context` to cross-check acceptance criteria.** If the ticket body specifies a requirement or deliverable that does not appear anywhere in the plan, report it as an issue with `severity: "high"` (or `"critical"` if it is a core deliverable without which the ticket goal is unmet). Describe the gap in `title` and `explanation`; the meta-critic will assign the appropriate `root_cause_category`.
+9. **Use `ticket_context` to cross-check acceptance criteria.** If the ticket body specifies a requirement or deliverable that does not appear anywhere in the plan, report it as an issue with `severity: "high"`. Describe the gap in `title` and `explanation`; the meta-critic will assign the appropriate `root_cause_category`.
