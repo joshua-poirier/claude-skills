@@ -1,0 +1,50 @@
+name: Epic
+description: Container issue for a body of related work
+labels: ["epic"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal / objective
+      description: One-paragraph description of the outcome this epic delivers.
+      placeholder: By the end of this epic, contributors will be able to...
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Why are we doing this? What problem or opportunity drives it?
+    validations:
+      required: true
+
+  - type: textarea
+    id: success_criteria
+    attributes:
+      label: Success criteria
+      description: Measurable outcomes — how do we know the epic is complete?
+      placeholder: |
+        - All child issues closed
+        - Skills pass adversarial review
+    validations:
+      required: true
+
+  - type: textarea
+    id: child_issues
+    attributes:
+      label: Planned child issues
+      description: List planned issues using `- [ ] #issue-number Description` format (optional — can be updated later).
+      placeholder: |
+        - [ ] #42 Add logging to skill runner
+        - [ ] #43 Update cognition wiki
+    validations:
+      required: false
+
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: Explicit boundaries — what this epic will NOT include (optional).
+    validations:
+      required: false

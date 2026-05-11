@@ -1,0 +1,70 @@
+name: Feature Request
+description: Propose a new feature or improvement (feeds directly into /writing-plans)
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - skill
+        - cognition
+        - plugin
+        - ci-cd
+        - documentation
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: Why does this need to exist? What pain does it solve?
+      placeholder: Currently, contributors have no structured way to...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What should happen? Describe the desired behaviour or implementation.
+      placeholder: Add a skill that...
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance criteria
+      description: How do we know it's done? Use a bullet list.
+      placeholder: |
+        - [ ] The skill runs on every invocation
+        - [ ] A failing check blocks the workflow
+    validations:
+      required: true
+
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of scope
+      description: Explicit boundaries — what this feature should NOT do (optional).
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What else did you consider, and why did you rule it out? (optional)
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links, diagrams, related issues, or any other context (optional).
+    validations:
+      required: false
