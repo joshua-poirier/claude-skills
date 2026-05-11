@@ -92,18 +92,21 @@ The meta-critic agent consolidates raw reviewer issues into a deduplicated, prio
 
 ## 3. Plan-Reviser Output
 
-The plan-reviser agent receives the curated issue ledger and emits a verdict for each issue plus the revised plan text where applicable.
+The plan-reviser agent receives the curated issue ledger and emits a verdict for each issue. In `apply` mode it edits the plan file directly; in `dry-run` mode it emits `revised_content` instead so the caller can preview the change without touching the file.
+
+The object below shows all possible fields. `implementer_notes` and `revised_content` are mutually exclusive — exactly one appears per accepted/modified verdict depending on mode; never both.
 
 ```json
 {
   "verdicts": [
     {
-      "issue_id": "APR-<timestamp>-<seq> — stable ID from controller",
-      "root_cause_category": "string — from curated issue",
-      "title": "string — from curated issue title",
+      "issue_id": "APR-<timestamp>-<seq> — copied verbatim from findings[i].id; do not mint new IDs",
+      "root_cause_category": "string — copied verbatim from curated issue",
+      "title": "string — copied verbatim from curated issue title",
       "verdict": "accepted | modified | rejected | deferred",
-      "justification": "string — required for rejected and deferred",
-      "revised_content": "string — required for accepted and modified; the rewritten plan section or task text"
+      "implementer_notes": "string — apply mode only; required when verdict is accepted or modified; 1-2 sentences describing what was changed in the plan file",
+      "revised_content": "string — dry-run mode only; required when verdict is accepted or modified; the full rewritten plan section or task text",
+      "justification": "string — required when verdict is rejected or deferred"
     }
   ],
   "revision_summary": "string — overall narrative of what changed and why"
@@ -113,9 +116,14 @@ The plan-reviser agent receives the curated issue ledger and emits a verdict for
 **Rules:**
 
 - One verdict per curated issue provided — omitting a verdict causes the controller to treat the issue as unresolved.
+- `implementer_notes` is required when `verdict` is `accepted` or `modified` and `run.mode` is `apply`; omit otherwise.
+- `revised_content` is required when `verdict` is `accepted` or `modified` and `run.mode` is `dry-run`; omit otherwise.
 - `justification` is required when `verdict` is `rejected` or `deferred`; optional otherwise.
-- `revised_content` is required when `verdict` is `accepted` or `modified`; must be omitted or null when `verdict` is `rejected` or `deferred`.
-- The plan-reviser writes the full array to `.adversarial-plan-review/verdicts-round-N.json`.
+- Copy `root_cause_category` and `title` verbatim from the curated issue — do not rephrase.
+- The plan-reviser writes the full §3 output object (including `revision_summary`) to `.adversarial-plan-review/verdicts-round-{N}.json`.
+- When no open findings are provided, emit `{"verdicts": [], "revision_summary": "No findings to evaluate this round."}` — `revision_summary` is always required.
+- If `run.mode` is absent or not one of `apply | dry-run`, treat it as `apply`.
+- When `verdict` is `accepted` or `modified` and the required field (`implementer_notes` in apply mode, `revised_content` in dry-run mode) is absent, the controller marks the run `blocked` with reason `missing-required-verdict-field`.
 
 ---
 
