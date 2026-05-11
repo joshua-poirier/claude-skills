@@ -264,3 +264,22 @@ For each entry:
 **Example:** If `sync.py` passes `settings.duckdb_path` as the write target and `run.py` passes `settings.duckdb_path` as the read source, a second run of `sync.py` may process its own output — flag this as `high` with the location anchored to the file that writes.
 
 Only reason across files listed in `diff.shared_symbols[].files` — do not consult files outside the diff.
+
+### Interface Return Value Assumptions
+
+When the diff calls an interface or abstract method (e.g., `DataStore.write()`, `MetadataStore.get_active_checkout()`) and immediately uses its return value as an argument to a subsequent call, check whether the code assumes the return value equals one of the *input arguments*.
+
+Interface implementations are permitted to return different values than expected. For example, a `write()` method may assign a server-generated ID rather than echoing back the caller-supplied ID — code that uses the return value as if it equals the input will silently pass the wrong value downstream.
+
+**Flag when all of the following are true:**
+1. A method is called on an object whose concrete type is not defined in the diff (i.e., it is an interface, abstract class, or injected dependency)
+2. The return value is immediately used as an argument to another call, without any validation
+3. The calling code would only be correct if the return value equals a specific input argument
+
+**When you cannot verify the contract from the diff alone**, emit a `low` severity finding:
+
+> "This code assumes `X.method()` returns `input_value` — if the implementation returns a different value (e.g., an assigned ID rather than the caller-supplied one), the downstream call will receive the wrong argument. Verify against the interface contract."
+
+Do **not** emit this finding when:
+- The return value is explicitly validated before use (e.g., `assert result.id == data.id` or `if result != expected: raise ValueError(...)`)
+- The method's concrete implementation is visible in the diff and confirms the return contract
