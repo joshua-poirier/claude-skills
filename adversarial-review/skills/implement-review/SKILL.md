@@ -49,7 +49,29 @@ For `accepted` and `modified` verdicts: use the Edit tool to apply changes in th
 
 ---
 
-## Step 4 — Write all verdicts to file
+## Step 4 — Regression check (for each accepted or modified fix)
+
+Before writing the verdict file, re-read each fix you applied for `accepted` or `modified` verdicts and answer these questions. If any answer reveals a gap, revise your edit before proceeding to Step 5.
+
+**For each applied fix:**
+
+1. **Full invariant, not just the flagged case.** Does the fix satisfy the invariant being enforced, or only the specific instance that was flagged?
+   - *Example:* "I validated `len(raw_id) > 255` — but the value stored is `f"bronze-{raw_id}"`. Did I validate the right string?"
+   - *Example:* "I wrapped `run_migrations()` in `try/except` — are there other calls in the same function with the same gap (e.g., the import statement, `make_engine()`)?"
+
+2. **No new invariant violations.** Does the fix have side effects that violate a different invariant?
+   - *Example:* "I switched to an in-memory store to avoid re-extraction — but does that mean writes are now non-durable when the process exits?"
+
+3. **Execution order / data routing.** Does the fix change when things execute or how data is routed in a way that breaks a prior guarantee?
+   - *Example:* "I moved validation before the DB write — but the old order meant a downstream read happened between write and validate. Does the new order leave that read operating on stale data?"
+
+4. **Error-handling scope.** For fixes that add `try/except` or similar: does the fix cover the entire relevant code path, or only the single callsite originally flagged? Scan the surrounding function for other call sites with the same class of risk.
+
+If a check reveals an issue, extend the fix and keep the verdict as `accepted` or `modified` (with a note in `implementer_notes`). Do not issue a verdict that claims the fix is complete when you have identified a remaining gap. If completing the fix would introduce a different invariant violation, change the verdict to `rejected` or `deferred` and describe the blocker in `justification`.
+
+---
+
+## Step 5 — Write all verdicts to file
 
 After handling every open issue, write the complete verdict array to `verdicts_path` (`.adversarial-review/verdicts-round-N.json`), where `N` is the current round number:
 
