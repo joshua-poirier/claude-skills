@@ -382,3 +382,81 @@ Re-run: /adversarial-plan-review <plan_path> [--ticket <N>] [--dry-run] [--revie
 - For `--reviewers`: use the same reviewer list that was actually invoked this run (never expand it). Omit the flag entirely only if all five reviewers were invoked. Within the invoked set, further filter to only those whose issues appear in `sources[]` of any curated issue. If the filtered list is empty (no invoked reviewer produced a curated issue), omit the `--reviewers` flag entirely.
 
 Omit severity sections with zero findings entirely (do not print `### Low (0)`).
+
+---
+
+## `--dry-run` exit point
+
+If `--dry-run` was passed, stop here. Do not dispatch the plan-reviser.
+
+Print:
+
+```
+Dry run complete. Plan file was not modified.
+Findings written to .adversarial-plan-review/ledger.json
+```
+
+---
+
+## Phase 4 — Plan revision
+
+Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model **Sonnet** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+Pass to the agent exactly this input shape (per `plan-reviser.md`):
+
+```json
+{
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>",
+    "round": 1
+  },
+  "findings": "<contents of ledger.json as array>",
+  "run": {
+    "run_id": "<run_id>",
+    "mode": "<mode>",
+    "current_round": 1
+  }
+}
+```
+
+Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
+
+### Completeness check — fail-fast on missing verdicts
+
+Cross-reference every issue `id` in `ledger.json` against `verdicts[].issue_id` in the agent's return value.
+
+If any issue ID is missing a verdict, **fail immediately** with this exact message:
+
+```
+Error: plan-reviser did not return verdicts for the following issue(s):
+  <id-1>: <title>
+  <id-2>: <title>
+Review the plan-reviser output and re-run to complete the revision.
+```
+
+Do not proceed if any verdict is missing.
+
+### Print verdict summary
+
+After confirming all verdicts are present, print:
+
+```
+## Plan Revision Summary
+Run: <run_id> | Plan: <plan_path>
+
+Accepted: <N> | Modified: <N> | Pushed-back: <N> | Deferred: <N>
+
+### Per-Finding Verdicts
+
+**<id>** [<verdict>] <title>
+  <implementer_notes if verdict=accepted or modified>
+  <justification if verdict=rejected or deferred>
+
+[one entry per finding, in ID order]
+
+---
+Verdicts written to .adversarial-plan-review/verdicts-round-1.json
+```
+
+Use "Pushed-back" in the summary counts header (maps to the plan-reviser's `rejected` verdict value). Use the raw verdict value (`rejected`) in per-finding detail lines where the bracket notation `[<verdict>]` is used.
