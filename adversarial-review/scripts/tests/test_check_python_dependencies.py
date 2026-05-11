@@ -19,6 +19,7 @@ def _py_file(path, content_lines, side="new"):
     return {
         "path": path,
         "side": side,
+        # end_line=1 is a sentinel when content_lines is empty (mirrors test_detect_iac.py convention)
         "hunks": [{"start_line": 1, "end_line": max(1, len(content_lines)), "content": content_lines}],
         "renamed_from": None,
     }
@@ -305,6 +306,13 @@ def test_stdlib_import_no_gap(tmp_path, monkeypatch):
     assert check_python_dependencies(payload) == []
 
 
+def test_future_import_no_gap(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    payload = _payload([_py_file("app.py", ["from __future__ import annotations"])])
+    assert check_python_dependencies(payload) == []
+
+
 def test_non_python_file_ignored(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
@@ -338,9 +346,28 @@ def test_multiple_gaps_reported(tmp_path, monkeypatch):
     assert import_names == {"duckdb", "polars"}
 
 
-def test_case_insensitive_match_no_gap(tmp_path, monkeypatch):
+def test_multiple_hunks_all_checked(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    # PyYAML declared (normalized: pyyaml); `import pyyaml` normalized = pyyaml — should match
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["requests"]\n')
+    # Two hunks: first has a declared import, second has an undeclared one
+    payload = _payload([{
+        "path": "app.py",
+        "side": "new",
+        "hunks": [
+            {"start_line": 1, "end_line": 1, "content": ["import requests"]},
+            {"start_line": 10, "end_line": 10, "content": ["import duckdb"]},
+        ],
+        "renamed_from": None,
+    }])
+    gaps = check_python_dependencies(payload)
+    assert len(gaps) == 1
+    assert gaps[0]["import_name"] == "duckdb"
+    assert gaps[0]["importer_line"] == 10
+
+
+def test_normalized_declared_name_matches_normalized_import(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # PyYAML (declared) and pyyaml (imported) both normalize to pyyaml — they match
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["PyYAML"]\n')
     payload = _payload([_py_file("app.py", ["import pyyaml"])])
     assert check_python_dependencies(payload) == []
@@ -376,6 +403,13 @@ def test_no_gap_for_dev_dep_in_dependency_groups(tmp_path, monkeypatch):
         '[dependency-groups]\ndev = ["pytest>=7", "ruff"]\n'
     )
     payload = _payload([_py_file("tests/test_foo.py", ["import pytest"])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_relative_import_produces_no_gap(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    payload = _payload([_py_file("pkg/module.py", ["from . import utils", "from .helpers import fmt"])])
     assert check_python_dependencies(payload) == []
 
 
