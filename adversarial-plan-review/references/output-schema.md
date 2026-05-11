@@ -6,11 +6,11 @@ This file is the single source of truth for all JSON data structures used in the
 
 ## 1. Raw Reviewer Issue (per-reviewer agent output)
 
-Each reviewer agent (completeness, feasibility, alternatives, scope, risk) emits a single JSON object with this shape.
+Each reviewer agent (triage, completeness, feasibility, alternatives, scope, risk) emits a single JSON object with this shape.
 
 ```json
 {
-  "reviewer": "completeness | feasibility | alternatives | scope | risk",
+  "reviewer": "triage | completeness | feasibility | alternatives | scope | risk",
   "issues": [
     {
       "source_issue_id": "string — unique within this payload and round",
