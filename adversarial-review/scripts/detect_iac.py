@@ -29,7 +29,14 @@ def _is_terraform(path: str) -> bool:
 
 
 def _is_pulumi(path: str) -> bool:
-    return path == "pulumi.yaml" or path.endswith("/pulumi.yaml")
+    basename = path.split("/")[-1]
+    # Pulumi project file: Pulumi.yaml (capital P is canonical); also match lowercase
+    if basename in ("pulumi.yaml", "Pulumi.yaml"):
+        return True
+    # Pulumi stack config files: Pulumi.<stack>.yaml
+    if basename.startswith("Pulumi.") and basename.endswith(".yaml"):
+        return True
+    return False
 
 
 def _is_cloudformation(path: str, file_entry: dict) -> bool:

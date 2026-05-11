@@ -11,7 +11,7 @@ def _file(path, hunk_lines=None):
         "path": path,
         "side": "new",
         "hunks": [{"start_line": 1, "end_line": max(1, len(hunk_lines or [])),
-                   "content": hunk_lines or ["+line"]}],
+                   "content": hunk_lines or ["line"]}],
         "renamed_from": None,
     }
 
@@ -40,25 +40,37 @@ def test_pulumi_yaml_nested_detected():
     assert detect_iac(_payload([_file("infra/pulumi.yaml")])) is True
 
 
+def test_pulumi_yaml_capital_p_root_detected():
+    assert detect_iac(_payload([_file("Pulumi.yaml")])) is True
+
+
+def test_pulumi_yaml_capital_p_nested_detected():
+    assert detect_iac(_payload([_file("infra/Pulumi.yaml")])) is True
+
+
+def test_pulumi_stack_config_detected():
+    assert detect_iac(_payload([_file("Pulumi.prod.yaml")])) is True
+
+
 # --- CloudFormation ---
 
 def test_cf_yaml_with_template_format_version_detected():
-    lines = ["+AWSTemplateFormatVersion: '2010-09-09'", "+Resources:"]
+    lines = ["AWSTemplateFormatVersion: '2010-09-09'", "Resources:"]
     assert detect_iac(_payload([_file("stack.yaml", lines)])) is True
 
 
 def test_cf_yaml_with_aws_type_marker_detected():
-    lines = ["+  Type: AWS::S3::Bucket"]
+    lines = ["  Type: AWS::S3::Bucket"]
     assert detect_iac(_payload([_file("template.yaml", lines)])) is True
 
 
 def test_cf_json_with_template_format_version_detected():
-    lines = ['+ "AWSTemplateFormatVersion": "2010-09-09"']
+    lines = ['"AWSTemplateFormatVersion": "2010-09-09"']
     assert detect_iac(_payload([_file("cloudformation.json", lines)])) is True
 
 
 def test_cf_json_with_type_marker_no_afv_detected():
-    lines = ['+  "Type": "AWS::S3::Bucket"']
+    lines = ['  "Type": "AWS::S3::Bucket"']
     assert detect_iac(_payload([_file("resources.json", lines)])) is True
 
 
@@ -69,12 +81,12 @@ def test_python_file_not_detected():
 
 
 def test_yaml_without_cf_markers_not_detected():
-    lines = ["+name: my-app", "+version: 1.0"]
+    lines = ["name: my-app", "version: 1.0"]
     assert detect_iac(_payload([_file(".github/workflows/ci.yaml", lines)])) is False
 
 
 def test_json_without_cf_markers_not_detected():
-    lines = ['+ {"key": "value"}']
+    lines = ['{"key": "value"}']
     assert detect_iac(_payload([_file("config.json", lines)])) is False
 
 

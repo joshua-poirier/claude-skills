@@ -104,7 +104,7 @@ This page summarises the responsibility, constraints, and interface of every age
 **Scope:** IaC-specific issues — lifecycle protection, backend drift, IAM hygiene, resource policies, provider pinning, sensitive outputs, OIDC trust, IAM action completeness.
 
 ### Must do
-- Inspect IaC files in the diff (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml`, CloudFormation templates).
+- Inspect IaC files in the diff (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml`, `Pulumi.yaml`, `Pulumi.<stack>.yaml`, CloudFormation templates).
 - Report missing lifecycle protections, backend drift, IAM hygiene violations, missing resource policies, unpinned dependencies, sensitive output exposure, OIDC trust misconfigurations, and incomplete IAM action pairs.
 - Return one JSON payload per round (§1 of `output-schema.md`).
 - When provided prior issues to revisit, emit exactly one `prior_issue_actions` entry per prior issue.

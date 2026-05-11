@@ -19,7 +19,7 @@ Inspect **all IaC files in the diff** (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yam
 
 - **IAM hygiene (permission policies)** — New IAM policies or inline policies granting `*` in `Action` or `Resource` where a scoped list is feasible; conditions missing from resource-scoped policies that would prevent privilege escalation.
 
-- **IAM trust policy / OIDC misconfiguration** — `aws_iam_role` resources whose `assume_role_policy` uses a federated OIDC principal (e.g., `token.actions.githubusercontent.com`) but lacks a `StringLike` condition on `token.actions.githubusercontent.com:sub` that includes a `job_workflow_ref` component (any workflow in the repo could assume the role without it); trust policies allowing `sts:AssumeRoleWithWebIdentity` without `sts:TagSession` when the role is used with `aws-actions/configure-aws-credentials` (detectable by co-presence of `.github/workflows/` files in the diff — without `sts:TagSession`, the assume-role call fails with `AccessDenied`).
+- **IAM trust policy / OIDC misconfiguration** — `aws_iam_role` resources whose `assume_role_policy` uses a federated OIDC principal (e.g., `token.actions.githubusercontent.com`) but lacks a `StringLike` condition on `token.actions.githubusercontent.com:sub` that includes a `job_workflow_ref` component (any workflow in the repo could assume the role without it); trust policies using the GitHub Actions OIDC provider (`token.actions.githubusercontent.com`) that allow `sts:AssumeRoleWithWebIdentity` without also allowing `sts:TagSession` — without `sts:TagSession`, assume-role calls from `aws-actions/configure-aws-credentials` fail with `AccessDenied`.
 
 - **Incomplete IAM action pairs** — IAM policies that grant a create/add/tag action but omit the corresponding delete/remove/untag inverse, causing Terraform to fail at apply time when reconciling drift. Check these pairs specifically:
 
@@ -126,7 +126,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 
 ## Rules
 
-1. **Inspect only IaC files.** Report findings from `.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml`, and CloudFormation template files. If a non-IaC file (e.g., a Python script that calls Terraform) appears in the diff, do not report findings from it.
+1. **Inspect only IaC files.** Report findings from `.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml`, `Pulumi.yaml`, `Pulumi.<stack>.yaml`, and CloudFormation template files. If a non-IaC file (e.g., a Python script that calls Terraform) appears in the diff, do not report findings from it.
 
 2. **Report only IaC-specific issues.** Do not report general security vulnerabilities (injection, XSS, hardcoded secrets in application code), correctness bugs, maintainability problems, or architecture violations — those belong to the other reviewers. The exception: IAM issues in IaC files are in scope for this reviewer.
 
