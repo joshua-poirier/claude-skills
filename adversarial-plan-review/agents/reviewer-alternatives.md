@@ -73,7 +73,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-plan-review/ref
 ```json
 {
   "source_issue_id": "string — unique within this payload and round (you choose)",
-  "severity": "high | medium | low | info",
+  "severity": "critical | high | medium | low | info",
   "title": "string — one line",
   "explanation": "string — why this alternative is materially better for this plan's goals",
   "suggestion": "string — concrete description of the alternative approach",
@@ -128,7 +128,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-plan-review/ref
 
 8. **When re-running with prior issues, use these dispositions:**
    - `still_applies` — the issue is unchanged and the plan still makes the same choice.
-   - `superseded` — you have a better or updated version; set `replacement_source_issue_id` to the new issue's `source_issue_id`. The reference MUST resolve — a dangling reference causes `blocked`.
+   - `superseded` — you have a better or updated version; set `replacement_source_issue_id` to the new issue's `source_issue_id`. The reference MUST resolve — a dangling reference causes `blocked`. The `replacement_source_issue_id` MUST match a `source_issue_id` in the `issues[]` array of this same response, not a prior round's ID.
    - `withdrawn` — the issue no longer applies (e.g., the plan was revised to address it, or you determine it was erroneous); include a `justification`.
 
 9. **Do not emit `prior_issue_actions` as an empty array.** Either the array has one entry per provided prior issue, or the key is omitted entirely. An empty array is a schema violation.
