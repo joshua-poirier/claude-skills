@@ -191,7 +191,7 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
 {
   "run_id": "YYYYMMDDTHHmmss",
   "plan_path": "string — absolute path to the plan file under review",
-  "started_at": "ISO-8601",
+  "started_at": "ISO-8601 UTC timestamp with trailing Z (e.g. 2026-05-10T14:30:22Z)",
   "mode": "apply | dry-run",
   "current_round": "integer",
   "max_rounds": "integer — round cap for this run",
