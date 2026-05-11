@@ -103,6 +103,22 @@ def test_future_import_captured():
     assert result == [("__future__", 0)]
 
 
+def test_from_submodule_import():
+    # from X.submodule import Y — should extract top-level package X
+    assert extract_python_imports(["from requests.auth import HTTPBasicAuth"]) == [("requests", 0)]
+
+
+def test_from_deep_submodule_import():
+    assert extract_python_imports(["from sqlalchemy.orm.session import Session"]) == [("sqlalchemy", 0)]
+
+
+def test_import_multi_with_alias():
+    # import X as Y, Z — should capture both X and Z
+    result = extract_python_imports(["import numpy as np, duckdb"])
+    assert ("numpy", 0) in result
+    assert ("duckdb", 0) in result
+
+
 # ---------------------------------------------------------------------------
 # normalize_package_name
 # ---------------------------------------------------------------------------
@@ -214,7 +230,7 @@ def test_normalizes_names(tmp_path):
 
 def test_empty_dependencies(tmp_path):
     p = tmp_path / "pyproject.toml"
-    p.write_text('[project]\nname = "x"\n')
+    p.write_text('[project]\ndependencies = []\n')
     result = parse_declared_dependencies(str(p))
     assert result == frozenset()
 
@@ -223,14 +239,14 @@ def test_no_project_section(tmp_path):
     p = tmp_path / "pyproject.toml"
     p.write_text('[tool.ruff]\nline-length = 88\n')
     result = parse_declared_dependencies(str(p))
-    assert result == frozenset()
+    assert result is None
 
 
 def test_invalid_toml_returns_empty(tmp_path):
     p = tmp_path / "pyproject.toml"
     p.write_text("not valid toml ][[\n")
     result = parse_declared_dependencies(str(p))
-    assert result == frozenset()
+    assert result is None
 
 
 def test_parses_optional_dependencies(tmp_path):
