@@ -1,6 +1,6 @@
 import hashlib
 import re
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 
 class HunkEntry(TypedDict):
@@ -18,7 +18,7 @@ class FileEntry(TypedDict):
 
 class SharedSymbol(TypedDict):
     value: str
-    kind: str  # "path_literal" | "variable_reference"
+    kind: Literal["path_literal", "variable_reference"]
     files: list[str]
     note: str
 
@@ -210,6 +210,8 @@ def extract_shared_symbols(payload: DiffPayload) -> list[SharedSymbol]:
     config_files: dict[str, set[str]] = {}
 
     for file in payload["files"]:
+        if file["side"] == "old":
+            continue
         file_path = file["path"]
         if file_path is None:
             continue
@@ -245,8 +247,10 @@ def extract_shared_symbols(payload: DiffPayload) -> list[SharedSymbol]:
                     "kind": "variable_reference",
                     "files": sorted(files),
                     "note": (
-                        f'Config reference "{val}" appears in {len(files)} changed files. '
-                        "Both files operate on the same runtime value — verify aliasing intent."
+                        f'Config reference "{val}" appears in'
+                        f" {len(files)} changed files. "
+                        "Both files operate on the same runtime value"
+                        " — verify aliasing intent."
                     ),
                 }
             )
