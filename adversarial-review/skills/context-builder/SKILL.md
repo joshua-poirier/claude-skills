@@ -114,6 +114,25 @@ Diff too large: <N> files / <M> lines (limits: max_changed_files=<max_files>, ma
 
 Replace `<N>`, `<M>`, `<max_files>`, and `<max_lines>` with the actual counts and effective configured limits.
 
+## Step 5b — Detect IaC files
+
+Determine whether the diff contains Infrastructure as Code files.
+
+Resolve the script path the same way as Step 4:
+
+```
+<base_dir>/../../scripts/detect_iac.py
+```
+
+Use the Read tool to confirm the file exists at that path. If not found, set `iac_detected = false` and continue — IaC detection is enrichment only, not a hard gate.
+
+If found, call `detect_iac(diff_payload)` from that script. Store the boolean result as `iac_detected`.
+
+Files that trigger `iac_detected = true`:
+- Any file with extension `.tf`, `.tfvars`, or `.tf.json` (Terraform)
+- Any file named `pulumi.yaml` or `Pulumi.yaml` (Pulumi project file, at any directory depth), or matching `Pulumi.<stack>.yaml` (Pulumi stack config)
+- Any `.yaml`, `.yml`, or `.json` file whose hunk content contains `AWSTemplateFormatVersion`, `Type: AWS::` (YAML), or `"Type": "AWS::` (JSON) (CloudFormation)
+
 ## Step 6 — Discover architecture docs
 
 For each glob pattern in `architecture.docs`:
@@ -199,6 +218,7 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "architecture_docs": [...],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
+  "iac_detected": true,
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"]
 }
 ```
@@ -206,6 +226,8 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
 The `changelog_inconsistencies` field is optional. Omit it entirely (do not set to `[]`) when no inconsistencies were found or when the step was skipped.
 
 The `shared_symbols` field is optional. Omit it entirely (do not set to `[]`) when no cross-file symbols were found or the step was skipped.
+
+The `iac_detected` field is always present (true or false). It is never omitted.
 
 ## Important constraints
 

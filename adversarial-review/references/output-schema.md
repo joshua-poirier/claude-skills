@@ -6,11 +6,11 @@ This file is the single source of truth for all JSON data structures used in the
 
 ## 1. Raw Reviewer Issue (per-reviewer agent output)
 
-Each reviewer agent (generalist, security, architecture) emits a single JSON object with this shape.
+Each reviewer agent (generalist, security, architecture, iac) emits a single JSON object with this shape.
 
 ```json
 {
-  "reviewer": "generalist | security | architecture",
+  "reviewer": "generalist | security | architecture | iac",
   "issues": [
     {
       "source_issue_id": "string — unique within this payload and round",
@@ -67,7 +67,7 @@ The meta-critic agent consolidates raw reviewer issues into a deduplicated, prio
       },
       "sources": [
         {
-          "reviewer": "generalist | security | architecture",
+          "reviewer": "generalist | security | architecture | iac",
           "source_issue_id": "string",
           "round": "integer"
         }
