@@ -66,6 +66,16 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 
 ---
 
+## Security — missing controls
+
+| Value | Meaning |
+|---|---|
+| `missing-control-encryption-in-transit` | Resource lacks enforcement of encrypted transport (TLS/HTTPS) when the platform provides a mechanism to require it |
+| `missing-control-encryption-at-rest` | Database, queue, or volume lacks encryption-at-rest when platform supports it |
+| `missing-control-iam-wildcard` | IAM role or policy uses `*` resource or `*` action |
+
+---
+
 ## Correctness
 
 | Value | Meaning |
