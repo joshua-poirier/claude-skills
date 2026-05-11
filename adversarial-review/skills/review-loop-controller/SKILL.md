@@ -100,6 +100,7 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
   "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
+  "dependency_gaps": [...]  // optional, present only if context-builder found undeclared imports
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
   "round": N
 }
