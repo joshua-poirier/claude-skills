@@ -32,7 +32,7 @@ class DiffPayload(TypedDict):
 
 
 _PATH_LITERAL_RE = re.compile(r"""(["'])([^"']*\/[^"']*\.[^"']{1,10})\1""")
-_CONFIG_ATTR_RE = re.compile(r"""\b(?:(?:self|cls)\.)?(?:settings|config|cfg|conf)\.\w+\b""")
+_CONFIG_ATTR_RE = re.compile(r"""\b(?:(?:self|cls)\.)?(?P<attr>(?:settings|config|cfg|conf)\.\w+)\b""")
 
 
 def parse_acceptance_criteria(issue_body: str) -> list[str]:
@@ -209,6 +209,8 @@ def extract_shared_symbols(payload: DiffPayload) -> list[SharedSymbol]:
 
     for file in payload["files"]:
         file_path = file["path"]
+        if file_path is None:
+            continue
         for hunk in file["hunks"]:
             text = "\n".join(hunk["content"])
             for m in _PATH_LITERAL_RE.finditer(text):
@@ -216,7 +218,7 @@ def extract_shared_symbols(payload: DiffPayload) -> list[SharedSymbol]:
                 if "://" not in val:
                     path_files.setdefault(val, set()).add(file_path)
             for m in _CONFIG_ATTR_RE.finditer(text):
-                val = m.group(0)
+                val = m.group("attr")
                 config_files.setdefault(val, set()).add(file_path)
 
     symbols: list[SharedSymbol] = []

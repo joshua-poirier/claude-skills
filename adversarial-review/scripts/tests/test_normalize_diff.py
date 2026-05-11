@@ -1,4 +1,4 @@
-from normalize_diff import diff_snippet, extract_shared_symbols, parse_diff, snippet_fingerprint
+from normalize_diff import DiffPayload, diff_snippet, extract_shared_symbols, parse_diff, snippet_fingerprint
 
 SIMPLE_DIFF = """\
 diff --git a/src/foo.py b/src/foo.py
@@ -324,6 +324,46 @@ def test_extract_shared_symbols_config_note_contains_value():
 def test_extract_shared_symbols_url_not_flagged():
     """URLs containing '://' must not be flagged as path literals (false-positive guard)."""
     payload = parse_diff(SHARED_URL_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    assert symbols == []
+
+
+SELF_PREFIXED_CONFIG_DIFF = """\
+diff --git a/sync.py b/sync.py
+index 111..222 100644
+--- a/sync.py
++++ b/sync.py
+@@ -1,1 +1,2 @@
++    store = DuckDBDataStore(str(self.settings.duckdb_path))
+diff --git a/run.py b/run.py
+index 333..444 100644
+--- a/run.py
++++ b/run.py
+@@ -1,1 +1,2 @@
++    extract_rows(settings.duckdb_path, output)
+"""
+
+
+def test_extract_shared_symbols_self_prefix_deduplication():
+    """self.settings.x and settings.x must deduplicate to the same symbol."""
+    payload = parse_diff(SELF_PREFIXED_CONFIG_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    config_syms = [s for s in symbols if s["kind"] == "variable_reference"]
+    assert len(config_syms) == 1
+    assert config_syms[0]["value"] == "settings.duckdb_path"
+    assert set(config_syms[0]["files"]) == {"run.py", "sync.py"}
+
+
+def test_extract_shared_symbols_none_path_skipped():
+    """Files with path=None must be skipped without raising."""
+    payload: DiffPayload = {
+        "base_ref": "origin/main",
+        "round": 1,
+        "files": [
+            {"path": None, "side": "old", "hunks": [{"start_line": 1, "end_line": 1, "content": ['    x = "data/foo.db"']}], "renamed_from": None},
+            {"path": "b.py", "side": "new", "hunks": [{"start_line": 1, "end_line": 1, "content": ['    x = "data/foo.db"']}], "renamed_from": None},
+        ],
+    }
     symbols = extract_shared_symbols(payload)
     assert symbols == []
 
