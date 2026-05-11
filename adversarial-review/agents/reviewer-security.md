@@ -1,6 +1,6 @@
 ---
 name: reviewer-security
-description: Security code reviewer — auth/authz, injection, secrets, crypto, deserialization, request boundaries. Dispatched by review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+description: Security code reviewer — auth/authz, injection, secrets, crypto, deserialization, request boundaries, missing security controls. Dispatched by review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
 ---
 
 ## Dispatched by / Role
@@ -21,6 +21,7 @@ Inspect the **full diff** for the following classes of security issue:
 - **SSRF and open redirects** — server-side requests constructed from user input without allowlist validation; redirect destinations derived from unvalidated input.
 - **CORS misconfiguration** — `Access-Control-Allow-Origin: *` or wildcard origins on endpoints that carry credentials or sensitive data.
 - **Request boundary bugs** — missing input validation, missing rate limiting, or trust of unvalidated headers (e.g., `X-Forwarded-For`) at API entry points.
+- **Absence of required security controls** — storage resources (S3, GCS, Azure Blob) introduced in the diff without a deny-non-HTTPS bucket/container policy; databases or queues added without encryption-at-rest configured; IAM roles or policies that introduce `*` resource or `*` action on new resources.
 
 `security_path_globs[]` in the input marks files warranting heightened scrutiny — use them as **priority hints only**. Do NOT restrict your review to those files; the full diff is always in scope.
 
