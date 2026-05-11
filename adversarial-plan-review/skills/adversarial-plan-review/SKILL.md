@@ -65,7 +65,7 @@ If the command succeeds, parse the JSON output and store as `ticket_context`:
 }
 ```
 
-Store this object in memory as `ticket_context`. It will be included inline in each Phase 2 specialist reviewer dispatch payload. It is NOT passed to triage or meta-critic (their input contracts do not include `ticket_context`).
+Store this object in memory as `ticket_context`. It will be included inline in the `completeness` reviewer dispatch payload only (see Phase 2 — only `completeness` accepts `ticket_context`). It is NOT passed to triage, meta-critic, or any other Phase 2 specialist.
 
 If the command fails (e.g. network error, invalid number, no GitHub auth), **warn and continue**:
 
@@ -197,7 +197,7 @@ Each agent has its own input contract. Construct each payload individually:
 }
 ```
 
-**`feasibility`** and **`risk`** — minimal shape with `plan.round`:
+**`feasibility`** — minimal shape:
 
 ```json
 {
@@ -206,7 +206,13 @@ Each agent has its own input contract. Construct each payload individually:
 }
 ```
 
-(`risk` omits the top-level `round` field — its input schema is provisional and does not include it.)
+**`risk`** — provisional schema; omits top-level `round`:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 }
+}
+```
 
 **`alternatives`** — no `plan.round`:
 
@@ -256,7 +262,7 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
     {
       "reviewer": "<name>",
       "issues": [...],
-      "prior_issue_actions": []
+      "prior_issue_actions": "<pass through only if present in reviewer output; omit key if reviewer did not emit it>"
     }
   ],
   "skipped_reviewers": ["<names of reviewers that returned no parseable output>"]
@@ -283,9 +289,12 @@ For each curated issue, compute:
 
 ```
 normalize(s)          = s.strip().replace(/\s+/g, " ")
-excerpt_fingerprint   = "sha1:" + sha1(normalize(location.excerpt))
-canonical_key         = "sha1:" + sha1(location.section + "|" + root_cause_category + "|" + excerpt_fingerprint)
+raw_fp                = sha1(normalize(location.excerpt))
+excerpt_fingerprint   = "sha1:" + raw_fp
+canonical_key         = "sha1:" + sha1(location.section + "|" + root_cause_category + "|" + raw_fp)
 ```
+
+Use `raw_fp` (bare hex, no prefix) in the `canonical_key` concatenation — not the stored `excerpt_fingerprint` string, which contains the `"sha1:"` prefix.
 
 These are controller-only computations. Neither reviewers nor meta-critic emit them.
 

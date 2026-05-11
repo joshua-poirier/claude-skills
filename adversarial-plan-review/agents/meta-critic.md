@@ -24,7 +24,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
 {
   "round": 1,
   "plan": {
-    "path": "string — repo-relative path to the plan file under review",
+    "path": "string — absolute path to the plan file under review",
     "content": "string — full plan text"
   },
   "triage_findings": [
