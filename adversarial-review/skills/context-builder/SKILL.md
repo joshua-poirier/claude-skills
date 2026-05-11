@@ -131,7 +131,7 @@ If found, call `detect_iac(diff_payload)` from that script. Store the boolean re
 Files that trigger `iac_detected = true`:
 - Any file with extension `.tf`, `.tfvars`, or `.tf.json` (Terraform)
 - Any file named `pulumi.yaml` (at any directory depth)
-- Any `.yaml`, `.yml`, or `.json` file whose hunk content contains `AWSTemplateFormatVersion` or `Type: AWS::` (CloudFormation)
+- Any `.yaml`, `.yml`, or `.json` file whose hunk content contains `AWSTemplateFormatVersion`, `Type: AWS::` (YAML), or `"Type": "AWS::` (JSON) (CloudFormation)
 
 ## Step 6 — Discover architecture docs
 

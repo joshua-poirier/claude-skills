@@ -10,7 +10,7 @@ def _file(path, hunk_lines=None):
     return {
         "path": path,
         "side": "new",
-        "hunks": [{"start_line": 1, "end_line": len(hunk_lines or []) + 1,
+        "hunks": [{"start_line": 1, "end_line": max(1, len(hunk_lines or [])),
                    "content": hunk_lines or ["+line"]}],
         "renamed_from": None,
     }
@@ -55,6 +55,11 @@ def test_cf_yaml_with_aws_type_marker_detected():
 def test_cf_json_with_template_format_version_detected():
     lines = ['+ "AWSTemplateFormatVersion": "2010-09-09"']
     assert detect_iac(_payload([_file("cloudformation.json", lines)])) is True
+
+
+def test_cf_json_with_type_marker_no_afv_detected():
+    lines = ['+  "Type": "AWS::S3::Bucket"']
+    assert detect_iac(_payload([_file("resources.json", lines)])) is True
 
 
 # --- Non-IaC ---

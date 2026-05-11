@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from normalize_diff import DiffPayload
 
-_CF_MARKERS = re.compile(r"AWSTemplateFormatVersion|Type: AWS::")
+_CF_MARKERS = re.compile(r'AWSTemplateFormatVersion|Type: AWS::|"Type":\s*"AWS::')
 
 
 def detect_iac(diff_payload: "DiffPayload") -> bool:

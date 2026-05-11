@@ -6,7 +6,7 @@ This file is the single source of truth for all JSON data structures used in the
 
 ## 1. Raw Reviewer Issue (per-reviewer agent output)
 
-Each reviewer agent (generalist, security, architecture) emits a single JSON object with this shape.
+Each reviewer agent (generalist, security, architecture, iac) emits a single JSON object with this shape.
 
 ```json
 {
