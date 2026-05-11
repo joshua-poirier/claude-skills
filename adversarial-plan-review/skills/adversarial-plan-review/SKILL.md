@@ -45,3 +45,78 @@ Ensure the path is correct and the file is readable, then retry:
 Do not attempt to continue after this failure.
 
 If the file exists, read its full content into memory as `plan.content`.
+
+---
+
+## Step 3 — Resolve ticket context
+
+Only applies when `--ticket <number>` is provided.
+
+```bash
+gh issue view <number> --json title,body
+```
+
+If the command succeeds, parse the JSON output and store as `ticket_context`:
+
+```json
+{
+  "title": "string — GitHub issue title",
+  "body": "string — GitHub issue body"
+}
+```
+
+This object will be passed to Phase 2 specialist reviewers. It is NOT passed to triage or meta-critic (their input contracts do not include `ticket_context`).
+
+If the command fails (e.g. network error, invalid number, no GitHub auth), **warn and continue**:
+
+```
+Warning: could not fetch ticket #<number>: <error>
+Proceeding without ticket context.
+```
+
+Do not abort. Proceed with `ticket_context = null`.
+
+---
+
+## Step 4 — Initialise run state
+
+Wipe the `.adversarial-plan-review/` directory first to prevent stale state from a prior run:
+
+```bash
+rm -rf .adversarial-plan-review && mkdir .adversarial-plan-review
+```
+
+Generate `run_id` as a UTC timestamp: `YYYYMMDDTHHmmss` (e.g. `20260510T143022`).
+
+Write `.adversarial-plan-review/run.json`:
+
+```json
+{
+  "run_id": "<YYYYMMDDTHHmmss>",
+  "plan_path": "<resolved absolute path to plan file>",
+  "started_at": "<ISO-8601 UTC timestamp with Z suffix>",
+  "mode": "apply | dry-run",
+  "current_round": 1,
+  "max_rounds": 1,
+  "reviewers": ["completeness", "feasibility", "alternatives", "scope", "risk"]
+}
+```
+
+Set field values from parsed arguments:
+
+- `run_id`: current UTC time formatted as `YYYYMMDDTHHmmss`
+- `plan_path`: absolute (not relative) path to the plan file
+- `started_at`: ISO-8601 UTC timestamp with trailing `Z` (e.g. `2026-05-10T14:30:22Z`)
+- `mode`: `"dry-run"` if `--dry-run` was passed, otherwise `"apply"`
+- `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
+- `current_round` and `max_rounds`: always `1`
+
+---
+
+## Step 5 — Ensure `.adversarial-plan-review/` is gitignored
+
+```bash
+grep -q '.adversarial-plan-review/' .gitignore 2>/dev/null || echo '.adversarial-plan-review/' >> .gitignore
+```
+
+Run on every invocation (not just first), in case `.gitignore` was modified between runs. The `.adversarial-plan-review/` directory holds intermediate reviewer outputs and must never enter version history.
