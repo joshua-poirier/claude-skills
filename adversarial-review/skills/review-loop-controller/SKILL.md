@@ -12,14 +12,15 @@ Orchestrates the full adversarial review loop: context building, parallel review
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
 1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), `reviewers` (JSON array of requested reviewer names, or null if not set), `head_sha` (the branch HEAD at init), and `strict_head` (boolean, defaults to `false` if absent for backward compatibility). Also initialise `head_drifted = false` — a session-local flag set to `true` if drift is detected at any point during the run.
-2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
+2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture,iac]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
 3. Severity ordering: `critical > high > medium > low > info`.
-4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`.
+4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`, iac=`eligible`.
 5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
    - `generalist.round_1` = `haiku`
    - `generalist.default` = `sonnet`
    - `security` = `sonnet`
    - `architecture` = `sonnet`
+   - `iac` = `sonnet`
    - `meta_critic` = `opus`  ← snake_case config key; the agent file is `meta-critic.md` (hyphen) but config keys follow the project's snake_case convention throughout
 
    If the `models` key is partially present, missing keys fall back to built-in defaults individually — do not replace the whole block.
@@ -27,7 +28,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    Define a **`resolve_model(reviewer, round)` helper** for use during reviewer and meta-critic dispatch:
    - If `reviewer == "generalist"` and `round == 1`: return `models.generalist.round_1`
    - If `reviewer == "generalist"` and `round > 1`: return `models.generalist.default`
-   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `meta_critic`; `round` is accepted but ignored for non-generalist reviewers)
+   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `iac`, `meta_critic`; `round` is accepted but ignored for non-generalist reviewers)
 
 ---
 
@@ -53,7 +54,7 @@ If `current != head_sha`:
 - If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase.
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`. Two optional enrichment fields may also be present:
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`. Two optional enrichment fields may also be present:
 - `acceptance_criteria` — a list of strings nested **inside** `diff_payload` (i.e., `diff_payload["acceptance_criteria"]`), populated from a linked issue if one was found.
 - `changelog_inconsistencies` — a list of strings at the **top level** of the context-builder output (alongside `diff_payload`, `architecture_docs`, etc.), populated by Step 6b changelog checks.
 
@@ -68,6 +69,7 @@ Nothing to review — diff against '<base_ref>' is empty.
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
 - `architecture_docs` non-empty but `architecture_scope_map` empty → mark architecture `skipped` (reason: `no-derivable-scope-map`)
+- `iac_detected` is `false` → mark iac `skipped` (reason: `no-iac-files`)
 - `reviewers` in `run.json` is non-null and a reviewer's name is not in that list → mark it `skipped` (reason: `excluded-by-reviewers-flag`). When `reviewers` is null, no reviewer is excluded by this rule.
 
 **Step A4:** If no eligible reviewers remain — fail per FM-5 of `references/failure-modes.md`:
@@ -116,6 +118,21 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
   "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
   "round": N,
   "security_path_globs": ["..."]
+}
+```
+
+**iac input:**
+```json
+{
+  "diff": {
+    "base_ref": "...",
+    "round": 1,
+    "files": [...],
+    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+  },
+  "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
+  "prior_curated_issues_from_self": "<open issues attributable to iac, if re-running>",
+  "round": N
 }
 ```
 
@@ -372,6 +389,7 @@ After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in
 | generalist | any changed file |
 | security | files matching configured or default security path globs |
 | architecture | files matching the architecture scope map |
+| iac | any file with extension `.tf`, `.tfvars`, `.tf.json`, any file named `pulumi.yaml`, `Pulumi.yaml`, or matching `Pulumi.<stack>.yaml`, or any `.yaml`/`.yml`/`.json` file containing CloudFormation markers (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`) |
 
 A non-converged reviewer always runs next round regardless of which files changed. A `blocked` reviewer remains excluded for the rest of the run.
 
@@ -517,7 +535,7 @@ Round 2: <meta-critic round_summary>
 
 <details>
 <summary>Details</summary>
-Per-reviewer rounds: generalist=<int>, security=<int>, architecture=<int|skipped>
+Per-reviewer rounds: generalist=<int>, security=<int>, architecture=<int|skipped>, iac=<int|skipped>
 Blocked reviewers: <list or "none">
 Per-issue verdicts, reviewers, and justifications
 </details>

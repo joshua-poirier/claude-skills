@@ -98,6 +98,36 @@ This page summarises the responsibility, constraints, and interface of every age
 
 ---
 
+## reviewer-iac
+
+**Owner:** Agent — `agents/reviewer-iac.md`
+**Scope:** IaC-specific issues — lifecycle protection, backend drift, IAM hygiene, resource policies, provider pinning, sensitive outputs, OIDC trust, IAM action completeness.
+
+### Must do
+- Inspect IaC files in the diff (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml`, `Pulumi.yaml`, `Pulumi.<stack>.yaml`, CloudFormation templates).
+- Report missing lifecycle protections, backend drift, IAM hygiene violations, missing resource policies, unpinned dependencies, sensitive output exposure, OIDC trust misconfigurations, and incomplete IAM action pairs.
+- Return one JSON payload per round (§1 of `output-schema.md`).
+- When provided prior issues to revisit, emit exactly one `prior_issue_actions` entry per prior issue.
+
+### Must NOT do
+- Report findings from non-IaC files.
+- Report general security, correctness, maintainability, or architecture findings.
+- Assign `id`, `canonical_key`, or `snippet_fingerprint` (controller-owned fields).
+- Edit files.
+
+### Input (at a glance)
+```
+{
+  diff,
+  prior_curated_issues_from_self?,   // present from round 2 onward
+  round
+}
+```
+
+**Skipped when:** `iac_detected` is `false` in the context-builder output (no IaC files found in the diff).
+
+---
+
 ## meta-critic
 
 **Owner:** Agent — `agents/meta-critic.md`
@@ -141,6 +171,7 @@ This page summarises the responsibility, constraints, and interface of every age
 - Enforce `limits.max_changed_files` and `limits.max_diff_lines`.
 - Load architecture docs and resolve the scope map.
 - Load or derive the security path globs list.
+- Detect IaC files in the diff and return `iac_detected: bool` in the output payload.
 
 ### Must NOT do
 - Compute `snippet_fingerprint` or `canonical_key`.
