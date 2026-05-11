@@ -165,3 +165,46 @@ triage_findings = triage_output.issues.map(i => ({
 ```
 
 This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in both Phase 2 specialist dispatch payloads and the Phase 3 meta-critic dispatch payload.
+
+---
+
+## Phase 2 — Specialist reviewers
+
+Dispatch all configured specialist reviewers **in parallel** using model **Sonnet** (the model is declared in each agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+The configured list is the `reviewers` field from `run.json` (set from `--reviewers` arg or default all-five).
+
+Reviewers and their agent names:
+
+| Reviewer | Agent |
+|----------|-------|
+| `completeness` | `adversarial-plan-review:reviewer-completeness` |
+| `feasibility` | `adversarial-plan-review:reviewer-feasibility` |
+| `alternatives` | `adversarial-plan-review:reviewer-alternatives` |
+| `scope` | `adversarial-plan-review:reviewer-scope` |
+| `risk` | `adversarial-plan-review:reviewer-risk` |
+
+Pass to **each** agent exactly this input shape (per `reviewer-completeness.md`):
+
+```json
+{
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>",
+    "round": 1
+  },
+  "ticket_context": "<ticket_context object, or omit key if null>",
+  "triage_findings": "<triage_findings array [{section, note}] from Phase 1>",
+  "round": 1
+}
+```
+
+Do NOT include `prior_curated_issues_from_self` — this is a single-round run; omit the key entirely (do not pass an empty array).
+
+Wait for **all** parallel agents to return before proceeding to Phase 3.
+
+Collect each agent's returned JSON as `specialist_outputs[reviewer_name]`. Track which reviewers failed to return parseable JSON in a `skipped_reviewers` list:
+
+```
+Warning: reviewer-<name> returned no parseable output and will be excluded from curation.
+```
