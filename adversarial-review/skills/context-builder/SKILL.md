@@ -176,13 +176,26 @@ Attempt to enrich the payload with acceptance criteria from a linked issue.
 
 If any step fails (no regex match, gh unavailable, parsing error), silently omit the field — this is enrichment, not a gate.
 
+## Step 9b — Compute shared symbols (optional enrichment)
+
+This step is enrichment only. If any step fails or the result is empty, omit the field silently and continue.
+
+1. Call `extract_shared_symbols(diff_payload)` from `adversarial-review/scripts/normalize_diff.py` (the same script resolved in Step 4).
+   The function scans all hunk content for:
+   - **Path-shaped string literals** — quoted strings containing `/` and ending in a file extension (e.g., `"data/bronze.db"`); URL strings (`://`) are excluded automatically
+   - **Config attribute references** — attribute accesses on common config objects: `settings.x`, `config.x`, `cfg.x`, `conf.x`
+
+   It returns a list of `SharedSymbol` objects — one per value that appears in two or more changed files.
+2. If the result list is non-empty, set `shared_symbols = result` and include it in the returned `diff_payload` (see Step 10).
+3. If the result is empty, omit `shared_symbols` entirely — do not set it to `[]`.
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }] },
   "architecture_docs": [...],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
@@ -191,6 +204,8 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
 ```
 
 The `changelog_inconsistencies` field is optional. Omit it entirely (do not set to `[]`) when no inconsistencies were found or when the step was skipped.
+
+The `shared_symbols` field is optional. Omit it entirely (do not set to `[]`) when no cross-file symbols were found or the step was skipped.
 
 ## Important constraints
 
