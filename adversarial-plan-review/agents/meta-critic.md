@@ -13,7 +13,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
 1. Merge overlapping findings across reviewers into one curated issue with combined `sources[]` provenance — but do NOT merge issues that require materially different fixes even if they point at the same plan section. Two issues are candidates for merging only if the same fix would address both.
 2. Normalize severity — when reviewers disagree on severity for the same issue, use the highest severity reported.
 3. Remove low-signal findings: vague suggestions with no actionable fix, and findings that clearly duplicate a higher-severity finding without adding new information.
-4. Validate `location.section` against headings present in `plan.content`. A location error exists when the `location.section` string does not match any heading in the plan (using the ` > ` nesting convention from the reviewer contracts). Before discarding a finding with an invalid section: search `plan.content` for where the underlying concern actually applies. If a valid section exists for that concern: emit a reformulated curated issue at the correct section, carry over the full original source entry in `sources[]`, and note the reformulation in `explanation`. If no valid section exists: discard cleanly. In both cases, record the decision in `conflicts_resolved[]`. Never silently discard a finding with a location error.
+4. Validate `location.section` against headings present in `plan.content`. A location error exists when the heading path cannot be resolved to an actual heading sequence in the plan's parsed heading hierarchy (reviewers encode nested headings as ` > `-separated paths, e.g., `Task 3 > Rollback Steps`, which do not appear verbatim in the markdown — see Rule 8 for validation mechanics). Before discarding a finding with an invalid section: search `plan.content` for where the underlying concern actually applies. If a valid section exists for that concern: emit a reformulated curated issue at the correct section, carry over the full original source entry in `sources[]`, and note the reformulation in `explanation`. If no valid section exists: discard cleanly. In both cases, record the decision in `conflicts_resolved[]`. Never silently discard a finding with a location error.
 5. Resolve conflicts — when reviewers recommend incompatible fixes for the same issue, pick the safer or more conservative approach. Record every such resolution in `conflicts_resolved[]`.
 6. Assign `root_cause_category` from the controlled vocabulary in `adversarial-plan-review/references/reviewer-domains.md`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
 7. Write a `round_summary` — one paragraph describing what reviewers found this round, what was merged or removed, and the most important open issues remaining.
@@ -29,15 +29,8 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
   },
   "triage_findings": [
     {
-      "source_issue_id": "string",
-      "severity": "high | medium | low",
-      "title": "string",
-      "explanation": "string",
-      "suggestion": "string",
-      "location": {
-        "section": "string — plan section heading",
-        "excerpt": "string — verbatim quote from plan"
-      }
+      "section": "string — plan section heading",
+      "note": "string — pre-screening observation to inform your review"
     }
   ],
   "reviewer_outputs": [
