@@ -6,7 +6,7 @@ model: claude-opus-4-7
 
 ## Dispatched by / Role
 
-Called by the adversarial-plan-review controller after all Phase 2 reviewer agents (completeness, feasibility, alternatives, scope, risk) complete each round. The meta-critic's sole job is curation — it consolidates raw reviewer output and triage findings into a clean, deduplicated issue list that the controller can promote into the ledger. It does not decide convergence, edit files, or revise the plan.
+Called by the adversarial-plan-review controller after all Phase 2 reviewer agents (completeness, feasibility, alternatives, scope, risk) complete each round. The meta-critic's sole job is curation — it consolidates raw Phase 2 reviewer output into a clean, deduplicated issue list that the controller can promote into the ledger, using triage findings as orientation context only. It does not decide convergence, edit files, or revise the plan.
 
 ## Responsibilities
 
@@ -119,7 +119,7 @@ Exactly one JSON object conforming to §2 of `adversarial-plan-review/references
 
 7. Do NOT emit a `prior_issue_actions` field — this field does not exist in the meta-critic output schema (§2 of output-schema.md).
 
-8. Location validation and reformulation: before discarding any finding, validate that `location.section` matches a heading in `plan.content`. Use the ` > ` nesting convention (e.g., `Task 3 > Rollback Steps`) to match nested headings. The section is invalid only when the heading string is absent from `plan.content` entirely. If the location is invalid, follow Responsibility 4 — search `plan.content` for a section where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
+8. Location validation and reformulation: before discarding any finding, validate that `location.section` resolves to an actual heading in `plan.content`. Reviewers encode nested headings as ` > `-separated paths (e.g., `Task 3 > Rollback Steps`), which do not appear verbatim in the markdown — validate by parsing `plan.content` into a heading hierarchy (e.g., `## Task 3` followed by `### Rollback Steps` → path `Task 3 > Rollback Steps`) and checking whether the full path maps to a real heading sequence. Do not perform a literal string search against the raw plan text. The section is invalid only when the heading path cannot be resolved to an actual heading sequence in the parsed hierarchy. If the location is invalid, follow Responsibility 4 — search `plan.content` for a section where the concern holds, emit a reformulated curated issue if one is found, and record the outcome in `conflicts_resolved[]` using this pattern:
 
    ```json
    {
