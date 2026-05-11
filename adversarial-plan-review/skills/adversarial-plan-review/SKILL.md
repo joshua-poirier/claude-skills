@@ -235,3 +235,150 @@ Collect each agent's returned JSON as `specialist_outputs[reviewer_name]`. Track
 ```
 Warning: reviewer-<name> returned no parseable output and will be excluded from curation.
 ```
+
+---
+
+## Phase 3 — Meta-critic curation
+
+Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model **Opus** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+Pass to the agent exactly this input shape (per `meta-critic.md`):
+
+```json
+{
+  "round": 1,
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>"
+  },
+  "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
+  "reviewer_outputs": [
+    {
+      "reviewer": "<name>",
+      "issues": [...],
+      "prior_issue_actions": []
+    }
+  ],
+  "skipped_reviewers": ["<names of reviewers that returned no parseable output>"]
+}
+```
+
+`reviewer_outputs` is an **array** (one entry per reviewer that succeeded), not a map. Do NOT pass `ticket_context` — meta-critic's input contract does not include it.
+
+Wait for the agent to return before proceeding.
+
+### APR ID assignment
+
+After meta-critic returns its `curated_issues[]`, assign a stable ID to each issue. Sort by decreasing severity (critical first, then high, medium, low, info). Within the same severity tier, preserve the order returned by meta-critic. Assign IDs in that sorted order:
+
+```
+APR-<run_id>-<seq>
+```
+
+Where `<seq>` is a zero-padded 3-digit integer starting at `001` (e.g. `APR-20260510T143022-001`).
+
+### Compute identity fields
+
+For each curated issue, compute:
+
+```
+normalize(s)          = s.strip().replace(/\s+/g, " ")
+excerpt_fingerprint   = "sha1:" + sha1(normalize(location.excerpt))
+canonical_key         = "sha1:" + sha1(location.section + "|" + root_cause_category + "|" + excerpt_fingerprint)
+```
+
+These are controller-only computations. Neither reviewers nor meta-critic emit them.
+
+### Write `.adversarial-plan-review/ledger.json`
+
+Write the APR-ID-assigned issues as a JSON array. Each element is a Curated Issue record per §4 of `adversarial-plan-review/references/output-schema.md`:
+
+```json
+[
+  {
+    "id": "APR-20260510T143022-001",
+    "canonical_key": "sha1:<hex>",
+    "root_cause_category": "<from meta-critic>",
+    "severity": "critical | high | medium | low | info",
+    "title": "<from meta-critic>",
+    "explanation": "<from meta-critic>",
+    "suggestion": "<from meta-critic>",
+    "location": {
+      "section": "<from meta-critic>",
+      "excerpt": "<from meta-critic>",
+      "excerpt_fingerprint": "sha1:<hex>"
+    },
+    "sources": [
+      {"reviewer": "<name>", "source_issue_id": "<raw id>", "round": 1}
+    ],
+    "status": "open",
+    "first_seen_round": 1,
+    "last_seen_round": 1
+  }
+]
+```
+
+### Empty findings guard
+
+If `curated_issues` is empty (meta-critic found nothing to curate), write `ledger.json` as `[]`, then print:
+
+```
+No findings this run. Plan looks good.
+```
+
+Skip Phase 4 entirely. Stop here.
+
+### Print findings report
+
+If there are one or more curated issues, print the following report to the user:
+
+```
+## Adversarial Plan Review — Findings
+Run: <run_id> | Plan: <plan_path> | Mode: <mode>
+<N> issues found
+
+### Critical (<count>)
+**<id>** | <root_cause_category> | <location.section>
+> "<location.excerpt>"
+**<title>**
+<explanation>
+Suggestion: <suggestion>
+Sources: <reviewer1> (<source_issue_id>), <reviewer2> (<source_issue_id>)
+
+[repeat for each critical issue]
+
+### High (<count>)
+[same format]
+
+### Medium (<count>)
+[same format]
+
+### Low (<count>)
+[same format]
+
+### Info (<count>)
+[same format]
+
+---
+### Per-Reviewer Breakdown
+- triage: <N> issues raised
+- completeness: <N> issues raised → <M> curated
+- feasibility: <N> issues raised → <M> curated
+- alternatives: <N> issues raised → <M> curated
+- scope: <N> issues raised → <M> curated
+- risk: <N> issues raised → <M> curated
+
+### Round Summary
+<meta-critic's round_summary text>
+
+---
+Re-run: /adversarial-plan-review <plan_path> [--ticket <N>] [--dry-run] [--reviewers <list>]
+```
+
+**Re-run command construction rules:**
+- Always include `<plan_path>`
+- Include `--ticket <N>` only if `--ticket` was passed in this run
+- Include `--dry-run` only if `--dry-run` was passed in this run
+- For `--reviewers`: use the same reviewer list that was actually invoked this run (never expand it). Omit the flag entirely only if all five reviewers were invoked. Within the invoked set, further filter to only those whose issues appear in `sources[]` of any curated issue.
+
+Omit severity sections with zero findings entirely (do not print `### Low (0)`).
