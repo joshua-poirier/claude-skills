@@ -10,7 +10,7 @@ Each reviewer agent (generalist, security, architecture) emits a single JSON obj
 
 ```json
 {
-  "reviewer": "generalist | security | architecture",
+  "reviewer": "generalist | security | architecture | iac",
   "issues": [
     {
       "source_issue_id": "string — unique within this payload and round",
@@ -67,7 +67,7 @@ The meta-critic agent consolidates raw reviewer issues into a deduplicated, prio
       },
       "sources": [
         {
-          "reviewer": "generalist | security | architecture",
+          "reviewer": "generalist | security | architecture | iac",
           "source_issue_id": "string",
           "round": "integer"
         }
