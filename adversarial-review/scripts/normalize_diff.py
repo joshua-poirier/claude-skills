@@ -16,11 +16,23 @@ class FileEntry(TypedDict):
     renamed_from: str | None
 
 
+class SharedSymbol(TypedDict):
+    value: str
+    kind: str  # "path_literal" | "variable_reference"
+    files: list[str]
+    note: str
+
+
 class DiffPayload(TypedDict):
     base_ref: str
     round: int
     files: list[FileEntry]
     acceptance_criteria: NotRequired[list[str]]
+    shared_symbols: NotRequired[list[SharedSymbol]]
+
+
+_PATH_LITERAL_RE = re.compile(r"""(["'])([^"']*\/[^"']*\.[^"']{1,10})\1""")
+_CONFIG_ATTR_RE = re.compile(r"""\b(?:(?:self|cls)\.)?(?:settings|config|cfg|conf)\.\w+\b""")
 
 
 def parse_acceptance_criteria(issue_body: str) -> list[str]:
@@ -184,3 +196,50 @@ def diff_snippet(
                     length = end_line - start_line + 1
                     return hunk["content"][offset : offset + length]
     return []
+
+
+def extract_shared_symbols(payload: DiffPayload) -> list[SharedSymbol]:
+    """Find path literals and config attributes shared across two or more diff files.
+
+    Returns symbols that appear in 2+ different changed files — these are candidates
+    for cross-file aliasing bugs where both files operate on the same runtime resource.
+    """
+    path_files: dict[str, set[str]] = {}
+    config_files: dict[str, set[str]] = {}
+
+    for file in payload["files"]:
+        file_path = file["path"]
+        for hunk in file["hunks"]:
+            text = "\n".join(hunk["content"])
+            for m in _PATH_LITERAL_RE.finditer(text):
+                val = m.group(2)
+                if "://" not in val:
+                    path_files.setdefault(val, set()).add(file_path)
+            for m in _CONFIG_ATTR_RE.finditer(text):
+                val = m.group(0)
+                config_files.setdefault(val, set()).add(file_path)
+
+    symbols: list[SharedSymbol] = []
+    for val, files in sorted(path_files.items()):
+        if len(files) >= 2:
+            symbols.append({
+                "value": val,
+                "kind": "path_literal",
+                "files": sorted(files),
+                "note": (
+                    f'Path literal "{val}" appears in {len(files)} changed files. '
+                    "Changes to one may silently affect the other."
+                ),
+            })
+    for val, files in sorted(config_files.items()):
+        if len(files) >= 2:
+            symbols.append({
+                "value": val,
+                "kind": "variable_reference",
+                "files": sorted(files),
+                "note": (
+                    f'Config reference "{val}" appears in {len(files)} changed files. '
+                    "Both files operate on the same runtime value — verify aliasing intent."
+                ),
+            })
+    return symbols

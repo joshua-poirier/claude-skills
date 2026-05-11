@@ -1,4 +1,4 @@
-from normalize_diff import diff_snippet, parse_diff, snippet_fingerprint
+from normalize_diff import diff_snippet, extract_shared_symbols, parse_diff, snippet_fingerprint
 
 SIMPLE_DIFF = """\
 diff --git a/src/foo.py b/src/foo.py
@@ -202,3 +202,146 @@ def test_diff_payload_without_acceptance_criteria():
     payload: dict[str, object] = {"base_ref": "origin/main", "round": 1, "files": []}
     # Should work fine — acceptance_criteria is optional
     assert "acceptance_criteria" not in payload
+
+
+SHARED_PATH_DIFF = """\
+diff --git a/sync.py b/sync.py
+index 111..222 100644
+--- a/sync.py
++++ b/sync.py
+@@ -1,1 +1,2 @@
++    store = DuckDBDataStore("data/bronze.db")
+diff --git a/run.py b/run.py
+index 333..444 100644
+--- a/run.py
++++ b/run.py
+@@ -1,1 +1,2 @@
++    extract_rows("data/bronze.db", output)
+"""
+
+SHARED_CONFIG_DIFF = """\
+diff --git a/sync.py b/sync.py
+index 111..222 100644
+--- a/sync.py
++++ b/sync.py
+@@ -1,1 +1,2 @@
++    store = DuckDBDataStore(str(settings.duckdb_path))
+diff --git a/run.py b/run.py
+index 333..444 100644
+--- a/run.py
++++ b/run.py
+@@ -1,1 +1,2 @@
++    extract_rows(settings.duckdb_path, output)
+"""
+
+SINGLE_FILE_REPEATED_DIFF = """\
+diff --git a/sync.py b/sync.py
+index 111..222 100644
+--- a/sync.py
++++ b/sync.py
+@@ -1,1 +1,3 @@
++    store = DuckDBDataStore("data/bronze.db")
++    extract_rows("data/bronze.db", output)
+"""
+
+DISTINCT_PATHS_DIFF = """\
+diff --git a/a.py b/a.py
+index 111..222 100644
+--- a/a.py
++++ b/a.py
+@@ -1,1 +1,2 @@
++    open("data/alpha.db")
+diff --git a/b.py b/b.py
+index 333..444 100644
+--- a/b.py
++++ b/b.py
+@@ -1,1 +1,2 @@
++    open("data/beta.db")
+"""
+
+SHARED_URL_DIFF = """\
+diff --git a/a.py b/a.py
+index 111..222 100644
+--- a/a.py
++++ b/a.py
+@@ -1,1 +1,2 @@
++    url = "https://api.example.com/v1"
+diff --git a/b.py b/b.py
+index 333..444 100644
+--- a/b.py
++++ b/b.py
+@@ -1,1 +1,2 @@
++    endpoint = "https://api.example.com/v1"
+"""
+
+
+def test_extract_shared_symbols_empty_diff():
+    payload = parse_diff("", base_ref="origin/main", round=1)
+    assert extract_shared_symbols(payload) == []
+
+
+def test_extract_shared_symbols_no_shared_path():
+    payload = parse_diff(DISTINCT_PATHS_DIFF, base_ref="origin/main", round=1)
+    assert extract_shared_symbols(payload) == []
+
+
+def test_extract_shared_symbols_same_file_not_flagged():
+    payload = parse_diff(SINGLE_FILE_REPEATED_DIFF, base_ref="origin/main", round=1)
+    assert extract_shared_symbols(payload) == []
+
+
+def test_extract_shared_symbols_detects_path_literal():
+    payload = parse_diff(SHARED_PATH_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    assert len(symbols) == 1
+    assert symbols[0]["value"] == "data/bronze.db"
+    assert symbols[0]["kind"] == "path_literal"
+    assert set(symbols[0]["files"]) == {"run.py", "sync.py"}
+
+
+def test_extract_shared_symbols_path_literal_note_contains_value():
+    payload = parse_diff(SHARED_PATH_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    assert "data/bronze.db" in symbols[0]["note"]
+
+
+def test_extract_shared_symbols_detects_config_attribute():
+    payload = parse_diff(SHARED_CONFIG_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    config_syms = [s for s in symbols if s["kind"] == "variable_reference"]
+    assert len(config_syms) == 1
+    assert config_syms[0]["value"] == "settings.duckdb_path"
+    assert set(config_syms[0]["files"]) == {"run.py", "sync.py"}
+
+
+def test_extract_shared_symbols_config_note_contains_value():
+    payload = parse_diff(SHARED_CONFIG_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    config_syms = [s for s in symbols if s["kind"] == "variable_reference"]
+    assert "settings.duckdb_path" in config_syms[0]["note"]
+
+
+def test_extract_shared_symbols_url_not_flagged():
+    """URLs containing '://' must not be flagged as path literals (false-positive guard)."""
+    payload = parse_diff(SHARED_URL_DIFF, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    assert symbols == []
+
+
+def test_diff_payload_shared_symbols_optional():
+    """DiffPayload works with and without shared_symbols (NotRequired field)."""
+    payload_without: dict[str, object] = {
+        "base_ref": "origin/main",
+        "round": 1,
+        "files": [],
+    }
+    assert "shared_symbols" not in payload_without
+    payload_with: dict[str, object] = {
+        "base_ref": "origin/main",
+        "round": 1,
+        "files": [],
+        "shared_symbols": [
+            {"value": "data/foo.db", "kind": "path_literal", "files": ["a.py", "b.py"], "note": "..."}
+        ],
+    }
+    assert len(payload_with["shared_symbols"]) == 1  # type: ignore[index]
