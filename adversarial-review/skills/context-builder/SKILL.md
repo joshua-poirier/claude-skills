@@ -208,13 +208,29 @@ This step is enrichment only. If any step fails or the result is empty, omit the
 2. If the result list is non-empty, set `shared_symbols = result` and include it in the returned `diff_payload` (see Step 10).
 3. If the result is empty, omit `shared_symbols` entirely — do not set it to `[]`.
 
+## Step 9c — Check Python dependency declarations (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/check_python_dependencies.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, silently skip this step.
+2. Call `check_python_dependencies(diff_payload)` from that script.
+   The function scans every `.py` file with `side: "new"` in `diff_payload.files`, extracts `import` / `from ... import` statements from hunk content, walks up the directory tree to find the nearest `pyproject.toml` (stopping at the `.git` boundary), and compares each top-level module name against declared dependencies (normalized: lowercase, runs of `[-_.]` → `-`). It skips Python stdlib modules and relative imports.
+3. If the result list is non-empty, store as `dependency_gaps`.
+4. If the result is empty or any exception is raised, omit `dependency_gaps` entirely — do not set it to `[]`.
+
+**Limitations:** Checks `[project.dependencies]`, `[project.optional-dependencies]`, and `[dependency-groups]` (PEP 735 / uv). Does not check `[tool.poetry.dependencies]` — projects using Poetry format will be skipped entirely to avoid false positives. Packages where the import name differs from the PyPI name (e.g. `PIL` → `Pillow`, `cv2` → `opencv-python`) will produce false-positive findings. The generalist reviewer may use judgment to dismiss false positives it can verify from the diff.
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }] },
   "architecture_docs": [...],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
@@ -228,6 +244,8 @@ The `changelog_inconsistencies` field is optional. Omit it entirely (do not set 
 The `shared_symbols` field is optional. Omit it entirely (do not set to `[]`) when no cross-file symbols were found or the step was skipped.
 
 The `iac_detected` field is always present (true or false). It is never omitted.
+
+The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
 
 ## Important constraints
 
