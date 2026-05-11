@@ -43,7 +43,7 @@ You receive a JSON object with this shape:
 }
 ```
 
-- If `findings` is empty, emit `{"verdicts": [], "revision_summary": "No findings to evaluate."}` and still write the round file.
+- If `findings` is empty, emit `{"verdicts": [], "revision_summary": "No findings to evaluate this round."}` and still write the round file.
 - If `run.mode` is absent or not one of `apply | dry-run`, default to `apply`.
 
 ---
@@ -152,7 +152,7 @@ The verdicts array is written to `.adversarial-plan-review/verdicts-round-{N}.js
 
 9. **Do not reject a finding just because applying it is inconvenient.** If the finding is factually correct and the suggestion improves the plan, it must be `accepted` or `modified`.
 
-10. **Copy `root_cause_category` and `title` verbatim from the curated issue.** Do not rephrase, summarise, or recompute these fields.
+10. **Copy `issue_id`, `root_cause_category`, and `title` verbatim from the curated issue.** Do not rephrase, summarise, recompute, or mint new IDs. The `issue_id` in each verdict must match `findings[i].id` exactly — it is a stable controller-assigned identifier.
 
 11. **Write verdicts to `.adversarial-plan-review/verdicts-round-{N}.json` after processing all findings.** This file is overwritten each round. N = `run.current_round` from the input.
 
