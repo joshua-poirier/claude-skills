@@ -65,7 +65,7 @@ If the command succeeds, parse the JSON output and store as `ticket_context`:
 }
 ```
 
-This object will be passed to Phase 2 specialist reviewers. It is NOT passed to triage or meta-critic (their input contracts do not include `ticket_context`).
+Store this object in memory as `ticket_context`. It will be included inline in each Phase 2 specialist reviewer dispatch payload. It is NOT passed to triage or meta-critic (their input contracts do not include `ticket_context`).
 
 If the command fails (e.g. network error, invalid number, no GitHub auth), **warn and continue**:
 
@@ -94,7 +94,7 @@ Write `.adversarial-plan-review/run.json`:
 {
   "run_id": "<YYYYMMDDTHHmmss>",
   "plan_path": "<resolved absolute path to plan file>",
-  "started_at": "<ISO-8601 UTC timestamp with Z suffix>",
+  "started_at": "<ISO-8601 UTC timestamp with trailing Z, e.g. 2026-05-10T14:30:22Z>",
   "mode": "apply | dry-run",
   "current_round": 1,
   "max_rounds": 1,
