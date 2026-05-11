@@ -68,3 +68,5 @@ The vocabulary is intentionally specific — use `completeness-missing-step`, no
 | `risk-performance-regression` | Plan likely degrades performance without a mitigation step |
 | `risk-no-monitoring` | Observable behavior change introduced with no observability step |
 | `risk-migration-not-safe` | Schema or API migration has no fallback or phased rollout |
+| `risk-implementation-fragility` | Plan step is more complex, error-prone, or fragile than the plan implies (e.g., undocumented concurrency assumptions, SDK with breaking-change history) |
+| `risk-dependency-blocker` | Production delivery depends on an external system or team whose runtime availability is not guaranteed and has no fallback |
