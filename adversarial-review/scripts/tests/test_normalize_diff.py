@@ -1,4 +1,10 @@
-from normalize_diff import DiffPayload, diff_snippet, extract_shared_symbols, parse_diff, snippet_fingerprint
+from normalize_diff import (
+    DiffPayload,
+    diff_snippet,
+    extract_shared_symbols,
+    parse_diff,
+    snippet_fingerprint,
+)
 
 SIMPLE_DIFF = """\
 diff --git a/src/foo.py b/src/foo.py
@@ -360,8 +366,30 @@ def test_extract_shared_symbols_none_path_skipped():
         "base_ref": "origin/main",
         "round": 1,
         "files": [
-            {"path": None, "side": "old", "hunks": [{"start_line": 1, "end_line": 1, "content": ['    x = "data/foo.db"']}], "renamed_from": None},
-            {"path": "b.py", "side": "new", "hunks": [{"start_line": 1, "end_line": 1, "content": ['    x = "data/foo.db"']}], "renamed_from": None},
+            {
+                "path": None,
+                "side": "old",
+                "hunks": [
+                    {
+                        "start_line": 1,
+                        "end_line": 1,
+                        "content": ['    x = "data/foo.db"'],
+                    }
+                ],
+                "renamed_from": None,
+            },
+            {
+                "path": "b.py",
+                "side": "new",
+                "hunks": [
+                    {
+                        "start_line": 1,
+                        "end_line": 1,
+                        "content": ['    x = "data/foo.db"'],
+                    }
+                ],
+                "renamed_from": None,
+            },
         ],
     }
     symbols = extract_shared_symbols(payload)
@@ -381,7 +409,12 @@ def test_diff_payload_shared_symbols_optional():
         "round": 1,
         "files": [],
         "shared_symbols": [
-            {"value": "data/foo.db", "kind": "path_literal", "files": ["a.py", "b.py"], "note": "..."}
+            {
+                "value": "data/foo.db",
+                "kind": "path_literal",
+                "files": ["a.py", "b.py"],
+                "note": "...",
+            }
         ],
     }
     assert len(payload_with["shared_symbols"]) == 1  # type: ignore[index]
