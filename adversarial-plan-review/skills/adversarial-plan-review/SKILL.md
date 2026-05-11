@@ -404,6 +404,8 @@ Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using 
 
 Pass to the agent exactly this input shape (per `plan-reviser.md`):
 
+Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"apply"` at this point.
+
 ```json
 {
   "plan": {
@@ -411,20 +413,35 @@ Pass to the agent exactly this input shape (per `plan-reviser.md`):
     "content": "<plan.content>",
     "round": 1
   },
-  "findings": "<contents of ledger.json as array>",
+  "findings": [
+    {
+      "id": "APR-<timestamp>-<seq>",
+      "root_cause_category": "string — from reviewer-domains.md vocabulary",
+      "severity": "critical | high | medium | low | info",
+      "title": "string — one line",
+      "explanation": "string — why this matters for the plan",
+      "suggestion": "string — concrete improvement to make",
+      "location": {
+        "section": "string — plan section heading",
+        "excerpt": "string — verbatim quote from plan (≤ 200 chars)"
+      }
+    }
+  ],
   "run": {
     "run_id": "<run_id>",
-    "mode": "<mode>",
+    "mode": "apply",
     "current_round": 1
   }
 }
 ```
 
+Construct `findings` from `ledger.json` records — include only the fields shown above (from `id` through `location`). Do not pass controller-only fields (`canonical_key`, `excerpt_fingerprint`, `status`, `first_seen_round`, `last_seen_round`).
+
 Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
 
 ### Completeness check — fail-fast on missing verdicts
 
-Cross-reference every issue `id` in `ledger.json` against `verdicts[].issue_id` in the agent's return value.
+Cross-reference every `id` in `ledger.json` against `issue_id` in each element of `verdicts[]` in the agent's return value.
 
 If any issue ID is missing a verdict, **fail immediately** with this exact message:
 
