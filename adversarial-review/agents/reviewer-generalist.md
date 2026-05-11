@@ -82,7 +82,15 @@ You receive a JSON object with this shape:
     "base_ref": "...",
     "round": 1,
     "files": [...],
-    "acceptance_criteria": ["criterion1", "criterion2"]
+    "acceptance_criteria": ["criterion1", "criterion2"],
+    "shared_symbols": [
+      {
+        "value": "data/bronze.db",
+        "kind": "path_literal",
+        "files": ["run.py", "sync.py"],
+        "note": "Path literal appears in 2 changed files. Changes to one may silently affect the other."
+      }
+    ]
   },
   "prior_curated_issues_from_self": [...],
   "round": 1
@@ -91,6 +99,7 @@ You receive a JSON object with this shape:
 
 - `diff.files` contains the normalised diff payload produced by `context-builder`. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. Every file path and line number in your output MUST be drawn from this payload — never inferred, guessed, or recalled from training data.
 - `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below).
+- `diff.shared_symbols` is an optional array identifying values (path literals or config attributes) that appear in two or more changed files. Use this map to check for cross-file aliasing bugs (see "Cross-file Aliasing via Shared Symbols" below).
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 
 ---
@@ -236,3 +245,42 @@ different regions, producing a broken apply.
 - Multi-stage pipeline configs where stage A names an artifact produced by stage B
 
 Apply the same severity rules (`medium` = values currently match the default in this diff but diverge on override; `high` = already diverged in this diff) and anchor `location.file` to the file containing the hardcoded value.
+
+### Cross-file Aliasing via Shared Symbols
+
+When `diff.shared_symbols` is present, each entry identifies a value — a path literal or config attribute — that appears in two or more changed files. Use this map to check whether the files' operations are aliased in ways that cause unintended side effects.
+
+For each entry:
+
+- **`kind: "path_literal"`** — the same file path is referenced by both files. Examine the hunks to determine whether one file *writes to* that path and another file *reads from* it (or both write to it). Flag cases where:
+  - File A writes to the path and file B reads from it in a way that creates a feedback loop (e.g., a sync job writing its own output path back as input)
+  - Both files write to the same path without coordination
+- **`kind: "variable_reference"`** — the same config attribute (e.g., `settings.duckdb_path`) is used by both files. Verify that both usages are intentionally operating on the same runtime resource and that aliasing is correct.
+
+**Severity guidance:**
+- `high` — aliasing produces deterministic data corruption or a guaranteed feedback loop on any invocation
+- `medium` — aliasing creates a latent ordering dependency or race that fails only under specific conditions
+
+**Example:** If `sync.py` passes `settings.duckdb_path` as the write target and `run.py` passes `settings.duckdb_path` as the read source, a second run of `sync.py` may process its own output — flag this as `high` with the location anchored to the file that writes.
+
+Only reason across files listed in `diff.shared_symbols[].files` — do not consult files outside the diff.
+
+### Interface Return Value Assumptions
+
+When the diff calls an interface or abstract method (e.g., `DataStore.write()`, `MetadataStore.get_active_checkout()`) and immediately uses its return value as an argument to a subsequent call, check whether the code assumes the return value equals one of the *input arguments*.
+
+Interface implementations are permitted to return different values than expected. For example, a `write()` method may assign a server-generated ID rather than echoing back the caller-supplied ID — code that uses the return value as if it equals the input will silently pass the wrong value downstream.
+
+**Flag when all of the following are true:**
+1. A method is called on an object whose concrete type is not defined in the diff (i.e., it is an interface, abstract class, or injected dependency)
+2. The return value is immediately used as an argument to another call, without any validation
+3. The calling code would only be correct if the return value equals a specific input argument
+
+**When you cannot verify the contract from the diff alone**, emit a `medium` severity finding:
+
+> "This code assumes `X.method()` returns `input_value` — if the implementation returns a different value (e.g., an assigned ID rather than the caller-supplied one), the downstream call will receive the wrong argument. Verify against the interface contract."
+
+Do **not** emit this finding when:
+- The return value is explicitly validated before use (e.g., `assert result.id == data.id` or `if result != expected: raise ValueError(...)`)
+- The method's concrete implementation is visible in the diff and confirms the return contract
+- The method's return type annotation is visible in the diff and confirms or refutes that the return value can equal the input (e.g., `def write(self, data: T) -> T` or `-> None`)
