@@ -146,4 +146,4 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 
 | Value | Meaning |
 |---|---|
-| `dependency-missing-declaration` | A package imported in Python source is absent from `[project.dependencies]` in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments |
+| `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments |
