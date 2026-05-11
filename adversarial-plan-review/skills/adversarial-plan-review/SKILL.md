@@ -31,20 +31,20 @@ If `--reviewers` is omitted, all five Phase 2 reviewers run.
 Check that `<plan-file>` exists and is readable:
 
 ```bash
-test -f "<plan-file>"
+test -r "<plan-file>"
 ```
 
-If the file does not exist, **fail immediately** with this exact message:
+`test -r` passes only when the file exists **and** is readable. If the check fails, **fail immediately** with this exact message:
 
 ```
-Error: plan file not found: '<plan-file>'
+Error: plan file not found or not readable: '<plan-file>'
 Ensure the path is correct and the file is readable, then retry:
   /adversarial-plan-review <plan-file> [--ticket N] [--dry-run] [--reviewers list]
 ```
 
 Do not attempt to continue after this failure.
 
-If the file exists, read its full content into memory as `plan.content`.
+If the check passes, read the file's full content into memory as `plan.content`.
 
 ---
 
@@ -116,7 +116,7 @@ Set field values from parsed arguments:
 ## Step 5 — Ensure `.adversarial-plan-review/` is gitignored
 
 ```bash
-grep -q '.adversarial-plan-review/' .gitignore 2>/dev/null || echo '.adversarial-plan-review/' >> .gitignore
+grep -qF '.adversarial-plan-review/' .gitignore 2>/dev/null || echo '.adversarial-plan-review/' >> .gitignore
 ```
 
 Run on every invocation (not just first), in case `.gitignore` was modified between runs. The `.adversarial-plan-review/` directory holds intermediate reviewer outputs and must never enter version history.
@@ -164,7 +164,7 @@ triage_findings = triage_output.issues.map(i => ({
 }))
 ```
 
-This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in both Phase 2 specialist dispatch payloads and the Phase 3 meta-critic dispatch payload.
+This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in the `completeness` Phase 2 dispatch payload and the Phase 3 meta-critic dispatch payload. Other Phase 2 specialists do not receive `triage_findings` (their input contracts do not include it).
 
 ---
 

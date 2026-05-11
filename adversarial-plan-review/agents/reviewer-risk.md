@@ -32,7 +32,7 @@ Does NOT report completeness, feasibility, alternatives, or scope findings — t
 ```json
 {
   "plan": {
-    "path": "string — repo-relative path to the plan file",
+    "path": "string — absolute path to the plan file",
     "content": "string — full text of the plan",
     "round": 1
   },
