@@ -120,3 +120,48 @@ grep -q '.adversarial-plan-review/' .gitignore 2>/dev/null || echo '.adversarial
 ```
 
 Run on every invocation (not just first), in case `.gitignore` was modified between runs. The `.adversarial-plan-review/` directory holds intermediate reviewer outputs and must never enter version history.
+
+---
+
+## Phase 1 — Triage
+
+Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku**.
+
+Pass to the agent exactly this input shape (per `reviewer-triage.md`):
+
+```json
+{
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>",
+    "round": 1
+  },
+  "round": 1
+}
+```
+
+Do NOT pass `ticket_context` — the triage agent's input contract does not include it.
+
+Wait for the agent to return before proceeding.
+
+Store the returned JSON as `triage_output`. If the agent returns no JSON or an error, warn and set `triage_output = null`:
+
+```
+Warning: reviewer-triage returned no parseable output. Proceeding without triage findings.
+Phase 2 reviewers will not receive triage context.
+```
+
+### Derive triage_findings
+
+After triage returns (or on null), derive `triage_findings` for downstream agents:
+
+```
+triage_findings = triage_output.issues.map(i => ({
+  section: i.location.section,
+  note:    i.title + ": " + i.explanation
+}))
+```
+
+If `triage_output` is null, set `triage_findings = []`.
+
+This `triage_findings` array (shape `[{section, note}]`) is what Phase 2 reviewers and meta-critic receive — not the raw triage JSON.
