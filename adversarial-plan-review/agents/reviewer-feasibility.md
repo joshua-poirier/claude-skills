@@ -75,9 +75,17 @@ Return exactly one JSON object conforming to §1 of `adversarial-plan-review/ref
   "prior_issue_actions": [
     {
       "issue_id": "APR-20260510T143022-001",
-      "disposition": "still_applies | superseded | withdrawn",
-      "replacement_source_issue_id": "feas-r2-001",
-      "justification": "Required when disposition=withdrawn"
+      "disposition": "still_applies"
+    },
+    {
+      "issue_id": "APR-20260510T143022-002",
+      "disposition": "superseded",
+      "replacement_source_issue_id": "feas-r2-001"
+    },
+    {
+      "issue_id": "APR-20260510T143022-003",
+      "disposition": "withdrawn",
+      "justification": "The plan was revised to remove the infeasible step"
     }
   ]
 }
