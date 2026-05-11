@@ -1,5 +1,5 @@
 ---
-name: reviewer-scope
+name: adversarial-plan-review:reviewer-scope
 description: Scope plan reviewer — YAGNI violations, scope creep, over-engineering, premature generalisation. Dispatched by adversarial-plan-review controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
 ---
 

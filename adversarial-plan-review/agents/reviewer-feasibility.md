@@ -1,5 +1,5 @@
 ---
-name: reviewer-feasibility
+name: adversarial-plan-review:reviewer-feasibility
 description: Feasibility plan reviewer — invalid assumptions, unsound approaches, ignored constraints, unrealistic estimates, missing prerequisites. Dispatched by review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
 model: sonnet
 ---

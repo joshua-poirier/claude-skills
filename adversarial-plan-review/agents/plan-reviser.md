@@ -1,5 +1,5 @@
 ---
-name: plan-reviser
+name: adversarial-plan-review:plan-reviser
 description: Plan-reviser agent — evaluates curated review findings and applies accepted changes to the plan markdown file using the Edit tool. Dispatched by review-loop-controller after meta-critic completes each round. Returns one §3 verdicts payload conforming to output-schema.md.
 model: sonnet
 ---
