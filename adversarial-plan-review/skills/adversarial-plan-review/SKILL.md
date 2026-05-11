@@ -28,13 +28,13 @@ If `--reviewers` is omitted, all five Phase 2 reviewers run.
 
 ## Step 2 — Validate plan file
 
-Check that `<plan-file>` exists and is readable:
+Check that `<plan-file>` is a regular file and is readable:
 
 ```bash
-test -r "<plan-file>"
+test -f "<plan-file>" && test -r "<plan-file>"
 ```
 
-`test -r` passes only when the file exists **and** is readable. If the check fails, **fail immediately** with this exact message:
+`test -f` ensures it is a regular file (not a directory or other special file); `test -r` ensures it is readable. If the check fails, **fail immediately** with this exact message:
 
 ```
 Error: plan file not found or not readable: '<plan-file>'
@@ -148,7 +148,7 @@ Store the returned JSON as `triage_output`. If the agent returns no JSON or an e
 
 ```
 Warning: reviewer-triage returned no parseable output. Proceeding without triage findings.
-Phase 2 reviewers will not receive triage context.
+The `completeness` reviewer will not receive triage context (other Phase 2 specialists do not use triage_findings).
 ```
 
 ### Derive triage_findings
