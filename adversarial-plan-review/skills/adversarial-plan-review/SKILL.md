@@ -125,7 +125,7 @@ Run on every invocation (not just first), in case `.gitignore` was modified betw
 
 ## Phase 1 — Triage
 
-Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku**.
+Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 Pass to the agent exactly this input shape (per `reviewer-triage.md`):
 
@@ -153,7 +153,9 @@ Phase 2 reviewers will not receive triage context.
 
 ### Derive triage_findings
 
-After triage returns (or on null), derive `triage_findings` for downstream agents:
+If `triage_output` is null, set `triage_findings = []`.
+
+Otherwise, derive `triage_findings` by mapping each triage issue:
 
 ```
 triage_findings = triage_output.issues.map(i => ({
@@ -162,6 +164,4 @@ triage_findings = triage_output.issues.map(i => ({
 }))
 ```
 
-If `triage_output` is null, set `triage_findings = []`.
-
-This `triage_findings` array (shape `[{section, note}]`) is what Phase 2 reviewers and meta-critic receive — not the raw triage JSON.
+This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in both Phase 2 specialist dispatch payloads and the Phase 3 meta-critic dispatch payload.
