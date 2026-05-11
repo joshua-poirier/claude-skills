@@ -396,15 +396,36 @@ def test_extract_shared_symbols_none_path_skipped():
     assert symbols == []
 
 
+def test_extract_shared_symbols_slash_in_extension_not_matched():
+    """Path literals with a slash in the extension segment must not be matched."""
+    diff = """\
+diff --git a/a.py b/a.py
+index 111..222 100644
+--- a/a.py
++++ b/a.py
+@@ -1,1 +1,2 @@
++    path = "foo/bar.py/baz"
+diff --git a/b.py b/b.py
+index 333..444 100644
+--- a/b.py
++++ b/b.py
+@@ -1,1 +1,2 @@
++    path = "foo/bar.py/baz"
+"""
+    payload = parse_diff(diff, base_ref="origin/main", round=1)
+    symbols = extract_shared_symbols(payload)
+    assert symbols == []
+
+
 def test_diff_payload_shared_symbols_optional():
     """DiffPayload works with and without shared_symbols (NotRequired field)."""
-    payload_without: dict[str, object] = {
+    payload_without: DiffPayload = {
         "base_ref": "origin/main",
         "round": 1,
         "files": [],
     }
     assert "shared_symbols" not in payload_without
-    payload_with: dict[str, object] = {
+    payload_with: DiffPayload = {
         "base_ref": "origin/main",
         "round": 1,
         "files": [],
@@ -417,4 +438,4 @@ def test_diff_payload_shared_symbols_optional():
             }
         ],
     }
-    assert len(payload_with["shared_symbols"]) == 1  # type: ignore[index]
+    assert len(payload_with["shared_symbols"]) == 1

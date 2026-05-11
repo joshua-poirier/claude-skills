@@ -31,7 +31,7 @@ class DiffPayload(TypedDict):
     shared_symbols: NotRequired[list[SharedSymbol]]
 
 
-_PATH_LITERAL_RE = re.compile(r"""(["'])([^"']*\/[^"']*\.[^"']{1,10})\1""")
+_PATH_LITERAL_RE = re.compile(r"""(["'])([^"']*\/[^"']*\.[^"'/]{1,10})\1""")
 _CONFIG_ATTR_RE = re.compile(
     r"""\b(?:(?:self|cls)\.)?(?P<attr>(?:settings|config|cfg|conf)\.\w+)\b"""
 )
