@@ -3,6 +3,6 @@ contact_links:
   - name: Claude Code Documentation
     url: https://docs.anthropic.com/en/docs/claude-code/overview
     about: Official Claude Code documentation
-  - name: Superpowers Marketplace
+  - name: Claude Skills Marketplace
     url: https://github.com/Lubricate-AI/claude-skills
     about: Browse and install Claude Code skills

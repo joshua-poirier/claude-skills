@@ -19,18 +19,26 @@ body:
     validations:
       required: false
 
+  - type: input
+    id: domain
+    attributes:
+      label: Domain
+      placeholder: e.g. Development, Data Engineering, Security
+    validations:
+      required: false
+
   - type: dropdown
     id: improvement_type
     attributes:
       label: Improvement type
       options:
-        - add-step-or-workflow
-        - enhance-existing-instructions
-        - add-references-or-examples
-        - improve-docs-or-descriptions
-        - update-frameworks-or-best-practices
-        - fix-outdated-or-incorrect-info
-        - other
+        - Add step or workflow
+        - Enhance existing instructions
+        - Add references or examples
+        - Improve docs or descriptions
+        - Update frameworks or best practices
+        - Fix outdated or incorrect info
+        - Other
     validations:
       required: true
 
@@ -88,3 +96,13 @@ body:
       description: Related skills, links to relevant resources, user feedback, or industry best practices (optional).
     validations:
       required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I have checked the latest version of the skill
+        - label: This improvement doesn't duplicate existing functionality
+        - label: I have clearly described the value proposition
+        - label: I have provided concrete examples
