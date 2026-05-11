@@ -124,3 +124,18 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `architecture-circular-dependency` | Circular import or dependency cycle introduced |
 | `architecture-schema-migration-missing` | Database schema changed without a migration file |
 | `architecture-api-contract-violation` | Change violates the documented API contract |
+
+---
+
+## Infrastructure as Code
+
+| Value | Meaning |
+|---|---|
+| `iac-missing-lifecycle-protection` | Stateful resource (database, state bucket, DNS zone) lacks `lifecycle { prevent_destroy = true }` or equivalent deletion protection flag |
+| `iac-backend-drift` | Backend configuration values (region, bucket, key, dynamodb_table) diverge from the variables or outputs that configure them elsewhere in the same stack |
+| `iac-missing-resource-policy` | Storage or messaging resource (S3, SNS, SQS) lacks a required policy (e.g., HTTPS-only enforcement on an S3 bucket used for Terraform state) |
+| `iac-overly-broad-iam` | IAM permission policy grants `*` actions or `*` resources on new resources, or trust policy lacks required condition keys to restrict who can assume the role |
+| `iac-unpinned-dependency` | Provider version or module `source` reference is unpinned (no `version` constraint, or `?ref=main` instead of a tagged version) |
+| `iac-sensitive-output-exposure` | Terraform `output` block exposes a value containing secrets or sensitive identifiers with `sensitive = false` (or missing the `sensitive` argument, which defaults to false) |
+| `iac-oidc-trust-misconfiguration` | OIDC federation trust policy is missing required condition claims (e.g., no `job_workflow_ref` to restrict which workflow file can assume the role) or missing `sts:TagSession` alongside `sts:AssumeRoleWithWebIdentity` when `aws-actions/configure-aws-credentials` is used |
+| `iac-incomplete-iam-actions` | IAM policy grants a create/add/tag action without the corresponding delete/remove/untag inverse, causing Terraform to fail when reconciling drift (e.g., `iam:TagRole` without `iam:UntagRole`, `iam:AttachRolePolicy` without `iam:DetachRolePolicy`) |
