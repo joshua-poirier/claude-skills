@@ -335,7 +335,7 @@ If `curated_issues` is empty (meta-critic found nothing to curate), write `ledge
 No findings this run. Plan looks good.
 ```
 
-Skip Phase 4 entirely. Stop here.
+Skip Phase 4 entirely. Stop here. This is the terminal state regardless of whether `--dry-run` was passed — there is nothing to revise and the plan file was not modified, so the `--dry-run` exit message below does not apply.
 
 ### Print findings report
 
