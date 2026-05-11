@@ -3,4 +3,486 @@ name: adversarial-plan-review
 description: Use when the user invokes /adversarial-plan-review or asks to review an implementation plan.
 ---
 
-<!-- Placeholder — full implementation in entry-point ticket. -->
+## Overview
+
+Full orchestrator for adversarial plan review. Owns all four phases: triage, parallel specialist review, meta-critic curation, and plan revision. Parses arguments → validates plan → resolves ticket context → initialises run state → dispatches all phases in sequence.
+
+**This is a single-round process.** Unlike code review, there is no convergence loop — each reviewer runs exactly once, meta-critic consolidates, and plan-reviser evaluates each finding.
+
+---
+
+## Step 1 — Parse arguments
+
+| Argument | Type | Effect |
+|----------|------|--------|
+| `<plan-file>` | required positional | Path to the plan markdown file to review |
+| `--ticket <number>` | optional | GitHub issue number; fetch context via `gh issue view` |
+| `--dry-run` | optional flag | Stop after Phase 3 (no plan edits, no file writes by reviser) |
+| `--reviewers <list>` | optional | Comma-separated subset of Phase 2 reviewers to run (e.g. `completeness,risk`) |
+
+Valid `--reviewers` values: `completeness`, `feasibility`, `alternatives`, `scope`, `risk`.
+
+If `--reviewers` is omitted, all five Phase 2 reviewers run.
+
+---
+
+## Step 2 — Validate plan file
+
+Check that `<plan-file>` is a regular file and is readable:
+
+```bash
+test -f "<plan-file>" && test -r "<plan-file>"
+```
+
+`test -f` ensures it is a regular file (not a directory or other special file); `test -r` ensures it is readable. If the check fails, **fail immediately** with this exact message:
+
+```
+Error: plan file not found or not readable: '<plan-file>'
+Ensure the path is correct and the file is readable, then retry:
+  /adversarial-plan-review <plan-file> [--ticket N] [--dry-run] [--reviewers list]
+```
+
+Do not attempt to continue after this failure.
+
+If the check passes, read the file's full content into memory as `plan.content`.
+
+---
+
+## Step 3 — Resolve ticket context
+
+Only applies when `--ticket <number>` is provided.
+
+```bash
+gh issue view <number> --json title,body
+```
+
+If the command succeeds, parse the JSON output and store as `ticket_context`:
+
+```json
+{
+  "title": "string — GitHub issue title",
+  "body": "string — GitHub issue body"
+}
+```
+
+Store this object in memory as `ticket_context`. It will be included inline in the `completeness` reviewer dispatch payload only (see Phase 2 — only `completeness` accepts `ticket_context`). It is NOT passed to triage, meta-critic, or any other Phase 2 specialist.
+
+If the command fails (e.g. network error, invalid number, no GitHub auth), **warn and continue**:
+
+```
+Warning: could not fetch ticket #<number>: <error>
+Proceeding without ticket context.
+```
+
+Do not abort. Proceed with `ticket_context = null`.
+
+---
+
+## Step 4 — Initialise run state
+
+Wipe the `.adversarial-plan-review/` directory first to prevent stale state from a prior run:
+
+```bash
+rm -rf .adversarial-plan-review && mkdir .adversarial-plan-review
+```
+
+Generate `run_id` as a UTC timestamp: `YYYYMMDDTHHmmss` (e.g. `20260510T143022`).
+
+Write `.adversarial-plan-review/run.json`:
+
+```json
+{
+  "run_id": "<YYYYMMDDTHHmmss>",
+  "plan_path": "<resolved absolute path to plan file>",
+  "started_at": "<ISO-8601 UTC timestamp with trailing Z, e.g. 2026-05-10T14:30:22Z>",
+  "mode": "apply | dry-run",
+  "current_round": 1,
+  "max_rounds": 1,
+  "reviewers": ["completeness", "feasibility", "alternatives", "scope", "risk"]
+}
+```
+
+Set field values from parsed arguments:
+
+- `run_id`: current UTC time formatted as `YYYYMMDDTHHmmss`
+- `plan_path`: absolute (not relative) path to the plan file
+- `started_at`: ISO-8601 UTC timestamp with trailing `Z` (e.g. `2026-05-10T14:30:22Z`)
+- `mode`: `"dry-run"` if `--dry-run` was passed, otherwise `"apply"`
+- `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
+- `current_round` and `max_rounds`: always `1`
+
+---
+
+## Step 5 — Ensure `.adversarial-plan-review/` is gitignored
+
+```bash
+grep -qF '.adversarial-plan-review/' .gitignore 2>/dev/null || echo '.adversarial-plan-review/' >> .gitignore
+```
+
+Run on every invocation (not just first), in case `.gitignore` was modified between runs. The `.adversarial-plan-review/` directory holds intermediate reviewer outputs and must never enter version history.
+
+---
+
+## Phase 1 — Triage
+
+Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+Pass to the agent exactly this input shape (per `reviewer-triage.md`):
+
+```json
+{
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>",
+    "round": 1
+  },
+  "round": 1
+}
+```
+
+Do NOT pass `ticket_context` — the triage agent's input contract does not include it.
+
+Wait for the agent to return before proceeding.
+
+Store the returned JSON as `triage_output`. If the agent returns no JSON or an error, warn and set `triage_output = null`:
+
+```
+Warning: reviewer-triage returned no parseable output. Proceeding without triage findings.
+The `completeness` reviewer will not receive triage context (other Phase 2 specialists do not use triage_findings).
+```
+
+### Derive triage_findings
+
+If `triage_output` is null, set `triage_findings = []`.
+
+Otherwise, derive `triage_findings` by mapping each triage issue:
+
+```
+triage_findings = triage_output.issues.map(i => ({
+  section: i.location.section,
+  note:    i.title + ": " + i.explanation
+}))
+```
+
+This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in the `completeness` Phase 2 dispatch payload and the Phase 3 meta-critic dispatch payload. Other Phase 2 specialists do not receive `triage_findings` (their input contracts do not include it).
+
+---
+
+## Phase 2 — Specialist reviewers
+
+Dispatch all configured specialist reviewers **in parallel** using model **Sonnet** (the model is declared in each agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+The configured list is the `reviewers` field from `run.json` (set from `--reviewers` arg or default all-five).
+
+Reviewers and their agent names:
+
+| Reviewer | Agent |
+|----------|-------|
+| `completeness` | `adversarial-plan-review:reviewer-completeness` |
+| `feasibility` | `adversarial-plan-review:reviewer-feasibility` |
+| `alternatives` | `adversarial-plan-review:reviewer-alternatives` |
+| `scope` | `adversarial-plan-review:reviewer-scope` |
+| `risk` | `adversarial-plan-review:reviewer-risk` |
+
+Each agent has its own input contract. Construct each payload individually:
+
+**`completeness`** — the only agent that receives `ticket_context` and `triage_findings`:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 },
+  "ticket_context": "<ticket_context object; omit key entirely if null>",
+  "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
+  "round": 1
+}
+```
+
+**`feasibility`** — minimal shape:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 },
+  "round": 1
+}
+```
+
+**`risk`** — provisional schema; omits top-level `round`:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 }
+}
+```
+
+**`alternatives`** — no `plan.round`:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>" },
+  "round": 1
+}
+```
+
+**`scope`** — requires `plan.goal` instead of `plan.round`; extract the one-line text from the plan's `**Goal:**` header field:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>", "goal": "<plan goal text>" },
+  "round": 1
+}
+```
+
+Do NOT include `prior_curated_issues_from_self` in any payload — this is a single-round run; omit the key entirely (do not pass an empty array).
+
+Wait for **all** parallel agents to return before proceeding to Phase 3.
+
+Collect each agent's returned JSON as `specialist_outputs[reviewer_name]`. Track which reviewers failed to return parseable JSON in a `skipped_reviewers` list:
+
+```
+Warning: reviewer-<name> returned no parseable output and will be excluded from curation.
+```
+
+---
+
+## Phase 3 — Meta-critic curation
+
+Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model **Opus** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+Pass to the agent exactly this input shape (per `meta-critic.md`):
+
+```json
+{
+  "round": 1,
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>"
+  },
+  "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
+  "reviewer_outputs": [
+    {
+      "reviewer": "<name>",
+      "issues": [...],
+      "prior_issue_actions": "<pass through only if present in reviewer output; omit key if reviewer did not emit it>"
+    }
+  ],
+  "skipped_reviewers": ["<names of reviewers that returned no parseable output>"]
+}
+```
+
+`reviewer_outputs` is an **array** (one entry per reviewer that succeeded), not a map. Do NOT pass `ticket_context` — meta-critic's input contract does not include it.
+
+Wait for the agent to return before proceeding.
+
+### APR ID assignment
+
+After meta-critic returns its `curated_issues[]`, assign a stable ID to each issue. Sort by decreasing severity (critical first, then high, medium, low, info). Within the same severity tier, preserve the order returned by meta-critic. Assign IDs in that sorted order:
+
+```
+APR-<run_id>-<seq>
+```
+
+Where `<seq>` is a zero-padded 3-digit integer starting at `001` (e.g. `APR-20260510T143022-001`).
+
+### Compute identity fields
+
+For each curated issue, compute:
+
+```
+normalize(s)          = s.strip().replace(/\s+/g, " ")
+raw_fp                = sha1(normalize(location.excerpt))
+excerpt_fingerprint   = "sha1:" + raw_fp
+canonical_key         = "sha1:" + sha1(location.section + "|" + root_cause_category + "|" + raw_fp)
+```
+
+Use `raw_fp` (bare hex, no prefix) in the `canonical_key` concatenation — not the stored `excerpt_fingerprint` string, which contains the `"sha1:"` prefix.
+
+These are controller-only computations. Neither reviewers nor meta-critic emit them.
+
+### Write `.adversarial-plan-review/ledger.json`
+
+Write the APR-ID-assigned issues as a JSON array. Each element is a Curated Issue record per §4 of `adversarial-plan-review/references/output-schema.md`:
+
+```json
+[
+  {
+    "id": "APR-20260510T143022-001",
+    "canonical_key": "sha1:<hex>",
+    "root_cause_category": "<from meta-critic>",
+    "severity": "critical | high | medium | low | info",
+    "title": "<from meta-critic>",
+    "explanation": "<from meta-critic>",
+    "suggestion": "<from meta-critic>",
+    "location": {
+      "section": "<from meta-critic>",
+      "excerpt": "<from meta-critic>",
+      "excerpt_fingerprint": "sha1:<hex>"
+    },
+    "sources": [
+      {"reviewer": "<name>", "source_issue_id": "<raw id>", "round": 1}
+    ],
+    "status": "open",
+    "first_seen_round": 1,
+    "last_seen_round": 1
+  }
+]
+```
+
+### Empty findings guard
+
+If `curated_issues` is empty (meta-critic found nothing to curate), write `ledger.json` as `[]`, then print:
+
+```
+No findings this run. Plan looks good.
+```
+
+Skip Phase 4 entirely. Stop here. This is the terminal state regardless of whether `--dry-run` was passed — there is nothing to revise and the plan file was not modified, so the `--dry-run` exit message below does not apply.
+
+### Print findings report
+
+If there are one or more curated issues, print the following report to the user:
+
+```
+## Adversarial Plan Review — Findings
+Run: <run_id> | Plan: <plan_path> | Mode: <mode>
+<N> issues found
+
+### Critical (<count>)
+**<id>** | <root_cause_category> | <location.section>
+> "<location.excerpt>"
+**<title>**
+<explanation>
+Suggestion: <suggestion>
+Sources: <reviewer1> (<source_issue_id>), <reviewer2> (<source_issue_id>)
+
+[repeat for each critical issue]
+
+### High (<count>)
+[same format]
+
+### Medium (<count>)
+[same format]
+
+### Low (<count>)
+[same format]
+
+### Info (<count>)
+[same format]
+
+---
+### Per-Reviewer Breakdown
+- triage: <N> issues raised (orientation context only — not independently curated)
+- completeness: <N> issues raised → <M> curated
+- feasibility: <N> issues raised → <M> curated
+- alternatives: <N> issues raised → <M> curated
+- scope: <N> issues raised → <M> curated
+- risk: <N> issues raised → <M> curated
+
+### Round Summary
+<meta-critic's round_summary text>
+
+---
+Re-run: /adversarial-plan-review <plan_path> [--ticket <N>] [--dry-run] [--reviewers <list>]
+```
+
+**Re-run command construction rules:**
+- Always include `<plan_path>`
+- Include `--ticket <N>` only if `--ticket` was passed in this run
+- Include `--dry-run` only if `--dry-run` was passed in this run
+- For `--reviewers`: use the same reviewer list that was actually invoked this run (never expand it). Omit the flag entirely only if all five reviewers were invoked. Within the invoked set, further filter to only those whose issues appear in `sources[]` of any curated issue. If the filtered list is empty (no invoked reviewer produced a curated issue), omit the `--reviewers` flag entirely.
+
+Omit severity sections with zero findings entirely (do not print `### Low (0)`).
+
+---
+
+## `--dry-run` exit point
+
+If `--dry-run` was passed, stop here. Do not dispatch the plan-reviser.
+
+Print:
+
+```
+Dry run complete. Plan file was not modified.
+Findings written to .adversarial-plan-review/ledger.json
+```
+
+---
+
+## Phase 4 — Plan revision
+
+Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model **Sonnet** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+Pass to the agent exactly this input shape (per `plan-reviser.md`):
+
+Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"apply"` at this point.
+
+```json
+{
+  "plan": {
+    "path": "<plan_path>",
+    "content": "<plan.content>",
+    "round": 1
+  },
+  "findings": [
+    {
+      "id": "APR-<timestamp>-<seq>",
+      "root_cause_category": "string — from reviewer-domains.md vocabulary",
+      "severity": "critical | high | medium | low | info",
+      "title": "string — one line",
+      "explanation": "string — why this matters for the plan",
+      "suggestion": "string — concrete improvement to make",
+      "location": {
+        "section": "string — plan section heading",
+        "excerpt": "string — verbatim quote from plan (≤ 200 chars)"
+      }
+    }
+  ],
+  "run": {
+    "run_id": "<run_id>",
+    "mode": "apply",
+    "current_round": 1
+  }
+}
+```
+
+Construct `findings` from `ledger.json` records — include only the fields shown above (from `id` through `location`). Do not pass controller-only fields (`canonical_key`, `excerpt_fingerprint`, `status`, `first_seen_round`, `last_seen_round`).
+
+Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
+
+### Completeness check — fail-fast on missing verdicts
+
+Cross-reference every `id` in `ledger.json` against `issue_id` in each element of `verdicts[]` in the agent's return value.
+
+If any issue ID is missing a verdict, **fail immediately** with this exact message:
+
+```
+Error: plan-reviser did not return verdicts for the following issue(s):
+  <id-1>: <title>
+  <id-2>: <title>
+Review the plan-reviser output and re-run to complete the revision.
+```
+
+Do not proceed if any verdict is missing.
+
+### Print verdict summary
+
+After confirming all verdicts are present, print:
+
+```
+## Plan Revision Summary
+Run: <run_id> | Plan: <plan_path>
+
+Accepted: <N> | Modified: <N> | Pushed-back: <N> | Deferred: <N>
+
+### Per-Finding Verdicts
+
+**<id>** [<verdict>] <title>
+  <implementer_notes if verdict=accepted or modified>
+  <justification if verdict=rejected or deferred>
+
+[one entry per finding, in ID order]
+
+---
+Verdicts written to .adversarial-plan-review/verdicts-round-1.json
+```
+
+Use "Pushed-back" in the summary counts header (maps to the plan-reviser's `rejected` verdict value). Use the raw verdict value (`rejected`) in per-finding detail lines where the bracket notation `[<verdict>]` is used.

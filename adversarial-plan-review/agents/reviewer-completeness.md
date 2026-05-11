@@ -1,6 +1,7 @@
 ---
-name: reviewer-completeness
-description: Completeness plan reviewer — identifies missing edge cases, undefined behavior, unstated dependencies, absent rollback paths, missing acceptance criteria, and missing observability. Dispatched by plan-review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+name: adversarial-plan-review:reviewer-completeness
+description: Completeness plan reviewer — identifies missing edge cases, undefined behavior, unstated dependencies, absent rollback paths, missing acceptance criteria, and missing observability. Dispatched by the adversarial-plan-review controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+model: sonnet
 ---
 
 ## Dispatched By / Role
@@ -47,7 +48,7 @@ You receive a JSON object with this shape:
   "ticket_context": {
     "title": "string — GitHub issue title",
     "body": "string — GitHub issue body (requirements, acceptance criteria, context)"
-  },
+  },  // optional — omitted when no --ticket was provided
   "triage_findings": [
     {
       "section": "string — plan section heading",
@@ -60,7 +61,7 @@ You receive a JSON object with this shape:
 ```
 
 - `plan.content` is the full text of the plan under review. In round 2+, this reflects the revised plan after prior verdicts were applied — use the current content to determine whether previously reported gaps have been addressed. Every `location.section` and `location.excerpt` in your output MUST be drawn verbatim from this content — never inferred or paraphrased.
-- `ticket_context` provides the requirements and goals the plan is meant to fulfil. Use it to identify acceptance criteria gaps: if the ticket specifies a requirement that the plan does not address, report it.
+- `ticket_context` is optional — the key is omitted entirely when no `--ticket` was provided. When present, use it to identify acceptance criteria gaps: if the ticket specifies a requirement that the plan does not address, report it. When absent, skip ticket-based cross-checks.
 - `triage_findings` is an optional field (may be absent or an empty array). When present and non-empty, use the observations to prioritise where to look, but do not limit your review to them.
 - `round` (top-level) and `plan.round` carry the same value. The top-level `round` is authoritative; `plan.round` is provided for convenience when the plan object is passed as a self-contained unit.
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. Each entry has at minimum an `issue_id` field (e.g., `APR-20260510T143022-001`) which you must echo verbatim into the corresponding `prior_issue_actions[].issue_id`. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.

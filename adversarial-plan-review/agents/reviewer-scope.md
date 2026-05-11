@@ -1,6 +1,7 @@
 ---
-name: reviewer-scope
+name: adversarial-plan-review:reviewer-scope
 description: Scope plan reviewer — YAGNI violations, scope creep, over-engineering, premature generalisation. Dispatched by adversarial-plan-review controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+model: sonnet
 ---
 
 ## Dispatched by / Role
@@ -36,7 +37,7 @@ When in doubt whether a finding is scope or alternatives, ask: "Is this work act
 ```json
 {
   "plan": {
-    "path": "string — repo-relative path to the plan file under review",
+    "path": "string — absolute path to the plan file under review",
     "content": "string — full markdown content of the plan",
     "goal": "string — the stated goal extracted from the plan header"
   },

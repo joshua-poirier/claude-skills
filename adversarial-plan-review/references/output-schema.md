@@ -190,11 +190,12 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
 ```json
 {
   "run_id": "YYYYMMDDTHHmmss",
-  "plan_path": "string — repo-relative path to the plan file under review",
-  "started_at": "ISO-8601",
+  "plan_path": "string — absolute path to the plan file under review",
+  "started_at": "ISO-8601 UTC timestamp with trailing Z (e.g. 2026-05-10T14:30:22Z)",
   "mode": "apply | dry-run",
   "current_round": "integer",
-  "max_rounds": "integer — round cap for this run"
+  "max_rounds": "integer — round cap for this run",
+  "reviewers": "array of strings — reviewer names active for this run (e.g. [\"completeness\", \"risk\"])"
 }
 ```
 

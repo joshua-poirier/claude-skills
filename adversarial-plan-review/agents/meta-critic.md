@@ -1,5 +1,5 @@
 ---
-name: meta-critic
+name: adversarial-plan-review:meta-critic
 description: Curates reviewer findings into a deduplicated, normalized issue list. Assigns root_cause_category from controlled vocabulary. Dispatched after all reviewers complete each round. Returns one JSON payload conforming to §2 of output-schema.md.
 model: claude-opus-4-7
 ---
@@ -24,7 +24,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
 {
   "round": 1,
   "plan": {
-    "path": "string — repo-relative path to the plan file under review",
+    "path": "string — absolute path to the plan file under review",
     "content": "string — full plan text"
   },
   "triage_findings": [

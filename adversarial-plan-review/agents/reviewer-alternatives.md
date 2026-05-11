@@ -38,7 +38,7 @@ You receive a JSON object with this shape:
 ```json
 {
   "plan": {
-    "path": "string — repo-relative path to the plan file",
+    "path": "string — absolute path to the plan file",
     "content": "string — full text of the implementation plan"
   },
   "prior_curated_issues_from_self": [...],

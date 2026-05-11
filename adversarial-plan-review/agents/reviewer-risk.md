@@ -1,6 +1,7 @@
 ---
-name: reviewer-risk
-description: Risk plan reviewer — implementation risk, production risk, security risk, dependency risk, and performance risk. Dispatched by the plan-review loop controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+name: adversarial-plan-review:reviewer-risk
+description: Risk plan reviewer — implementation risk, production risk, security risk, dependency risk, and performance risk. Dispatched by the adversarial-plan-review controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+model: sonnet
 ---
 
 ## Dispatched by / Role
@@ -32,7 +33,7 @@ Does NOT report completeness, feasibility, alternatives, or scope findings — t
 ```json
 {
   "plan": {
-    "path": "string — repo-relative path to the plan file",
+    "path": "string — absolute path to the plan file",
     "content": "string — full text of the plan",
     "round": 1
   },
