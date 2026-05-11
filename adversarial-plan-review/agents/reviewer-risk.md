@@ -40,7 +40,7 @@ Does NOT report completeness, feasibility, alternatives, or scope findings — t
 }
 ```
 
-`prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings. Each entry has the shape defined in §4 of `references/output-schema.md`.
+`prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings. Each entry has the shape defined in §4 of `adversarial-plan-review/references/output-schema.md`.
 
 ---
 
@@ -111,7 +111,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-plan-review/refer
 
 5. **Do NOT compute or emit `id`, `excerpt_fingerprint`, or `canonical_key`.** These are assigned by the controller. Emitting them causes a schema violation.
 
-6. **When re-running (round >= 2 with prior issues provided): emit exactly one `prior_issue_actions` entry per entry in `prior_curated_issues_from_self`.** Silent omission — even for issues that obviously still apply — causes the controller to mark you `blocked` with reason `missing-prior-issue-actions`, discarding your entire round output.
+6. **When re-running (`plan.round` >= 2 with prior issues provided): emit exactly one `prior_issue_actions` entry per entry in `prior_curated_issues_from_self`.** Silent omission — even for issues that obviously still apply — causes the controller to mark you `blocked` with reason `missing-prior-issue-actions`, discarding your entire round output.
 
 7. **`source_issue_id` values must be unique within this payload.** Use the scheme `risk-NNN` with a zero-padded sequence (e.g., `risk-001`, `risk-002`). Sequence restarts at `001` each round.
 
@@ -121,7 +121,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-plan-review/refer
 
 10. **Do NOT emit `prior_issue_actions` as an empty array.** If the controller provided prior issues, include one entry per issue. If no prior issues were provided, omit the key entirely.
 
-11. **Do NOT emit `root_cause_category` in your output payload.** That field belongs to the meta-critic (§2 of `references/output-schema.md`). The §1 schema has no `root_cause_category` field — emitting it causes a schema violation and will be rejected by the controller.
+11. **Do NOT emit `root_cause_category` in your output payload.** That field belongs to the meta-critic (§2 of `adversarial-plan-review/references/output-schema.md`). The §1 schema has no `root_cause_category` field — emitting it causes a schema violation and will be rejected by the controller.
 
 ---
 
