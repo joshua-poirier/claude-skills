@@ -361,7 +361,7 @@ Sources: <reviewer1> (<source_issue_id>), <reviewer2> (<source_issue_id>)
 
 ---
 ### Per-Reviewer Breakdown
-- triage: <N> issues raised
+- triage: <N> issues raised (orientation context only — not independently curated)
 - completeness: <N> issues raised → <M> curated
 - feasibility: <N> issues raised → <M> curated
 - alternatives: <N> issues raised → <M> curated
@@ -379,6 +379,6 @@ Re-run: /adversarial-plan-review <plan_path> [--ticket <N>] [--dry-run] [--revie
 - Always include `<plan_path>`
 - Include `--ticket <N>` only if `--ticket` was passed in this run
 - Include `--dry-run` only if `--dry-run` was passed in this run
-- For `--reviewers`: use the same reviewer list that was actually invoked this run (never expand it). Omit the flag entirely only if all five reviewers were invoked. Within the invoked set, further filter to only those whose issues appear in `sources[]` of any curated issue.
+- For `--reviewers`: use the same reviewer list that was actually invoked this run (never expand it). Omit the flag entirely only if all five reviewers were invoked. Within the invoked set, further filter to only those whose issues appear in `sources[]` of any curated issue. If the filtered list is empty (no invoked reviewer produced a curated issue), omit the `--reviewers` flag entirely.
 
 Omit severity sections with zero findings entirely (do not print `### Low (0)`).
