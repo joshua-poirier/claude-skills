@@ -131,3 +131,5 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
    ```
 
    If no reformulation is possible, record the discard reasoning in `resolution` and omit the reformulated issue. Never silently discard a finding with a factual location error — always record the decision in `conflicts_resolved[]`.
+
+9. **Dependency gap findings — pinned `root_cause_category`:** When a curated issue's `title` matches the pattern `Import '...' not declared in ...pyproject.toml` (the `...` before `pyproject.toml` may be empty when the manifest is at the repo root, or a path prefix like `packages/cli/` for nested manifests), always assign `root_cause_category = "dependency-missing-declaration"`, regardless of other semantic signals. These findings originate from the context-builder's deterministic `dependency_gaps` check, passed through the generalist reviewer verbatim. Pinning the category guarantees a consistent `canonical_key` across rounds so the controller can correctly deduplicate and track them in the ledger.

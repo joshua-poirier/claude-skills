@@ -139,3 +139,11 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `iac-sensitive-output-exposure` | Terraform `output` block exposes a value containing secrets or sensitive identifiers with `sensitive = false` (or missing the `sensitive` argument, which defaults to false) |
 | `iac-oidc-trust-misconfiguration` | OIDC federation trust policy is missing required condition claims (e.g., no `job_workflow_ref` to restrict which workflow file can assume the role) or missing `sts:TagSession` alongside `sts:AssumeRoleWithWebIdentity` when `aws-actions/configure-aws-credentials` is used |
 | `iac-incomplete-iam-actions` | IAM policy grants a create/add/tag action without the corresponding delete/remove/untag inverse, causing Terraform to fail when reconciling drift (e.g., `iam:TagRole` without `iam:UntagRole`, `iam:AttachRolePolicy` without `iam:DetachRolePolicy`) |
+
+---
+
+## Dependency
+
+| Value | Meaning |
+|---|---|
+| `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments |
