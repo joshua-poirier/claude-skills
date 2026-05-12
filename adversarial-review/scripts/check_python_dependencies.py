@@ -92,12 +92,9 @@ def parse_declared_dependencies(pyproject_path: str) -> frozenset[str] | None:
 
     project = data.get("project", {})
     dep_groups = data.get("dependency-groups", {})
-    has_supported_section = (
-        "dependencies" in project
-        or "optional-dependencies" in project
-        or bool(dep_groups)
-    )
-    if not has_supported_section:
+    # Return None only for truly unsupported formats (e.g. Poetry-only, no [project] table).
+    # A [project] table with no `dependencies` key is valid PEP 621 with zero declared deps.
+    if not project and not dep_groups:
         return None
 
     names: set[str] = set()
@@ -154,6 +151,10 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
             # format (e.g. Poetry). Skip to avoid false positives.
             continue
 
+        # Use a repo-relative path in emitted fields so gap payloads are
+        # environment-independent (consistent with the rest of the diff payload).
+        rel_pyproject = os.path.relpath(pyproject_path)
+
         for hunk in file_entry.get("hunks", []):
             content: list[str] = hunk.get("content", [])
             start_line: int = hunk.get("start_line", 1)
@@ -169,18 +170,18 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
                         "importer_line": start_line + line_offset,
                         "import_name": module_name,
                         "normalized": normalized,
-                        "pyproject_toml": pyproject_path,
+                        "pyproject_toml": rel_pyproject,
                         "severity": "high",
-                        "title": f"Import '{normalized}' not declared in {pyproject_path}",
+                        "title": f"Import '{normalized}' not declared in {rel_pyproject}",
                         "explanation": (
                             f"'{path}' imports '{module_name}' (normalized: '{normalized}') "
                             f"but this package is absent from any dependency section in "
-                            f"'{pyproject_path}'. In a non-workspace (installed) environment "
+                            f"'{rel_pyproject}'. In a non-workspace (installed) environment "
                             f"this causes ModuleNotFoundError at import time."
                         ),
                         "suggestion": (
                             f"Add '{normalized}' (with an appropriate version constraint) to "
-                            f"[project.dependencies] in '{pyproject_path}'."
+                            f"[project.dependencies] in '{rel_pyproject}'."
                         ),
                     })
     return gaps

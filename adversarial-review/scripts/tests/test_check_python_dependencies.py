@@ -159,7 +159,7 @@ def test_hyphens_kept():
 def test_finds_pyproject_in_same_directory(tmp_path):
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text("[project]\nname = 'x'\n")
-    result = find_pyproject_toml(str(tmp_path / "src" / "app.py"))
+    result = find_pyproject_toml(str(tmp_path / "app.py"))
     assert result == str(pyproject)
 
 
@@ -242,6 +242,14 @@ def test_empty_dependencies(tmp_path):
     p.write_text('[project]\ndependencies = []\n')
     result = parse_declared_dependencies(str(p))
     assert result == frozenset()
+
+
+def test_project_table_no_dependencies_key_returns_empty_set(tmp_path):
+    # PEP 621: [project] with no `dependencies` key = zero declared deps, not unsupported format
+    p = tmp_path / "pyproject.toml"
+    p.write_text('[project]\nname = "mypackage"\nversion = "1.0"\n')
+    result = parse_declared_dependencies(str(p))
+    assert result == frozenset()  # not None — it IS a supported format, just with no deps
 
 
 def test_no_project_section(tmp_path):
@@ -463,6 +471,17 @@ def test_empty_content_lines(tmp_path, monkeypatch):
 
     payload = _payload([_py_file("app.py", [])])
     assert check_python_dependencies(payload) == []
+
+
+def test_pyproject_toml_path_in_gap_is_relative(tmp_path, monkeypatch):
+    # pyproject_toml field must be repo-relative, not an absolute filesystem path
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    payload = _payload([_py_file("app.py", ["import duckdb"])])
+    gaps = check_python_dependencies(payload)
+    assert len(gaps) == 1
+    assert not gaps[0]["pyproject_toml"].startswith("/")
+    assert gaps[0]["pyproject_toml"] == "pyproject.toml"
 
 
 def test_duplicate_import_across_hunks_deduplicated(tmp_path, monkeypatch):
