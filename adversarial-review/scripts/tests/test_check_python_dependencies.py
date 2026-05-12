@@ -120,12 +120,26 @@ def test_import_multi_with_alias():
 
 
 def test_dotted_import_extracts_top_level():
-    # import X.Y.Z — re.match() stops at the dot so group 2 = "X"; top-level is extracted correctly
+    # import X.Y.Z — only the top-level module is emitted
     assert extract_python_imports(["import google.cloud.storage"]) == [("google", 0)]
 
 
 def test_dotted_import_two_levels():
     assert extract_python_imports(["import requests.auth"]) == [("requests", 0)]
+
+
+def test_dotted_import_comma_separated():
+    # import a.b, c — must capture both "a" and "c"
+    result = extract_python_imports(["import pkg.submodule, other_pkg"])
+    assert ("pkg", 0) in result
+    assert ("other_pkg", 0) in result
+
+
+def test_dotted_import_aliased_comma_separated():
+    # import a.b as x, c.d as y — must capture both top-level modules
+    result = extract_python_imports(["import google.cloud.storage as gcs, boto3"])
+    assert ("google", 0) in result
+    assert ("boto3", 0) in result
 
 
 # ---------------------------------------------------------------------------

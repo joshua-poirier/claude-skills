@@ -7,11 +7,16 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from normalize_diff import DiffPayload
 
-# Regex: matches `import X` or `from X import ...` (X must be a bare word, not relative)
-# The from-branch allows dots so `from requests.auth import ...` matches (group 1 = "requests.auth").
-# The import-branch allows optional `as alias` per token so `import numpy as np, duckdb` is captured.
+# Regex: matches `import X` or `from X import ...`
+# from-branch: allows dots (group 1 = "requests.auth" for `from requests.auth import ...`).
+# import-branch: allows dotted names and optional `as alias` per comma-separated token
+#   so `import google.cloud.storage as gcs, boto3` captures both tokens correctly.
 _IMPORT_RE = re.compile(
-    r"^\s*(?:from\s+([\w][\w.]*)\s+import|import\s+([\w]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w]+(?:\s+as\s+\w+)?)*))"
+    r"^\s*(?:"
+    r"from\s+([\w][\w.]*)\s+import"
+    r"|"
+    r"import\s+([\w]+(?:\.[\w]+)*(?:\s+as\s+[\w]+)?(?:\s*,\s*[\w]+(?:\.[\w]+)*(?:\s+as\s+[\w]+)?)*)"
+    r")"
 )
 # Split comma-separated names in `import a, b, c`
 _COMMA_SPLIT_RE = re.compile(r"\s*,\s*")
@@ -33,11 +38,12 @@ def extract_python_imports(content_lines: list[str]) -> list[tuple[str, int]]:
             # from X.sub import ... — take only the top-level package
             results.append((m.group(1).split(".")[0], i))
         else:
-            # import X as Y, Z as W — split on commas, strip "as alias" from each token
+            # import X.Y as Z, A.B — split on commas, strip alias, take top-level module
             for name in _COMMA_SPLIT_RE.split(m.group(2).strip()):
-                clean = name.split()[0]  # drop "as alias" if present
-                if clean:
-                    results.append((clean, i))
+                clean = name.split()[0]  # drop "as alias" suffix if present
+                top_level = clean.split(".")[0]  # take top-level from dotted name
+                if top_level:
+                    results.append((top_level, i))
     return results
 
 
@@ -135,17 +141,26 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
     stdlib = _STDLIB_NAMES
     gaps: list[dict] = []
     seen: set[tuple[str, str]] = set()  # (importer_file, normalized) — dedup across hunks
+    # Per-call caches: many Python files share a pyproject.toml; avoid re-walking and
+    # re-parsing for each file.
+    _dir_to_pyproject: dict[str, str | None] = {}  # abs dir  → abs pyproject path
+    _pyproject_to_declared: dict[str, frozenset[str] | None] = {}  # abs path → declared names
 
     for file_entry in diff_payload.get("files", []):
         path: str = file_entry.get("path") or ""
         if not path.endswith(".py") or file_entry.get("side") != "new":
             continue
 
-        pyproject_path = find_pyproject_toml(path)
+        file_dir = os.path.dirname(os.path.abspath(path))
+        if file_dir not in _dir_to_pyproject:
+            _dir_to_pyproject[file_dir] = find_pyproject_toml(path)
+        pyproject_path = _dir_to_pyproject[file_dir]
         if pyproject_path is None:
             continue
 
-        declared = parse_declared_dependencies(pyproject_path)
+        if pyproject_path not in _pyproject_to_declared:
+            _pyproject_to_declared[pyproject_path] = parse_declared_dependencies(pyproject_path)
+        declared = _pyproject_to_declared[pyproject_path]
         if declared is None:
             # No supported dependency sections found; likely uses an unsupported
             # format (e.g. Poetry). Skip to avoid false positives.
