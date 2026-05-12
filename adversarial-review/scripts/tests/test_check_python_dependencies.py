@@ -258,12 +258,14 @@ def test_empty_dependencies(tmp_path):
     assert result == frozenset()
 
 
-def test_project_table_no_dependencies_key_returns_empty_set(tmp_path):
-    # PEP 621: [project] with no `dependencies` key = zero declared deps, not unsupported format
+def test_project_table_no_dependencies_key_returns_own_name(tmp_path):
+    # PEP 621: [project] with no `dependencies` key is a supported format with zero external deps.
+    # The project's own name is always included to suppress self-import false positives.
     p = tmp_path / "pyproject.toml"
     p.write_text('[project]\nname = "mypackage"\nversion = "1.0"\n')
     result = parse_declared_dependencies(str(p))
-    assert result == frozenset()  # not None — it IS a supported format, just with no deps
+    assert result is not None           # supported format — not skipped
+    assert "mypackage" in result        # own name suppresses self-imports
 
 
 def test_no_project_section(tmp_path):
@@ -485,6 +487,33 @@ def test_empty_content_lines(tmp_path, monkeypatch):
 
     payload = _payload([_py_file("app.py", [])])
     assert check_python_dependencies(payload) == []
+
+
+def test_self_import_not_flagged(tmp_path, monkeypatch):
+    # A project importing its own package name should not be flagged as a missing dep
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "mypackage"\ndependencies = []\n')
+    payload = _payload([_py_file("src/mypackage/utils.py", ["from mypackage import helpers"])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_self_import_case_insensitive(tmp_path, monkeypatch):
+    # Self-import suppression respects PEP 503 normalization (My_Package → my-package)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "My_Package"\ndependencies = []\n')
+    payload = _payload([_py_file("src/my_package/module.py", ["import my_package"])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_title_uses_original_import_name(tmp_path, monkeypatch):
+    # Title should use the original import name (module_name), not the normalized form
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    payload = _payload([_py_file("app.py", ["from PIL import Image"])])
+    gaps = check_python_dependencies(payload)
+    assert len(gaps) == 1
+    assert "PIL" in gaps[0]["title"]       # original name
+    assert "pil" not in gaps[0]["title"]   # normalized form should NOT appear in title
 
 
 def test_pyproject_toml_path_in_gap_is_relative(tmp_path, monkeypatch):

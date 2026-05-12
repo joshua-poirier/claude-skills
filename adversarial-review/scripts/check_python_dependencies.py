@@ -104,6 +104,10 @@ def parse_declared_dependencies(pyproject_path: str) -> frozenset[str] | None:
         return None
 
     names: set[str] = set()
+    # Include the project's own name so self-imports are not flagged as missing deps.
+    own_name = project.get("name", "")
+    if isinstance(own_name, str) and own_name:
+        names.add(normalize_package_name(own_name))
     raw_deps = project.get("dependencies", [])
     if isinstance(raw_deps, list):
         for dep in raw_deps:
@@ -187,7 +191,7 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
                         "normalized": normalized,
                         "pyproject_toml": rel_pyproject,
                         "severity": "high",
-                        "title": f"Import '{normalized}' not declared in {rel_pyproject}",
+                        "title": f"Import '{module_name}' not declared in {rel_pyproject}",
                         "explanation": (
                             f"'{path}' imports '{module_name}' (normalized: '{normalized}') "
                             f"but this package is absent from any dependency section in "
@@ -195,8 +199,10 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
                             f"this causes ModuleNotFoundError at import time."
                         ),
                         "suggestion": (
-                            f"Add '{normalized}' (with an appropriate version constraint) to "
-                            f"[project.dependencies] in '{rel_pyproject}'."
+                            f"Declare the distribution that provides '{module_name}' in the "
+                            f"appropriate dependency section of '{rel_pyproject}'. "
+                            f"Note: the import name ('{module_name}') may differ from the PyPI "
+                            f"distribution name — verify the correct package name before adding."
                         ),
                     })
     return gaps
