@@ -98,9 +98,10 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
     "round": 1,
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+    "shared_symbols": [...]  // optional, present only if context-builder found cross-file symbols
+    "dependency_gaps": [...]  // optional, present only if context-builder found undeclared imports
   },
   "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
-  "dependency_gaps": [...]  // optional, present only if context-builder found undeclared imports
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
   "round": N
 }

@@ -90,7 +90,8 @@ You receive a JSON object with this shape:
         "files": ["run.py", "sync.py"],
         "note": "Path literal appears in 2 changed files. Changes to one may silently affect the other."
       }
-    ]
+    ],
+    "dependency_gaps": [...]
   },
   "prior_curated_issues_from_self": [...],
   "round": 1
@@ -100,7 +101,7 @@ You receive a JSON object with this shape:
 - `diff.files` contains the normalised diff payload produced by `context-builder`. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. Every file path and line number in your output MUST be drawn from this payload — never inferred, guessed, or recalled from training data.
 - `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below).
 - `diff.shared_symbols` is an optional array identifying values (path literals or config attributes) that appear in two or more changed files. Use this map to check for cross-file aliasing bugs (see "Cross-file Aliasing via Shared Symbols" below).
-- `dependency_gaps` is an optional array of deterministic findings from the context-builder step. Each entry has: `importer_file`, `importer_line`, `import_name`, `normalized`, `pyproject_toml`, `severity`, `title`, `explanation`, and `suggestion`. When present, include each gap as an issue in your `issues[]` output using the provided `severity`, `title`, `explanation`, and `suggestion`, with `location.file = importer_file`, `location.side = "new"`, `location.start_line = importer_line`, and `location.end_line = importer_line`. You may withdraw a gap only when a `pyproject.toml` in `diff.files` explicitly adds the missing package to a dependency section in this diff.
+- `diff.dependency_gaps` is an optional array of deterministic findings from the context-builder step. Each entry has: `importer_file`, `importer_line`, `import_name`, `normalized`, `pyproject_toml`, `severity`, `title`, `explanation`, and `suggestion`. When present, include each gap as an issue in your `issues[]` output using the provided `severity`, `title`, `explanation`, and `suggestion`, with `location.file = importer_file`, `location.side = "new"`, `location.start_line = importer_line`, and `location.end_line = importer_line`. You may withdraw a gap only when a `pyproject.toml` in `diff.files` explicitly adds the missing package to a dependency section in this diff.
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 
 ---

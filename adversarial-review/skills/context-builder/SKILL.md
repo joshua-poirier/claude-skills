@@ -219,7 +219,7 @@ This step is enrichment only. If any step fails, omit the field silently and con
    Use the Read tool to confirm the file exists at that path. If not found, silently skip this step.
 2. Call `check_python_dependencies(diff_payload)` from that script.
    The function scans every `.py` file with `side: "new"` in `diff_payload.files`, extracts `import` / `from ... import` statements from hunk content, walks up the directory tree to find the nearest `pyproject.toml` (stopping at the `.git` boundary), and compares each top-level module name against declared dependencies (normalized: lowercase, runs of `[-_.]` → `-`). It skips Python stdlib modules and relative imports.
-3. If the result list is non-empty, store as `dependency_gaps`.
+3. If the result list is non-empty, set `dependency_gaps = result` and include it in the returned `diff_payload` (see Step 10). This mirrors the placement of `shared_symbols` — both live inside `diff_payload`, not as top-level fields.
 4. If the result is empty or any exception is raised, omit `dependency_gaps` entirely — do not set it to `[]`.
 
 **Limitations:** Checks `[project.dependencies]`, `[project.optional-dependencies]`, and `[dependency-groups]` (PEP 735 / uv). Does not check `[tool.poetry.dependencies]` — projects using Poetry format will be skipped entirely to avoid false positives. Packages where the import name differs from the PyPI name (e.g. `PIL` → `Pillow`, `cv2` → `opencv-python`) will produce false-positive findings. The generalist reviewer may use judgment to dismiss false positives it can verify from the diff.

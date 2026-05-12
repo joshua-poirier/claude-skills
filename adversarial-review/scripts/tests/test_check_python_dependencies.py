@@ -119,6 +119,15 @@ def test_import_multi_with_alias():
     assert ("duckdb", 0) in result
 
 
+def test_dotted_import_extracts_top_level():
+    # import X.Y.Z — re.match() stops at the dot so group 2 = "X"; top-level is extracted correctly
+    assert extract_python_imports(["import google.cloud.storage"]) == [("google", 0)]
+
+
+def test_dotted_import_two_levels():
+    assert extract_python_imports(["import requests.auth"]) == [("requests", 0)]
+
+
 # ---------------------------------------------------------------------------
 # normalize_package_name
 # ---------------------------------------------------------------------------
@@ -242,7 +251,7 @@ def test_no_project_section(tmp_path):
     assert result is None
 
 
-def test_invalid_toml_returns_empty(tmp_path):
+def test_invalid_toml_returns_none(tmp_path):
     p = tmp_path / "pyproject.toml"
     p.write_text("not valid toml ][[\n")
     result = parse_declared_dependencies(str(p))
@@ -454,3 +463,32 @@ def test_empty_content_lines(tmp_path, monkeypatch):
 
     payload = _payload([_py_file("app.py", [])])
     assert check_python_dependencies(payload) == []
+
+
+def test_duplicate_import_across_hunks_deduplicated(tmp_path, monkeypatch):
+    # Same undeclared import in two hunks must produce only one gap entry
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    payload = _payload([{
+        "path": "app.py",
+        "side": "new",
+        "hunks": [
+            {"start_line": 1, "end_line": 1, "content": ["import duckdb"]},
+            {"start_line": 20, "end_line": 20, "content": ["import duckdb"]},
+        ],
+        "renamed_from": None,
+    }])
+    gaps = check_python_dependencies(payload)
+    assert len(gaps) == 1
+    assert gaps[0]["import_name"] == "duckdb"
+    assert gaps[0]["importer_line"] == 1  # first occurrence wins
+
+
+def test_dependencies_string_instead_of_list_skipped(tmp_path, monkeypatch):
+    # dependencies = "requests" is valid TOML but invalid PEP 517 — must not iterate characters
+    monkeypatch.chdir(tmp_path)
+    p = tmp_path / "pyproject.toml"
+    p.write_text('[project]\ndependencies = "requests"\n')
+    result = parse_declared_dependencies(str(p))
+    # Malformed schema — should return empty set (not raise, not add single-char names)
+    assert result == frozenset()

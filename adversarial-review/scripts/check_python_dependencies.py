@@ -101,16 +101,25 @@ def parse_declared_dependencies(pyproject_path: str) -> frozenset[str] | None:
         return None
 
     names: set[str] = set()
-    for dep in project.get("dependencies", []):
-        _add_dep_name(dep, names)
-    for group_deps in project.get("optional-dependencies", {}).values():
-        for dep in group_deps:
-            _add_dep_name(dep, names)
-    for group_deps in dep_groups.values():
-        for dep in group_deps:
+    raw_deps = project.get("dependencies", [])
+    if isinstance(raw_deps, list):
+        for dep in raw_deps:
             if isinstance(dep, str):
                 _add_dep_name(dep, names)
-            # dict entries (e.g. {include-group = "..."}) are group references, not packages
+    opt_deps = project.get("optional-dependencies", {})
+    if isinstance(opt_deps, dict):
+        for group_deps in opt_deps.values():
+            if isinstance(group_deps, list):
+                for dep in group_deps:
+                    if isinstance(dep, str):
+                        _add_dep_name(dep, names)
+    if isinstance(dep_groups, dict):
+        for group_deps in dep_groups.values():
+            if isinstance(group_deps, list):
+                for dep in group_deps:
+                    if isinstance(dep, str):
+                        _add_dep_name(dep, names)
+                    # dict entries (e.g. {include-group = "..."}) are group references, not packages
     return frozenset(names)
 
 
@@ -128,6 +137,7 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
     """
     stdlib = _STDLIB_NAMES
     gaps: list[dict] = []
+    seen: set[tuple[str, str]] = set()  # (importer_file, normalized) — dedup across hunks
 
     for file_entry in diff_payload.get("files", []):
         path: str = file_entry.get("path") or ""
@@ -151,7 +161,9 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
                 if module_name in stdlib:
                     continue
                 normalized = normalize_package_name(module_name)
-                if normalized not in declared:
+                key = (path, normalized)
+                if normalized not in declared and key not in seen:
+                    seen.add(key)
                     gaps.append({
                         "importer_file": path,
                         "importer_line": start_line + line_offset,
