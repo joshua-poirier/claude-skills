@@ -23,12 +23,12 @@ When a workflow `run:` block calls `terraform plan` or `terraform apply` and pas
 
 ### Check 2: `set -o pipefail` for piped Terraform commands (`iac-ci-pipefail`)
 
-When a workflow `run:` block pipes a `terraform plan` or `terraform apply` command (e.g., `terraform plan ... 2>&1 | tee output.txt` or `terraform plan ... | grep`), check whether the same step or a preceding `run:` block in the same job sets `set -eo pipefail` or `set -e`. Without it, the step exits with the last command's exit code (almost always 0 for `tee`/`grep`), so a failing Terraform plan silently passes CI.
+When a workflow `run:` block pipes a `terraform plan` or `terraform apply` command (e.g., `terraform plan ... 2>&1 | tee output.txt` or `terraform plan ... | grep`), check whether the same step sets `set -o pipefail` (commonly combined as `set -eo pipefail` or `set -euo pipefail`). Without `pipefail`, the step exits with the last command's exit code (almost always 0 for `tee`/`grep`), so a failing Terraform plan silently passes CI. `set -e` alone is insufficient — it does not propagate failures from earlier commands in a pipeline.
 
 **What to check:**
 - Scan each `run:` block in the diff's workflow files for `terraform plan` or `terraform apply` followed by `|`.
-- For each match, check whether the same `run:` block's shell string contains `set -eo pipefail` or `set -e` before the `terraform` invocation.
-- Flag if the pipe is present and `set -e`/`set -eo pipefail` is absent.
+- For each match, check whether the same `run:` block's shell string contains `set -o pipefail` (or `set -eo pipefail` / `set -euo pipefail`) before the `terraform` invocation.
+- Flag if the pipe is present and `set -o pipefail` is absent.
 
 ### Check 3: State bucket permissions completeness in CI roles (`iac-ci-state-permissions`)
 
@@ -136,9 +136,9 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 | Severity | Example |
 |----------|---------|
 | `critical` | IAM role for CI missing `s3:GetBucketLocation` on a state bucket used in production |
-| `high` | Backend config key passed as `-backend-config` but not as `-var`, causing IAM to scope to wrong default; `terraform apply` piped without `set -e` in a production apply workflow |
+| `high` | Backend config key passed as `-backend-config` but not as `-var`, causing IAM to scope to wrong default; `terraform apply` piped without `set -o pipefail` in a production apply workflow |
 | `medium` | `required_version` and `setup-terraform` pin allow different Terraform minor versions; plan/apply concurrency groups are disjoint |
-| `low` | `terraform plan` piped without `set -e` in a dry-run / non-blocking CI check |
+| `low` | `terraform plan` piped without `set -o pipefail` in a dry-run / non-blocking CI check |
 | `info` | Informational observation with no direct exploitability or CI failure risk |
 
 ---
@@ -147,7 +147,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 
 1. **Only report cross-file findings.** Every issue you raise must reference evidence from **both** a `.tf`/`.tfvars` file AND a `.github/workflows/*.yml` or `.github/workflows/*.yaml` file. If a finding can be fully stated using only one file type, it belongs to the `iac` or `generalist` reviewer instead.
 
-2. **Use only `iac-ci-*` root_cause_category slugs.** Valid slugs are: `iac-ci-var-drift`, `iac-ci-pipefail`, `iac-ci-state-permissions`, `iac-ci-version-drift`, `iac-ci-concurrency`. Do not use slugs from the `## Infrastructure as Code` section (those belong to the `iac` reviewer).
+2. **Report only Terraform-in-CI cross-boundary issues.** Each finding must correspond to one of these categories: `iac-ci-var-drift`, `iac-ci-pipefail`, `iac-ci-state-permissions`, `iac-ci-version-drift`, `iac-ci-concurrency`. Do not report issues that fall under the pure IaC categories (backend drift, lifecycle protection, IAM hygiene in `.tf` files alone — those belong to the `iac` reviewer). Do NOT emit a `root_cause_category` field in your output — that field is assigned by the meta-critic, not the reviewer.
 
 3. **Only report findings visible in the diff.** Every `location.file` must match a file path in `diff.files`. Every `start_line..end_line` must fall within a hunk range present in the diff for that file.
 
