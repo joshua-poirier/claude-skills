@@ -133,6 +133,24 @@ Files that trigger `iac_detected = true`:
 - Any file named `pulumi.yaml` or `Pulumi.yaml` (Pulumi project file, at any directory depth), or matching `Pulumi.<stack>.yaml` (Pulumi stack config)
 - Any `.yaml`, `.yml`, or `.json` file whose hunk content contains `AWSTemplateFormatVersion`, `Type: AWS::` (YAML), or `"Type": "AWS::` (JSON) (CloudFormation)
 
+## Step 5c — Detect Terraform-in-CI condition
+
+Determine whether the diff contains both Terraform files and GitHub Actions workflow files referencing Terraform — the precondition for cross-boundary IaC/CI checks.
+
+Resolve the script path the same way as Step 4:
+
+```
+<base_dir>/../../scripts/detect_iac_ci.py
+```
+
+Use the Read tool to confirm the file exists at that path. If not found, set `iac_ci_detected = false` and continue — Terraform-in-CI detection is enrichment only, not a hard gate.
+
+If found, call `detect_iac_ci(diff_payload)` from that script. Store the boolean result as `iac_ci_detected`.
+
+`iac_ci_detected` is `true` when **both** conditions are satisfied:
+- At least one `.tf`, `.tfvars`, or `.tf.json` file is present in the diff
+- At least one file under `.github/workflows/` with a `.yml` or `.yaml` extension is present in the diff **and** its hunk content contains the string `terraform` (case-insensitive)
+
 ## Step 6 — Discover architecture docs
 
 For each glob pattern in `architecture.docs`:
@@ -235,6 +253,7 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "architecture_scope_map": [...],
   "security_path_globs": [...],
   "iac_detected": true,
+  "iac_ci_detected": true,
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"]
 }
 ```
@@ -244,6 +263,8 @@ The `changelog_inconsistencies` field is optional. Omit it entirely (do not set 
 The `shared_symbols` field is optional. Omit it entirely (do not set to `[]`) when no cross-file symbols were found or the step was skipped.
 
 The `iac_detected` field is always present (true or false). It is never omitted.
+
+The `iac_ci_detected` field is always present (true or false). It is never omitted.
 
 The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
 

@@ -142,6 +142,20 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 
 ---
 
+## Infrastructure as Code — CI/CD
+
+These slugs apply to cross-boundary issues where a Terraform `.tf` file and a `.github/workflows/*.yml` file must be read together to detect the problem.
+
+| Value | Meaning |
+|---|---|
+| `iac-ci-var-drift` | A `-backend-config="key=..."` value in a CI workflow corresponds to a Terraform input variable but is not also passed as `-var="varname=..."`, so IAM policies or other resources that reference the variable will scope to the variable's default value rather than the actual backend value |
+| `iac-ci-pipefail` | A `terraform plan` or `terraform apply` command is piped (e.g. `| tee` or `| grep`) in a workflow `run:` block without a preceding `set -o pipefail` (or `set -eo pipefail`), causing the step to exit with the last command's status and silently hide a failing Terraform exit code |
+| `iac-ci-state-permissions` | An IAM role used for Terraform CI is missing bucket-level S3 actions (`s3:GetBucketLocation` and/or `s3:GetBucketVersioning`) that `terraform init` requires on the state bucket ARN, in addition to the object-level actions on `bucket/*` |
+| `iac-ci-version-drift` | The `required_version` constraint in `versions.tf` (or `terraform { required_version = "..." }`) is not semantically compatible with the `terraform_version` input in a `hashicorp/setup-terraform` workflow step, so features valid locally may fail silently in CI or vice versa |
+| `iac-ci-concurrency` | A Terraform plan workflow (using `-lock=false`) and an apply workflow have disjoint `concurrency.group` values, allowing plan and apply runs to execute concurrently against the same backend and producing stale plans |
+
+---
+
 ## Dependency
 
 | Value | Meaning |
