@@ -15,11 +15,12 @@ Inspect the diff for the following classes of issue. Each check requires correla
 
 ### Check 1: CI variable ↔ Terraform variable alignment (`iac-ci-var-drift`)
 
-When a workflow `run:` block calls `terraform plan` or `terraform apply` and passes `-backend-config="key=value"` options, check whether any key corresponds to a Terraform input variable (i.e., `var.<varname>` is used in the same stack's `.tf` files). If a backend config key maps to a Terraform variable but that variable is **not** also passed as `-var="varname=value"` in the same command, report it: IAM policies or resources referencing `var.<varname>` will use the variable's **default value** rather than the backend's actual value, causing a silent IAM scope mismatch.
+When a workflow `run:` block calls `terraform init` with `-backend-config="key=value"` options, check whether any key corresponds to a Terraform input variable (i.e., `var.<varname>` is used in the same stack's `.tf` files). If a backend config key maps to a Terraform variable but that variable is **not** also passed as `-var="varname=value"` (or via a `TF_VAR_<varname>` environment variable) on a subsequent `terraform plan` or `terraform apply` step in the same job, report it: IAM policies or resources referencing `var.<varname>` will use the variable's **default value** rather than the actual backend value, causing a silent IAM scope mismatch. Note: `-backend-config` is a `terraform init` flag only — `plan` and `apply` do not accept it.
 
 **What to check:**
-- For each `-backend-config="key=..."` in the workflow, look in the diff's `.tf` files for a `variable "<varname>"` block where `varname` matches (after underscore/hyphen normalisation).
-- If found, verify the same `terraform plan`/`apply` command also includes `-var="<varname>=..."`.
+- For each `-backend-config="key=..."` on a `terraform init` command in the workflow, look in the diff's `.tf` files for a `variable "<varname>"` block where `varname` matches the key (after underscore/hyphen normalisation).
+- If found, check whether a subsequent `terraform plan` or `terraform apply` step in the same job passes `-var="<varname>=..."` or sets `TF_VAR_<varname>` in the step environment.
+- If the variable exists in the `.tf` files but is not propagated to plan/apply, flag it.
 
 ### Check 2: `set -o pipefail` for piped Terraform commands (`iac-ci-pipefail`)
 
