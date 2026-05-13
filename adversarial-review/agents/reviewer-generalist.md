@@ -322,8 +322,8 @@ Only activate this check when the diff introduces a **new** top-level construct 
 
 | Construct Kind | Trigger Pattern in Diff |
 |---|---|
-| Enum subclass | `class X(StrEnum)`, `class X(IntEnum)`, `class X(Enum)`, `class X(str, Enum)`, `class X(int, Enum)` |
-| Data model | `@dataclass` decorator immediately before a class def, or `class X(BaseModel)` |
+| Enum subclass | Any new module-scope class whose base list contains an `Enum` variant — unqualified (`StrEnum`, `IntEnum`, `Enum`, `str, Enum`, `int, Enum`) or qualified (`enum.StrEnum`, `enum.IntEnum`, `enum.Enum`, `str, enum.Enum`) |
+| Data model | `@dataclass` or `@dataclasses.dataclass` decorator immediately before a class def; or any new module-scope class whose base list contains `BaseModel` (including `pydantic.BaseModel` and multiple-inheritance forms such as `class X(BaseModel, SomeMixin)`) |
 
 **Function style** (async vs sync) and **test fixture style** are explicitly excluded — detecting these requires repo-wide context that cannot be reliably inferred from a grep result, and the false-positive rate is too high for the value delivered.
 
