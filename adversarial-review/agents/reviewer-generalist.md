@@ -348,7 +348,7 @@ Grep pattern: @dataclass
 
 Before counting siblings, bucket them by semantic kind:
 - **Enums:** group `StrEnum` and `str, Enum` as string-enum variants; group `IntEnum` and `int, Enum` as int-enum variants; treat plain `Enum` as its own bucket. Compare the new construct only against siblings in the same bucket.
-- **Data models:** `@dataclass` and `BaseModel` are the two buckets; compare only within the same bucket.
+- **Data models:** `@dataclass` and `BaseModel` are the two **variants** within the single "data model" kind — search ALL data model siblings (both `@dataclass` and `BaseModel` subclasses) and apply the 75% threshold across the combined pool.
 
 If at least 2 same-bucket siblings exist AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding:
 
@@ -381,7 +381,7 @@ If at least 2 same-bucket siblings exist AND at least 75% of them use a **differ
 
 1. **Triggered, not exploratory.** Only use `Grep` when the diff introduces a new top-level construct of a known kind. Grep matches on sibling files outside the diff are the permitted form of repo-wide access — reading those snippets is exactly what this carve-out allows. What is prohibited is browsing the repo without a trigger or opening entire files outside the diff for unrelated purposes.
 
-2. **Same-kind constraint.** Only compare the new construct against siblings of the same syntactic kind. A new enum triggers only a search for other enums (then apply same-bucket bucketing above). A new data model triggers only a search for other data models (`@dataclass` → search for `@dataclass`; `BaseModel` subclass → search for `BaseModel` subclasses).
+2. **Same-kind constraint.** Only compare the new construct against siblings of the same syntactic kind. A new enum triggers only a search for other enums (then apply same-bucket bucketing above). A new data model (`@dataclass` or `BaseModel` subclass) triggers a search for ALL data models — both `@dataclass` and `BaseModel` subclasses combined form the comparison pool for this kind.
 
 3. **Majority threshold.** Do not report unless: (a) at least 2 siblings exist, and (b) at least 75% of them use a pattern different from the new construct. If either condition is not met, there is no established convention to enforce.
 
