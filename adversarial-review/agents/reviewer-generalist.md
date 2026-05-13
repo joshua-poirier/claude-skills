@@ -332,17 +332,17 @@ Only activate this check when the diff introduces a **new** top-level construct 
 For each triggered construct, use the `Grep` tool with the patterns below, scoped to `*.py` files. **Exclude the triggering file itself from the comparison.**
 
 ```
-# Enum subclasses — catches all variants
-Grep pattern: class \w+\(.*Enum.*\)
+# Enum subclasses — catches all variants; ^ anchors to start of line (top-level only)
+Grep pattern: ^class \w+\(.*Enum.*\)
 
 # Pydantic models
-Grep pattern: class \w+\(BaseModel\)
+Grep pattern: ^class \w+\(BaseModel\)
 
 # Dataclasses
-Grep pattern: @dataclass
+Grep pattern: ^@dataclass
 ```
 
-> **False-positive note:** `class \w+\(.*Enum.*\)` will match classes like `class Foo(EnumValidator)` that are not `enum.Enum` subclasses. Manually verify each match uses a standard library or well-known third-party enum base before counting it as a sibling.
+> **False-positive note:** Exclude any match that is indented (leading whitespace before `class` or `@dataclass`) — those are nested constructs, not module-level siblings. The `^` anchor filters these in most grep engines, but verify if your tool matches multiline differently. Also, `^class \w+\(.*Enum.*\)` will match classes like `class Foo(EnumValidator)` that are not `enum.Enum` subclasses — manually verify each match uses a standard library or well-known third-party enum base before counting it as a sibling.
 
 ### What to Report
 
