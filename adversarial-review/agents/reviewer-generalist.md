@@ -64,7 +64,7 @@ Report the following categories of finding:
   full repository.
   (Exception: see Convention Drift Detection below for the one permitted carve-out.)
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
-  kind (enum subclass or data model decorator), grep the repo for sibling instances of the
+  kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
   the majority of siblings, flag the deviation. This is the one deliberate carve-out from
   the diff-only constraint; see "Convention Drift Detection" below for triggering conditions,
@@ -346,7 +346,11 @@ Grep pattern: @dataclass
 
 ### What to Report
 
-If at least 2 siblings exist AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding:
+Before counting siblings, bucket them by semantic kind:
+- **Enums:** group `StrEnum` and `str, Enum` as string-enum variants; group `IntEnum` and `int, Enum` as int-enum variants; treat plain `Enum` as its own bucket. Compare the new construct only against siblings in the same bucket.
+- **Data models:** `@dataclass` and `BaseModel` are the two buckets; compare only within the same bucket.
+
+If at least 2 same-bucket siblings exist AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding:
 
 ```json
 {
@@ -375,9 +379,9 @@ If at least 2 siblings exist AND at least 75% of them use a **different** varian
 
 ### Guardrails
 
-1. **Triggered, not exploratory.** Only use `Grep` when the diff introduces a new top-level construct of a known kind. Do not search the repo proactively or examine files the diff did not touch.
+1. **Triggered, not exploratory.** Only use `Grep` when the diff introduces a new top-level construct of a known kind. Grep matches on sibling files outside the diff are the permitted form of repo-wide access — reading those snippets is exactly what this carve-out allows. What is prohibited is browsing the repo without a trigger or opening entire files outside the diff for unrelated purposes.
 
-2. **Same-kind constraint.** Only compare the new construct against siblings of the same syntactic kind. A new enum triggers only a search for other enums. A new Pydantic model triggers only a search for other Pydantic models.
+2. **Same-kind constraint.** Only compare the new construct against siblings of the same syntactic kind. A new enum triggers only a search for other enums (then apply same-bucket bucketing above). A new data model triggers only a search for other data models (`@dataclass` → search for `@dataclass`; `BaseModel` subclass → search for `BaseModel` subclasses).
 
 3. **Majority threshold.** Do not report unless: (a) at least 2 siblings exist, and (b) at least 75% of them use a pattern different from the new construct. If either condition is not met, there is no established convention to enforce.
 
