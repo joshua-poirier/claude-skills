@@ -335,14 +335,14 @@ For each triggered construct, use the `Grep` tool with the patterns below, scope
 # Enum subclasses — catches all variants; ^ anchors to start of line (top-level only)
 Grep pattern: ^class \w+\(.*Enum.*\)
 
-# Pydantic models
-Grep pattern: ^class \w+\(BaseModel\)
+# Pydantic models — matches BaseModel anywhere in the base list, including qualified names and multiple inheritance
+Grep pattern: ^class \w+\(.*\bBaseModel\b
 
-# Dataclasses
-Grep pattern: ^@dataclass
+# Dataclasses — matches both @dataclass and @dataclasses.dataclass
+Grep pattern: ^@(dataclasses\.)?dataclass
 ```
 
-> **Data model triggers:** Run **both** `^@dataclass` and `^class \w+\(BaseModel\)` and union the results into one sibling pool. Do not apply only the pattern that matches the triggering construct — the comparison requires the full data model picture. Exclude the triggering file from both result sets.
+> **Data model triggers:** Run **both** `^@(dataclasses\.)?dataclass` and `^class \w+\(.*\bBaseModel\b` and union the results into one sibling pool. Do not apply only the pattern that matches the triggering construct — the comparison requires the full data model picture. Exclude the triggering file from both result sets.
 >
 > **False-positive note:** Exclude any match that is indented (leading whitespace before `class` or `@dataclass`) — those are nested constructs, not module-level siblings. The `^` anchor filters these in most grep engines, but verify if your tool matches multiline differently. Also, `^class \w+\(.*Enum.*\)` will match classes like `class Foo(EnumValidator)` that are not `enum.Enum` subclasses — manually verify each match uses a standard library or well-known third-party enum base before counting it as a sibling.
 
@@ -352,7 +352,7 @@ Before counting siblings, bucket them by semantic kind:
 - **Enums:** group `StrEnum` and `str, Enum` as string-enum variants; group `IntEnum` and `int, Enum` as int-enum variants; treat plain `Enum` as its own bucket. Compare the new construct only against siblings in the same bucket.
 - **Data models:** `@dataclass` and `BaseModel` are the two **variants** within the single "data model" kind — search ALL data model siblings (both `@dataclass` and `BaseModel` subclasses) and apply the 75% threshold across the combined pool.
 
-If at least 2 siblings exist in the relevant comparison pool AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding. (For enum triggers the pool is the matching semantic bucket defined above; for data model triggers the pool is the combined `^@dataclass` + `^class \w+\(BaseModel\)` results.)
+If at least 2 siblings exist in the relevant comparison pool AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding. (For enum triggers the pool is the matching semantic bucket defined above; for data model triggers the pool is the combined `^@(dataclasses\.)?dataclass` + `^class \w+\(.*\bBaseModel\b` results.)
 
 ```json
 {
@@ -372,7 +372,7 @@ If at least 2 siblings exist in the relevant comparison pool AND at least 75% of
 
 **Severity:**
 - `low` (default) — different base class or decorator with no runtime impact (e.g., `str, Enum` vs `StrEnum` for a simple value enum)
-- `medium` — deviation has runtime or typing consequences (e.g., `@dataclass` vs `BaseModel` — Pydantic's `BaseModel` performs field validation on assignment that a plain `@dataclass` does not, which changes runtime behavior for callers that set fields directly)
+- `medium` — deviation has runtime or typing consequences (e.g., `@dataclass` vs `BaseModel` — Pydantic's `BaseModel` validates and coerces field types on instantiation and provides serialization methods such as `.model_dump()` and `.model_dump_json()` that a plain `@dataclass` does not; these are guaranteed behavioral differences regardless of Pydantic configuration)
 
 **Key output rules:**
 - `location.file` is the **diff file** that introduced the deviating construct — never a sibling file
