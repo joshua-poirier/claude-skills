@@ -99,6 +99,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `maintainability-complexity` | Function/method is too complex (high cyclomatic complexity) |
 | `maintainability-duplication` | Copy-paste duplication that should be extracted |
 | `maintainability-missing-test` | Obvious behaviour change with no accompanying test |
+| `maintainability-convention-drift` | New construct uses a different base class, decorator, or style than the established pattern used by sibling constructs of the same kind elsewhere in the repo |
 
 ---
 
