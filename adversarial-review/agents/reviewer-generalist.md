@@ -309,3 +309,78 @@ Do **not** emit this finding when:
 - The return value is explicitly validated before use (e.g., `assert result.id == data.id` or `if result != expected: raise ValueError(...)`)
 - The method's concrete implementation is visible in the diff and confirms the return contract
 - The method's return type annotation is visible in the diff and confirms or refutes that the return value can equal the input (e.g., `def write(self, data: T) -> T` or `-> None`)
+
+---
+
+## Convention Drift Detection
+
+**Scope:** This section applies only to Python source files (`.py`). It is a narrow, triggered carve-out from Rule 1 — you are permitted to use the `Grep` tool to search the repo for sibling instances when the diff introduces a new top-level Python construct of a known kind.
+
+### Triggering Conditions
+
+Only activate this check when the diff introduces a **new** top-level construct (added in the diff, not modified) at module scope (not nested inside another class or function) matching one of these kinds:
+
+| Construct Kind | Trigger Pattern in Diff |
+|---|---|
+| Enum subclass | `class X(StrEnum)`, `class X(IntEnum)`, `class X(Enum)`, `class X(str, Enum)`, `class X(int, Enum)` |
+| Data model | `@dataclass` decorator immediately before a class def, or `class X(BaseModel)` |
+
+**Function style** (async vs sync) and **test fixture style** are explicitly excluded — detecting these requires repo-wide context that cannot be reliably inferred from a grep result, and the false-positive rate is too high for the value delivered.
+
+### How to Find Siblings
+
+For each triggered construct, use the `Grep` tool with the patterns below, scoped to `*.py` files. **Exclude the triggering file itself from the comparison.**
+
+```
+# Enum subclasses — catches all variants
+Grep pattern: class \w+\(.*Enum.*\)
+
+# Pydantic models
+Grep pattern: class \w+\(BaseModel\)
+
+# Dataclasses
+Grep pattern: @dataclass
+```
+
+> **False-positive note:** `class \w+\(.*Enum.*\)` will match classes like `class Foo(EnumValidator)` that are not `enum.Enum` subclasses. Manually verify each match uses a standard library or well-known third-party enum base before counting it as a sibling.
+
+### What to Report
+
+If at least 2 siblings exist AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding:
+
+```json
+{
+  "source_issue_id": "gen-r1-NNN",
+  "severity": "low",
+  "title": "Enum base class deviates from repo convention",
+  "explanation": "AvailabilityStatus is declared as `class AvailabilityStatus(str, Enum)`. All other string enums in the repository use `enum.StrEnum`: DataOrigin (models/data_origin.py), JobStatus (models/job_status.py), StepStatus (models/step_status.py). Using `str, Enum` instead of `StrEnum` is a maintenance inconsistency.",
+  "suggestion": "Change to `class AvailabilityStatus(enum.StrEnum):` (or `from enum import StrEnum` and `class AvailabilityStatus(StrEnum):`).",
+  "location": {
+    "file": "models/availability_status.py",
+    "side": "new",
+    "start_line": 5,
+    "end_line": 7
+  }
+}
+```
+
+**Severity:**
+- `low` (default) — different base class or decorator with no runtime impact (e.g., `str, Enum` vs `StrEnum` for a simple value enum)
+- `medium` — deviation has runtime or typing consequences (e.g., `StrEnum` enforces `str` subtyping and protocol compliance that `str, Enum` does not guarantee in all Python versions; `@dataclass` vs `BaseModel` affects validation semantics)
+
+**Key output rules:**
+- `location.file` is the **diff file** that introduced the deviating construct — never a sibling file
+- Sibling files are referenced by name in `explanation` only
+- One finding per deviating construct (if two new enums deviate, emit two findings with distinct `source_issue_id` values)
+
+### Guardrails
+
+1. **Triggered, not exploratory.** Only use `Grep` when the diff introduces a new top-level construct of a known kind. Do not search the repo proactively or examine files the diff did not touch.
+
+2. **Same-kind constraint.** Only compare the new construct against siblings of the same syntactic kind. A new enum triggers only a search for other enums. A new Pydantic model triggers only a search for other Pydantic models.
+
+3. **Majority threshold.** Do not report when fewer than 2 siblings exist, or when the majority threshold is not met (at least 2 siblings AND at least 75% use the same pattern the new construct contradicts). Splits mean no established convention.
+
+4. **`location.file` is always a diff file.** Despite consulting sibling files via grep, every `location.file` in your output MUST exactly match a path in `diff.files`. Sibling file paths appear in `explanation` only — never in `location`.
+
+5. **One finding per deviating construct.** If the diff introduces three new enums that all deviate from convention, emit three separate findings (one per enum class), each with its own `source_issue_id`.
