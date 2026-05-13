@@ -366,7 +366,7 @@ If at least 2 siblings exist AND at least 75% of them use a **different** varian
 
 **Severity:**
 - `low` (default) — different base class or decorator with no runtime impact (e.g., `str, Enum` vs `StrEnum` for a simple value enum)
-- `medium` — deviation has runtime or typing consequences (e.g., `StrEnum` enforces `str` subtyping and protocol compliance that `str, Enum` does not guarantee in all Python versions; `@dataclass` vs `BaseModel` affects validation semantics)
+- `medium` — deviation has runtime or typing consequences (e.g., `@dataclass` vs `BaseModel` — Pydantic's `BaseModel` performs field validation on assignment that a plain `@dataclass` does not, which changes runtime behavior for callers that set fields directly)
 
 **Key output rules:**
 - `location.file` is the **diff file** that introduced the deviating construct — never a sibling file
@@ -379,8 +379,6 @@ If at least 2 siblings exist AND at least 75% of them use a **different** varian
 
 2. **Same-kind constraint.** Only compare the new construct against siblings of the same syntactic kind. A new enum triggers only a search for other enums. A new Pydantic model triggers only a search for other Pydantic models.
 
-3. **Majority threshold.** Do not report when fewer than 2 siblings exist, or when the majority threshold is not met (at least 2 siblings AND at least 75% use the same pattern the new construct contradicts). Splits mean no established convention.
+3. **Majority threshold.** Do not report unless: (a) at least 2 siblings exist, and (b) at least 75% of them use a pattern different from the new construct. If either condition is not met, there is no established convention to enforce.
 
 4. **`location.file` is always a diff file.** Despite consulting sibling files via grep, every `location.file` in your output MUST exactly match a path in `diff.files`. Sibling file paths appear in `explanation` only — never in `location`.
-
-5. **One finding per deviating construct.** If the diff introduces three new enums that all deviate from convention, emit three separate findings (one per enum class), each with its own `source_issue_id`.
