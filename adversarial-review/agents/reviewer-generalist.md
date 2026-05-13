@@ -62,7 +62,7 @@ Report the following categories of finding:
   flag as `high` when the hardcoded value already diverges from that default (current
   breakage). Only reason across files that appear in `diff.files` — do not consult the
   full repository.
-  (Exception: see Convention drift below for the one permitted carve-out.)
+  (Exception: see Convention Drift below for the one permitted carve-out.)
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
   kind (enum subclass or data model decorator), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
