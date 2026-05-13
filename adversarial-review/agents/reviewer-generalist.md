@@ -342,6 +342,8 @@ Grep pattern: ^class \w+\(BaseModel\)
 Grep pattern: ^@dataclass
 ```
 
+> **Data model triggers:** Run **both** `^@dataclass` and `^class \w+\(BaseModel\)` and union the results into one sibling pool. Do not apply only the pattern that matches the triggering construct — the comparison requires the full data model picture. Exclude the triggering file from both result sets.
+>
 > **False-positive note:** Exclude any match that is indented (leading whitespace before `class` or `@dataclass`) — those are nested constructs, not module-level siblings. The `^` anchor filters these in most grep engines, but verify if your tool matches multiline differently. Also, `^class \w+\(.*Enum.*\)` will match classes like `class Foo(EnumValidator)` that are not `enum.Enum` subclasses — manually verify each match uses a standard library or well-known third-party enum base before counting it as a sibling.
 
 ### What to Report
@@ -350,7 +352,7 @@ Before counting siblings, bucket them by semantic kind:
 - **Enums:** group `StrEnum` and `str, Enum` as string-enum variants; group `IntEnum` and `int, Enum` as int-enum variants; treat plain `Enum` as its own bucket. Compare the new construct only against siblings in the same bucket.
 - **Data models:** `@dataclass` and `BaseModel` are the two **variants** within the single "data model" kind — search ALL data model siblings (both `@dataclass` and `BaseModel` subclasses) and apply the 75% threshold across the combined pool.
 
-If at least 2 same-bucket siblings exist AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding:
+If at least 2 siblings exist in the relevant comparison pool AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding. (For enum triggers the pool is the matching semantic bucket defined above; for data model triggers the pool is the combined `^@dataclass` + `^class \w+\(BaseModel\)` results.)
 
 ```json
 {
