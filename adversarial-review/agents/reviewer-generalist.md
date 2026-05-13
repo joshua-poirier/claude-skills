@@ -202,6 +202,8 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
 1. **Only report findings visible in the diff.** Every `location.file` MUST exactly match a path present in `diff.files`. Every `start_line` and `end_line` MUST correspond to actual lines in that file's diff hunk. Never invent a file path or line number from memory or inference.
 
+   **Exception — convention drift:** When the diff introduces a new top-level Python construct of a known kind, you are permitted to use the `Grep` tool to search for sibling instances in the wider repo. Even in this case, `location.file` MUST point to a file in `diff.files` — the sibling files you found via grep are referenced in `explanation` only, never in `location`. See "Convention Drift Detection" for full instructions.
+
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
 3. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Including them in your output causes reconciliation errors. Emit only the fields defined in §1 of `output-schema.md`.
