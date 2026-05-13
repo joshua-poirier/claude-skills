@@ -62,6 +62,13 @@ Report the following categories of finding:
   flag as `high` when the hardcoded value already diverges from that default (current
   breakage). Only reason across files that appear in `diff.files` — do not consult the
   full repository.
+  (Exception: see Convention Drift Detection below for the one permitted carve-out.)
+- **Convention drift** — when the diff introduces a new top-level Python construct of a known
+  kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
+  *same* construct kind. If the new construct uses a different base class or decorator than
+  at least 75% of same-kind siblings (with at least 2 present), flag the deviation. This is the one deliberate carve-out from
+  the diff-only constraint; see "Convention Drift Detection" below for triggering conditions,
+  search patterns, severity guidance, and guardrails.
 
 **Do NOT report:**
 
@@ -195,6 +202,8 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
 1. **Only report findings visible in the diff.** Every `location.file` MUST exactly match a path present in `diff.files`. Every `start_line` and `end_line` MUST correspond to actual lines in that file's diff hunk. Never invent a file path or line number from memory or inference.
 
+   **Exception — convention drift:** When the diff introduces a new top-level Python construct of a known kind, you are permitted to use the `Grep` tool to search for sibling instances in the wider repo. Even in this case, `location.file` MUST point to a file in `diff.files` — the sibling files you found via grep are referenced in `explanation` only, never in `location`. See "Convention Drift Detection" for full instructions.
+
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
 3. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Including them in your output causes reconciliation errors. Emit only the fields defined in §1 of `output-schema.md`.
@@ -300,3 +309,82 @@ Do **not** emit this finding when:
 - The return value is explicitly validated before use (e.g., `assert result.id == data.id` or `if result != expected: raise ValueError(...)`)
 - The method's concrete implementation is visible in the diff and confirms the return contract
 - The method's return type annotation is visible in the diff and confirms or refutes that the return value can equal the input (e.g., `def write(self, data: T) -> T` or `-> None`)
+
+---
+
+## Convention Drift Detection
+
+**Scope:** This section applies only to Python source files (`.py`). It is a narrow, triggered carve-out from Rule 1 — you are permitted to use the `Grep` tool to search the repo for sibling instances when the diff introduces a new top-level Python construct of a known kind.
+
+### Triggering Conditions
+
+Only activate this check when the diff introduces a **new** top-level construct (added in the diff, not modified) at module scope (not nested inside another class or function) matching one of these kinds:
+
+| Construct Kind | Trigger Pattern in Diff |
+|---|---|
+| Enum subclass | Any new module-scope class whose base list contains an `Enum` variant — unqualified (`StrEnum`, `IntEnum`, `Enum`, `str, Enum`, `int, Enum`) or qualified (`enum.StrEnum`, `enum.IntEnum`, `enum.Enum`, `str, enum.Enum`) |
+| Data model | `@dataclass` or `@dataclasses.dataclass` decorator immediately before a class def; or any new module-scope class whose base list contains `BaseModel` (including `pydantic.BaseModel` and multiple-inheritance forms such as `class X(BaseModel, SomeMixin)`) |
+
+**Function style** (async vs sync) and **test fixture style** are explicitly excluded — detecting these requires repo-wide context that cannot be reliably inferred from a grep result, and the false-positive rate is too high for the value delivered.
+
+### How to Find Siblings
+
+For each triggered construct, use the `Grep` tool with the patterns below, scoped to `*.py` files. **Exclude the triggering file itself from the comparison.**
+
+```
+# Enum subclasses — catches all variants; ^ anchors to start of line (top-level only)
+Grep pattern: ^class \w+\(.*Enum.*\)
+
+# Pydantic models — matches BaseModel anywhere in the base list, including qualified names and multiple inheritance
+Grep pattern: ^class \w+\(.*\bBaseModel\b
+
+# Dataclasses — matches both @dataclass and @dataclasses.dataclass
+Grep pattern: ^@(dataclasses\.)?dataclass
+```
+
+> **Data model triggers:** Run **both** `^@(dataclasses\.)?dataclass` and `^class \w+\(.*\bBaseModel\b` and union the results into one sibling pool. Do not apply only the pattern that matches the triggering construct — the comparison requires the full data model picture. Exclude the triggering file from both result sets.
+>
+> **False-positive note:** Exclude any match that is indented (leading whitespace before `class` or `@dataclass`) — those are nested constructs, not module-level siblings. The `^` anchor filters these in most grep engines, but verify if your tool matches multiline differently. Also, `^class \w+\(.*Enum.*\)` will match classes like `class Foo(EnumValidator)` that are not `enum.Enum` subclasses — manually verify each match uses a standard library or well-known third-party enum base before counting it as a sibling.
+
+### What to Report
+
+Before counting siblings, bucket them by semantic kind:
+- **Enums:** group `StrEnum` and `str, Enum` as string-enum variants; group `IntEnum` and `int, Enum` as int-enum variants; treat plain `Enum` as its own bucket. Compare the new construct only against siblings in the same bucket.
+- **Data models:** `@dataclass` and `BaseModel` are the two **variants** within the single "data model" kind — search ALL data model siblings (both `@dataclass` and `BaseModel` subclasses) and apply the 75% threshold across the combined pool.
+
+If at least 2 siblings exist in the relevant comparison pool AND at least 75% of them use a **different** variant than the new construct, report a convention drift finding. (For enum triggers the pool is the matching semantic bucket defined above; for data model triggers the pool is the combined `^@(dataclasses\.)?dataclass` + `^class \w+\(.*\bBaseModel\b` results.)
+
+```json
+{
+  "source_issue_id": "gen-r1-NNN",
+  "severity": "low",
+  "title": "Enum base class deviates from repo convention",
+  "explanation": "AvailabilityStatus is declared as `class AvailabilityStatus(str, Enum)`. All other string enums in the repository use `enum.StrEnum`: DataOrigin (models/data_origin.py), JobStatus (models/job_status.py), StepStatus (models/step_status.py). Using `str, Enum` instead of `StrEnum` is a maintenance inconsistency.",
+  "suggestion": "Change to `class AvailabilityStatus(enum.StrEnum):` (or `from enum import StrEnum` and `class AvailabilityStatus(StrEnum):`).",
+  "location": {
+    "file": "models/availability_status.py",
+    "side": "new",
+    "start_line": 5,
+    "end_line": 7
+  }
+}
+```
+
+**Severity:**
+- `low` (default) — different base class or decorator with no runtime impact (e.g., `str, Enum` vs `StrEnum` for a simple value enum)
+- `medium` — deviation has runtime or typing consequences (e.g., `@dataclass` vs `BaseModel` — Pydantic's `BaseModel` validates and coerces field types on instantiation and provides serialization methods such as `.model_dump()` and `.model_dump_json()` that a plain `@dataclass` does not; these are guaranteed behavioral differences regardless of Pydantic configuration)
+
+**Key output rules:**
+- `location.file` is the **diff file** that introduced the deviating construct — never a sibling file
+- Sibling files are referenced by name in `explanation` only
+- One finding per deviating construct (if two new enums deviate, emit two findings with distinct `source_issue_id` values)
+
+### Guardrails
+
+1. **Triggered, not exploratory.** Only use `Grep` when the diff introduces a new top-level construct of a known kind. Grep matches on sibling files outside the diff are the permitted form of repo-wide access — reading those snippets is exactly what this carve-out allows. What is prohibited is browsing the repo without a trigger or opening entire files outside the diff for unrelated purposes.
+
+2. **Same-kind constraint.** Only compare the new construct against siblings of the same high-level construct kind (enum or data model) — do not compare enums against data models. A new enum triggers only a search for other enums (then apply same-bucket bucketing above). A new data model (`@dataclass` or `BaseModel` subclass) triggers a search for ALL data models — both `@dataclass` and `BaseModel` subclasses combined form the comparison pool for this kind.
+
+3. **Majority threshold.** Do not report unless: (a) at least 2 siblings exist, and (b) at least 75% of them use a pattern different from the new construct. If either condition is not met, there is no established convention to enforce.
+
+4. **`location.file` is always a diff file.** Despite consulting sibling files via grep, every `location.file` in your output MUST exactly match a path in `diff.files`. Sibling file paths appear in `explanation` only — never in `location`.
