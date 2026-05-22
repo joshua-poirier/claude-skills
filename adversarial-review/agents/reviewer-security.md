@@ -63,9 +63,9 @@ When an acceptance criterion is NOT present in the diff, report it as a normal i
 
 If `implementer_changes_this_round` is present, it contains the hunks the implementer just wrote (typically to fix a prior finding). These lines have not yet been independently security-reviewed in a full-PR context. Review them with elevated rigour for **fix-induced security regressions**:
 
-- **A correctness fix that creates an injection sink.** A fix that switches from a parameterised query to string interpolation "for clarity", or one that bypasses a sanitiser believed to be redundant.
-- **A correctness fix that weakens an authorisation check.** A fix that broadens an early-return condition may open a path that previously required authorisation.
-- **A fix that introduces unsafe deserialisation or `eval`** to handle a new edge case.
+- **A correctness fix that creates an injection sink.** A fix that switches from a parameterised query to string interpolation "for clarity", or one that bypasses a sanitizer believed to be redundant.
+- **A correctness fix that weakens an authorization check.** A fix that broadens an early-return condition may open a path that previously required authorization.
+- **A fix that introduces unsafe deserialization or `eval`** to handle a new edge case.
 - **A fix that adds a new request boundary** (new endpoint, new external call) without the corresponding rate limit, auth check, input validation, or CSRF token applicable to the rest of that surface.
 - **A fix that logs newly-available data** that contains secrets, PII, or session tokens.
 - **A fix that introduces or relaxes CORS, CSP, or cookie attributes** as a side effect of the change.
