@@ -36,6 +36,7 @@ In the normal path, the diff you receive has already been pre-filtered by the co
     "files": [...],
     "acceptance_criteria": ["criterion1", "criterion2"]
   },
+  "implementer_changes_this_round": [...],  // optional; scope-map-filtered subset of the implementer's previous-round changes
   "notes": "<present only in fallback path — omitted on normal pre-filtered path>",
   "architecture_docs": [
     { "path": "docs/architecture/overview.md", "content": "..." }
@@ -45,7 +46,7 @@ In the normal path, the diff you receive has already been pre-filtered by the co
 }
 ```
 
-In the normal path, `diff.files[]` has been pre-filtered to scope-map files; in the fallback path the full unfiltered diff is provided and a `notes` field is present. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller has open issues attributable to you. Each entry carries a stable `id` of the form `AR-<timestamp>-<seq>`.
+In the normal path, `diff.files[]` has been pre-filtered to scope-map files; in the fallback path the full unfiltered diff is provided and a `notes` field is present. Each entry has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller has open issues attributable to you. Each entry carries a stable `id` of the form `AR-<timestamp>-<seq>`. `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`), pre-filtered by the controller using the same `fnmatch` scope-map filter applied to `diff.files`. When present, treat these lines with elevated scrutiny for architectural regressions introduced by the fix — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1, when the implementer made no changes, or when the scope-map filter yielded zero matching files.
 
 ## Acceptance Criteria Verification (when present)
 
@@ -55,6 +56,18 @@ If `acceptance_criteria` is present in the input, use it to verify that all stat
 - If criteria says "establish layering boundary between api and services", verify the boundary enforcement is in the diff
 
 When an acceptance criterion is NOT present in the diff, report it as a normal issue with a title like "Missing deliverable: [criterion]" and set severity to `high`. Include the specific criterion in your explanation so the PR author can address it before the next round.
+
+## Implementer Changes — Elevated Scrutiny (when present)
+
+If `implementer_changes_this_round` is present, it contains the hunks the implementer just wrote inside files that match the architecture scope map. These lines have not yet been independently architecture-reviewed in a full-PR context. Review them with elevated rigour for **fix-induced architectural regressions**:
+
+- **A fix that crosses a layer boundary** that was previously respected — e.g., a controller fix that now imports a repository or low-level driver directly because it was the path of least resistance to the bug.
+- **A fix that introduces a new dependency direction** between components that were previously decoupled.
+- **A fix that replaces an interface call with a concrete-type call**, breaking polymorphism prescribed by the architecture docs.
+- **A fix that bypasses a documented gateway or facade** (e.g., calling an external service directly when the docs prescribe a wrapper).
+- **A fix that omits a migration, registration, or wiring step** the architecture docs prescribe when introducing the kind of component the fix introduces.
+
+When a finding is in lines that appear in `implementer_changes_this_round`, you may raise severity one tier when the issue is a regression introduced by the fix. Locations and line numbers in your output MUST still be drawn from `diff.files`. `implementer_changes_this_round` is context only.
 
 ---
 

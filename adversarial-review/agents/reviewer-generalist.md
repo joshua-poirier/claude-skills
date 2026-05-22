@@ -100,6 +100,7 @@ You receive a JSON object with this shape:
     ],
     "dependency_gaps": [...]
   },
+  "implementer_changes_this_round": [...],  // optional; lines introduced by the implementer in the previous round
   "prior_curated_issues_from_self": [...],
   "round": 1
 }
@@ -109,6 +110,7 @@ You receive a JSON object with this shape:
 - `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below).
 - `diff.shared_symbols` is an optional array identifying values (path literals or config attributes) that appear in two or more changed files. Use this map to check for cross-file aliasing bugs (see "Cross-file Aliasing via Shared Symbols" below).
 - `diff.dependency_gaps` is an optional array of deterministic findings from the context-builder step. Each entry has: `importer_file`, `importer_line`, `import_name`, `normalized`, `pyproject_toml`, `severity`, `title`, `explanation`, and `suggestion`. When present, include each gap as an issue in your `issues[]` output using the provided `severity`, `title`, `explanation`, and `suggestion`, with `location.file = importer_file`, `location.side = "new"`, `location.start_line = importer_line`, and `location.end_line = importer_line`. You may withdraw a gap only when a `pyproject.toml` in `diff.files` explicitly adds the missing package to a dependency section in this diff.
+- `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`) showing exactly the hunks the implementer wrote in the previous round to address findings. When present, treat these lines with elevated scrutiny — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1 and in any round where the previous implementer pass made no changes.
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 
 ---
@@ -121,6 +123,20 @@ If `acceptance_criteria` is present in the input, use it to verify that all stat
 - If criteria says "update database schema", verify schema migration is in the diff
 
 When an acceptance criterion is NOT present in the diff, report it as a normal issue with a title like "Missing deliverable: [criterion]" and set severity to `high`. Include the specific criterion in your explanation so the PR author can address it before the next round.
+
+## Implementer Changes — Elevated Scrutiny (when present)
+
+If `implementer_changes_this_round` is present in the input, it contains the exact hunks the implementer introduced in the previous round (typically to fix prior findings). These lines have **not yet been independently reviewed in a full-PR context** — only by a same-round narrow pass. Review them with elevated rigour for **fix-induced regressions**: new bugs introduced by the act of fixing a prior issue.
+
+Common patterns to watch for:
+
+- **Execution-order changes that ignore implicit state.** A fix that moves an operation earlier or later in a sequence may interact with implicit state set up by surrounding code (e.g., transaction state, lock state, file-handle state, connection state). Example: moving a `rowcount` check to *before* `commit()` is correct for catching the no-op case, but if the function may now raise *while a write transaction is open*, the caller must roll back — or the connection leaks an open transaction.
+- **Asymmetric guards.** A fix that adds a check, validation, or guard in one method but forgets the symmetric guard on a sibling method (e.g., `add()` validated, but `update()` not; `read()` length-checked, but `write()` not).
+- **Closing one null-check path while opening another.** A fix that replaces `if x is None: ...` with a stricter check may leave a different downstream call still vulnerable to `None`, or may convert `None` to a sentinel that other code treats as valid input.
+- **Imports or signatures changed without updating all callers.** A fix that renames a parameter, changes a default value, or reorders return-tuple elements may break callers not visible in the implementer's diff but visible in `diff.files`.
+- **Resource lifecycle gaps.** A fix that opens a new resource (connection, file, lock) without a corresponding close/release path in all exception arms.
+
+Cross-reference `implementer_changes_this_round` against `diff.files`: the implementer's lines are a subset of `diff.files`. When you find an issue in lines that appear in `implementer_changes_this_round`, you may set its severity one tier higher than you otherwise would (e.g., `medium` → `high`) when the issue is a regression introduced by the fix itself. Locations and line numbers in your output MUST still be drawn from `diff.files` (the full PR diff), not from `implementer_changes_this_round` — the latter is context only.
 
 ## Dependency Gap Reporting (when present)
 

@@ -28,6 +28,7 @@ This page summarises the responsibility, constraints, and interface of every age
 ```
 {
   diff,
+  implementer_changes_this_round?,   // present from round 2 onward when the prior implementer made changes
   prior_curated_issues_from_self?,   // present from round 2 onward
   round
 }
@@ -55,6 +56,7 @@ This page summarises the responsibility, constraints, and interface of every age
 ```
 {
   diff,
+  implementer_changes_this_round?,
   prior_curated_issues_from_self?,
   round,
   security_path_globs[]
@@ -85,6 +87,7 @@ This page summarises the responsibility, constraints, and interface of every age
 {
   diff,                             // pre-filtered to scope-map files (normal path)
                                     // or full unfiltered diff (fallback path)
+  implementer_changes_this_round?,  // scope-map-filtered; omitted when none survive filtering
   notes?,                           // present only on fallback path
   architecture_docs[],
   prior_curated_issues_from_self?,
@@ -247,6 +250,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - Compute `snippet_fingerprint` and `canonical_key` for every curated issue.
 - Assign stable, monotonic `id` values to curated issues.
 - Resolve model per reviewer and round using `resolve_model(reviewer, round)` from `models` config (or built-in defaults) and pass it to each Agent dispatch.
+- After each apply-mode implementer phase, persist the parsed implementer micro-diff to `.adversarial-review/implementer-micro-diff-round-N.json` when non-empty, and pass it to next-round reviewers (generalist, security, architecture — scope-filtered for the latter) as the `implementer_changes_this_round` field.
 
 ### Must NOT do
 - Delegate convergence decisions to any agent or other skill.

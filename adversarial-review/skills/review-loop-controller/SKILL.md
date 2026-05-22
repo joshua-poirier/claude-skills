@@ -61,6 +61,17 @@ If `current != head_sha`:
 
 Both fields are optional — treat them as absent when not present.
 
+**Step A1b: Load previous-round implementer micro-diff (rounds >= 2 only).** If `N >= 2`, attempt to read `.adversarial-review/implementer-micro-diff-round-<N-1>.json`. If the file exists, parse it as JSON and assign its `files[]` array to the variable `implementer_changes_this_round`. If the file does not exist (because the prior round's implementer made no changes, or because we are in round 1), set `implementer_changes_this_round = None`.
+
+```python
+import json, pathlib
+prev_round = N - 1
+p = pathlib.Path(f'.adversarial-review/implementer-micro-diff-round-{prev_round}.json')
+implementer_changes_this_round = json.loads(p.read_text())['files'] if (N >= 2 and p.exists()) else None
+```
+
+The variable is consumed by the Reviewer Dispatch section below.
+
 **Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
 
 ```
@@ -93,23 +104,30 @@ No eligible reviewers. Check that at least one reviewer is not excluded by --rev
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
 **generalist input:**
+
+Include `implementer_changes_this_round` as a top-level sibling of `diff` only when `implementer_changes_this_round is not None` (see Step A1b). Omit the key entirely otherwise — do not emit `null` or `[]`.
+
 ```json
 {
   "diff": {
     "base_ref": "...",
     "round": 1,
     "files": [...],
-    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
-    "shared_symbols": [...]  // optional, present only if context-builder found cross-file symbols
+    "acceptance_criteria": [...],  // optional, present only if context-builder found linked issue
+    "shared_symbols": [...],  // optional, present only if context-builder found cross-file symbols
     "dependency_gaps": [...]  // optional, present only if context-builder found undeclared imports
   },
-  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
+  "implementer_changes_this_round": [...],  // optional; array of file objects (same shape as diff.files) showing exactly the lines the implementer introduced in the previous round
+  "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
   "round": N
 }
 ```
 
 **security input:**
+
+Include `implementer_changes_this_round` only when `implementer_changes_this_round is not None`. Omit the key entirely otherwise.
+
 ```json
 {
   "diff": {
@@ -118,7 +136,8 @@ Dispatch all eligible reviewers this way. Wait for ALL to complete before contin
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
+  "implementer_changes_this_round": [...],  // optional; same shape as diff.files
+  "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "prior_curated_issues_from_self": "<open issues attributable to security, if re-running>",
   "round": N,
   "security_path_globs": ["..."]
@@ -163,6 +182,8 @@ If the filtered file list is **empty** (no diff files matched any scope map patt
 
 Do **not** skip the architecture reviewer in this case — it remains eligible and its output is processed normally through the meta-critic and ledger.
 
+**Architecture micro-diff filtering:** When `implementer_changes_this_round is not None`, apply the SAME `fnmatch.fnmatch` filtering against `architecture_scope_map` to it as you did for `diff_payload.files`. Call the filtered result `arch_implementer_changes`. If the filtered list is non-empty, pass it as the value of `implementer_changes_this_round` in the architecture input. If the filtered list is empty, OMIT the `implementer_changes_this_round` key entirely from the architecture input (do not pass the unfiltered version — the architecture reviewer must only see scope-relevant files).
+
 **architecture input — normal path** (filtered diff is non-empty):
 ```json
 {
@@ -172,7 +193,8 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
+  "implementer_changes_this_round": [...],  // optional; scope-map-filtered micro-diff (i.e. arch_implementer_changes) — omit when None or filter result is empty
+  "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
   "round": N
@@ -188,7 +210,8 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "changelog_inconsistencies": [...]  // optional, present only if context-builder found inconsistencies
+  "implementer_changes_this_round": [...],  // optional; scope-map-filtered subset only — omit when None or filter result is empty. The architecture reviewer NEVER sees an unfiltered micro-diff, even on the fallback path (the architecture reviewer's authority is bounded by the scope map).
+  "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "notes": "Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.",
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
@@ -315,13 +338,41 @@ Verify every `open` issue the implementer was given has a verdict entry. `<id li
 
 **C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
 
-**C4:** Post-apply re-review pass. Run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
+**C4:** Post-apply re-review pass. First, stage any newly created untracked files with intent-to-add so they appear in the diff — mirror Phase D2's handling so newly-created files (common when the implementer uses Write) are included in both C4's post-apply pass and the persisted micro-diff that next-round reviewers will see. Use a loop to avoid passing an empty pathspec to `git add -N`:
+
+```bash
+git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
+```
+
+Then run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
 
 If `DiffPayload.files` is non-empty:
 
-1. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
+1. **Persist the micro-diff for next-round reviewers.** Write an explicit envelope to `.adversarial-review/implementer-micro-diff-round-N.json` so the next round's Phase A can load it and pass it to reviewers as `implementer_changes_this_round`. Construct the envelope explicitly rather than relying on `parse_diff()`'s output shape — this tightens the file contract:
 
-2. Build the input:
+   ```python
+   import json, pathlib
+   files = diff_payload['files'] if isinstance(diff_payload, dict) else diff_payload.files
+   pathlib.Path(f'.adversarial-review/implementer-micro-diff-round-{N}.json').write_text(
+       json.dumps({'base_ref': prior_round_baseline, 'round': N, 'files': files}, indent=2)
+   )
+   ```
+
+   Note: `parse_diff()` returns a plain `dict` literal annotated as the `DiffPayload` `TypedDict` (see `adversarial-review/scripts/normalize_diff.py:172` for the return site and `normalize_diff.py:26` for the type declaration). `TypedDict` has no runtime class wrapping, so the returned object is `isinstance(dict)` True. The `isinstance(dict)` branch is the live path; the attribute fallback is defensive in case a future change wraps the payload in a dataclass. The file content is exactly:
+
+   ```json
+   {
+     "base_ref": "<prior_round_baseline SHA>",
+     "round": N,
+     "files": [...]
+   }
+   ```
+
+   This shape matches what Phase A1b (added below) reads — it loads `['files']` from this envelope. When `DiffPayload['files']` is empty (covered by the parent `If DiffPayload.files is non-empty:` guard above), this file is NOT written. The "no file present" condition signals "no implementer changes this round" to next round's Phase A.
+
+2. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
+
+3. Build the input:
    ```json
    {
      "diff": {
@@ -337,18 +388,18 @@ If `DiffPayload.files` is non-empty:
    ```
    `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
 
-3. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`).
+4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`).
 
-4. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, and skip the rest of Phase C4 (do not abort the run):
+5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, and skip the rest of Phase C4 (do not abort the run):
    ```
    Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
    ```
 
-5. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 6g each time a new issue is appended.
+6. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 7g each time a new issue is appended.
 
-6. For each issue in the agent's `issues[]` array:
+7. For each issue in the agent's `issues[]` array:
 
-   a. **Validate `root_cause_category`:** If the value is not in the controlled vocabulary loaded in step 1 — drop this issue and emit a warning:
+   a. **Validate `root_cause_category`:** If the value is not in the controlled vocabulary loaded in step 2 — drop this issue and emit a warning:
       ```
       Warning: post-apply reviewer emitted unknown root_cause_category "<value>" (round <N>, issue <i>). Dropping.
       ```
@@ -397,7 +448,7 @@ If `DiffPayload.files` is non-empty:
 
    g. Append this curated issue to the ledger array. Add `canonical_key` to `seen_canonical_keys`.
 
-7. Write the updated ledger to `.adversarial-review/ledger.json`. If `issues[]` was empty or all issues were dropped by validation/deduplication, the ledger is written unchanged — this is a no-op but keeps the phase's completion boundary clean.
+8. Write the updated ledger to `.adversarial-review/ledger.json`. If `issues[]` was empty or all issues were dropped by validation/deduplication, the ledger is written unchanged — this is a no-op but keeps the phase's completion boundary clean.
 
 After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in C4 are already in the ledger and will be counted by C5's convergence check.
 
