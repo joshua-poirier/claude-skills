@@ -338,7 +338,13 @@ Verify every `open` issue the implementer was given has a verdict entry. `<id li
 
 **C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
 
-**C4:** Post-apply re-review pass. Run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
+**C4:** Post-apply re-review pass. First, stage any newly created untracked files with intent-to-add so they appear in the diff — mirror Phase D2's handling so newly-created files (common when the implementer uses Write) are included in both C4's post-apply pass and the persisted micro-diff that next-round reviewers will see. Use a loop to avoid passing an empty pathspec to `git add -N`:
+
+```bash
+git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
+```
+
+Then run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
 
 If `DiffPayload.files` is non-empty:
 
