@@ -193,7 +193,7 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "implementer_changes_this_round": [...],  // optional; scope-map-filtered subset of arch_implementer_changes — omit when None or filter result is empty
+  "implementer_changes_this_round": [...],  // optional; scope-map-filtered micro-diff (i.e. arch_implementer_changes) — omit when None or filter result is empty
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
   "prior_curated_issues_from_self": "<open issues attributable to architecture, if re-running>",
@@ -352,7 +352,7 @@ If `DiffPayload.files` is non-empty:
    )
    ```
 
-   Note: `parse_diff()` returns a `DiffPayload` `TypedDict` (which is a `dict` at runtime — see `adversarial-review/scripts/normalize_diff.py:26`). The `isinstance(dict)` branch is the live path; the attribute fallback is defensive in case a future change wraps the payload in a dataclass. The file content is exactly:
+   Note: `parse_diff()` returns a plain `dict` literal annotated as the `DiffPayload` `TypedDict` (see `adversarial-review/scripts/normalize_diff.py:172` for the return site and `normalize_diff.py:26` for the type declaration). `TypedDict` has no runtime class wrapping, so the returned object is `isinstance(dict)` True. The `isinstance(dict)` branch is the live path; the attribute fallback is defensive in case a future change wraps the payload in a dataclass. The file content is exactly:
 
    ```json
    {
