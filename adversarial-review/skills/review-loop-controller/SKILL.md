@@ -210,7 +210,7 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
     "files": [...],
     "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
   },
-  "implementer_changes_this_round": [...],  // optional; same fallback rule applies — pass unfiltered micro-diff only if it is non-empty AND the scope-map-filtered subset is also empty (mirrors the diff fallback)
+  "implementer_changes_this_round": [...],  // optional; scope-map-filtered subset only — omit when None or filter result is empty. The architecture reviewer NEVER sees an unfiltered micro-diff, even on the fallback path (the architecture reviewer's authority is bounded by the scope map).
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "notes": "Note: scope map filter matched zero files in this diff. Reviewing full diff against architecture docs as a best-effort pass.",
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
