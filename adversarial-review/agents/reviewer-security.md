@@ -37,13 +37,14 @@ Inspect the **full diff** for the following classes of security issue:
     "files": [...],
     "acceptance_criteria": ["criterion1", "criterion2"]
   },
+  "implementer_changes_this_round": [...],  // optional; lines introduced by the implementer in the previous round
   "prior_curated_issues_from_self": [...],
   "round": 1,
   "security_path_globs": ["**/auth/**", "**/crypto/**", "..."]
 }
 ```
 
-Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings.
+Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings. `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`) showing exactly the hunks the implementer wrote in the previous round. When present, treat these lines with elevated scrutiny for security regressions introduced by the fix — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1 and in any round where the implementer made no changes.
 
 ---
 
@@ -55,6 +56,21 @@ If `acceptance_criteria` is present in the input, use it to verify that all stat
 - If criteria says "rotate API keys", verify key rotation mechanism is in the diff
 
 When an acceptance criterion is NOT present in the diff, report it as a normal issue with a title like "Missing deliverable: [criterion]" and set severity to `high`. Include the specific criterion in your explanation so the PR author can address it before the next round.
+
+---
+
+## Implementer Changes — Elevated Scrutiny (when present)
+
+If `implementer_changes_this_round` is present, it contains the hunks the implementer just wrote (typically to fix a prior finding). These lines have not yet been independently security-reviewed in a full-PR context. Review them with elevated rigour for **fix-induced security regressions**:
+
+- **A correctness fix that creates an injection sink.** A fix that switches from a parameterised query to string interpolation "for clarity", or one that bypasses a sanitiser believed to be redundant.
+- **A correctness fix that weakens an authorisation check.** A fix that broadens an early-return condition may open a path that previously required authorisation.
+- **A fix that introduces unsafe deserialisation or `eval`** to handle a new edge case.
+- **A fix that adds a new request boundary** (new endpoint, new external call) without the corresponding rate limit, auth check, input validation, or CSRF token applicable to the rest of that surface.
+- **A fix that logs newly-available data** that contains secrets, PII, or session tokens.
+- **A fix that introduces or relaxes CORS, CSP, or cookie attributes** as a side effect of the change.
+
+When a finding is in lines that appear in `implementer_changes_this_round`, you may raise severity one tier when the issue is a regression introduced by the fix. Locations and line numbers in your output MUST still be drawn from `diff.files` (the full PR diff). `implementer_changes_this_round` is context only.
 
 ---
 
