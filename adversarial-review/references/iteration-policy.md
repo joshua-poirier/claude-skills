@@ -90,7 +90,7 @@ After the implementer makes changes and verdicts are applied (Stage 2), a target
 
 Reviewers whose run-level status is `skipped` (e.g., `no-architecture-docs`, `excluded-by-reviewers-flag`) or `blocked` do NOT participate in Phase D regardless of scope match.
 
-Reviewers in the Phase D dispatch set receive a micro-diff input only — they do NOT receive `prior_curated_issues_from_self`, `acceptance_criteria`, or `changelog_inconsistencies`. Phase D is a fresh-eyes pass for NEW regressions introduced by the fix, not a revisit of prior issues.
+Reviewers in the Phase D dispatch set receive a micro-diff input only — they do NOT receive `prior_curated_issues_from_self`, `acceptance_criteria`, `changelog_inconsistencies`, or `shared_symbols`. Phase D is a fresh-eyes pass for NEW regressions introduced by the fix, not a revisit of prior issues.
 
 **Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped. Source attribution from the meta-critic's curated output is preserved (i.e., a Phase D security finding is attributed to `security`).
 
