@@ -505,8 +505,8 @@ The Phase D dispatch set is the subset of reviewers whose scope was touched by t
    - If the reviewer's status is `skipped` or `blocked` for this run, do NOT add it.
    - Otherwise, apply the Re-Engagement Rules from `references/iteration-policy.md` against the **implementer's changed file paths** (`git diff <prior_round_baseline> --name-only`):
      - `generalist`: any changed file → always add when `DiffPayload.files` is non-empty (which it is, per the D1 skip check)
-     - `security`: any changed path matches `security_path_globs`
-     - `architecture`: any changed path matches at least one pattern in `architecture_scope_map` (use `fnmatch.fnmatch` semantics, same as the main-round dispatch)
+     - `security`: any changed path matches `security_path_globs` (`security_path_globs` is the same value sourced from context-builder in Step A1 that was used for the main-round security dispatch — passed through unchanged to D4's security input.)
+     - `architecture`: compute `arch_phase_d_files` = the subset of `diff_payload.files` whose path matches at least one pattern in `architecture_scope_map` (using `fnmatch.fnmatch`, same semantics as the main-round dispatch). If `arch_phase_d_files` is non-empty, add `architecture` to `phase_d_set` and retain `arch_phase_d_files` for D4's architecture input. (Note: when `architecture_docs` is empty (run-level skip reason `no-architecture-docs`) or when `architecture_scope_map` is empty (run-level skip reason `no-derivable-scope-map`), architecture is already marked `skipped` in Phase A3 and is excluded by the skipped/blocked check at the top of D3 — included here for clarity.)
      - `iac`: any changed path is `.tf`, `.tfvars`, `.tf.json`, is named `pulumi.yaml`, `Pulumi.yaml`, matches `Pulumi.<stack>.yaml`, or is a `.yaml`/`.yml`/`.json` file containing CloudFormation markers (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`)
      - `iac_ci`: any changed path is `.tf`, `.tfvars`, `.tf.json`, OR is a `.yml`/`.yaml` file under `.github/workflows/`
    - If the rule matches, add the reviewer to `phase_d_set`.
@@ -548,7 +548,7 @@ Per-reviewer input shapes (note: `prior_curated_issues_from_self` is OMITTED for
 
 **architecture input:**
 
-Apply the SAME `fnmatch.fnmatch` filtering against `architecture_scope_map` to the implementer micro-diff's `files` that the main-round dispatch applies. Call the filtered list `arch_phase_d_files`. Because `architecture` was only added to `phase_d_set` when at least one implementer-changed path matched the scope map, this list is guaranteed non-empty.
+architecture's input uses `arch_phase_d_files` (computed in D3 — see D3's architecture bullet). Because `architecture` was only added to `phase_d_set` when at least one implementer-changed path matched the scope map, this list is guaranteed non-empty.
 
 ```json
 {
