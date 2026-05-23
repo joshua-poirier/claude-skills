@@ -503,15 +503,15 @@ The Phase D dispatch set is the subset of reviewers whose scope was touched by t
 1. Start with `phase_d_set = []`.
 2. For each reviewer in `[generalist, security, architecture, iac, iac_ci]`:
    - If the reviewer's status is `skipped` or `blocked` for this run, do NOT add it.
-   - Otherwise, apply the Re-Engagement Rules from `references/iteration-policy.md` against the implementer's micro-diff. Most rules match on the changed file paths (`git diff <prior_round_baseline> --name-only`); the `iac` rule also requires content inspection of `diff_payload.files[].hunks[].content` for CloudFormation markers:
+   - Otherwise, apply the Re-Engagement Rules from `references/iteration-policy.md` against the implementer's micro-diff. Most rules match on the changed file paths (`git diff <prior_round_baseline> --name-only`); the `iac` rule has an additional file-content branch for CloudFormation detection (see below):
      - `generalist`: any changed file → always add when `DiffPayload.files` is non-empty (which it is, per the D1 skip check)
      - `security`: any changed path matches `security_path_globs` (`security_path_globs` is the same value sourced from context-builder in Step A1 that was used for the main-round security dispatch — passed through unchanged to D4's security input.)
      - `architecture`: compute `arch_phase_d_files` = the subset of `diff_payload.files` whose path matches at least one pattern in `architecture_scope_map` (using `fnmatch.fnmatch`, same semantics as the main-round dispatch). If `arch_phase_d_files` is non-empty, add `architecture` to `phase_d_set` and retain `arch_phase_d_files` for D4's architecture input. (Note: when `architecture_docs` is empty (run-level skip reason `no-architecture-docs`) or when `architecture_scope_map` is empty (run-level skip reason `no-derivable-scope-map`), architecture is already marked `skipped` in Phase A3 and is excluded by the skipped/blocked check at the top of D3 — included here for clarity.)
-     - `iac`: any changed path is `.tf`, `.tfvars`, `.tf.json`, is named `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml` (path-only check), OR is a `.yaml`/`.yml`/`.json` file whose micro-diff hunk content (the new-side `content` of any hunk in `diff_payload.files[].hunks[]` for that file) contains a CloudFormation marker substring (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The content scan uses the parsed micro-diff payload from D2 — do NOT re-read the file from disk. If the file appears in the micro-diff but no hunk content contains a marker (e.g., the implementer touched a non-CloudFormation YAML), `iac` does not match on that file.
+     - `iac`: any changed path is `.tf`, `.tfvars`, `.tf.json`, is named `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml` (path-only check), OR is a `.yaml`/`.yml`/`.json` file whose **full working-tree contents** contain a CloudFormation marker substring (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The full-file scan (not hunk-only) is required because CloudFormation markers commonly live at the top of a template, outside the hunks an implementer typically edits — restricting the scan to the micro-diff would cause Phase D to skip `iac` on a real CloudFormation template whenever the implementer didn't happen to touch the marker line. Read the file from the working tree at HEAD (the implementer commits before Phase D begins, so HEAD reflects the post-implementer state). Deleted YAML/JSON files (`side == "old"`) are excluded from this content scan since there is nothing to read. This matches the file-level "contains markers" semantics in `references/iteration-policy.md` and the main-round IaC detection performed by context-builder.
      - `iac_ci`: any changed path is `.tf`, `.tfvars`, `.tf.json`, OR is a `.yml`/`.yaml` file under `.github/workflows/`
    - If the rule matches, add the reviewer to `phase_d_set`.
 
-If `phase_d_set` is empty, skip D4–D6 and proceed directly to the Convergence / cap check. This is a normal no-op outcome (implementer changes were entirely outside every reviewer's scope, e.g., README-only edits) and must not produce a warning.
+If `phase_d_set` is empty, skip D4–D6 and proceed directly to the Convergence / cap check. Because generalist matches on any changed file (per its rule above), an empty `phase_d_set` can only occur when generalist is excluded for the run — e.g., it was omitted from `--reviewers`, or marked `skipped`/`blocked` for some other reason. Empty `phase_d_set` is a normal no-op outcome and must not produce a warning.
 
 **D4: Dispatch Phase D reviewers in parallel on the implementer micro-diff**
 
@@ -607,6 +607,11 @@ Dispatch the meta-critic in the foreground using the same dispatch mechanics. In
 ```json
 {
   "round": N,
+  "diff": {
+    "base_ref": "<prior_round_baseline>",
+    "round": N,
+    "files": [...]  // the full, unfiltered Phase D micro-diff payload from D2 (same shape as main-round diff_payload). Do NOT pass scope-map-filtered subsets here — the meta-critic needs the complete set of changed files to validate reviewer-reported locations and handle renames (per agents/meta-critic.md §Input).
+  },
   "reviewer_outputs": [
     { "reviewer": "generalist", "issues": [...], "prior_issue_actions": [] },
     { "reviewer": "security", "issues": [...], "prior_issue_actions": [] }

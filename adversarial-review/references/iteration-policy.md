@@ -35,7 +35,7 @@ A converged reviewer re-engages only when the implementer touched files in that 
 | generalist | any changed file |
 | security | files matching configured or default security path globs |
 | architecture | files matching the architecture scope map |
-| iac | any file with extension `.tf`, `.tfvars`, `.tf.json`, any file named `pulumi.yaml`, `Pulumi.yaml`, or matching `Pulumi.<stack>.yaml`, or any `.yaml`/`.yml`/`.json` file containing CloudFormation markers (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`) |
+| iac | any file with extension `.tf`, `.tfvars`, `.tf.json`, any file named `pulumi.yaml`, `Pulumi.yaml`, or matching `Pulumi.<stack>.yaml`, or any `.yaml`/`.yml`/`.json` file whose **full working-tree contents** contain a CloudFormation marker (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The marker check is file-level, not diff-content-level — markers commonly live outside edited hunks, so dispatchers must scan the full file. |
 | iac_ci | any `.tf`, `.tfvars`, or `.tf.json` file, OR any `.yml`/`.yaml` file under `.github/workflows/` |
 
 When a reviewer re-runs, the controller provides its attributable curated issues so it can confirm, supersede, or withdraw them.
