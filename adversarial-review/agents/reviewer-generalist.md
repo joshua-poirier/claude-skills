@@ -102,7 +102,8 @@ You receive a JSON object with this shape:
   },
   "implementer_changes_this_round": [...],  // optional; lines introduced by the implementer in the previous round
   "prior_curated_issues_from_self": [...],
-  "round": 1
+  "round": 1,
+  "notes": "<optional free-form hint from the controller; present in Phase D mode>"
 }
 ```
 
@@ -112,6 +113,7 @@ You receive a JSON object with this shape:
 - `diff.dependency_gaps` is an optional array of deterministic findings from the context-builder step. Each entry has: `importer_file`, `importer_line`, `import_name`, `normalized`, `pyproject_toml`, `severity`, `title`, `explanation`, and `suggestion`. When present, include each gap as an issue in your `issues[]` output using the provided `severity`, `title`, `explanation`, and `suggestion`, with `location.file = importer_file`, `location.side = "new"`, `location.start_line = importer_line`, and `location.end_line = importer_line`. You may withdraw a gap only when a `pyproject.toml` in `diff.files` explicitly adds the missing package to a dependency section in this diff.
 - `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`) showing exactly the hunks the implementer wrote in the previous round to address findings. When present, treat these lines with elevated scrutiny — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1 and in any round where the previous implementer pass made no changes.
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
+- `notes` is an optional free-form hint from the controller. When present and its text starts with `Phase D:`, see "Phase D Mode (optional)" below.
 
 ---
 
@@ -137,6 +139,15 @@ Common patterns to watch for:
 - **Resource lifecycle gaps.** A fix that opens a new resource (connection, file, lock) without a corresponding close/release path in all exception arms.
 
 Cross-reference `implementer_changes_this_round` against `diff.files`: the implementer's lines are a subset of `diff.files`. When you find an issue in lines that appear in `implementer_changes_this_round`, you may set its severity one tier higher than you otherwise would (e.g., `medium` → `high`) when the issue is a regression introduced by the fix itself. Locations and line numbers in your output MUST still be drawn from `diff.files` (the full PR diff), not from `implementer_changes_this_round` — the latter is context only.
+
+## Phase D Mode (optional)
+
+When the input contains a `notes` field with text starting with `Phase D:`, you are being dispatched on a narrow micro-diff containing only the implementer's most recent changes — not the full PR diff. In this mode:
+
+- Review only for NEW correctness, maintainability, or performance issues introduced by the implementer's code in this micro-diff.
+- Do NOT re-raise issues that would have been findings in the original PR diff but were resolved by the implementer's changes — those are already tracked in the ledger and are not in your input as `prior_curated_issues_from_self` because Phase D does not pass that field.
+- The `diff.files[]` you receive is the implementer's micro-diff in standard shape — same hunks/snippets format as the main-round input.
+- All other rules (severity guide, controlled `root_cause_category` vocabulary, output schema) apply unchanged.
 
 ## Dependency Gap Reporting (when present)
 

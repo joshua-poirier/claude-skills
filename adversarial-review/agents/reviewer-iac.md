@@ -53,17 +53,29 @@ Inspect **all IaC files in the diff** (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yam
     "acceptance_criteria": ["criterion1", "criterion2"]
   },
   "prior_curated_issues_from_self": [...],
-  "round": 1
+  "round": 1,
+  "notes": "<optional free-form hint from the controller; present in Phase D mode>"
 }
 ```
 
-Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.tf" }`. `diff.acceptance_criteria` is optional. `prior_curated_issues_from_self` is present from round 2 onward.
+Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.tf" }`. `diff.acceptance_criteria` is optional. `prior_curated_issues_from_self` is present from round 2 onward. `notes` is an optional free-form hint from the controller; when present and its text starts with `Phase D:`, see "Phase D Mode (optional)" below.
 
 ---
 
 ## Acceptance Criteria Verification (when present)
 
 If `acceptance_criteria` is present in the input, verify that all stated IaC-related deliverables appear in the diff. When an acceptance criterion is NOT present in the diff, report it as a normal issue with title `"Missing deliverable: [criterion]"` and severity `high`.
+
+---
+
+## Phase D Mode (optional)
+
+When the input contains a `notes` field with text starting with `Phase D:`, you are being dispatched on a narrow micro-diff containing only the implementer's most recent changes — not the full PR diff. In this mode:
+
+- Review only for NEW IaC issues introduced by the implementer's code in this micro-diff.
+- Do NOT re-raise issues that would have been findings in the original PR diff but were resolved by the implementer's changes — those are already tracked in the ledger and are not in your input as `prior_curated_issues_from_self` because Phase D does not pass that field.
+- The `diff.files[]` you receive is the implementer's micro-diff in standard shape — same hunks/snippets format as the main-round input.
+- All other rules (severity guide, controlled `root_cause_category` vocabulary, output schema) apply unchanged.
 
 ---
 
