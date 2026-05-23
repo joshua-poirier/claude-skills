@@ -468,6 +468,8 @@ A non-converged reviewer always runs next round regardless of which files change
 
 ## Round N — Phase D: Post-implementer diff review (apply mode only)
 
+Phase D dispatches every reviewer whose scope was touched by the implementer this round on the implementer's micro-diff. This catches fix-induced regressions before the convergence check — without it, the loop can terminate after a single round even when re-engagement rules (Phase C5) would have brought reviewers back, because convergence is evaluated before re-engaged reviewers get to run (see issue #124).
+
 **D1: Skip conditions** — Phase D is skipped when any of the following are true:
 
 - `mode == "dry-run"` (unreachable in practice — the dry-run exit hard-stops before the implementer phase; retained as a defensive check)
@@ -494,8 +496,30 @@ git diff <prior_round_baseline>
 
 Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §Output: diff_payload structure). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).
 
-**D3: Dispatch generalist on implementer diff** — Use the same dispatch mechanics as the Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool). Build the generalist input:
+**D3: Compute Phase D dispatch set**
 
+The Phase D dispatch set is the subset of reviewers whose scope was touched by the implementer this round. Build it as follows:
+
+1. Start with `phase_d_set = []`.
+2. For each reviewer in `[generalist, security, architecture, iac, iac_ci]`:
+   - If the reviewer's status is `skipped` or `blocked` for this run, do NOT add it.
+   - Otherwise, apply the Re-Engagement Rules from `references/iteration-policy.md` against the **implementer's changed file paths** (`git diff <prior_round_baseline> --name-only`):
+     - `generalist`: any changed file → always add when `DiffPayload.files` is non-empty (which it is, per the D1 skip check)
+     - `security`: any changed path matches `security_path_globs`
+     - `architecture`: any changed path matches at least one pattern in `architecture_scope_map` (use `fnmatch.fnmatch` semantics, same as the main-round dispatch)
+     - `iac`: any changed path is `.tf`, `.tfvars`, `.tf.json`, is named `pulumi.yaml`, `Pulumi.yaml`, matches `Pulumi.<stack>.yaml`, or is a `.yaml`/`.yml`/`.json` file containing CloudFormation markers (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`)
+     - `iac_ci`: any changed path is `.tf`, `.tfvars`, `.tf.json`, OR is a `.yml`/`.yaml` file under `.github/workflows/`
+   - If the rule matches, add the reviewer to `phase_d_set`.
+
+If `phase_d_set` is empty, skip D4–D6 and proceed directly to the Convergence / cap check. This is a normal no-op outcome (implementer changes were entirely outside every reviewer's scope, e.g., README-only edits) and must not produce a warning.
+
+**D4: Dispatch Phase D reviewers in parallel on the implementer micro-diff**
+
+Use the same dispatch mechanics as the main-round Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool with `subagent_type="general-purpose"`). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch).
+
+Per-reviewer input shapes (note: `prior_curated_issues_from_self` is OMITTED for every reviewer in Phase D — this is a fresh micro-diff pass, not a re-evaluation of prior issues. `acceptance_criteria`, `changelog_inconsistencies`, and `shared_symbols` are also omitted):
+
+**generalist input:**
 ```json
 {
   "diff": {
@@ -504,41 +528,111 @@ Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structur
     "files": [...]
   },
   "round": N,
-  "notes": "This is a targeted review of code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+  "notes": "Phase D: this is a targeted review of code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
 }
 ```
 
-Use `resolve_model("generalist", N)` for model selection. Dispatch in the **foreground** (no `run_in_background`) — Phase D is a sequential pass.
+**security input:**
+```json
+{
+  "diff": {
+    "base_ref": "<prior_round_baseline>",
+    "round": N,
+    "files": [...]
+  },
+  "round": N,
+  "security_path_globs": ["..."],
+  "notes": "Phase D: this is a targeted review of code written by the implementer in round <N>. Review only for NEW security issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+}
+```
 
-Omit `prior_curated_issues_from_self` — this is a fresh pass on newly-written code, not a re-evaluation of prior issues. Also omit `acceptance_criteria` and `changelog_inconsistencies` — this pass reviews implementer-written code, not the original PR context.
+**architecture input:**
 
-If the generalist returns malformed JSON — log a warning and skip D4–D5. Phase D errors are non-fatal: proceed to the Convergence / cap check without aborting the run.
+Apply the SAME `fnmatch.fnmatch` filtering against `architecture_scope_map` to the implementer micro-diff's `files` that the main-round dispatch applies. Call the filtered list `arch_phase_d_files`. Because `architecture` was only added to `phase_d_set` when at least one implementer-changed path matched the scope map, this list is guaranteed non-empty.
 
-**D4: Meta-critic curation of post-implementer findings** — Dispatch the meta-critic in the foreground using the same dispatch mechanics. Input:
+```json
+{
+  "diff": {
+    "base_ref": "<prior_round_baseline>",
+    "round": N,
+    "files": [...]  // = arch_phase_d_files (scope-map-filtered)
+  },
+  "round": N,
+  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
+  "notes": "Phase D: this is a targeted review of code written by the implementer in round <N>. Review only for NEW architecture issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+}
+```
+
+The Phase D architecture input does NOT include the "fallback path" (full unfiltered diff as best-effort) because Phase D's architecture entry was already gated by a non-empty scope-map match in D3. Unlike the main-round dispatch — where a zero-match scope filter triggers a best-effort full-diff pass to preserve the architecture reviewer's value when scope maps are incomplete — Phase D treats a zero-match outcome as "the implementer did not touch architecture-relevant code this round" and does not dispatch architecture at all. If a future scope-map miss becomes a problem here, it should be fixed by improving the scope map, not by a Phase D fallback.
+
+**iac input:**
+```json
+{
+  "diff": {
+    "base_ref": "<prior_round_baseline>",
+    "round": N,
+    "files": [...]
+  },
+  "round": N,
+  "notes": "Phase D: this is a targeted review of IaC code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+}
+```
+
+**iac_ci input:**
+```json
+{
+  "diff": {
+    "base_ref": "<prior_round_baseline>",
+    "round": N,
+    "files": [...]
+  },
+  "round": N,
+  "notes": "Phase D: this is a targeted review of IaC/CI code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+}
+```
+
+**Model selection for Phase D:**
+
+- For **non-generalist** reviewers (`security`, `architecture`, `iac`, `iac_ci`): use `resolve_model(reviewer, N)` — same helper used in main-round dispatch. These reviewers have no round-1 split, so this returns the standard reviewer model (sonnet by default).
+- For **generalist**: use `resolve_model("generalist", max(N, 2))` to pin to the round-2+ model tier (sonnet by default) regardless of the actual round number. Phase D is the regression catch-net for the whole loop, and the bug it exists to catch (issue #124) most commonly manifests in round 1. Using `haiku` (the round-1 default for generalist) on Phase D's narrow-but-critical micro-diff would weaken exactly the pass that must hold the line. The micro-diff is bounded, so the sonnet cost is small.
+
+Note the intentional asymmetry with Phase C4: C4 always pins to `resolve_model("generalist", 1)` (haiku by default) because its scope is narrowed by the `post-apply-generalist` agent prompt itself to cheap correctness triage. Phase D's generalist is the full-scope reviewer doing broader regression hunting, so it warrants the stronger model. If C4 misses regressions that Phase D catches, evaluate upgrading C4's pin in a follow-up.
+
+**Per-reviewer error handling (FM-6 Phase D exception):** If a Phase D reviewer returns malformed JSON or times out, do NOT mark it `blocked` (Phase D is supplementary; do not affect main-round eligibility). Log a warning, capture the raw output and parse error in the run summary, and exclude that reviewer's output from the meta-critic input. If ALL Phase D reviewers fail this way, skip D5–D6 and proceed to the Convergence / cap check.
+
+**D5: Meta-critic curation of post-implementer findings**
+
+Dispatch the meta-critic in the foreground using the same dispatch mechanics. Input:
 
 ```json
 {
   "round": N,
-  "reviewer_outputs": ["<generalist output from D3>"],
-  "skipped_reviewers": ["security", "architecture"]
+  "reviewer_outputs": [
+    { "reviewer": "generalist", "issues": [...], "prior_issue_actions": [] },
+    { "reviewer": "security", "issues": [...], "prior_issue_actions": [] }
+    // ... one entry per Phase D reviewer that returned valid output
+  ],
+  "skipped_reviewers": ["<reviewers in [generalist,security,architecture,iac,iac_ci] not present in reviewer_outputs above>"]
 }
 ```
 
-`reviewer_outputs` must contain the **parsed JSON object** returned by the D3 generalist (a structured reviewer output conforming to §1 of `output-schema.md`), not the raw response string.
+`reviewer_outputs` must contain the **parsed JSON object** returned by each Phase D reviewer (each conforming to §1 of `output-schema.md`), not the raw response string. `prior_issue_actions` will always be an empty array for Phase D since the reviewers were not given any prior issues.
 
-Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON or zero curated issues — skip D5 and proceed to the Convergence / cap check.
+`skipped_reviewers` enumerates only reviewers that were **eligible at run start** (i.e., not run-level `skipped` for reasons like `no-iac-files`, `no-architecture-docs`, or `excluded-by-reviewers-flag`) but did NOT contribute to `reviewer_outputs` this Phase D. This includes: reviewers excluded by D3's scope check (the implementer didn't touch their scope), and reviewers whose Phase D dispatch returned malformed output (per the FM-6 Phase D exception above). Run-level skipped reviewers are NOT enumerated here — the meta-critic already knows they are out of the picture from the main-round invocations earlier in the same run, and listing them every Phase D in non-IaC repos adds noise without informational value.
 
-Note: security and architecture are not dispatched in Phase D regardless of their overall run eligibility — Phase D is always a generalist-only pass.
+Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON or zero curated issues, skip D6 and proceed to the Convergence / cap check (FM-8 Phase D exception).
 
-**D5: Integrate new findings into ledger** — For each curated issue from D4:
+**D6: Integrate new findings into ledger**
+
+For each curated issue from D5:
 
 1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic.
 2. If `canonical_key` matches an existing ledger entry — skip (issue already tracked; do not duplicate).
-3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`).
+3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B/C4 issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`). `sources[]` carries the reviewer attribution from the meta-critic's curated output (preserves which Phase D reviewer raised it).
 
 Write the updated ledger to `.adversarial-review/ledger.json`.
 
-Recompute convergence using the B5 formula: the generalist is `converged` when no `open` curated issue at or above `min_severity` is attributable to it. Apply this formula now — if new open issues were added in step 3, the generalist will no longer be converged and the run will continue to round N+1.
+Recompute convergence using the B5 formula: a reviewer is `converged` when no `open` curated issue at or above `min_severity` is attributable to it. Apply this formula now — if new open issues were added in step 3, the attributable reviewers will no longer be converged and the run will continue to round N+1.
 
 ---
 
