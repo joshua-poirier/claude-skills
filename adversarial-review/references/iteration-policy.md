@@ -35,8 +35,10 @@ A converged reviewer re-engages only when the implementer touched files in that 
 | generalist | any changed file |
 | security | files matching configured or default security path globs |
 | architecture | files matching the architecture scope map |
-| iac | any file with extension `.tf`, `.tfvars`, `.tf.json`, any file named `pulumi.yaml`, `Pulumi.yaml`, or matching `Pulumi.<stack>.yaml`, or any `.yaml`/`.yml`/`.json` file whose **full working-tree contents** contain a CloudFormation marker (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The marker check is file-level, not diff-content-level — markers commonly live outside edited hunks, so dispatchers must scan the full file. |
-| iac_ci | any `.tf`, `.tfvars`, or `.tf.json` file, OR any `.yml`/`.yaml` file under `.github/workflows/` |
+| iac | any file whose path ends with `.tf`, `.tfvars`, or `.tf.json`; any file whose basename is `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml`; or any `.yaml`/`.yml`/`.json` file whose **full working-tree contents** contain a CloudFormation marker (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The marker check is file-level, not diff-content-level — markers commonly live outside edited hunks, so dispatchers must scan the full file. |
+| iac_ci | any file whose path ends with `.tf`, `.tfvars`, or `.tf.json`, OR any `.yml`/`.yaml` file under `.github/workflows/` |
+
+> **Known dependency (follow-up):** the re-engagement rule above is file-level, but the run-level eligibility signals come from `adversarial-review/scripts/detect_iac.py` and `detect_iac_ci.py`, which currently scan only diff hunk content. A CF template whose markers fall outside the PR's main-round hunks will be missed at run start (`iac` marked `skipped`) and therefore won't participate in Phase C5 / Phase D regardless of what the implementer touches. Tightening the detection scripts to use a full-file scan is out of scope for issue #124 — file as a follow-up so re-engagement and detection agree at the file level.
 
 When a reviewer re-runs, the controller provides its attributable curated issues so it can confirm, supersede, or withdraw them.
 
