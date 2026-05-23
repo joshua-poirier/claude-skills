@@ -620,7 +620,7 @@ Dispatch the meta-critic in the foreground using the same dispatch mechanics. In
 
 `skipped_reviewers` enumerates only reviewers that were **eligible at run start** (i.e., not run-level `skipped` for reasons like `no-iac-files`, `no-architecture-docs`, or `excluded-by-reviewers-flag`) but did NOT contribute to `reviewer_outputs` this Phase D. This includes: reviewers excluded by D3's scope check (the implementer didn't touch their scope), and reviewers whose Phase D dispatch returned malformed output (per the FM-6 Phase D exception above). Run-level skipped reviewers are NOT enumerated here — the meta-critic already knows they are out of the picture from the main-round invocations earlier in the same run, and listing them every Phase D in non-IaC repos adds noise without informational value.
 
-Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON or zero curated issues, skip D6 and proceed to the Convergence / cap check (FM-8 Phase D exception).
+Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON, log a warning and skip D6 (FM-8 Phase D exception). A valid response with zero curated issues is a normal no-op — skip D6 silently.
 
 **D6: Integrate new findings into ledger**
 
