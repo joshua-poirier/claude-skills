@@ -95,7 +95,7 @@ When the input contains a `notes` field with text starting with `Phase D:`, you 
 - Review only for NEW IaC/CI issues introduced by the implementer's code in this micro-diff.
 - Do NOT re-raise issues that would have been findings in the original PR diff but were resolved by the implementer's changes — those are already tracked in the ledger and are not in your input as `prior_curated_issues_from_self` because Phase D does not pass that field.
 - The `diff.files[]` you receive is the implementer's micro-diff in standard shape — same hunks/snippets format as the main-round input.
-- All other rules (severity guide, controlled `root_cause_category` vocabulary, output schema) apply unchanged.
+- All other rules (severity guide, output schema, all reviewer-specific rules) apply unchanged.
 
 ---
 
