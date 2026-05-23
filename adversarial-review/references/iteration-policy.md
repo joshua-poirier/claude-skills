@@ -35,6 +35,10 @@ A converged reviewer re-engages only when the implementer touched files in that 
 | generalist | any changed file |
 | security | files matching configured or default security path globs |
 | architecture | files matching the architecture scope map |
+| iac | any file whose path ends with `.tf`, `.tfvars`, or `.tf.json`; any file whose basename is `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml`; or any `.yaml`/`.yml`/`.json` file whose **full working-tree contents** contain a CloudFormation marker (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The marker check is file-level, not diff-content-level — markers commonly live outside edited hunks, so dispatchers must scan the full file. |
+| iac_ci | any file whose path ends with `.tf`, `.tfvars`, or `.tf.json`, OR any `.yml`/`.yaml` file under `.github/workflows/` |
+
+> **Known dependency (follow-up):** the re-engagement rule above is file-level, but the run-level eligibility signals come from `adversarial-review/scripts/detect_iac.py` and `detect_iac_ci.py`, which currently scan only diff hunk content. A CF template whose markers fall outside the PR's main-round hunks will be missed at run start (`iac` marked `skipped`) and therefore won't participate in Phase C5 / Phase D regardless of what the implementer touches. Tightening the detection scripts to use a full-file scan is out of scope for issue #124 — file as a follow-up so re-engagement and detection agree at the file level.
 
 When a reviewer re-runs, the controller provides its attributable curated issues so it can confirm, supersede, or withdraw them.
 
@@ -78,13 +82,25 @@ After the implementer makes changes and verdicts are applied (Stage 2), a target
 - `mode == "apply"`
 - The implementer made working-tree changes: `git diff <prior_round_baseline>` is non-empty, or `git ls-files --others --exclude-standard` is non-empty. (New untracked files are staged via a guarded loop before diffing — see SKILL.md Phase D D2.)
 
-**Scope:** Only the `generalist` reviewer runs in Phase D, on only the implementer diff (`git diff <prior_round_baseline>`). Security and architecture reviewers are not dispatched in Phase D; they remain subject to normal C4 re-engagement rules.
+**Scope:** Phase D dispatches every reviewer whose scope was touched by the implementer this round, on only the implementer diff (`git diff <prior_round_baseline>`). Scope is determined by the same Re-Engagement Rules in this file:
 
-**Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped.
+- `generalist` runs when any file changed (always, given the trigger condition above).
+- `security` runs when the implementer touched a file matching `security_path_globs`.
+- `architecture` runs when the implementer touched a file matching the architecture scope map. The architecture reviewer receives a scope-map-filtered subset of the implementer diff (same `fnmatch.fnmatch` convention as the main-round dispatch). Phase D does NOT use the main-round "filtered diff empty → fall back to full diff" path — architecture is simply excluded from Phase D when the filter is empty.
+- `iac` runs when the implementer touched a file matching the IaC matchers (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml` family, or CloudFormation YAML/JSON markers).
+- `iac_ci` runs when the implementer touched a `.tf`, `.tfvars`, `.tf.json`, or a `.yml`/`.yaml` file under `.github/workflows/`.
 
-**Effect on convergence:** If Phase D adds any open issue at or above `min_severity`, the generalist is no longer converged (per the B5 formula) and the run continues to round N+1.
+Reviewers whose run-level status is `skipped` (e.g., `no-architecture-docs`, `excluded-by-reviewers-flag`) or `blocked` do NOT participate in Phase D regardless of scope match.
 
-**Non-fatal errors:** If the Phase D generalist or meta-critic returns malformed output, a warning is logged and Phase D is skipped for this round. The convergence check proceeds with the pre-Phase-D ledger state.
+Reviewers in the Phase D dispatch set receive a micro-diff input only — they do NOT receive `prior_curated_issues_from_self`, `acceptance_criteria`, `changelog_inconsistencies`, or `shared_symbols`. Phase D is a fresh-eyes pass for NEW regressions introduced by the fix, not a revisit of prior issues.
+
+**Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped. Source attribution from the meta-critic's curated output is preserved (i.e., a Phase D security finding is attributed to `security`).
+
+**Effect on convergence:** If Phase D adds any open issue at or above `min_severity`, the attributable reviewers will no longer be converged (per the B5 formula) and the run continues to round N+1.
+
+**Non-fatal errors:** If a Phase D reviewer returns malformed output, a warning is logged and that reviewer's output is excluded from the meta-critic (FM-6 Phase D exception). If the Phase D meta-critic returns malformed output, a warning is logged and ledger integration is skipped (FM-8 Phase D exception). A valid meta-critic response with zero curated issues is a normal no-op — no warning, no ledger update. In all Phase D error cases, the convergence check proceeds with whatever ledger state exists at that point. Phase D failures NEVER mark a reviewer `blocked` for the rest of the run.
+
+**Why Phase D is necessary:** Without Phase D, when the implementer fixes all open issues in a single round and every reviewer converges, the convergence check (`every reviewer converged AND no open issues`) fires before any re-engaged reviewer has a chance to inspect the implementer's new code. The result is fix-induced regressions that the original reviewers would have caught — but never see. See issue #124 for the substra PR #522 case study.
 
 ---
 

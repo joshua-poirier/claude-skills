@@ -40,11 +40,12 @@ Inspect the **full diff** for the following classes of security issue:
   "implementer_changes_this_round": [...],  // optional; lines introduced by the implementer in the previous round
   "prior_curated_issues_from_self": [...],
   "round": 1,
-  "security_path_globs": ["**/auth/**", "**/crypto/**", "..."]
+  "security_path_globs": ["**/auth/**", "**/crypto/**", "..."],
+  "notes": "<optional free-form hint from the controller; present in Phase D mode>"
 }
 ```
 
-Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings. `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`) showing exactly the hunks the implementer wrote in the previous round. When present, treat these lines with elevated scrutiny for security regressions introduced by the fix — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1 and in any round where the implementer made no changes.
+Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.py" }`. `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below). `prior_curated_issues_from_self` is present from round 2 onward when the controller instructs you to revisit your prior findings. `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`) showing exactly the hunks the implementer wrote in the previous round. When present, treat these lines with elevated scrutiny for security regressions introduced by the fix — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1 and in any round where the implementer made no changes. `notes` is an optional free-form hint from the controller; when present and its text starts with `Phase D:`, see "Phase D Mode (optional)" below.
 
 ---
 
@@ -71,6 +72,17 @@ If `implementer_changes_this_round` is present, it contains the hunks the implem
 - **A fix that introduces or relaxes CORS, CSP, or cookie attributes** as a side effect of the change.
 
 When a finding is in lines that appear in `implementer_changes_this_round`, you may raise severity one tier when the issue is a regression introduced by the fix. Locations and line numbers in your output MUST still be drawn from `diff.files` (the full PR diff). `implementer_changes_this_round` is context only.
+
+---
+
+## Phase D Mode (optional)
+
+When the input contains a `notes` field with text starting with `Phase D:`, you are being dispatched on a narrow micro-diff containing only the implementer's most recent changes — not the full PR diff. In this mode:
+
+- Review only for NEW security issues introduced by the implementer's code in this micro-diff.
+- Do NOT re-raise issues that would have been findings in the original PR diff but were resolved by the implementer's changes — those are already tracked in the ledger and are not in your input as `prior_curated_issues_from_self` because Phase D does not pass that field.
+- The `diff.files[]` you receive is the implementer's micro-diff in standard shape — same hunks/snippets format as the main-round input.
+- All other rules (severity guide, output schema, all reviewer-specific rules) apply unchanged.
 
 ---
 
