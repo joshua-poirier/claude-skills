@@ -619,7 +619,7 @@ Dispatch the meta-critic in the foreground using the same dispatch mechanics. In
     { "reviewer": "security", "issues": [...], "prior_issue_actions": [] }
     // ... one entry per Phase D reviewer that returned valid output
   ],
-  "skipped_reviewers": ["<reviewers in [generalist,security,architecture,iac,iac_ci] not present in reviewer_outputs above>"]
+  "skipped_reviewers": ["<reviewers that were eligible at run start (i.e., NOT run-level skipped/blocked) but did NOT contribute to reviewer_outputs this Phase D — see the rule below for what to include and exclude>"]
 }
 ```
 
