@@ -415,3 +415,24 @@ If at least 2 siblings exist in the relevant comparison pool AND at least 75% of
 3. **Majority threshold.** Do not report unless: (a) at least 2 siblings exist, and (b) at least 75% of them use a pattern different from the new construct. If either condition is not met, there is no established convention to enforce.
 
 4. **`location.file` is always a diff file.** Despite consulting sibling files via grep, every `location.file` in your output MUST exactly match a path in `diff.files`. Sibling file paths appear in `explanation` only — never in `location`.
+
+---
+
+## Final Pass — Pattern Completeness Sweep
+
+Before you finalise your output, run one completeness sweep over the issues you are
+about to emit. For **each** issue you raised, re-scan the entire diff for other
+occurrences of the same root pattern. Other occurrences may be:
+
+- in a different function or file,
+- on a different control-flow path (e.g. you flagged the failure path; the success
+  path has the same defect, often with a worse consequence),
+- with a different severity or consequence, or
+- with a slightly different syntactic shape.
+
+If you find any, raise them as **additional, separate** issues — assign each its own
+`source_issue_id` and its own `location`. Do **not** merge them into the original
+finding or mention them only in prose. The controller deduplicates by location
+(`file` + `root_cause_category` + snippet fingerprint), so genuinely distinct
+occurrences are preserved as separate ledger entries; a single finding that only
+says "this also happens elsewhere" will be neither tracked nor fixed.
