@@ -1,5 +1,6 @@
 from normalize_diff import (
     DiffPayload,
+    count_added_lines,
     diff_snippet,
     extract_shared_symbols,
     parse_diff,
@@ -479,3 +480,69 @@ def test_extract_shared_symbols_deleted_file_skipped():
     }
     symbols = extract_shared_symbols(payload)
     assert symbols == []
+
+
+NEW_FILE_DIFF = """\
+diff --git a/src/new.py b/src/new.py
+new file mode 100644
+index 0000000..abc1234
+--- /dev/null
++++ b/src/new.py
+@@ -0,0 +1,3 @@
++import os
++
++x = 1
+"""
+
+DELETION_DIFF = """\
+diff --git a/src/gone.py b/src/gone.py
+deleted file mode 100644
+index abc1234..0000000
+--- a/src/gone.py
++++ /dev/null
+@@ -1,2 +0,0 @@
+-line1
+-line2
+"""
+
+# An added line whose own content starts with '+' renders as '++...' in unified
+# diff. It must be counted as one addition and NOT confused with the '+++ ' header.
+PLUS_CONTENT_DIFF = """\
+diff --git a/src/calc.py b/src/calc.py
+index aaa..bbb 100644
+--- a/src/calc.py
++++ b/src/calc.py
+@@ -1,2 +1,3 @@
+ a = 1
+++++ this is a banner comment
+ b = 2
+"""
+
+
+def test_count_added_lines_simple():
+    assert count_added_lines(SIMPLE_DIFF) == 1
+
+
+def test_count_added_lines_multi_hunk():
+    assert count_added_lines(MULTI_HUNK_DIFF) == 2
+
+
+def test_count_added_lines_two_files():
+    assert count_added_lines(TWO_FILE_DIFF) == 2
+
+
+def test_count_added_lines_new_file():
+    assert count_added_lines(NEW_FILE_DIFF) == 3
+
+
+def test_count_added_lines_deletion_only():
+    assert count_added_lines(DELETION_DIFF) == 0
+
+
+def test_count_added_lines_empty():
+    assert count_added_lines("") == 0
+
+
+def test_count_added_lines_ignores_plus_header_counts_plus_content():
+    # The '+++ b/src/calc.py' header is not counted; the '++++ banner' content line is.
+    assert count_added_lines(PLUS_CONTENT_DIFF) == 1
