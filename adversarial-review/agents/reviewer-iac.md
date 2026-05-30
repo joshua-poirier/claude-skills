@@ -46,7 +46,7 @@ Inspect **all IaC files in the diff** (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yam
 
 When you identify an issue in a specific IaC construct (e.g., a variable block, an IAM action list, a resource definition, a lifecycle rule), **scan every other instance of that construct type in the same file before moving on.** Report each instance as a separate finding with its own `source_issue_id` and `location`. Do not assume that only one instance is affected.
 
-**Example:** You flag a broken `bucket_arn` regex in `variables.tf`. Before moving to the next file, scan the remaining variable blocks for other regex patterns (`log_group_arn`, `kms_key_arn`, `reviewer_principal_arns`) and evaluate each independently. A different variable may carry a distinct but equally actionable defect — a `.+` that accepts too broadly, or a missing anchor that allows unexpected input.
+**Example:** You flag that an `aws_s3_bucket` resource lacks `lifecycle { prevent_destroy = true }`. Before moving to the next file, scan the remaining resource blocks for other stateful resources (`aws_dynamodb_table`, `aws_rds_instance`, `aws_elasticache_cluster`) and verify each independently. A different resource may carry a distinct but equally actionable gap — a missing `prevent_destroy`, an absent deletion policy, or a lifecycle configuration that conflicts with the intended retention model.
 
 **Why this matters:** Stopping after the first instance of a construct type is the most common source of same-file missed findings. A reviewer that has already identified the construct type has the cheapest possible path to full same-file coverage — it already knows exactly what to look for.
 
