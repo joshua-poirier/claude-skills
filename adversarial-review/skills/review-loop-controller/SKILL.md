@@ -645,13 +645,62 @@ Recompute convergence using the B5 formula: a reviewer is `converged` when no `o
 
 ## Convergence / cap check
 
+**Step 1: Compute the new-code metric (apply mode only).** Determine how many lines of new code the implementer wrote this round. `prior_round_baseline` is the commit SHA recorded in the Implementer phase of this round. It is stored in `run.json` under the current round's implementer entry as the `baseline_sha` key — read it with:
+
+```bash
+python3 -c "import json,sys; d=json.load(open('.adversarial-review/run.json')); print(d['rounds'][-1]['implementer']['baseline_sha'])"
 ```
-if every reviewer is converged/skipped/blocked AND no open issue >= min_severity:
-    → STOP (determine outcome, produce terminal summary)
+
+If that key is absent or the command exits non-zero, treat `implementer_added_lines_this_round` as `0` (gate does not fire) and log a warning: `"Warning: prior_round_baseline not found in run.json; skipping new-code gate."`.
+
+```bash
+git diff <prior_round_baseline>
+```
+
+Capture the raw diff text and compute `implementer_added_lines_this_round = count_added_lines(raw_text)` using the invocation pattern below. When the implementer made no changes this round the diff is empty, so the count is `0`. Untracked files the implementer created were already staged with `git add -N` in Phase C4/D2, so they appear as additions in this diff. This section is unreachable in `dry-run` mode (the dry-run exit hard-stops before the implementer phase), so the metric is apply-only — initialise `implementer_added_lines_this_round = 0` before the computation as a defensive default.
+
+Invoke `count_added_lines` via a one-line subprocess call (resolve the script path the same way the context-builder does — use the absolute path to `adversarial-review/scripts/normalize_diff.py` relative to the repo root):
+
+```bash
+implementer_added_lines_this_round=$(git diff <prior_round_baseline> | python3 -c "
+import sys, os
+sys.path.insert(0, os.path.join(os.environ.get('REPO_ROOT', '.'), 'adversarial-review/scripts'))
+from normalize_diff import count_added_lines
+print(count_added_lines(sys.stdin.read()))
+")
+```
+
+If this command exits non-zero, fall back to `implementer_added_lines_this_round = 0`.
+
+**Step 2: Evaluate convergence, with the new-code gate.**
+
+```
+converged = (every reviewer is converged/skipped/blocked) AND (no open issue >= min_severity)
+
+if converged:
+    if force_round_min_new_lines > 0
+       AND implementer_added_lines_this_round >= force_round_min_new_lines
+       AND N < max_rounds:
+        # The implementer wrote substantial new code that Phase D's narrow micro-diff
+        # pass did not flag. Force one more round so the main reviewers see it in
+        # full-PR context — next round's Phase A1b feeds round N's micro-diff back as
+        # implementer_changes_this_round.
+        Append {round: N, lines: implementer_added_lines_this_round} to forced_rounds (a session-local list, initialised to [] in Pre-flight alongside the ledger).
+        Emit to the terminal:
+            "Forcing round <N+1>: implementer introduced <implementer_added_lines_this_round> lines of new code this round that have not had a full-context review (threshold force_round_min_new_lines=<force_round_min_new_lines>)."
+        # fall through to N += 1 — do NOT stop
+    else:
+        → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
     → STOP (cap-hit)
 N += 1
 ```
+
+**Gate semantics and guarantees:**
+
+- The gate fires only inside the `converged` branch, i.e. only when Phase D's micro-diff pass produced no open issue at or above `min_severity`. When Phase D *does* find actionable issues the run is not converged and continues to N+1 normally, so the gate is moot — it never double-forces with Phase D.
+- A forced round terminates the loop naturally: with no open issues the next round's implementer makes no changes, so `implementer_added_lines_this_round` is `0` and the gate does not re-fire. `max_rounds` caps the total — the gate requires `N < max_rounds`, so it can never push past the cap. When `converged` is true but the gate is suppressed because `N == max_rounds`, the run STOPs with a converged outcome (not `cap-hit`; `cap-hit` applies only to the not-converged path).
+- Set `force_round_min_new_lines` to `0` to disable the gate entirely (preserves pre-gate behaviour).
 
 Update `run.json` with the new round number before looping:
 
