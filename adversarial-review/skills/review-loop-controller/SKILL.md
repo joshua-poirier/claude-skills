@@ -739,6 +739,7 @@ Verdicts:
 Open issue IDs:
 - AR-<id> (if any open issues remain)
 
+Forced rounds (new-code gate): <"none" if forced_rounds is empty; otherwise a comma-separated list like "round 1 (80 lines), round 3 (120 lines)">
 Head drift: <"none" if head_drifted is false; "detected — review may have operated on stale state" if head_drifted is true>
 
 <details>
