@@ -546,3 +546,24 @@ def test_count_added_lines_empty():
 def test_count_added_lines_ignores_plus_header_counts_plus_content():
     # The '+++ b/src/calc.py' header is not counted; the '++++ banner' content line is.
     assert count_added_lines(PLUS_CONTENT_DIFF) == 1
+
+
+MODE_CHANGE_DIFF = """\
+diff --git a/foo b/foo
+old mode 100644
+new mode 100755
+"""
+
+BINARY_DIFF = """\
+diff --git a/foo.bin b/foo.bin
+index abc1234..def5678 100644
+Binary files a/foo.bin and b/foo.bin differ
+"""
+
+
+def test_count_added_lines_mode_change_only():
+    assert count_added_lines(MODE_CHANGE_DIFF) == 0
+
+
+def test_count_added_lines_binary_file():
+    assert count_added_lines(BINARY_DIFF) == 0

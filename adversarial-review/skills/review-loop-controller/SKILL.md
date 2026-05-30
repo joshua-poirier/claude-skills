@@ -662,7 +662,7 @@ print(count_added_lines(sys.stdin.read()))
 ")
 ```
 
-If this command exits non-zero, fall back to `implementer_added_lines_this_round = 0`.
+If this command exits non-zero, emit a warning to the terminal — `"Warning: count_added_lines subprocess failed (path substitution error or import error); forced-round gate disabled for this round. implementer_added_lines_this_round set to 0."` — then set `implementer_added_lines_this_round = 0`.
 
 **Step 2: Evaluate convergence, with the new-code gate.**
 
@@ -684,7 +684,7 @@ if converged:
     else:
         → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
-    # (N < max_rounds guaranteed by gate precondition above, so this check applies to the non-converged path)
+    # Applies to the non-converged path. The gate-fired converged path also reaches here, but N < max_rounds is guaranteed by the gate precondition so this check evaluates False and falls through to N += 1.
     → STOP (cap-hit)
 N += 1
 ```
