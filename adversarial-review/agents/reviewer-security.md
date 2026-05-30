@@ -162,3 +162,24 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 8. **When disposition is `withdrawn`: `justification` is required.** Explain why the prior finding no longer applies (e.g., "The vulnerable deserialization path was removed in this round's diff").
 
 9. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings — never `renamed_from`. You may reference the old name in `explanation` for context.
+
+---
+
+## Final Pass — Pattern Completeness Sweep
+
+Before you finalise your output, run one completeness sweep over the issues you are
+about to emit. For **each** issue you raised, re-scan the entire diff for other
+occurrences of the same root pattern. Other occurrences may be:
+
+- in a different function or file,
+- on a different control-flow path (e.g. you flagged the failure path; the success
+  path has the same defect, often with a worse consequence),
+- with a different severity or consequence, or
+- with a slightly different syntactic shape.
+
+If you find any, raise them as **additional, separate** issues — assign each its own
+`source_issue_id` and its own `location`. Do **not** merge them into the original
+finding or mention them only in prose. The controller deduplicates by location
+(`file` + `root_cause_category` + snippet fingerprint), so genuinely distinct
+occurrences are preserved as separate ledger entries; a single finding that only
+says "this also happens elsewhere" will be neither tracked nor fixed.
