@@ -200,6 +200,29 @@ def diff_snippet(
     return []
 
 
+def count_added_lines(diff_text: str) -> int:
+    """Count added (inserted) lines in raw unified git diff text.
+
+    Counts lines beginning with '+' that appear inside a hunk body, excluding
+    the '+++ ' file header. Mirrors parse_diff's state machine: a '+++ ' header
+    always precedes the first '@@' marker (so in_hunk is False there), while an
+    added code line whose own content starts with '+' (rendered '++...') falls
+    inside a hunk and is counted. Context, removed, and metadata lines are not
+    counted. Operates on raw diff text because parse_diff() discards the leading
+    +/-/space marker.
+    """
+    count = 0
+    in_hunk = False
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            count += 1
+    return count
+
+
 def extract_shared_symbols(payload: DiffPayload) -> list[SharedSymbol]:
     """Find path literals and config attributes shared across two or more diff files.
 

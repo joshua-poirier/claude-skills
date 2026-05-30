@@ -12,9 +12,9 @@ Orchestrates the full adversarial review loop: context building, parallel review
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
 1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), `reviewers` (JSON array of requested reviewer names, or null if not set), `head_sha` (the branch HEAD at init), and `strict_head` (boolean, defaults to `false` if absent for backward compatibility). Also initialise `head_drifted = false` — a session-local flag set to `true` if drift is detected at any point during the run.
-2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture,iac,iac_ci]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config.
+2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture,iac,iac_ci]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config. Also load `force_round_min_new_lines` from `review.force_round_min_new_lines` in `.adversarial-review.yaml`; default to `50` when absent. This is the line threshold for the post-Phase-D new-code gate (Convergence / cap check). A value of `0` disables the gate. If `force_round_min_new_lines` is present but is not a non-negative integer, log a warning — `"Warning: force_round_min_new_lines must be a non-negative integer; defaulting to 50."` — and use the default of `50`.
 3. Severity ordering: `critical > high > medium > low > info`.
-4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`, iac=`eligible`, iac_ci=`eligible`.
+4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`, iac=`eligible`, iac_ci=`eligible`. Also initialise `forced_rounds = []` — a session-local list of `{round: N, lines: M}` entries; populated by the new-code gate in Convergence / cap check; reported in the terminal summary.
 5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
    - `generalist.round_1` = `haiku`
    - `generalist.default` = `sonnet`
@@ -659,17 +659,59 @@ they fire only when the implementer made no changes, or when the run is in dry-r
 (unreachable in practice — the dry-run exit fires before the implementer phase) — i.e.
 when there is nothing for a re-engaged reviewer to look at, so there is nothing to skip.
 
+**Step 1: Compute the new-code metric (apply mode only).** If `mode == 'dry-run'`, skip this step and set `implementer_added_lines_this_round = 0`.
+
+Compute the count of lines added since `prior_round_baseline` (the HEAD commit captured before the implementer ran this round). `prior_round_baseline` is the session-local variable already captured earlier in the Implementer phase of this round — use it directly; do not read it from `run.json`.
+
+Set `implementer_added_lines_this_round = 0` as a defensive default before the computation below. Capture the raw diff text and compute `implementer_added_lines_this_round = count_added_lines(raw_text)`. Note: this diff reflects all uncommitted additions since `prior_round_baseline` — in forced follow-up rounds it may include prior rounds' working-tree changes even if the implementer made no new edits this round. Untracked files the implementer created were already staged with `git add -N` in Phase C4/D2, so they appear as additions in this diff.
+
+Invoke `count_added_lines` via a one-line subprocess call. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header (e.g. `/Users/someone/.claude/plugins/.../adversarial-review/skills/review-loop-controller`):
+
+```bash
+implementer_added_lines_this_round=$(git diff "$prior_round_baseline" | python3 -c "
+import sys
+sys.path.insert(0, '<skill_base_dir>/../../scripts')
+from normalize_diff import count_added_lines
+print(count_added_lines(sys.stdin.read()))
+")
+```
+
+If this command exits non-zero, emit a warning to the terminal — `"Warning: count_added_lines subprocess failed (path substitution error or import error); forced-round gate disabled for this round. implementer_added_lines_this_round set to 0."` — then set `implementer_added_lines_this_round = 0`.
+
+**Step 2: Evaluate convergence, with the new-code gate.**
+
 ```
 # Phase D (above) has already run: it re-engaged every reviewer whose scope the
 # implementer touched this round, folded any fix-induced regressions into the ledger,
 # and recomputed converged/eligible status. The check below READS that post-Phase-D
 # state — it does not re-derive eligibility, and it must not run before Phase D.
-if every reviewer is converged/skipped/blocked AND no open issue >= min_severity:
-    → STOP (determine outcome, produce terminal summary)
+converged = (every reviewer is converged/skipped/blocked) AND (no open issue >= min_severity)
+
+if converged:
+    if force_round_min_new_lines > 0
+       AND implementer_added_lines_this_round >= force_round_min_new_lines
+       AND N < max_rounds:
+        # The implementer wrote substantial new code that Phase D's narrow micro-diff
+        # pass did not flag. Force one more round so the main reviewers see it in
+        # full-PR context — next round's Phase A1b feeds round N's micro-diff back as
+        # implementer_changes_this_round.
+        Append {round: N, lines: implementer_added_lines_this_round} to forced_rounds (a session-local list, initialised to [] in Pre-flight alongside the ledger).
+        Emit to the terminal:
+            "Forcing round <N+1>: <implementer_added_lines_this_round> lines added since prior_round_baseline exceed threshold force_round_min_new_lines=<force_round_min_new_lines>; running an additional full-context reviewer pass."
+        # fall through to N += 1 — do NOT stop
+    else:
+        → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
+    # Applies to the non-converged path. The gate-fired converged path also reaches here, but N < max_rounds is guaranteed by the gate precondition so this check evaluates False and falls through to N += 1.
     → STOP (cap-hit)
 N += 1
 ```
+
+**Gate semantics and guarantees:**
+
+- The gate fires only inside the `converged` branch, i.e. only when Phase D's micro-diff pass produced no open issue at or above `min_severity`. When Phase D *does* find actionable issues the run is not converged and continues to N+1 normally, so the gate is moot — it never double-forces with Phase D.
+- `max_rounds` is the hard backstop. The gate requires `N < max_rounds`, so it can never push past the cap. When `converged` is true but the gate is suppressed because `N == max_rounds`, the run STOPs with a converged outcome (not `cap-hit`; `cap-hit` applies only to the not-converged path). Note: the gate does not self-terminate via a zero-added-lines count — because the implementer edits the working tree without committing, `git diff "$prior_round_baseline"` in a forced follow-up round still sees the prior round's uncommitted additions; `implementer_added_lines_this_round` remains above the threshold and the gate would re-fire each round until `max_rounds` if reviewers continue to converge. Rely on `max_rounds`, not on the zero-count path, as the termination guarantee.
+- Set `force_round_min_new_lines` to `0` to disable the gate entirely (preserves pre-gate behaviour).
 
 Update `run.json` with the new round number before looping:
 
@@ -714,6 +756,8 @@ Verdicts:
 
 Open issue IDs:
 - AR-<id> (if any open issues remain)
+
+Forced rounds (new-code gate): <"none" if forced_rounds is empty; otherwise a comma-separated list like "round 1 (80 lines), round 3 (120 lines)">
 
 Head drift: <"none" if head_drifted is false; "detected — review may have operated on stale state" if head_drifted is true>
 

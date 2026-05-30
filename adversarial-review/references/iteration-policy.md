@@ -104,6 +104,25 @@ Reviewers in the Phase D dispatch set receive a micro-diff input only — they d
 
 ---
 
+## Forced Round on New Implementer Code (post-Phase-D gate)
+
+Phase D reviews the implementer's micro-diff with *narrow* context (the micro-diff only — no prior issues, no acceptance criteria). When Phase D's narrow pass finds nothing actionable and the run would otherwise converge, substantial new code the implementer wrote can still terminate the run without ever receiving a *full-PR-context* reviewer pass. This gate closes that window (issue #151).
+
+**Trigger:** Evaluated in the controller's Convergence / cap check, inside the converged branch only. The gate forces one more round (does not STOP) when ALL hold:
+- The run would otherwise converge (every reviewer converged/skipped/blocked AND no open issue ≥ `min_severity`).
+- `review.force_round_min_new_lines > 0` (default `50`; `0` disables the gate).
+- `count_added_lines(git diff <prior_round_baseline>)` ≥ `force_round_min_new_lines`. This measures all uncommitted additions since `prior_round_baseline` (the HEAD commit captured before the implementer ran); in forced follow-up rounds it can include prior rounds' working-tree changes, not strictly only the current round's additions.
+- `N < max_rounds` (the gate never pushes past the round cap).
+- Applies in apply mode only; in dry-run mode `implementer_added_lines_this_round` is set to `0` and the gate never fires.
+
+**Effect:** The next round runs normally. Its Phase A1b loads round N's persisted micro-diff (`implementer-micro-diff-round-N.json`) and passes it to the generalist/security/architecture reviewers as `implementer_changes_this_round`, so the new code is reviewed in full-PR context. No new review path is added — the gate only ensures the round happens.
+
+**Relationship to Phase D:** Complementary, never overlapping. If Phase D finds an open issue ≥ `min_severity`, the run is not converged and continues to N+1 on its own; the gate is never reached. The gate fires only when Phase D came up empty.
+
+**Termination:** `max_rounds` is the hard backstop. The gate does not self-terminate via a zero-added-lines count: because the implementer edits the working tree without committing, `git diff <prior_round_baseline>` in a forced follow-up round still includes the prior round's uncommitted additions, so `implementer_added_lines_this_round` stays above the threshold and the gate re-fires each round until `max_rounds`. Rely on `max_rounds` as the termination guarantee, not on the count falling to zero.
+
+---
+
 ## Run Outcomes
 
 | Outcome | Condition |
