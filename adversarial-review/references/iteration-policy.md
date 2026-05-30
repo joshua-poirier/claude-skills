@@ -113,12 +113,13 @@ Phase D reviews the implementer's micro-diff with *narrow* context (the micro-di
 - `review.force_round_min_new_lines > 0` (default `50`; `0` disables the gate).
 - The implementer added ≥ `force_round_min_new_lines` lines this round, measured by `count_added_lines(git diff <prior_round_baseline>)`.
 - `N < max_rounds` (the gate never pushes past the round cap).
+- Applies in apply mode only; in dry-run mode `implementer_added_lines_this_round` is set to `0` and the gate never fires.
 
 **Effect:** The next round runs normally. Its Phase A1b loads round N's persisted micro-diff (`implementer-micro-diff-round-N.json`) and passes it to the generalist/security/architecture reviewers as `implementer_changes_this_round`, so the new code is reviewed in full-PR context. No new review path is added — the gate only ensures the round happens.
 
 **Relationship to Phase D:** Complementary, never overlapping. If Phase D finds an open issue ≥ `min_severity`, the run is not converged and continues to N+1 on its own; the gate is never reached. The gate fires only when Phase D came up empty.
 
-**Termination:** A forced round has no open issues, so the next implementer pass makes no changes → 0 added lines → the gate does not re-fire. `max_rounds` is the ultimate backstop.
+**Termination:** A forced round has no open issues, so in practice the next implementer pass makes no changes → 0 added lines → the gate does not re-fire. `max_rounds` is the hard backstop in all cases.
 
 ---
 
