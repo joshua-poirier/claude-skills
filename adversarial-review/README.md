@@ -34,6 +34,7 @@ review:
   base_ref: origin/main        # default base ref
   max_rounds: 5                # maximum review rounds
   min_severity: medium         # minimum severity for convergence
+  force_round_min_new_lines: 50  # force +1 round when implementer adds >= N new lines (0 disables)
   reviewers: [generalist, security, architecture]
   mode: apply                  # apply | dry-run
   publish_summary: auto        # auto | always | never
