@@ -697,7 +697,7 @@ if converged:
         # implementer_changes_this_round.
         Append {round: N, lines: implementer_added_lines_this_round} to forced_rounds (a session-local list, initialised to [] in Pre-flight alongside the ledger).
         Emit to the terminal:
-            "Forcing round <N+1>: implementer introduced <implementer_added_lines_this_round> lines of new code this round that have not had a full-context review (threshold force_round_min_new_lines=<force_round_min_new_lines>)."
+            "Forcing round <N+1>: <implementer_added_lines_this_round> lines added since prior_round_baseline exceed threshold force_round_min_new_lines=<force_round_min_new_lines>; running an additional full-context reviewer pass."
         # fall through to N += 1 — do NOT stop
     else:
         → STOP (determine outcome, produce terminal summary)
