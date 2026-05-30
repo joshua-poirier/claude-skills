@@ -8,3 +8,4 @@ dist/
 build/
 docs/plans/
 .adversarial-plan-review/
+.adversarial-review/
