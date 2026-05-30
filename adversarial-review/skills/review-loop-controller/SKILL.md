@@ -645,7 +645,25 @@ Recompute convergence using the B5 formula: a reviewer is `converged` when no `o
 
 ## Convergence / cap check
 
+**Precondition — Phase D (re-engagement) MUST have run for this round before this
+check is evaluated.** The convergence boolean below is valid only *after* the
+post-implementer re-engagement pass (Phase D) has had
+its chance to fold fix-induced regressions into the ledger and recompute each
+reviewer's converged status. Never evaluate convergence directly from the
+post-implementer ledger state while skipping re-engagement — doing so re-introduces
+issue #124 / issue #137 §3: a reviewer that gained re-engagement rights because the
+implementer touched a file in its scope never inspects the implementer's fix, and the
+loop terminates after a single round even though that fix introduced a regression.
+Phase D's D1 skip conditions are the **only** permitted way to bypass Phase D, and
+they fire only when the implementer made no changes, or when the run is in dry-run mode
+(unreachable in practice — the dry-run exit fires before the implementer phase) — i.e.
+when there is nothing for a re-engaged reviewer to look at, so there is nothing to skip.
+
 ```
+# Phase D (above) has already run: it re-engaged every reviewer whose scope the
+# implementer touched this round, folded any fix-induced regressions into the ledger,
+# and recomputed converged/eligible status. The check below READS that post-Phase-D
+# state — it does not re-derive eligibility, and it must not run before Phase D.
 if every reviewer is converged/skipped/blocked AND no open issue >= min_severity:
     → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
