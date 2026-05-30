@@ -645,26 +645,18 @@ Recompute convergence using the B5 formula: a reviewer is `converged` when no `o
 
 ## Convergence / cap check
 
-**Step 1: Compute the new-code metric (apply mode only).** Determine how many lines of new code the implementer wrote this round. `prior_round_baseline` is the commit SHA recorded in the Implementer phase of this round. It is stored in `run.json` under the current round's implementer entry as the `baseline_sha` key — read it with:
+**Step 1: Compute the new-code metric (apply mode only).** If `mode == 'dry-run'`, skip this step and set `implementer_added_lines_this_round = 0`.
+
+Determine how many lines of new code the implementer wrote this round. `prior_round_baseline` is the session-local variable already captured earlier in the Implementer phase of this round (recorded via `git rev-parse HEAD` before invoking the implementer) — use it directly; do not read it from `run.json`.
+
+Set `implementer_added_lines_this_round = 0` as a defensive default before the computation below. Capture the raw diff text and compute `implementer_added_lines_this_round = count_added_lines(raw_text)`. When the implementer made no changes this round the diff is empty, so the count is `0`. Untracked files the implementer created were already staged with `git add -N` in Phase C4/D2, so they appear as additions in this diff.
+
+Invoke `count_added_lines` via a one-line subprocess call. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header (e.g. `/Users/someone/.claude/plugins/.../adversarial-review/skills/review-loop-controller`):
 
 ```bash
-python3 -c "import json,sys; d=json.load(open('.adversarial-review/run.json')); print(d['rounds'][-1]['implementer']['baseline_sha'])"
-```
-
-If that key is absent or the command exits non-zero, treat `implementer_added_lines_this_round` as `0` (gate does not fire) and log a warning: `"Warning: prior_round_baseline not found in run.json; skipping new-code gate."`.
-
-```bash
-git diff <prior_round_baseline>
-```
-
-Capture the raw diff text and compute `implementer_added_lines_this_round = count_added_lines(raw_text)` using the invocation pattern below. When the implementer made no changes this round the diff is empty, so the count is `0`. Untracked files the implementer created were already staged with `git add -N` in Phase C4/D2, so they appear as additions in this diff. This section is unreachable in `dry-run` mode (the dry-run exit hard-stops before the implementer phase), so the metric is apply-only — initialise `implementer_added_lines_this_round = 0` before the computation as a defensive default.
-
-Invoke `count_added_lines` via a one-line subprocess call (resolve the script path the same way the context-builder does — use the absolute path to `adversarial-review/scripts/normalize_diff.py` relative to the repo root):
-
-```bash
-implementer_added_lines_this_round=$(git diff <prior_round_baseline> | python3 -c "
-import sys, os
-sys.path.insert(0, os.path.join(os.environ.get('REPO_ROOT', '.'), 'adversarial-review/scripts'))
+implementer_added_lines_this_round=$(git diff "$prior_round_baseline" | python3 -c "
+import sys
+sys.path.insert(0, '<skill_base_dir>/../../scripts')
 from normalize_diff import count_added_lines
 print(count_added_lines(sys.stdin.read()))
 ")
@@ -692,6 +684,7 @@ if converged:
     else:
         → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
+    # (N < max_rounds guaranteed by gate precondition above, so this check applies to the non-converged path)
     → STOP (cap-hit)
 N += 1
 ```
