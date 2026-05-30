@@ -663,7 +663,7 @@ when there is nothing for a re-engaged reviewer to look at, so there is nothing 
 
 Determine how many lines of new code the implementer wrote this round. `prior_round_baseline` is the session-local variable already captured earlier in the Implementer phase of this round (recorded via `git rev-parse HEAD` before invoking the implementer) — use it directly; do not read it from `run.json`.
 
-Set `implementer_added_lines_this_round = 0` as a defensive default before the computation below. Capture the raw diff text and compute `implementer_added_lines_this_round = count_added_lines(raw_text)`. When the implementer made no changes this round the diff is empty, so the count is `0`. Untracked files the implementer created were already staged with `git add -N` in Phase C4/D2, so they appear as additions in this diff.
+Set `implementer_added_lines_this_round = 0` as a defensive default before the computation below. Capture the raw diff text and compute `implementer_added_lines_this_round = count_added_lines(raw_text)`. Note: this diff reflects all uncommitted additions since `prior_round_baseline` — in forced follow-up rounds it may include prior rounds' working-tree changes even if the implementer made no new edits this round. Untracked files the implementer created were already staged with `git add -N` in Phase C4/D2, so they appear as additions in this diff.
 
 Invoke `count_added_lines` via a one-line subprocess call. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header (e.g. `/Users/someone/.claude/plugins/.../adversarial-review/skills/review-loop-controller`):
 

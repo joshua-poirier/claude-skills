@@ -111,7 +111,7 @@ Phase D reviews the implementer's micro-diff with *narrow* context (the micro-di
 **Trigger:** Evaluated in the controller's Convergence / cap check, inside the converged branch only. The gate forces one more round (does not STOP) when ALL hold:
 - The run would otherwise converge (every reviewer converged/skipped/blocked AND no open issue ≥ `min_severity`).
 - `review.force_round_min_new_lines > 0` (default `50`; `0` disables the gate).
-- The implementer added ≥ `force_round_min_new_lines` lines this round, measured by `count_added_lines(git diff <prior_round_baseline>)`.
+- `count_added_lines(git diff <prior_round_baseline>)` ≥ `force_round_min_new_lines`. This measures all uncommitted additions since `prior_round_baseline` (the HEAD commit captured before the implementer ran); in forced follow-up rounds it can include prior rounds' working-tree changes, not strictly only the current round's additions.
 - `N < max_rounds` (the gate never pushes past the round cap).
 - Applies in apply mode only; in dry-run mode `implementer_added_lines_this_round` is set to `0` and the gate never fires.
 
