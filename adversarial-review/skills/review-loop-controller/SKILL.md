@@ -710,7 +710,7 @@ N += 1
 **Gate semantics and guarantees:**
 
 - The gate fires only inside the `converged` branch, i.e. only when Phase D's micro-diff pass produced no open issue at or above `min_severity`. When Phase D *does* find actionable issues the run is not converged and continues to N+1 normally, so the gate is moot — it never double-forces with Phase D.
-- A forced round terminates the loop naturally: with no open issues the next round's implementer makes no changes, so `implementer_added_lines_this_round` is `0` and the gate does not re-fire. `max_rounds` caps the total — the gate requires `N < max_rounds`, so it can never push past the cap. When `converged` is true but the gate is suppressed because `N == max_rounds`, the run STOPs with a converged outcome (not `cap-hit`; `cap-hit` applies only to the not-converged path).
+- `max_rounds` is the hard backstop. The gate requires `N < max_rounds`, so it can never push past the cap. When `converged` is true but the gate is suppressed because `N == max_rounds`, the run STOPs with a converged outcome (not `cap-hit`; `cap-hit` applies only to the not-converged path). Note: the gate does not self-terminate via a zero-added-lines count — because the implementer edits the working tree without committing, `git diff "$prior_round_baseline"` in a forced follow-up round still sees the prior round's uncommitted additions; `implementer_added_lines_this_round` remains above the threshold and the gate would re-fire each round until `max_rounds` if reviewers continue to converge. Rely on `max_rounds`, not on the zero-count path, as the termination guarantee.
 - Set `force_round_min_new_lines` to `0` to disable the gate entirely (preserves pre-gate behaviour).
 
 Update `run.json` with the new round number before looping:
