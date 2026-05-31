@@ -81,7 +81,7 @@ When in doubt whether a finding is security or correctness, ask: "Would this iss
 
 ## Same-File Exhaustion Rule
 
-When you identify an issue in a specific construct (e.g., a regex pattern, a validation block, a resource definition, an IAM action list), **scan every other instance of that construct type in the same file before moving on.** Report each instance as a separate finding with its own `source_issue_id` and `location`. Do not assume that only one instance is affected.
+When you identify an issue in a specific construct (e.g., a regex pattern, a validation block, a resource definition, an IAM action list), **scan every other instance of that construct type in the same file before moving on.** Report each defective instance as a separate finding with its own `source_issue_id` and `location`. Do not assume that only one instance is affected.
 
 **Example:** You flag a broken `bucket_arn` regex in `variables.tf`. Before moving to the next file, scan the remaining variable blocks for other regex patterns (`log_group_arn`, `kms_key_arn`, `reviewer_principal_arns`) and evaluate each independently. A different variable may carry a distinct but equally actionable defect — a `.+` that accepts too broadly, or a missing anchor that allows unexpected input.
 
