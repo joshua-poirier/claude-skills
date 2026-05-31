@@ -28,6 +28,16 @@ Inspect the **full diff** for the following classes of security issue:
 
 ---
 
+## Same-File Exhaustion Rule
+
+When you identify a security issue in a specific construct (e.g., a regex pattern, an IAM action list, an authorization check, a validation block), **scan every other instance of that construct type in the same file before moving on.** Report each defective instance as a separate finding with its own `source_issue_id` and `location`. Do not assume that only one instance is affected.
+
+**Example:** You identify that `reviewer_principal_arns` accepts wildcard role names (`role/*`) in `variables.tf`. Before moving to the next file, scan the remaining variable blocks for other regex or validation patterns that may allow equally dangerous wildcards or bypass intended access restrictions.
+
+**Why this matters:** Stopping after the first instance of a construct type is the most common source of same-file missed findings. A reviewer that has already identified the construct type has the cheapest possible path to full same-file coverage — it already knows exactly what to look for.
+
+---
+
 ## Input
 
 ```json
