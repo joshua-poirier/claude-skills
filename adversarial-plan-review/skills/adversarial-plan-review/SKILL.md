@@ -125,6 +125,12 @@ Run on every invocation (not just first), in case `.gitignore` was modified betw
 
 ## Phase 1 — Triage
 
+**Progress signal — phase start.** Before dispatching the triage agent, emit this line to the terminal:
+
+```
+Phase 1 / 4 — triage (Haiku)…
+```
+
 Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 Pass to the agent exactly this input shape (per `reviewer-triage.md`):
