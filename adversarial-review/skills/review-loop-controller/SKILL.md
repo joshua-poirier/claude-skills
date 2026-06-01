@@ -588,6 +588,12 @@ If `phase_d_set` is empty, skip D4–D6 and proceed directly to the Convergence 
 
 **D4: Dispatch Phase D reviewers in parallel on the implementer micro-diff**
 
+**Progress (see "## Progress signals"):** Before the background fan-out below, emit:
+```
+Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…
+```
+where `<count>` is the number of reviewers in `phase_d_set` and `<comma-separated names>` lists them. (Phase D shares the `postapply` task — no separate task is created. If `phase_d_set` is empty, D4 is skipped and this message is not emitted.)
+
 Use the same dispatch mechanics as the main-round Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool with `subagent_type="general-purpose"`). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch).
 
 Per-reviewer input shapes (note: `prior_curated_issues_from_self` is OMITTED for every reviewer in Phase D — this is a fresh micro-diff pass, not a re-evaluation of prior issues. `acceptance_criteria`, `changelog_inconsistencies`, and `shared_symbols` are also omitted):
