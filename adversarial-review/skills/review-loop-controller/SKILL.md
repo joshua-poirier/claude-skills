@@ -156,6 +156,12 @@ Leave the round_tasks['context'] task in_progress before stopping (see "## Progr
 3. Append the structured JSON input (see below) to the stripped prompt text.
 4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
+**Progress (see "## Progress signals"):** Mark `round_tasks['context']` `completed` and `round_tasks['reviewers']` `in_progress`. Then emit:
+```
+Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…
+```
+where `<count>` is the number of eligible reviewers being dispatched and `<comma-separated names>` lists them.
+
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
 **generalist input:**
