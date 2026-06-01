@@ -65,7 +65,8 @@ In **dry-run mode** create only the first three tasks (the implementer and post-
 - Dry-run exit: mark `metacritic` `completed`, then stop.
 - Empty-diff exit (Step A2): mark `context` `completed`, then stop.
 - No-eligible-reviewers exit (Step A4): leave `context` `in_progress`, then stop.
-- Aborts (strict-head, malformed meta-critic, missing verdicts): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
+- Strict-head abort (Step A0): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (not yet `in_progress`) as `completed` to clear orphaned task entries from the UI.
+- Other aborts (malformed meta-critic, missing verdicts): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
 
 **Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
 1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`
@@ -150,17 +151,17 @@ Leave the round_tasks['context'] task in_progress before stopping (see "## Progr
 
 ## Round N — Reviewer Dispatch (parallel)
 
-**Dispatch mechanics:** Reviewer agents are prompt files, not registered skills. To dispatch one:
-1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
-2. Strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body).
-3. Append the structured JSON input (see below) to the stripped prompt text.
-4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
-
 **Progress (see "## Progress signals"):** Mark `round_tasks['context']` `completed` and `round_tasks['reviewers']` `in_progress`. Then emit:
 ```
 Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…
 ```
 where `<count>` is the number of eligible reviewers being dispatched and `<comma-separated names>` lists them.
+
+**Dispatch mechanics:** Reviewer agents are prompt files, not registered skills. To dispatch one:
+1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
+2. Strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body).
+3. Append the structured JSON input (see below) to the stripped prompt text.
+4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
