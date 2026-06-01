@@ -274,6 +274,12 @@ Specialist review complete.
 
 ## Phase 3 — Meta-critic curation
 
+**Progress signal — phase start.** Before dispatching the meta-critic (and therefore before the `## Adversarial Plan Review — Findings` report is printed), emit this line to the terminal:
+
+```
+Phase 3 / 4 — meta-critic curation (Opus)…
+```
+
 Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model **Opus** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 Pass to the agent exactly this input shape (per `meta-critic.md`):
