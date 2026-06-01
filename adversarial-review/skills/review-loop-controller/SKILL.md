@@ -71,7 +71,7 @@ In **dry-run mode** create only the first three tasks (the implementer and post-
 **Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
 1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`
 2. **Reviewer dispatch** — immediately before every `run_in_background=true` parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
-3. **Implementer/post-apply markers** (apply mode): `Round <N> — implementer applying fixes…` at the start of the Implementer phase, and `Round <N> — post-apply pass complete.` after the convergence check completes.
+3. **Implementer/post-apply markers** (apply mode): `Round <N> — implementer applying fixes…` at the start of the Implementer phase, and `Round <N> — post-apply pass complete.` after the convergence/cap decision is made.
 
 If `TaskCreate`/`TaskUpdate` are unavailable in the running harness, skip the task-marker steps silently — the emit-lines alone still convey progress.
 
@@ -104,7 +104,7 @@ If `current != head_sha`:
     Current HEAD: <current>
   The review may be operating on stale state. Re-run /adversarial-review to review the current branch.
   ```
-- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any in_progress round_tasks entry unchanged before aborting (see "## Progress signals" — aborts).
+- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any `in_progress` `round_tasks` entry unchanged before aborting (see "## Progress signals" — aborts).
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
 **Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_ci_detected`. Two optional enrichment fields may also be present:
