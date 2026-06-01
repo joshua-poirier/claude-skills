@@ -125,6 +125,12 @@ Run on every invocation (not just first), in case `.gitignore` was modified betw
 
 ## Phase 1 — Triage
 
+**Progress signal — phase start.** Before dispatching the triage agent, emit this line to the terminal:
+
+```
+Phase 1 / 4 — triage (Haiku)…
+```
+
 Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 Pass to the agent exactly this input shape (per `reviewer-triage.md`):
@@ -166,6 +172,14 @@ triage_findings = triage_output.issues.map(i => ({
 
 This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in the `completeness` Phase 2 dispatch payload and the Phase 3 meta-critic dispatch payload. Other Phase 2 specialists do not receive `triage_findings` (their input contracts do not include it).
 
+**Progress signal — phase end.** After deriving `triage_findings`, emit this line to the terminal, substituting `<N>` with `len(triage_findings)` (the count of derived triage findings; `0` when triage was skipped or returned no parseable output):
+
+```
+Triage complete. <N> structural findings.
+```
+
+Always print the literal word `findings` regardless of `<N>` (do not pluralize or singularize).
+
 ---
 
 ## Phase 2 — Specialist reviewers
@@ -173,6 +187,14 @@ This `triage_findings` array (shape `[{section, note}]`) is the transformed repr
 Dispatch all configured specialist reviewers **in parallel** using model **Sonnet** (the model is declared in each agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 The configured list is the `reviewers` field from `run.json` (set from `--reviewers` arg or default all-five).
+
+**Progress signal — phase start.** Before dispatching the parallel reviewers, emit this line to the terminal. Substitute `<N>` with the number of configured reviewers (`len(reviewers)`) and `<list>` with those reviewer names joined by `, ` (comma + space) in configured order:
+
+```
+Phase 2 / 4 — dispatching <N> specialist reviewer(s) in parallel: <list>. Waiting for results…
+```
+
+Keep the literal `reviewer(s)` suffix regardless of `<N>`. Example with the default five reviewers: `Phase 2 / 4 — dispatching 5 specialist reviewer(s) in parallel: completeness, feasibility, alternatives, scope, risk. Waiting for results…`
 
 Reviewers and their agent names:
 
@@ -242,9 +264,21 @@ Collect each agent's returned JSON as `specialist_outputs[reviewer_name]`. Track
 Warning: reviewer-<name> returned no parseable output and will be excluded from curation.
 ```
 
+**Progress signal — phase end.** Once all parallel agents have returned (regardless of whether any were added to `skipped_reviewers`), emit this line to the terminal:
+
+```
+Specialist review complete.
+```
+
 ---
 
 ## Phase 3 — Meta-critic curation
+
+**Progress signal — phase start.** Before dispatching the meta-critic (and therefore before the `## Adversarial Plan Review — Findings` report is printed), emit this line to the terminal:
+
+```
+Phase 3 / 4 — meta-critic curation (Opus)…
+```
 
 Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model **Opus** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
@@ -408,6 +442,14 @@ Findings written to .adversarial-plan-review/ledger.json
 ---
 
 ## Phase 4 — Plan revision
+
+**Progress signal — phase start.** Before dispatching the plan reviser (and therefore before the `## Plan Revision Summary` block is printed), emit this line to the terminal:
+
+```
+Phase 4 / 4 — plan reviser applying accepted findings…
+```
+
+This signal is reached only when Phase 4 runs — it is naturally skipped on the `--dry-run` exit and on the empty-findings guard (both of which stop before this point), so no conditional is needed.
 
 Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model **Sonnet** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
