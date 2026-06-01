@@ -315,7 +315,7 @@ Meta-critic error (round <N>): output could not be parsed. Raw output follows.
 <raw output>
 ```
 
-The run aborts. No ledger update is applied for this round.
+The run aborts. No ledger update is applied for this round. Leave `round_tasks['metacritic']` `in_progress` before aborting (see "## Progress signals" — aborts).
 
 ---
 
@@ -803,6 +803,12 @@ p.write_text(json.dumps(d, indent=2))
 ```
 
 Loop back to Round N — Phase A
+
+**Progress (see "## Progress signals"):** Once this round's convergence/cap decision is made — whether the run STOPs or loops to round N+1 — mark `round_tasks['postapply']` `completed` and emit:
+```
+Round <N> — post-apply pass complete.
+```
+(This is the last per-round signal; the next round, if any, re-creates the phase task set in Phase A. On the STOP path, emit this before producing the Terminal summary.)
 
 ---
 
