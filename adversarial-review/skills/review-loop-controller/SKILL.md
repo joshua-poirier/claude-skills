@@ -59,12 +59,12 @@ In **dry-run mode** create only the first three tasks (the implementer and post-
 | Meta-critic dispatch begins | `reviewers` | `metacritic` |
 | Implementer phase begins (apply mode) | `metacritic` | `implementer` |
 | Phase C4 begins (apply mode) | `implementer` | `postapply` |
-| Convergence check finished | `postapply` | — |
+| Convergence/cap decision made | `postapply` | — |
 
 **Exit handling:**
 - Dry-run exit: mark `metacritic` `completed`, then stop.
-- Empty-diff exit (Step A2): mark `context` `completed`, then stop.
-- No-eligible-reviewers exit (Step A4): leave `context` `in_progress`, then stop.
+- Empty-diff exit (Step A2): mark `context` `completed`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
+- No-eligible-reviewers exit (Step A4): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
 - Strict-head abort (Step A0): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (not yet `in_progress`) as `completed` to clear orphaned task entries from the UI.
 - Other aborts (malformed meta-critic, missing verdicts): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
 
@@ -130,7 +130,7 @@ The variable is consumed by the Reviewer Dispatch section below.
 Nothing to review — diff against '<base_ref>' is empty.
 ```
 
-Before stopping, mark the round_tasks['context'] task completed (see "## Progress signals" — empty-diff exit).
+Before stopping, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit).
 
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
@@ -145,7 +145,7 @@ Before stopping, mark the round_tasks['context'] task completed (see "## Progres
 No eligible reviewers. Check that at least one reviewer is not excluded by --reviewers and that architecture docs exist if architecture reviewer is the only one requested.
 ```
 
-Leave the round_tasks['context'] task in_progress before stopping (see "## Progress signals" — no-eligible-reviewers exit).
+Leave the `round_tasks['context']` task `in_progress`, and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries, before stopping (see "## Progress signals" — no-eligible-reviewers exit).
 
 ---
 
