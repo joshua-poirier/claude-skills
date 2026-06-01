@@ -33,6 +33,49 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ---
 
+## Progress signals
+
+Emit lightweight progress signals so the user can distinguish a running review from a frozen or finished one. These are presentation-only — they never change review, ledger, or convergence logic.
+
+**Session-local state:** maintain `round_tasks` — a map from phase slug to the task `id` returned by `TaskCreate`. Reset it at the start of every round.
+
+**Phase-task set per round** (created at the top of each round — see Phase A):
+
+| slug | subject (substitute `<N>`) | activeForm | created in |
+|---|---|---|---|
+| `context` | `Round <N> — Context & eligibility` | `Building diff context` | every round |
+| `reviewers` | `Round <N> — Reviewers` | `Running reviewers` | every round |
+| `metacritic` | `Round <N> — Meta-critic & ledger` | `Curating findings` | every round |
+| `implementer` | `Round <N> — Implementer & verdicts` | `Applying fixes` | apply mode only |
+| `postapply` | `Round <N> — Post-apply & convergence` | `Checking convergence` | apply mode only |
+
+In **dry-run mode** create only the first three tasks (the implementer and post-apply phases never run). Dry-run only ever runs round 1.
+
+**Phase transitions** — at each boundary, `TaskUpdate` the finishing task to `completed` and the next to `in_progress`:
+
+| Boundary | completed → | in_progress → |
+|---|---|---|
+| Reviewer Dispatch begins | `context` | `reviewers` |
+| Meta-critic dispatch begins | `reviewers` | `metacritic` |
+| Implementer phase begins (apply mode) | `metacritic` | `implementer` |
+| Phase C4 begins (apply mode) | `implementer` | `postapply` |
+| Convergence check finished | `postapply` | — |
+
+**Exit handling:**
+- Dry-run exit: mark `metacritic` `completed`, then stop.
+- Empty-diff exit (Step A2): mark `context` `completed`, then stop.
+- No-eligible-reviewers exit (Step A4): leave `context` `in_progress`, then stop.
+- Aborts (strict-head, malformed meta-critic, missing verdicts): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
+
+**Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
+1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`
+2. **Reviewer dispatch** — immediately before every `run_in_background=true` parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
+3. **Implementer/post-apply markers** (apply mode): `Round <N> — implementer applying fixes…` at the start of the Implementer phase, and `Round <N> — post-apply pass complete.` after the convergence check completes.
+
+If `TaskCreate`/`TaskUpdate` are unavailable in the running harness, skip the task-marker steps silently — the emit-lines alone still convey progress.
+
+---
+
 ## Round N — Phase A: Context and eligibility
 
 **Step A0: HEAD drift check** — Before any other Phase A work, compare the current branch HEAD to `head_sha` (already extracted from `run.json` at Pre-flight). If `head_sha` is absent or `null` (backward compatibility with runs started by an older entry-point that does not stamp `head_sha`), skip the drift check and proceed to Step A1.
