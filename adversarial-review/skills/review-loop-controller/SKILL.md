@@ -78,6 +78,14 @@ If `TaskCreate`/`TaskUpdate` are unavailable in the running harness, skip the ta
 
 ## Round N — Phase A: Context and eligibility
 
+**Step A-pre: Progress signals (see "## Progress signals").** Reset `round_tasks`. Emit the round banner:
+```
+Round <N> / up to <max_rounds> — building diff context…
+```
+Then create this round's phase tasks (5 in apply mode, 3 in dry-run mode) via `TaskCreate`, recording each returned `id` into `round_tasks`, and `TaskUpdate` the `context` task to `in_progress`.
+
+(`<max_rounds>` was resolved in Pre-flight step 2; `<N>` is the current round.)
+
 **Step A0: HEAD drift check** — Before any other Phase A work, compare the current branch HEAD to `head_sha` (already extracted from `run.json` at Pre-flight). If `head_sha` is absent or `null` (backward compatibility with runs started by an older entry-point that does not stamp `head_sha`), skip the drift check and proceed to Step A1.
 
 Otherwise, run:
@@ -95,7 +103,7 @@ If `current != head_sha`:
     Current HEAD: <current>
   The review may be operating on stale state. Re-run /adversarial-review to review the current branch.
   ```
-- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase.
+- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any in_progress round_tasks entry unchanged before aborting (see "## Progress signals" — aborts).
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
 **Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_ci_detected`. Two optional enrichment fields may also be present:
@@ -121,6 +129,8 @@ The variable is consumed by the Reviewer Dispatch section below.
 Nothing to review — diff against '<base_ref>' is empty.
 ```
 
+Before stopping, mark the round_tasks['context'] task completed (see "## Progress signals" — empty-diff exit).
+
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
 - `architecture_docs` non-empty but `architecture_scope_map` empty → mark architecture `skipped` (reason: `no-derivable-scope-map`)
@@ -133,6 +143,8 @@ Nothing to review — diff against '<base_ref>' is empty.
 ```
 No eligible reviewers. Check that at least one reviewer is not excluded by --reviewers and that architecture docs exist if architecture reviewer is the only one requested.
 ```
+
+Leave the round_tasks['context'] task in_progress before stopping (see "## Progress signals" — no-eligible-reviewers exit).
 
 ---
 
