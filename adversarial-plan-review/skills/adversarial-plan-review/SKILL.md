@@ -188,6 +188,14 @@ Dispatch all configured specialist reviewers **in parallel** using model **Sonne
 
 The configured list is the `reviewers` field from `run.json` (set from `--reviewers` arg or default all-five).
 
+**Progress signal — phase start.** Before dispatching the parallel reviewers, emit this line to the terminal. Substitute `<N>` with the number of configured reviewers (`len(reviewers)`) and `<list>` with those reviewer names joined by `, ` (comma + space) in configured order:
+
+```
+Phase 2 / 4 — dispatching <N> specialist reviewer(s) in parallel: <list>. Waiting for results…
+```
+
+Keep the literal `reviewer(s)` suffix regardless of `<N>`. Example with the default five reviewers: `Phase 2 / 4 — dispatching 5 specialist reviewer(s) in parallel: completeness, feasibility, alternatives, scope, risk. Waiting for results…`
+
 Reviewers and their agent names:
 
 | Reviewer | Agent |
