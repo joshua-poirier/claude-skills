@@ -33,7 +33,59 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 ---
 
+## Progress signals
+
+Emit lightweight progress signals so the user can distinguish a running review from a frozen or finished one. These are presentation-only — they never change review, ledger, or convergence logic.
+
+**Session-local state:** maintain `round_tasks` — a map from phase slug to the task `id` returned by `TaskCreate`. Reset it at the start of every round.
+
+**Phase-task set per round** (created at the top of each round — see Phase A):
+
+| slug | subject (substitute `<N>`) | activeForm | created in |
+|---|---|---|---|
+| `context` | `Round <N> — Context & eligibility` | `Building diff context` | every round |
+| `reviewers` | `Round <N> — Reviewers` | `Running reviewers` | every round |
+| `metacritic` | `Round <N> — Meta-critic & ledger` | `Curating findings` | every round |
+| `implementer` | `Round <N> — Implementer & verdicts` | `Applying fixes` | apply mode only |
+| `postapply` | `Round <N> — Post-apply & convergence` | `Checking convergence` | apply mode only |
+
+In **dry-run mode** create only the first three tasks (the implementer and post-apply phases never run). Dry-run only ever runs round 1.
+
+**Phase transitions** — at each boundary, `TaskUpdate` the finishing task to `completed` and the next to `in_progress`:
+
+| Boundary | completed → | in_progress → |
+|---|---|---|
+| Reviewer Dispatch begins | `context` | `reviewers` |
+| Meta-critic dispatch begins | `reviewers` | `metacritic` |
+| Implementer phase begins (apply mode) | `metacritic` | `implementer` |
+| Phase C4 begins (apply mode) | `implementer` | `postapply` |
+| Convergence/cap decision made | `postapply` | — |
+
+**Exit handling:**
+- Dry-run exit: mark `metacritic` `completed`, then stop.
+- Empty-diff exit (Step A2): mark `context` `completed`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
+- No-eligible-reviewers exit (Step A4): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
+- Strict-head abort (Step A0): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (not yet `in_progress`) as `completed` to clear orphaned task entries from the UI.
+- Other aborts (malformed meta-critic, missing verdicts): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
+
+**Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
+1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`
+2. **Reviewer dispatch** — immediately before every `run_in_background=true` parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
+3. **Implementer/post-apply markers** (apply mode): `Round <N> — implementer applying fixes…` at the start of the Implementer phase, and `Round <N> — post-apply pass complete.` after the convergence/cap decision is made.
+
+If `TaskCreate`/`TaskUpdate` are unavailable in the running harness, skip the task-marker steps silently — the emit-lines alone still convey progress.
+
+---
+
 ## Round N — Phase A: Context and eligibility
+
+**Step A-pre: Progress signals (see "## Progress signals").** Reset `round_tasks`. Emit the round banner:
+```
+Round <N> / up to <max_rounds> — building diff context…
+```
+Then create this round's phase tasks (5 in apply mode, 3 in dry-run mode) via `TaskCreate`, recording each returned `id` into `round_tasks`, and `TaskUpdate` the `context` task to `in_progress`.
+
+(`<max_rounds>` was resolved in Pre-flight step 2; `<N>` is the current round.)
 
 **Step A0: HEAD drift check** — Before any other Phase A work, compare the current branch HEAD to `head_sha` (already extracted from `run.json` at Pre-flight). If `head_sha` is absent or `null` (backward compatibility with runs started by an older entry-point that does not stamp `head_sha`), skip the drift check and proceed to Step A1.
 
@@ -52,7 +104,7 @@ If `current != head_sha`:
     Current HEAD: <current>
   The review may be operating on stale state. Re-run /adversarial-review to review the current branch.
   ```
-- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase.
+- If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any `in_progress` `round_tasks` entry unchanged before aborting (see "## Progress signals" — Exit handling, "Strict-head abort").
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
 **Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_ci_detected`. Two optional enrichment fields may also be present:
@@ -78,6 +130,8 @@ The variable is consumed by the Reviewer Dispatch section below.
 Nothing to review — diff against '<base_ref>' is empty.
 ```
 
+Before stopping, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit).
+
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
 - `architecture_docs` non-empty but `architecture_scope_map` empty → mark architecture `skipped` (reason: `no-derivable-scope-map`)
@@ -91,9 +145,17 @@ Nothing to review — diff against '<base_ref>' is empty.
 No eligible reviewers. Check that at least one reviewer is not excluded by --reviewers and that architecture docs exist if architecture reviewer is the only one requested.
 ```
 
+Leave the `round_tasks['context']` task `in_progress`, and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries, before stopping (see "## Progress signals" — no-eligible-reviewers exit).
+
 ---
 
 ## Round N — Reviewer Dispatch (parallel)
+
+**Progress (see "## Progress signals"):** Mark `round_tasks['context']` `completed` and `round_tasks['reviewers']` `in_progress`. Then emit:
+```
+Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…
+```
+where `<count>` is the number of eligible reviewers being dispatched and `<comma-separated names>` lists them.
 
 **Dispatch mechanics:** Reviewer agents are prompt files, not registered skills. To dispatch one:
 1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
@@ -231,6 +293,8 @@ Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it ret
 
 ## Round N — Meta-critic
 
+**Progress (see "## Progress signals"):** Mark `round_tasks['reviewers']` `completed` and `round_tasks['metacritic']` `in_progress`.
+
 **Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("meta_critic", N)` (`N` is passed for call-site consistency; `round` is ignored for `meta_critic`) in the foreground (no `run_in_background`).
 
 Dispatch the meta-critic agent in the foreground (wait for result). Input:
@@ -252,7 +316,7 @@ Meta-critic error (round <N>): output could not be parsed. Raw output follows.
 <raw output>
 ```
 
-The run aborts. No ledger update is applied for this round.
+The run aborts. No ledger update is applied for this round. Leave `round_tasks['metacritic']` `in_progress` before aborting (see "## Progress signals" — Exit handling, "Other aborts").
 
 ---
 
@@ -291,11 +355,17 @@ If `mode == "dry-run"`:
 - Print all curated issues with `id`, `severity`, `title`, `location`.
 - Print the meta-critic's `round_summary`.
 - Print: `Dry-run: stopping after first curation pass. No file edits or publish attempts.`
+- Mark `round_tasks['metacritic']` `completed` (see "## Progress signals" — dry-run exit). The `implementer` and `postapply` tasks were not created in dry-run mode.
 - Stop. Do not proceed to the implementer phase. Record publish status as `skipped:dry-run`.
 
 ---
 
 ## Round N — Implementer phase (apply mode only)
+
+**Progress (see "## Progress signals"):** Mark `round_tasks['metacritic']` `completed` and `round_tasks['implementer']` `in_progress`. Then emit:
+```
+Round <N> — implementer applying fixes…
+```
 
 Before invoking the implementer, record the current HEAD commit SHA as `prior_round_baseline`:
 
@@ -334,11 +404,13 @@ p.write_text(json.dumps(d, indent=2))
 Implementer error: missing verdict for issue(s) <id list>.
 ```
 
-Verify every `open` issue the implementer was given has a verdict entry. `<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round.
+Verify every `open` issue the implementer was given has a verdict entry. `<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round. Leave `round_tasks['implementer']` `in_progress` before aborting (see "## Progress signals" — Exit handling, "Other aborts").
 
 **C2:** Apply verdict-driven transitions — per `references/iteration-policy.md` §Ledger Reconciliation Stage 2. For each `open` issue with a verdict: set `status` to `accepted | modified | rejected | deferred`.
 
 **C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
+
+**Progress (see "## Progress signals"):** Mark `round_tasks['implementer']` `completed` and `round_tasks['postapply']` `in_progress`.
 
 **C4:** Post-apply re-review pass. First, stage any newly created untracked files with intent-to-add so they appear in the diff — mirror Phase D2's handling so newly-created files (common when the implementer uses Write) are included in both C4's post-apply pass and the persisted micro-diff that next-round reviewers will see. Use a loop to avoid passing an empty pathspec to `git add -N`:
 
@@ -516,6 +588,12 @@ The Phase D dispatch set is the subset of reviewers whose scope was touched by t
 If `phase_d_set` is empty, skip D4–D6 and proceed directly to the Convergence / cap check. Because generalist matches on any changed file (per its rule above), an empty `phase_d_set` can only occur when generalist is excluded for the run — e.g., it was omitted from `--reviewers`, or marked `skipped`/`blocked` for some other reason. Empty `phase_d_set` is a normal no-op outcome and must not produce a warning.
 
 **D4: Dispatch Phase D reviewers in parallel on the implementer micro-diff**
+
+**Progress (see "## Progress signals"):** Before the background fan-out below, emit:
+```
+Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…
+```
+where `<count>` is the number of reviewers in `phase_d_set` and `<comma-separated names>` lists them. (Phase D shares the `postapply` task — no separate task is created. If `phase_d_set` is empty, D4 is skipped and this message is not emitted.)
 
 Use the same dispatch mechanics as the main-round Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool with `subagent_type="general-purpose"`). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch).
 
@@ -726,6 +804,12 @@ p.write_text(json.dumps(d, indent=2))
 ```
 
 Loop back to Round N — Phase A
+
+**Progress (see "## Progress signals"):** Once this round's convergence/cap decision is made — whether the run STOPs or loops to round N+1 — mark `round_tasks['postapply']` `completed` and emit:
+```
+Round <N> — post-apply pass complete.
+```
+(This is the last per-round signal; the next round, if any, re-creates the phase task set in Phase A. On the STOP path, emit this before producing the Terminal summary.)
 
 ---
 
