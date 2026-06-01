@@ -409,6 +409,8 @@ Verify every `open` issue the implementer was given has a verdict entry. `<id li
 
 **C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
 
+**Progress (see "## Progress signals"):** Mark `round_tasks['implementer']` `completed` and `round_tasks['postapply']` `in_progress`.
+
 **C4:** Post-apply re-review pass. First, stage any newly created untracked files with intent-to-add so they appear in the diff — mirror Phase D2's handling so newly-created files (common when the implementer uses Write) are included in both C4's post-apply pass and the persisted micro-diff that next-round reviewers will see. Use a loop to avoid passing an empty pathspec to `git add -N`:
 
 ```bash
