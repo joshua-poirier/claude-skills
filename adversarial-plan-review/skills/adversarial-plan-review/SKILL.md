@@ -172,6 +172,14 @@ triage_findings = triage_output.issues.map(i => ({
 
 This `triage_findings` array (shape `[{section, note}]`) is the transformed representation that downstream phases receive — not the raw triage JSON. The controller embeds it as the `triage_findings` field in the `completeness` Phase 2 dispatch payload and the Phase 3 meta-critic dispatch payload. Other Phase 2 specialists do not receive `triage_findings` (their input contracts do not include it).
 
+**Progress signal — phase end.** After deriving `triage_findings`, emit this line to the terminal, substituting `<N>` with `len(triage_findings)` (the count of derived triage findings; `0` when triage was skipped or returned no parseable output):
+
+```
+Triage complete. <N> structural findings.
+```
+
+Always print the literal word `findings` regardless of `<N>` (do not pluralize or singularize).
+
 ---
 
 ## Phase 2 — Specialist reviewers
