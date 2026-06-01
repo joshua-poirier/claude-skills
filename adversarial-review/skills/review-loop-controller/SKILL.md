@@ -292,6 +292,8 @@ Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it ret
 
 ## Round N — Meta-critic
 
+**Progress (see "## Progress signals"):** Mark `round_tasks['reviewers']` `completed` and `round_tasks['metacritic']` `in_progress`.
+
 **Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("meta_critic", N)` (`N` is passed for call-site consistency; `round` is ignored for `meta_critic`) in the foreground (no `run_in_background`).
 
 Dispatch the meta-critic agent in the foreground (wait for result). Input:
