@@ -264,6 +264,12 @@ Collect each agent's returned JSON as `specialist_outputs[reviewer_name]`. Track
 Warning: reviewer-<name> returned no parseable output and will be excluded from curation.
 ```
 
+**Progress signal — phase end.** Once all parallel agents have returned (regardless of whether any were added to `skipped_reviewers`), emit this line to the terminal:
+
+```
+Specialist review complete.
+```
+
 ---
 
 ## Phase 3 — Meta-critic curation
