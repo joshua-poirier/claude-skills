@@ -443,6 +443,14 @@ Findings written to .adversarial-plan-review/ledger.json
 
 ## Phase 4 — Plan revision
 
+**Progress signal — phase start.** Before dispatching the plan reviser (and therefore before the `## Plan Revision Summary` block is printed), emit this line to the terminal:
+
+```
+Phase 4 / 4 — plan reviser applying accepted findings…
+```
+
+This signal is reached only when Phase 4 runs — it is naturally skipped on the `--dry-run` exit and on the empty-findings guard (both of which stop before this point), so no conditional is needed.
+
 Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model **Sonnet** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 Pass to the agent exactly this input shape (per `plan-reviser.md`):
