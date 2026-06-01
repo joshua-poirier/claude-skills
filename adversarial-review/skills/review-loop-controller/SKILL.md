@@ -354,6 +354,7 @@ If `mode == "dry-run"`:
 - Print all curated issues with `id`, `severity`, `title`, `location`.
 - Print the meta-critic's `round_summary`.
 - Print: `Dry-run: stopping after first curation pass. No file edits or publish attempts.`
+- Mark `round_tasks['metacritic']` `completed` (see "## Progress signals" — dry-run exit). The `implementer` and `postapply` tasks were not created in dry-run mode.
 - Stop. Do not proceed to the implementer phase. Record publish status as `skipped:dry-run`.
 
 ---
