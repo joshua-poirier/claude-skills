@@ -361,6 +361,11 @@ If `mode == "dry-run"`:
 
 ## Round N — Implementer phase (apply mode only)
 
+**Progress (see "## Progress signals"):** Mark `round_tasks['metacritic']` `completed` and `round_tasks['implementer']` `in_progress`. Then emit:
+```
+Round <N> — implementer applying fixes…
+```
+
 Before invoking the implementer, record the current HEAD commit SHA as `prior_round_baseline`:
 
 ```bash
@@ -398,7 +403,7 @@ p.write_text(json.dumps(d, indent=2))
 Implementer error: missing verdict for issue(s) <id list>.
 ```
 
-Verify every `open` issue the implementer was given has a verdict entry. `<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round.
+Verify every `open` issue the implementer was given has a verdict entry. `<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round. Leave `round_tasks['implementer']` `in_progress` before aborting (see "## Progress signals" — aborts).
 
 **C2:** Apply verdict-driven transitions — per `references/iteration-policy.md` §Ledger Reconciliation Stage 2. For each `open` issue with a verdict: set `status` to `accepted | modified | rejected | deferred`.
 
