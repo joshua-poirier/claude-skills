@@ -24,6 +24,8 @@ def _pyproject() -> dict[str, Any]:
         return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     except OSError as exc:
         pytest.fail(f"Cannot read pyproject.toml: {exc}")
+    except tomllib.TOMLDecodeError as exc:
+        pytest.fail(f"Cannot parse pyproject.toml: {exc}")
 
 
 @functools.lru_cache(maxsize=None)  # safe: no test mutates plugin.json files
