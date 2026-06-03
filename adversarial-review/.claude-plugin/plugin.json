@@ -1,7 +1,7 @@
 {
   "name": "adversarial-review",
   "description": "Local PR review with parallel reviewer agents, adversarial loop, and stable issue ledger",
-  "version": "0.1.0",
+  "version": "1.36.0",
   "author": {
     "name": "Lubricate-AI"
   },

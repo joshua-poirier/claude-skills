@@ -95,6 +95,11 @@ skips = ["B101"]
 
 [tool.semantic_release]
 version_toml = ["pyproject.toml:project.version"]
+version_variables = [
+    "adversarial-review/.claude-plugin/plugin.json:version",
+    "adversarial-plan-review/.claude-plugin/plugin.json:version",
+    "cognition/.claude-plugin/plugin.json:version",
+]
 branch = "main"
 hvcs = "github"
 build_command = "uv build"
