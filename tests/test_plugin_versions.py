@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _pyproject() -> dict:
+def _pyproject() -> dict[str, Any]:
     return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
@@ -40,10 +41,12 @@ def test_every_plugin_version_matches_pyproject() -> None:
 
 def test_every_plugin_json_registered_in_version_variables() -> None:
     semrel = _pyproject()["tool"]["semantic_release"]
-    registered = {entry.split(":", 1)[0] for entry in semrel.get("version_variables", [])}
+    registered = {
+        entry.split(":", 1)[0] for entry in semrel.get("version_variables", [])
+    }
     missing: list[str] = []
     for path in _plugin_json_paths():
-        rel = str(path.relative_to(REPO_ROOT))
+        rel = path.relative_to(REPO_ROOT).as_posix()
         if rel not in registered:
             missing.append(rel)
     assert not missing, (
