@@ -69,7 +69,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["cognition"]
+source = ["cognition", "adversarial-review/scripts"]
 
 [tool.coverage.report]
 omit = [

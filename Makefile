@@ -41,8 +41,8 @@ format: ## Run ruff linting and formatting (active fixes)
 test: ## Run all tests
 	uv run pytest $(TEST_PATH)
 
-test-unit: ## Run unit tests
-	uv run pytest $(TEST_PATH)
+test-unit: ## Run unit tests (excludes integration tests)
+	uv run pytest $(TEST_PATH) -m 'not integration'
 
 coverage: ## Run tests with coverage report
-	uv run pytest --cov=cognition --cov=adversarial-review/scripts --cov-report=term-missing $(TEST_PATH)
+	uv run pytest $(patsubst %,--cov=%,$(SOURCE_PATH)) --cov-report=term-missing $(TEST_PATH)
