@@ -25,6 +25,8 @@ jobs:
             python:
               - 'cognition/**/*.py'
               - 'adversarial-review/scripts/**/*.py'
+              - 'tests/**/*.py'
+              - '*/.claude-plugin/plugin.json'
               - 'pyproject.toml'
               - 'uv.lock'
               - 'Makefile'
