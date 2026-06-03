@@ -62,6 +62,7 @@ pythonpath = ["."]
 testpaths = [
     "cognition/scripts/tests",
     "adversarial-review/scripts/tests",
+    "tests",
 ]
 markers = [
     "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",

@@ -1,6 +1,6 @@
 VENV_PATH ?= .venv
 SOURCE_PATH ?= cognition adversarial-review/scripts
-TEST_PATH ?= cognition/scripts/tests adversarial-review/scripts/tests
+TEST_PATH ?= cognition/scripts/tests adversarial-review/scripts/tests tests
 
 .PHONY: help install lint lint-python lint-ruff-check lint-ruff-format lint-spellcheck lint-yaml lint-security type-checking format test test-unit coverage
 
