@@ -926,7 +926,9 @@ substitution used by `count_added_lines`). This path is always absolute in the
 runtime context; never substitute a relative path here or `sys.path.insert` will
 resolve incorrectly when CWD is not the repo root. Also substitute `<repo_root>`
 with the absolute repo root (parent of `adversarial-review/`), derived from
-`<skill_base_dir>` by stripping three trailing path components:
+`<skill_base_dir>` by stripping three trailing path components. Substitute
+`<mode>` with the run's `mode` from `run.json` — `apply` on this terminal-summary
+path (the dry-run route overrides it to `dry-run`):
 
 ```bash
 python3 -c "

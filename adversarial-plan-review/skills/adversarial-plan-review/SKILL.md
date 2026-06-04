@@ -579,7 +579,9 @@ Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
 directory for this skill" absolute path from your runtime context header.
 Substitute `<repo_root>` with the absolute repo root (parent of
 `adversarial-plan-review/`), derived from `<skill_base_dir>` by stripping three
-trailing path components. Never substitute a relative path — `sys.path.insert`
+trailing path components. Substitute `<mode>` with the run's `mode` from
+`run.json` — `apply` on the `revised`/`no-findings` routes (the dry-run route
+overrides it to `dry-run`). Never substitute a relative path — `sys.path.insert`
 resolves relative to CWD, which may not be the repo root:
 
 ```bash
