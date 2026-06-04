@@ -15,6 +15,12 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture,iac,iac_ci]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config. Also load `force_round_min_new_lines` from `review.force_round_min_new_lines` in `.adversarial-review.yaml`; default to `50` when absent. This is the line threshold for the post-Phase-D new-code gate (Convergence / cap check). A value of `0` disables the gate. If `force_round_min_new_lines` is present but is not a non-negative integer, log a warning — `"Warning: force_round_min_new_lines must be a non-negative integer; defaulting to 50."` — and use the default of `50`.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible`, iac=`eligible`, iac_ci=`eligible`. Also initialise `forced_rounds = []` — a session-local list of `{round: N, lines: M}` entries; populated by the new-code gate in Convergence / cap check; reported in the terminal summary.
+
+   Also initialise `agent_dispatches = 0` — a session-local integer incremented
+   by 1 immediately before every Agent-tool dispatch this controller makes
+   (each main-round reviewer, the main-round meta-critic, the implementer
+   invocation, the post-apply generalist, each Phase D reviewer, the Phase D
+   meta-critic). It is written to the run-metrics record at terminal summary.
 5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
    - `generalist.round_1` = `haiku`
    - `generalist.default` = `sonnet`
@@ -165,6 +171,8 @@ where `<count>` is the number of eligible reviewers being dispatched and `<comma
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
+Before each Agent dispatch in this fan-out, increment `agent_dispatches` by 1 (one per reviewer dispatched).
+
 **generalist input:**
 
 Include `implementer_changes_this_round` as a top-level sibling of `diff` only when `implementer_changes_this_round is not None` (see Step A1b). Omit the key entirely otherwise — do not emit `null` or `[]`.
@@ -297,6 +305,8 @@ Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it ret
 
 **Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("meta_critic", N)` (`N` is passed for call-site consistency; `round` is ignored for `meta_critic`) in the foreground (no `run_in_background`).
 
+Increment `agent_dispatches` by 1 before dispatching the meta-critic.
+
 Dispatch the meta-critic agent in the foreground (wait for result). Input:
 ```json
 {
@@ -356,6 +366,11 @@ If `mode == "dry-run"`:
 - Print the meta-critic's `round_summary`.
 - Print: `Dry-run: stopping after first curation pass. No file edits or publish attempts.`
 - Mark `round_tasks['metacritic']` `completed` (see "## Progress signals" — dry-run exit). The `implementer` and `postapply` tasks were not created in dry-run mode.
+- Before stopping, emit the run-metrics record per `## Emit run metrics`, with
+  `outcome = "dry-run"`, `mode = "dry-run"`, and `publish_status = "skipped:dry-run"`.
+  Build `detail` from the values accumulated so far (`rounds_run = N` where N is
+  the current round counter; `agent_dispatches` as counted; `issue_counts` from
+  the curated ledger; `forced_rounds = []`).
 - Stop. Do not proceed to the implementer phase. Record publish status as `skipped:dry-run`.
 
 ---
@@ -374,6 +389,8 @@ git rev-parse HEAD
 ```
 
 This SHA is used in Phase C4 (post-apply pass) and Phase C5 (re-engagement eligibility) to diff what the implementer changed this round.
+
+Increment `agent_dispatches` by 1 for this implementer invocation.
 
 Invoke the `implement-review` skill with:
 - All open curated issues from the ledger (all severities — no `min_severity` filter; the implementer must verdict every open issue)
@@ -462,7 +479,7 @@ If `DiffPayload.files` is non-empty:
    ```
    `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
 
-4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`).
+4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`). Increment `agent_dispatches` by 1 before this dispatch.
 
 5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, and skip the rest of Phase C4 (do not abort the run):
    ```
@@ -595,7 +612,7 @@ Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting fo
 ```
 where `<count>` is the number of reviewers in `phase_d_set` and `<comma-separated names>` lists them. (Phase D shares the `postapply` task — no separate task is created. If `phase_d_set` is empty, D4 is skipped and this message is not emitted.)
 
-Use the same dispatch mechanics as the main-round Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool with `subagent_type="general-purpose"`). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch).
+Use the same dispatch mechanics as the main-round Reviewer Dispatch section (read agent file, strip YAML frontmatter, append JSON input, call Agent tool with `subagent_type="general-purpose"`). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch). Increment `agent_dispatches` by 1 per reviewer dispatched in this fan-out.
 
 Per-reviewer input shapes (note: `prior_curated_issues_from_self` is OMITTED for every reviewer in Phase D — this is a fresh micro-diff pass, not a re-evaluation of prior issues. `acceptance_criteria`, `changelog_inconsistencies`, and `shared_symbols` are also omitted):
 
@@ -681,6 +698,8 @@ Note the intentional asymmetry with Phase C4: C4 always pins to `resolve_model("
 **Per-reviewer error handling (FM-6 Phase D exception):** If a Phase D reviewer returns malformed JSON or times out, do NOT mark it `blocked` (Phase D is supplementary; do not affect main-round eligibility). Log a warning, capture the raw output and parse error in the run summary, and exclude that reviewer's output from the meta-critic input. If ALL Phase D reviewers fail this way, skip D5–D6 and proceed to the Convergence / cap check.
 
 **D5: Meta-critic curation of post-implementer findings**
+
+Increment `agent_dispatches` by 1 before dispatching the Phase D meta-critic.
 
 Dispatch the meta-critic in the foreground using the same dispatch mechanics. Input:
 
@@ -875,3 +894,61 @@ Issues below `min_severity` are included in the terminal summary but do not affe
 4. `gh pr view --json number,url,state` → `state == "OPEN"` — else record `skipped:no-open-pr` and stop.
 5. `mode != "dry-run"` — else record `skipped:dry-run` and stop.
 6. If all checks pass: run `gh pr comment --body "<summary>"`. A non-zero exit → record `failed` (include exit code and stderr). Publish failure does NOT fail the run — the local review outcome is unaffected.
+
+---
+
+## Emit run metrics (durable log)
+
+After publishing is resolved (so `publish_status` is final), emit one durable
+run-metrics record. This runs for the normal terminal-summary outcomes
+(`converged-clean`, `converged-with-unresolved-issues`,
+`converged-with-blocked-reviewers`, `cap-hit`) and for the dry-run stop
+(`outcome = "dry-run"`, `publish_status = "skipped:dry-run"`). It does NOT run
+on degenerate pre-round exits (empty-diff, no-eligible-reviewers,
+strict-head-abort) or mid-run aborts.
+
+Assemble the `detail` object from values already computed this run:
+
+- `base_ref`, `head_sha` (from `run.json`), `head_drifted`
+- `rounds_run` = the final round number N; `max_rounds`
+- `reviewers_configured` = the resolved reviewer list for this run
+- `skipped_reviewers` = reviewers whose final status is `skipped`
+- `per_reviewer_rounds` = the per-reviewer round counts from the Details block
+  (use integer `0` for skipped/never-run reviewers)
+- `blocked_reviewers`, `forced_rounds`, `agent_dispatches`
+- `issue_counts`: `total` = ledger length; `open` = count of `status == "open"`;
+  `by_status` = counts of `accepted/modified/rejected/deferred/resolved/withdrawn`
+- `publish_status`
+
+Then write the record via the helper. Substitute `<skill_base_dir>` with the
+"Base directory for this skill" path from your runtime context header (same
+substitution used by `count_added_lines`). This path is always absolute in the
+runtime context; never substitute a relative path here or `sys.path.insert` will
+resolve incorrectly when CWD is not the repo root. Also substitute `<repo_root>`
+with the absolute repo root (parent of `adversarial-review/`), derived from
+`<skill_base_dir>` by stripping three trailing path components:
+
+```bash
+python3 -c "
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
+from run_metrics import build_record, write_record
+detail = json.loads(sys.stdin.read())
+rec = build_record(
+    run_id='<run_id>',
+    plugin='adversarial-review',
+    mode='<mode>',
+    outcome='<outcome>',
+    detail=detail,
+)
+print(write_record(rec, root='<repo_root>'))
+" <<'JSON'
+<detail JSON object>
+JSON
+```
+
+This emit is **best-effort**: if the command exits non-zero, emit a warning to
+the terminal — `"Warning: failed to write run-metrics log; continuing."` — and
+do not fail the run. The log is carried by the user's normal commits; the
+controller never auto-commits it.
