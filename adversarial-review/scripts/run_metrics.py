@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -120,14 +121,23 @@ def validate_record(record: dict[str, Any]) -> None:
         )
 
     ts = record["ts"]
-    if not (isinstance(ts, str) and "T" in ts and ts.endswith("Z")):
+    try:
+        datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, TypeError):
         raise ValueError(
-            f"run-metrics record ts must be an ISO-8601 UTC string ending in Z, "
+            f"run-metrics record ts must be ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ), "
             f"got {ts!r}"
-        )
+        ) from None
 
     if not isinstance(record["detail"], dict):
         raise ValueError("run-metrics record detail must be an object")
+
+    run_id = record["run_id"]
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+", run_id):
+        raise ValueError(
+            f"run-metrics record run_id must contain only alphanumeric characters, "
+            f"underscores, and hyphens, got {run_id!r}"
+        )
 
 
 def write_record(record: dict[str, Any], *, root: str = ".") -> str:
@@ -145,7 +155,9 @@ def write_record(record: dict[str, Any], *, root: str = ".") -> str:
     log_dir = pathlib.Path(root) / _LOG_DIRS[record["plugin"]]
     log_dir.mkdir(parents=True, exist_ok=True)
     out_path = log_dir / f"{record['run_id']}.json"
-    if out_path.exists():
-        raise ValueError(f"run-metrics file already exists: {out_path}")
-    out_path.write_text(json.dumps(record, indent=2) + "\n")
+    try:
+        with out_path.open("x") as fh:
+            fh.write(json.dumps(record, indent=2) + "\n")
+    except FileExistsError:
+        raise ValueError(f"run-metrics file already exists: {out_path}") from None
     return str(out_path)

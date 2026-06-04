@@ -5,8 +5,9 @@ If this test fails, copy the changed file to the other plugin and re-run.
 
 import pathlib
 
-_AR = pathlib.Path("adversarial-review/scripts/run_metrics.py")
-_APR = pathlib.Path("adversarial-plan-review/scripts/run_metrics.py")
+_ROOT = pathlib.Path(__file__).parent.parent
+_AR = _ROOT / "adversarial-review/scripts/run_metrics.py"
+_APR = _ROOT / "adversarial-plan-review/scripts/run_metrics.py"
 
 
 def test_run_metrics_copies_are_byte_identical() -> None:
