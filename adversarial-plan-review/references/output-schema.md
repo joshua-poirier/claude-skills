@@ -202,3 +202,55 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
 ### ledger.json
 
 A JSON array of Curated Issue objects (schema §4). The controller rewrites `ledger.json` at the end of each round, reflecting status updates. The `run_id` in `run.json` is the timestamp component embedded in every curated issue `id` for that run (e.g. `run_id: "20260510T143022"` → issue ids `APR-20260510T143022-001`, etc.).
+
+---
+
+## 6. Run Metrics Record (durable log)
+
+Written once per run to `adversarial-plan-review-log/<run_id>.json` (committed
+by default; opt out by gitignoring). One file per run keeps writes
+conflict-free across worktrees and developers. The record is metrics-only — no
+plan content.
+
+Assembled and written by `adversarial-plan-review/scripts/run_metrics.py`
+(`build_record` → `write_record`). The envelope below is **shared** with the
+`adversarial-review` plugin and the two `run_metrics.py` copies must stay
+byte-identical; only the `detail` block and `outcome` vocabulary differ per
+plugin.
+
+```json
+{
+  "schema_version": "1",
+  "run_id": "20260604T143022",
+  "ts": "2026-06-04T14:35:10Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply | dry-run",
+  "outcome": "revised | no-findings | dry-run",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/abs/plan.md",
+    "reviewers_configured": ["completeness", "feasibility", "alternatives", "scope", "risk"],
+    "skipped_reviewers": [],
+    "triage_findings": 3,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 5,
+      "by_severity": {"critical": 1, "high": 2, "medium": 1, "low": 1, "info": 0}
+    },
+    "verdicts": {"accepted": 3, "modified": 1, "rejected": 1, "deferred": 0}
+  }
+}
+```
+
+**Field notes:**
+
+- `tokens` is reserved (always `null` in schema_version 1).
+- `agent_dispatches` = triage (1) + N specialist reviewers + meta-critic (1) +
+  plan-reviser (1). On a `no-findings` or `dry-run` outcome the plan-reviser
+  does not run, so it is not counted.
+- `verdicts` is `null` for the `no-findings` and `dry-run` outcomes (the
+  plan-reviser never ran); it is an object only for `revised`.
+- `outcome` mapping: `revised` = Phase 4 completed; `no-findings` =
+  empty-findings guard; `dry-run` = `--dry-run` exit after Phase 3.
+- Emitted at all three terminal exits (empty-findings, dry-run, post-Phase-4),
+  exactly once per run.

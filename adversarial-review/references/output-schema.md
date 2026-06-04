@@ -190,3 +190,64 @@ Two files under `.adversarial-review/` track mutable run state. Both are managed
 ### ledger.json
 
 A JSON array of Curated Issue objects (schema §3). The controller rewrites `ledger.json` at the end of phases B and C each round, reflecting any status updates applied during that round. The `run_id` in `run.json` is the timestamp component embedded in every curated issue `id` for that run (e.g. `run_id: "20260504T153022"` → issue ids `AR-20260504T153022-001`, etc.).
+
+---
+
+## 6. Run Metrics Record (durable log)
+
+Written once per run to `adversarial-review-log/<run_id>.json` (committed by
+default; opt out by gitignoring). One file per run keeps writes conflict-free
+across worktrees and developers. The record is metrics-only — no diff content.
+
+Assembled and written by `adversarial-review/scripts/run_metrics.py`
+(`build_record` → `write_record`). The envelope below is **shared** with the
+`adversarial-plan-review` plugin and the two `run_metrics.py` copies must stay
+byte-identical; only the `detail` block and `outcome` vocabulary differ per
+plugin.
+
+```json
+{
+  "schema_version": "1",
+  "run_id": "20260604T143022",
+  "ts": "2026-06-04T14:35:10Z",
+  "plugin": "adversarial-review",
+  "mode": "apply | dry-run",
+  "outcome": "converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit | dry-run",
+  "tokens": null,
+  "detail": {
+    "base_ref": "origin/main",
+    "head_sha": "abc123",
+    "head_drifted": false,
+    "rounds_run": 2,
+    "max_rounds": 5,
+    "reviewers_configured": ["generalist", "security", "architecture", "iac", "iac_ci"],
+    "skipped_reviewers": ["iac", "iac_ci"],
+    "per_reviewer_rounds": {"generalist": 2, "security": 1, "architecture": 1, "iac": 0, "iac_ci": 0},
+    "blocked_reviewers": [],
+    "forced_rounds": [{"round": 1, "lines": 80}],
+    "agent_dispatches": 11,
+    "issue_counts": {
+      "total": 7,
+      "open": 0,
+      "by_status": {"accepted": 4, "modified": 1, "rejected": 1, "deferred": 1, "resolved": 0, "withdrawn": 0}
+    },
+    "publish_status": "skipped:no-open-pr"
+  }
+}
+```
+
+**Field notes:**
+
+- `tokens` is reserved (always `null` in schema_version 1). A future SI may
+  backfill `{input, output, cache_read, cache_creation, total}` without a
+  schema bump.
+- `agent_dispatches` is a single session-local counter the controller
+  increments by 1 at each Agent dispatch it makes: each main-round reviewer,
+  the main-round meta-critic, the implementer invocation, the post-apply
+  generalist, each Phase D reviewer, and the Phase D meta-critic. It is the
+  epic's core cost multiplier (rounds × fan-out).
+- `per_reviewer_rounds` counts main-round dispatches per reviewer; a reviewer
+  skipped for the whole run is `0` and also listed in `skipped_reviewers`.
+- Emitted only at the terminal summary (covering all four converged/cap
+  outcomes) and at the dry-run stop. Degenerate pre-round exits (empty-diff,
+  no-eligible-reviewers, strict-head-abort) and mid-run aborts emit nothing.
