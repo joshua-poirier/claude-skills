@@ -7,7 +7,7 @@ gitignore treats '.' literally (not as a regex wildcard), so the pattern
 """
 
 import pathlib
-import subprocess
+import subprocess  # nosec B404
 
 
 def _git(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess[str]:
