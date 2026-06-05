@@ -62,6 +62,7 @@ pythonpath = ["."]
 testpaths = [
     "cognition/scripts/tests",
     "adversarial-review/scripts/tests",
+    "adversarial-plan-review/scripts/tests",
     "tests",
 ]
 markers = [
@@ -69,7 +70,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["cognition", "adversarial-review/scripts"]
+source = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts"]
 
 [tool.coverage.report]
 omit = [
@@ -91,7 +92,7 @@ exclude_lines = [
 ]
 
 [tool.bandit]
-targets = ["cognition"]
+targets = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts"]
 skips = ["B101"]
 
 [tool.semantic_release]

@@ -111,6 +111,11 @@ Set field values from parsed arguments:
 - `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
 - `current_round` and `max_rounds`: always `1`
 
+Also initialise `agent_dispatches = 0` — a session-local integer incremented by
+1 immediately before each Agent dispatch this orchestrator makes (the triage
+agent, each Phase 2 specialist reviewer, the meta-critic, and the plan-reviser).
+It is written to the run-metrics record at the terminal exit.
+
 ---
 
 ## Step 5 — Ensure `.adversarial-plan-review/` is gitignored
@@ -130,6 +135,8 @@ Run on every invocation (not just first), in case `.gitignore` was modified betw
 ```
 Phase 1 / 4 — triage (Haiku)…
 ```
+
+Increment agent_dispatches by 1 before dispatching triage.
 
 Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
@@ -185,6 +192,8 @@ Always print the literal word `findings` regardless of `<N>` (do not pluralize o
 ## Phase 2 — Specialist reviewers
 
 Dispatch all configured specialist reviewers **in parallel** using model **Sonnet** (the model is declared in each agent's frontmatter; the orchestrator does not need to pass it explicitly).
+
+Increment agent_dispatches by 1 per specialist reviewer dispatched.
 
 The configured list is the `reviewers` field from `run.json` (set from `--reviewers` arg or default all-five).
 
@@ -280,6 +289,8 @@ Specialist review complete.
 Phase 3 / 4 — meta-critic curation (Opus)…
 ```
 
+Increment agent_dispatches by 1 before dispatching the meta-critic.
+
 Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model **Opus** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
 Pass to the agent exactly this input shape (per `meta-critic.md`):
@@ -371,6 +382,8 @@ No findings this run. Plan looks good.
 
 Skip Phase 4 entirely. Stop here. This is the terminal state regardless of whether `--dry-run` was passed — there is nothing to revise and the plan file was not modified, so the `--dry-run` exit message below does not apply.
 
+Before stopping, emit run metrics per "## Emit run metrics" (outcome = no-findings).
+
 ### Print findings report
 
 If there are one or more curated issues, print the following report to the user:
@@ -439,6 +452,8 @@ Dry run complete. Plan file was not modified.
 Findings written to .adversarial-plan-review/ledger.json
 ```
 
+Before stopping, emit run metrics per "## Emit run metrics" (outcome = dry-run).
+
 ---
 
 ## Phase 4 — Plan revision
@@ -450,6 +465,8 @@ Phase 4 / 4 — plan reviser applying accepted findings…
 ```
 
 This signal is reached only when Phase 4 runs — it is naturally skipped on the `--dry-run` exit and on the empty-findings guard (both of which stop before this point), so no conditional is needed.
+
+Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
 Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model **Sonnet** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
 
@@ -528,3 +545,76 @@ Verdicts written to .adversarial-plan-review/verdicts-round-1.json
 ```
 
 Use "Pushed-back" in the summary counts header (maps to the plan-reviser's `rejected` verdict value). Use the raw verdict value (`rejected`) in per-finding detail lines where the bracket notation `[<verdict>]` is used.
+
+Then emit run metrics per "## Emit run metrics" (outcome = revised).
+
+---
+
+## Emit run metrics (durable log)
+
+This is a shared step invoked from all three terminal exits (see "Emit routing"
+below). It writes exactly one durable record per run to
+`adversarial-plan-review-log/<run_id>.json` (committed by default; opt out by
+gitignoring). Metrics-only; no plan content; never auto-committed.
+
+Assemble the `detail` object from values already computed this run:
+
+- `plan_path` (from `run.json`)
+- `reviewers_configured` = the `reviewers` list from `run.json`
+- `skipped_reviewers` = the `skipped_reviewers` list from Phase 2 (or `[]`)
+- `triage_findings` = `len(triage_findings)` (0 if triage was skipped)
+- `agent_dispatches`
+- `issue_counts`: `total` = number of curated issues; `by_severity` = counts of
+  `critical/high/medium/low/info` across curated issues (all `0` when none)
+- `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
+  plan-reviser verdict counts when Phase 4 ran; otherwise `null`
+
+Pick `outcome`:
+
+- `"no-findings"` — empty-findings guard fired (no curated issues)
+- `"dry-run"` — `--dry-run` exit after Phase 3
+- `"revised"` — Phase 4 completed
+
+Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
+directory for this skill" absolute path from your runtime context header.
+Substitute `<repo_root>` with the absolute repo root (parent of
+`adversarial-plan-review/`), derived from `<skill_base_dir>` by stripping three
+trailing path components. Substitute `<mode>` with the run's `mode` from
+`run.json` — `apply` on the `revised`/`no-findings` routes (the dry-run route
+overrides it to `dry-run`). Never substitute a relative path — `sys.path.insert`
+resolves relative to CWD, which may not be the repo root:
+
+```bash
+python3 -c "
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
+from run_metrics import build_record, write_record
+detail = json.loads(sys.stdin.read())
+rec = build_record(
+    run_id='<run_id>',
+    plugin='adversarial-plan-review',
+    mode='<mode>',
+    outcome='<outcome>',
+    detail=detail,
+)
+print(write_record(rec, root='<repo_root>'))
+" <<'JSON'
+<detail JSON object>
+JSON
+```
+
+Best-effort: if the command exits non-zero, warn —
+`"Warning: failed to write run-metrics log; continuing."` — and do not fail the
+run.
+
+### Emit routing
+
+- **Empty findings guard** (in Phase 3, "Empty findings guard"): after printing
+  `No findings this run. Plan looks good.`, emit with `outcome = "no-findings"`,
+  `verdicts = null`, `issue_counts.total = 0` (all severities 0), then stop.
+- **`--dry-run` exit point**: after printing the dry-run message, emit with
+  `outcome = "dry-run"`, `mode = "dry-run"`, `verdicts = null`, `issue_counts`
+  from the curated ledger, then stop.
+- **Phase 4 completion**: after printing the `## Plan Revision Summary`, emit
+  with `outcome = "revised"`, `verdicts` from the verdict counts, then stop.
