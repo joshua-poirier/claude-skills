@@ -23,9 +23,8 @@ def _git(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess[str]
 
 def test_log_dir_not_ignored_by_guard(tmp_path: pathlib.Path) -> None:
     _git(["init"], tmp_path)
-    (tmp_path / ".gitignore").write_text(
-        ".adversarial-review/\n.adversarial-plan-review/\n"
-    )
+    # Reproduce exactly what the entry-point appends.
+    (tmp_path / ".gitignore").write_text(".adversarial-plan-review/\n")
     result = _git(
         ["check-ignore", "adversarial-plan-review-log/20260604T143022.json"],
         tmp_path,

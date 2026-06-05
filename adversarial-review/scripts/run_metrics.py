@@ -132,7 +132,15 @@ def validate_record(record: dict[str, Any]) -> None:
     if not isinstance(record["detail"], dict):
         raise ValueError("run-metrics record detail must be an object")
 
+    tokens = record["tokens"]
+    if tokens is not None and not isinstance(tokens, dict):
+        raise ValueError("run-metrics record tokens must be an object or null")
+
     run_id = record["run_id"]
+    if not isinstance(run_id, str):
+        raise ValueError(
+            f"run-metrics record run_id must be a string, got {type(run_id).__name__}"
+        )
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", run_id):
         raise ValueError(
             f"run-metrics record run_id must contain only alphanumeric characters, "
@@ -156,7 +164,7 @@ def write_record(record: dict[str, Any], *, root: str = ".") -> str:
     log_dir.mkdir(parents=True, exist_ok=True)
     out_path = log_dir / f"{record['run_id']}.json"
     try:
-        with out_path.open("x") as fh:
+        with out_path.open("x", encoding="utf-8") as fh:
             fh.write(json.dumps(record, indent=2) + "\n")
     except FileExistsError:
         raise ValueError(f"run-metrics file already exists: {out_path}") from None
