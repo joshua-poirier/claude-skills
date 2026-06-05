@@ -105,18 +105,32 @@ def validate_record(record: dict[str, Any]) -> None:
         )
 
     plugin = record["plugin"]
+    if not isinstance(plugin, str):
+        raise ValueError(
+            f"run-metrics record plugin must be a string, got {type(plugin).__name__}"
+        )
     if plugin not in _LOG_DIRS:
         raise ValueError(f"run-metrics record unknown plugin: {plugin!r}")
 
-    if record["mode"] not in _VALID_MODES:
+    mode = record["mode"]
+    if not isinstance(mode, str):
+        raise ValueError(
+            f"run-metrics record mode must be a string, got {type(mode).__name__}"
+        )
+    if mode not in _VALID_MODES:
         raise ValueError(
             f"run-metrics record mode must be one of {sorted(_VALID_MODES)}, "
-            f"got {record['mode']!r}"
+            f"got {mode!r}"
         )
 
-    if record["outcome"] not in _VALID_OUTCOMES[plugin]:
+    outcome = record["outcome"]
+    if not isinstance(outcome, str):
         raise ValueError(
-            f"run-metrics record outcome {record['outcome']!r} is not valid "
+            f"run-metrics record outcome must be a string, got {type(outcome).__name__}"
+        )
+    if outcome not in _VALID_OUTCOMES[plugin]:
+        raise ValueError(
+            f"run-metrics record outcome {outcome!r} is not valid "
             f"for plugin {plugin!r}"
         )
 
