@@ -73,6 +73,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `missing-control-encryption-in-transit` | Resource lacks enforcement of encrypted transport (TLS/HTTPS) when the platform provides a mechanism to require it |
 | `missing-control-encryption-at-rest` | Database, queue, or volume lacks encryption-at-rest when platform supports it |
 | `missing-control-iam-wildcard` | IAM role or policy uses `*` resource or `*` action |
+| `missing-control-incomplete-deny` | An explicit IAM `Effect: Deny` statement intended to block an action family lists only exemplar actions, leaving sibling actions in the same operational family (ACL/tag reads, version variants, multipart enumeration, bucket-configuration reads) un-denied |
 
 ---
 
@@ -140,6 +141,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `iac-sensitive-output-exposure` | Terraform `output` block exposes a value containing secrets or sensitive identifiers with `sensitive = false` (or missing the `sensitive` argument, which defaults to false) |
 | `iac-oidc-trust-misconfiguration` | OIDC federation trust policy is missing required condition claims (e.g., no `job_workflow_ref` to restrict which workflow file can assume the role) or missing `sts:TagSession` alongside `sts:AssumeRoleWithWebIdentity` when `aws-actions/configure-aws-credentials` is used |
 | `iac-incomplete-iam-actions` | IAM policy grants a create/add/tag action without the corresponding delete/remove/untag inverse, causing Terraform to fail when reconciling drift (e.g., `iam:TagRole` without `iam:UntagRole`, `iam:AttachRolePolicy` without `iam:DetachRolePolicy`) |
+| `iac-deny-breaks-runtime-dependency` | IAM policy Allows a write action but explicitly Denies a *different* action the write requires at runtime (cross-action/cross-service), so the operation fails at runtime with `AccessDenied` even though `terraform validate`/plan passes — e.g., Allows `s3:PutObject` to an SSE-KMS bucket while Denying `kms:GenerateDataKey` on the CMK. Distinct from `iac-incomplete-iam-actions` (which covers missing-complement actions on the same resource) — here the conflict is an explicit Deny overriding an Allow for a *different* runtime-required action, requiring cross-service authorization knowledge to detect. Fix by narrowing the Deny, since an explicit Deny always overrides an Allow |
 
 ---
 
