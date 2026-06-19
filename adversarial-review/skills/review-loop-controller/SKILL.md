@@ -502,7 +502,9 @@ If `DiffPayload.files` is non-empty:
    `"modified"` (filter on the verdict field, NOT on ledger status — ledger
    statuses were transitioned from `open` to `accepted`/`modified` in C2 and no
    longer read `open`). For each qualifying entry, look up the matching ledger
-   entry by `issue_id` using the full in-memory ledger regardless of status, and
+   entry by matching the verdict's `issue_id` to the ledger entry's `id` (verdict
+   entries carry `issue_id`; ledger entries carry `id`) using the full in-memory
+   ledger regardless of status, and
    emit one `fixes_applied` entry pulling `title`, `explanation`, and
    `suggestion` from that ledger entry. `rejected` and `deferred` verdict entries
    are omitted (no code changed for them).
