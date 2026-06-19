@@ -378,7 +378,10 @@ If `mode == "dry-run"`:
   `outcome = "dry-run"`, `mode = "dry-run"`, and `publish_status = "skipped:dry-run"`.
   Build `detail` from the values accumulated so far (`rounds_run = N` where N is
   the current round counter; `agent_dispatches` as counted; `issue_counts` from
-  the curated ledger; `forced_rounds = []`).
+  the curated ledger; `forced_rounds = []`). Also set
+  `post_implementation_review = { enabled: <bool from run.json>, runs: [] }` (the
+  implementer/post-impl phases never run in dry-run; `post_impl_review_runs` was
+  initialised to `[]` in Pre-flight and remains empty at dry-run exit).
 - Stop. Do not proceed to the implementer phase. Record publish status as `skipped:dry-run`.
 
 ---
@@ -942,6 +945,20 @@ Open issue IDs:
 
 Forced rounds (new-code gate): <"none" if forced_rounds is empty; otherwise a comma-separated list like "round 1 (80 lines), round 3 (120 lines)">
 
+Post-implementation review: <evaluate these in order; emit the first that matches>
+  1. dry-run mode → "N/A (dry-run)" (implementer never ran)
+  2. post_implementation_review == false → "disabled" (the gate was off for the
+     whole run; gated-off is a per-run boolean, so per-round detail is recorded
+     only in the run-metrics `runs` field, not here)
+  3. enabled, and post_impl_review_runs is empty or every entry has
+     skip_reason="no-implementer-changes" → "no implementer changes any round"
+  4. enabled, with >= 1 round that ran → per-round list over post_impl_review_runs:
+      ran=true → "round N (ran, M findings)"
+      skip_reason="no-implementer-changes" → "round N (skipped — no changes)"
+     e.g.: "round 1 (ran, 2 findings), round 2 (skipped — no changes)"
+     (skip_reason="gated-off" cannot occur in this branch — it only appears when
+     post_implementation_review == false, handled by case 2 above.)
+
 Head drift: <"none" if head_drifted is false; "detected — review may have operated on stale state" if head_drifted is true>
 
 <details>
@@ -999,6 +1016,9 @@ Assemble the `detail` object from values already computed this run:
 - `issue_counts`: `total` = ledger length; `open` = count of `status == "open"`;
   `by_status` = counts of `accepted/modified/rejected/deferred/resolved/withdrawn`
 - `publish_status`
+- `post_implementation_review`: `{ enabled: <bool from run.json>, runs: post_impl_review_runs }`
+
+`run_metrics.build_record` accepts an arbitrary `detail` dict (see `adversarial-review/scripts/run_metrics.py`), so no Python change is needed — this is a pure addition to the assembled object.
 
 Then write the record via the helper. Substitute `<skill_base_dir>` with the
 "Base directory for this skill" path from your runtime context header (same
