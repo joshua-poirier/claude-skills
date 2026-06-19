@@ -1,6 +1,6 @@
 ---
 name: reviewer-security
-description: Security code reviewer — auth/authz, injection, secrets, crypto, deserialization, request boundaries, missing security controls. Dispatched by review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+description: Security code reviewer — auth/authz, injection, secrets, crypto, deserialization, request boundaries, missing security controls, IAM explicit-Deny action-family completeness. Dispatched by review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
 ---
 
 ## Dispatched by / Role
@@ -22,6 +22,24 @@ Inspect the **full diff** for the following classes of security issue:
 - **CORS misconfiguration** — `Access-Control-Allow-Origin: *` or wildcard origins on endpoints that carry credentials or sensitive data.
 - **Request boundary bugs** — missing input validation, missing rate limiting, or trust of unvalidated headers (e.g., `X-Forwarded-For`) at API entry points.
 - **Absence of required security controls** — storage resources (S3, GCS, Azure Blob) introduced in the diff without a deny-non-HTTPS bucket/container policy; databases or queues added without encryption-at-rest configured; IAM roles or policies that introduce `*` resource or `*` action on new resources.
+
+- **IAM explicit-Deny action-family completeness** — when a policy statement uses `"Effect": "Deny"` to block a set of actions (e.g. an append-only / write-once audit sink that denies object mutation), the Deny list must cover the **entire action family**, not just the canonical exemplars. Reason about the action *family*, not the threat *intent*: for each service prefix present in the Deny list, enumerate every sibling action in the same operational family and verify each appears. A Deny that omits siblings leaves the family partially open — the protection the Deny was written to provide silently does not hold for the missing verbs. Report each missing action (or coherent missing sub-family) as a separate finding with `root_cause_category`: `"missing-control-incomplete-deny"`. This applies to IAM policy documents wherever they appear in the diff — `.tf` policy documents, CloudFormation, and JSON policy literals embedded in application code.
+
+  For S3 (the most common case), walk these families when any S3 object/bucket action is denied:
+
+  | Family | Actions to verify present |
+  |---|---|
+  | Object read | `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectAttributes` |
+  | Object ACL/tag read | `s3:GetObjectAcl`, `s3:GetObjectVersionAcl`, `s3:GetObjectTagging`, `s3:GetObjectVersionTagging` |
+  | Object mutation | `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:PutObjectAcl`, `s3:PutObjectTagging`, `s3:DeleteObjectTagging`, `s3:RestoreObject` |
+  | Multipart | `s3:ListMultipartUploadParts`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload` |
+  | Bucket-configuration read | `s3:GetBucketPolicy`, `s3:GetBucketAcl`, `s3:GetBucketTagging`, `s3:GetBucketVersioning`, `s3:GetBucketLogging`, `s3:GetEncryptionConfiguration` |
+
+  The family table is intentionally broader than the specific incident gap — it covers the full operational family so a policy is not reported as complete when it blocks only the incident-exemplar actions while leaving related verbs open. The table is a starting checklist, not a closed set — if the diff denies actions from another service prefix (e.g. `kms:`, `dynamodb:`), apply the same family-walk to that service. A Deny that lists `s3:DeleteObject`/`s3:PutObject` but omits `s3:GetObjectAcl`, `s3:GetObjectVersionAcl`, `s3:GetObjectTagging`, `s3:GetObjectVersionTagging`, `s3:ListMultipartUploadParts`, or `s3:ListBucketMultipartUploads` is the canonical failure this check exists to catch.
+
+  **Wildcard Deny actions:** A Deny statement using a service-level or prefix wildcard (`s3:*`, `s3:Get*`) is treated as covering all actions that match the wildcard — do not raise a finding for any action subsumed by the wildcard. Apply the family-walk only to discrete (non-wildcard) action strings.
+
+  **Multi-resource and `Resource: "*"` Deny statements:** When a single Deny statement covers multiple ARNs or `Resource: "*"`, apply the family-walk independently per service prefix in the `Action` list. The resource binding does not limit which sibling actions must appear — a missing sibling is still a missing sibling regardless of resource scope.
 - **Tainted-input flow tracing** — for any tainted input the diff consumes (an external API field, request body, environment variable, file content, or any value sourced from an external system via the catalog/database), trace the value to its origin and enumerate **every** site in the diff where it crosses a sensitive boundary: a filesystem path, a shell argument, a SQL fragment, an HTTP request URL, a deserialization input, or a log line if the value may contain secrets. Tracing the value back to its source and then forward to *every* sink is the explicit ask — do not stop at the first sink you recognise. Report each unsanitised site as a separate finding, even when you have already raised another site for the same value. A value can be untrusted even when the obvious dataflow (an S3 key visible in the diff) is not the one in front of you — e.g. an `id` field fetched from an upstream API and threaded through the catalog is equally tainted at the point it lands in a path, prefix, or filename.
 
 `security_path_globs[]` in the input marks files warranting heightened scrutiny — use them as **priority hints only**. Do NOT restrict your review to those files; the full diff is always in scope.
@@ -148,7 +166,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 |----------|---------|
 | `critical` | Unauthenticated RCE; hardcoded production credential committed to source |
 | `high` | Missing resource-level authorization (IDOR); SQL injection via user-controlled input |
-| `medium` | Weak session token handling; missing CSRF protection on state-changing endpoint |
+| `medium` | Weak session token handling; missing CSRF protection on state-changing endpoint; an explicit `Deny` list that omits sibling actions in a denied action family (incomplete write-once/append-only enforcement) |
 | `low` | Overly permissive CORS on a non-sensitive, read-only public endpoint |
 | `info` | Informational observation with no direct exploitability in the current diff |
 

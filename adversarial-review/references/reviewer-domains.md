@@ -73,6 +73,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `missing-control-encryption-in-transit` | Resource lacks enforcement of encrypted transport (TLS/HTTPS) when the platform provides a mechanism to require it |
 | `missing-control-encryption-at-rest` | Database, queue, or volume lacks encryption-at-rest when platform supports it |
 | `missing-control-iam-wildcard` | IAM role or policy uses `*` resource or `*` action |
+| `missing-control-incomplete-deny` | An explicit IAM `Effect: Deny` statement intended to block an action family lists only exemplar actions, leaving sibling actions in the same operational family (ACL/tag reads, version variants, multipart enumeration, bucket-configuration reads) un-denied |
 
 ---
 
