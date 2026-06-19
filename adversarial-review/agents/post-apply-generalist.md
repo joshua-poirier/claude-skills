@@ -107,8 +107,13 @@ its own merits.
 | `info` | Observation worth noting but not a bug |
 
 When in doubt, err toward the lower severity. Correctness regressions should
-rarely be `info`; staleness and out-of-scope-creep findings are commonly `low`
-or `info`.
+rarely be `info`. Most staleness and out-of-scope-creep findings are `low` or
+`info` — with one exception: staleness that misstates a **behavioural contract**
+(a docstring, comment, or message claiming the code raises, returns, or accepts
+something it no longer does, which callers may rely on for control flow or error
+handling) is at least `medium`, because it actively misleads readers about how
+the changed code behaves. Purely cosmetic drift (outdated examples, renamed
+internals, wording that does not change the stated contract) stays `low`/`info`.
 
 ---
 
