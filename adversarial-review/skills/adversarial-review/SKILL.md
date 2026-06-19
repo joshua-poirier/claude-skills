@@ -31,6 +31,12 @@ This is a thin shim. Its only jobs are **parse → init → hand off**. Do not p
 | `--reviewers a,b,c` | Run a subset of reviewers (e.g. `generalist,security`) |
 | `--dry-run` | Inspection-only: no file edits, no publish, stops after first curation |
 | `--strict-head` | Turn HEAD drift warning into a hard abort; useful for CI |
+| `--post-implementation-review` | Force the post-implementation review pass ON for this run |
+| `--no-post-implementation-review` | Force the post-implementation review pass OFF for this run |
+
+Note: `--no-post-implementation-review` disables only the Phase C4 staleness pass;
+the Phase D micro-diff pass (post-implementer re-engagement, issue #124) runs
+regardless and is not affected by this flag.
 
 If no arguments are provided, apply defaults from `.adversarial-review.yaml` or built-in defaults.
 
@@ -81,7 +87,8 @@ Write `.adversarial-review/run.json`:
   "current_round": 1,
   "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>,
   "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"]; or list from .adversarial-review.yaml review.reviewers if flag was not passed and config sets it; or null if neither is set>,
-  "strict_head": <true if --strict-head was passed, false otherwise>
+  "strict_head": <true if --strict-head was passed, false otherwise>,
+  "post_implementation_review": <true if --post-implementation-review; false if --no-post-implementation-review; else .adversarial-review.yaml review.post_implementation_review; else true>
 }
 ```
 
@@ -92,6 +99,7 @@ Set field values from the parsed overrides:
 - `current_round`: always `1` (the controller owns round transitions)
 - `head_sha`: output of `git rev-parse HEAD` captured at the moment of init (after the wipe and mkdir)
 - `strict_head`: `true` if `--strict-head` was passed, otherwise `false`
+- `post_implementation_review`: `false` if `--no-post-implementation-review` was passed; `true` if `--post-implementation-review` was passed; otherwise read from `.adversarial-review.yaml` `review.post_implementation_review`, defaulting to `true`. (If both flags are passed, `--no-post-implementation-review` wins — the safer, more explicit opt-out. When both are detected, emit a warning: `"Warning: both --post-implementation-review and --no-post-implementation-review were passed; --no-post-implementation-review takes precedence."` before setting the value.)
 
 ---
 

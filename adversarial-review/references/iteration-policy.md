@@ -104,6 +104,43 @@ Reviewers in the Phase D dispatch set receive a micro-diff input only — they d
 
 ---
 
+## Post-Implementation Review (Phase C4 staleness pass)
+
+After verdicts are applied (Stage 2) and before convergence, the controller runs
+a focused pass on the implementer's micro-diff looking specifically for defects
+the *fix itself* introduced: docstring/comment drift, stale error/log strings,
+dead code orphaned by the fix, new TODOs, and out-of-scope creep. It reuses the
+Phase C4 `post-apply-generalist` agent, additionally fed the verdicts applied
+this round and the original text of each `accepted`/`modified` issue so it can
+detect prose that no longer matches the changed code.
+
+**Gating:** Controlled by `review.post_implementation_review` (default `true`;
+CLI `--post-implementation-review` / `--no-post-implementation-review`). When
+`false`, the C4 *review* is skipped, but C4's micro-diff persistence and
+untracked-file staging still run (Phase D, Phase A1b, and the new-code gate
+depend on them).
+
+**Relationship to Phase D:** Independent. Phase D (re-engagement of the full
+reviewer set on the micro-diff, issue #124) is NOT gated by this flag and runs
+regardless. The post-implementation review is a lighter, staleness-focused triage
+that feeds findings straight to the ledger (canonical-key dedup + vocabulary
+validation), not through the meta-critic.
+
+**Bounding:** Fires at most once per round; its findings are ordinary open ledger
+issues counted against `max_rounds` like any other path. No round counter reset.
+
+**Attribution and convergence:** C4 findings are attributed to `reviewer:
+generalist`, so in subsequent rounds the generalist receives them in
+`prior_curated_issues_from_self` and must emit `prior_issue_actions` for each. In
+high-churn repos (e.g. auto-generated docstrings or heavy prose churn) this can
+add open issues each round and slow convergence — bounded by `max_rounds`, not an
+infinite loop. Such repositories may set `post_implementation_review: false` to
+preserve fast convergence. `low`/`info` C4 findings below `min_severity` are
+filtered before re-engaging reviewers, so they do not by themselves prevent
+convergence.
+
+---
+
 ## Forced Round on New Implementer Code (post-Phase-D gate)
 
 Phase D reviews the implementer's micro-diff with *narrow* context (the micro-diff only — no prior issues, no acceptance criteria). When Phase D's narrow pass finds nothing actionable and the run would otherwise converge, substantial new code the implementer wrote can still terminate the run without ever receiving a *full-PR-context* reviewer pass. This gate closes that window (issue #151).
