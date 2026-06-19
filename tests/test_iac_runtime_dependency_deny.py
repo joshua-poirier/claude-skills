@@ -13,7 +13,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REVIEWER_IAC = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-iac.md"
-REVIEWER_DOMAINS = REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md"
+REVIEWER_DOMAINS = (
+    REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md"
+)
 
 CANONICAL_SLUG = "iac-deny-breaks-runtime-dependency"
 
