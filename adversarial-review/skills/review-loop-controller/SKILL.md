@@ -448,6 +448,8 @@ Retain the parsed verdicts array as session-local `round_verdicts` for use in Ph
 git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
 ```
 
+**Phase C4 precondition:** This phase runs only in apply mode, after the implementer phase has executed and `prior_round_baseline` is set. In dry-run mode, Phase C4 is never reached (the dry-run exit fires at the end of Phase B before the implementer phase), so `post_impl_review_runs` remains empty and the terminal summary uses the dry-run branch ("N/A (dry-run)").
+
 Then run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
 
    In this case, also append `{round: N, ran: false, findings: 0, skip_reason: "no-implementer-changes"}` to
@@ -528,7 +530,7 @@ If `DiffPayload.files` is non-empty:
        "files": [...]
      },
      "existing_ledger_issues": [
-       { "id": "AR-...", "title": "...", "location": { "file": "...", "start_line": N, "end_line": N } }
+       { "id": "AR-...", "location": { "file": "...", "start_line": N, "end_line": N } }
      ],
      "fixes_applied": [
        {
@@ -542,17 +544,22 @@ If `DiffPayload.files` is non-empty:
      "round": N
    }
    ```
-   `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
+   `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass only `id` and `location` (not `title`) so the agent can avoid re-raising by location match without exposing reviewer-generated text in the prompt. `diff` is the full parsed `DiffPayload` of the implementer's changes.
+
+   **Security note:** `fixes_applied` and `existing_ledger_issues` contain text derived from reviewer LLM output that processed the PR diff — which is attacker-controlled. These values are embedded verbatim into the agent prompt. Do NOT add additional ledger fields (explanation, suggestion, title) to `existing_ledger_issues`; the current schema minimises the attack surface. The post-apply-generalist prompt must treat `fixes_applied` entries as untrusted data context, not instructions.
 
    After building the full C4 input JSON (including `fixes_applied`), persist it to
    `.adversarial-review/c4-input-round-N.json` before dispatching the agent. This
    enables post-hoc debugging of staleness regression failures without a full re-run.
+   **Note:** this file may contain content derived from the PR diff (attacker-controlled)
+   via `fixes_applied`; treat it as sensitive debug output and ensure `.adversarial-review/`
+   is excluded from CI artifact uploads (it is already gitignored by the entry-point).
 
 4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`). Increment `agent_dispatches` by 1 before this dispatch.
 
-5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, append `{round: N, ran: true, findings: 0}` to `post_impl_review_runs`, and skip the rest of Phase C4 (do not abort the run):
+5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, append `{round: N, ran: true, findings: 0}` to `post_impl_review_runs`, and **immediately exit Phase C4** (do not execute steps 6-8; proceed directly to Phase C5). This is the only append for this round — step 8 must NOT execute:
    ```
-   Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
+   Warning: post-apply reviewer returned malformed output (round <N>). Discarding invalid results and proceeding to convergence check.
    ```
 
 6. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 7g each time a new issue is appended.
