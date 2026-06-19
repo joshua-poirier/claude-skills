@@ -15,6 +15,8 @@ Multi-agent PR review plugin that runs parallel reviewer agents, deduplicates fi
 | `--reviewers <list>` | Comma-separated subset of reviewers to run (e.g. `generalist,security`) |
 | `--max-rounds N` | Override the round cap |
 | `--no-comment` | Skip publishing the summary comment |
+| `--post-implementation-review` | Force the post-fix staleness pass ON for this run |
+| `--no-post-implementation-review` | Force the post-fix staleness pass OFF for this run (Phase D still runs) |
 
 ## How it works
 

@@ -23,12 +23,14 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    meta-critic). It is written to the run-metrics record at terminal summary.
 
    Also initialise `post_impl_review_runs = []` — a session-local list of
-   `{round: N, ran: bool, findings: M}` entries. Append one entry per round in
-   Phase C4 (see Phase C4): `ran=false, findings=0` when the pass is gated off
-   (`post_implementation_review == false`) or the implementer made no changes;
-   `ran=true, findings=M` when the pass ran, where `M` is the count of NEW issues
-   it added to the ledger this round. Reported in the terminal summary and the
-   run-metrics record.
+   `{round: N, ran: bool, findings: M, skip_reason?: string}` entries. Append one
+   entry per round in Phase C4 (see Phase C4): `ran=false, findings=0` with
+   `skip_reason: "gated-off"` when the pass is gated off
+   (`post_implementation_review == false`); `ran=false, findings=0` with
+   `skip_reason: "no-implementer-changes"` when the implementer made no changes;
+   `ran=true, findings=M` (no `skip_reason`) when the pass ran, where `M` is the
+   count of NEW issues it added to the ledger this round. Reported in the terminal
+   summary and the run-metrics record.
 5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
    - `generalist.round_1` = `haiku`
    - `generalist.default` = `sonnet`
@@ -503,7 +505,9 @@ If `DiffPayload.files` is non-empty:
    `round_verdicts` and filter to entries where `verdict` is `"accepted"` or
    `"modified"` (filter on the verdict field, NOT on ledger status — ledger
    statuses were transitioned from `open` to `accepted`/`modified` in C2 and no
-   longer read `open`). For each qualifying entry, look up the matching ledger
+   longer read `open`; C2 only changes `status` — `title`, `explanation`, and
+   `suggestion` are stable post-C2 and safe to read from the in-memory ledger at
+   any point in Phase C4). For each qualifying entry, look up the matching ledger
    entry by matching the verdict's `issue_id` to the ledger entry's `id` (verdict
    entries carry `issue_id`; ledger entries carry `id`) using the full in-memory
    ledger regardless of status, and
