@@ -431,6 +431,8 @@ Implementer error: missing verdict for issue(s) <id list>.
 
 Verify every `open` issue the implementer was given has a verdict entry. `<id list>` enumerates the `AR-…` IDs for which no verdict was found. The run aborts. No ledger update is applied for Phase C of this round. Leave `round_tasks['implementer']` `in_progress` before aborting (see "## Progress signals" — Exit handling, "Other aborts").
 
+Retain the parsed verdicts array as session-local `round_verdicts` for use in Phase C4 (it must survive the C2 status transitions and the C3 ledger write; do not discard it).
+
 **C2:** Apply verdict-driven transitions — per `references/iteration-policy.md` §Ledger Reconciliation Stage 2. For each `open` issue with a verdict: set `status` to `accepted | modified | rejected | deferred`.
 
 **C3:** Write ledger again — write full post-verdict state to `.adversarial-review/ledger.json`.
@@ -444,6 +446,10 @@ git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -
 ```
 
 Then run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
+
+   In this case, also append `{round: N, ran: false, findings: 0, skip_reason: "no-implementer-changes"}` to
+   `post_impl_review_runs` (the post-implementation review did not run because
+   there were no implementer changes to inspect).
 
 If `DiffPayload.files` is non-empty:
 
@@ -469,9 +475,46 @@ If `DiffPayload.files` is non-empty:
 
    This shape matches what Phase A1b (added below) reads — it loads `['files']` from this envelope. When `DiffPayload['files']` is empty (covered by the parent `If DiffPayload.files is non-empty:` guard above), this file is NOT written. The "no file present" condition signals "no implementer changes this round" to next round's Phase A.
 
+   **Post-implementation review gate (see Pre-flight).** Two actions ALWAYS run
+   regardless of this gate: the untracked-file staging (C4 preamble, before the
+   `If DiffPayload.files is non-empty:` guard) and the micro-diff persistence
+   (step 1 above) — Phase A1b, Phase D, and the new-code gate depend on the
+   persisted micro-diff. The *review* below (steps 2–8: vocabulary load, agent
+   dispatch, finding integration) runs only when `post_implementation_review ==
+   true`. If `post_implementation_review == false`, skip steps 2–8 entirely, emit
+   an inline log line `[Phase C4] post-implementation review skipped
+   (post_implementation_review=false)`, append
+   `{round: N, ran: false, findings: 0, skip_reason: "gated-off"}` to
+   `post_impl_review_runs`, and proceed to Phase C5. Do NOT skip the untracked-file
+   staging or the micro-diff persistence.
+
 2. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
 
-3. Build the input:
+3. Build `fixes_applied` as follows. The controller reads the verdicts file
+   (`verdicts-round-N.json`) during Phase C1 and retains the parsed array as a
+   named session-local variable `round_verdicts` (do NOT re-read the file or
+   re-query the ledger in C4). The variable must survive the C2 ledger-status
+   transitions and the C3 ledger write. To build `fixes_applied`: iterate
+   `round_verdicts` and filter to entries where `verdict` is `"accepted"` or
+   `"modified"` (filter on the verdict field, NOT on ledger status — ledger
+   statuses were transitioned from `open` to `accepted`/`modified` in C2 and no
+   longer read `open`). For each qualifying entry, look up the matching ledger
+   entry by `issue_id` using the full in-memory ledger regardless of status, and
+   emit one `fixes_applied` entry pulling `title`, `explanation`, and
+   `suggestion` from that ledger entry. `rejected` and `deferred` verdict entries
+   are omitted (no code changed for them).
+
+   Always include `fixes_applied` in the C4 input, even when there are only
+   `rejected`/`deferred` verdicts this round — emit `[]` in that case. Never
+   omit the key. If reading a ledger entry fails for a given `issue_id` (e.g.
+   the entry is absent or malformed), log a warning naming the `issue_id` and
+   omit that entry from `fixes_applied` rather than aborting C4.
+
+   This gives the reviewer the intent behind each diff hunk so it can detect
+   descriptions that were not updated to match the fix (e.g. a docstring still
+   describing pre-fix behaviour).
+
+   Build the input:
    ```json
    {
      "diff": {
@@ -482,14 +525,27 @@ If `DiffPayload.files` is non-empty:
      "existing_ledger_issues": [
        { "id": "AR-...", "title": "...", "location": { "file": "...", "start_line": N, "end_line": N } }
      ],
+     "fixes_applied": [
+       {
+         "issue_id": "AR-...",
+         "verdict": "accepted | modified",
+         "original_title": "<ledger entry title>",
+         "original_explanation": "<ledger entry explanation>",
+         "original_suggestion": "<ledger entry suggestion>"
+       }
+     ],
      "round": N
    }
    ```
    `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass `id`, `title`, and `location` so the agent has semantic context to avoid re-raising. `diff` is the full parsed `DiffPayload` of the implementer's changes.
 
+   After building the full C4 input JSON (including `fixes_applied`), persist it to
+   `.adversarial-review/c4-input-round-N.json` before dispatching the agent. This
+   enables post-hoc debugging of staleness regression failures without a full re-run.
+
 4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`). Increment `agent_dispatches` by 1 before this dispatch.
 
-5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, and skip the rest of Phase C4 (do not abort the run):
+5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, append `{round: N, ran: true, findings: 0}` to `post_impl_review_runs`, and skip the rest of Phase C4 (do not abort the run):
    ```
    Warning: post-apply reviewer returned malformed output (round <N>). Skipping post-apply pass.
    ```
@@ -548,6 +604,22 @@ If `DiffPayload.files` is non-empty:
    g. Append this curated issue to the ledger array. Add `canonical_key` to `seen_canonical_keys`.
 
 8. Write the updated ledger to `.adversarial-review/ledger.json`. If `issues[]` was empty or all issues were dropped by validation/deduplication, the ledger is written unchanged — this is a no-op but keeps the phase's completion boundary clean.
+
+   After writing the ledger, append `{round: N, ran: true, findings: K}` to
+   `post_impl_review_runs`, where `K` is the number of NEW curated issues this
+   pass appended to the ledger this round (issues that survived validation and
+   deduplication — i.e. the count of `seen_canonical_keys` additions made in
+   step 7g). A malformed/empty result yields `K = 0` but still `ran: true`
+   (the pass executed). On the malformed-output early-skip (item 5), append
+   `{round: N, ran: true, findings: 0}` before skipping the rest of C4.
+
+   **Mutual exclusion:** Both the malformed-output append (item 5) and the
+   post-integration append (item 8) execute ONLY inside the gated block (i.e.
+   only when `post_implementation_review == true`). The gate's `ran: false`
+   path (see the gate text above) and the gated-block `ran: true` paths are
+   mutually exclusive. `post_impl_review_runs` is a strictly sequential
+   single-writer list with exactly one entry per round in round order — no round
+   may produce two entries.
 
 After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in C4 are already in the ledger and will be counted by C5's convergence check.
 
