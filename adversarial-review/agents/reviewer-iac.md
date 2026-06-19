@@ -48,6 +48,22 @@ Inspect **all IaC files in the diff** (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yam
 
   **Multi-resource and `Resource: "*"` Deny statements:** When a single Deny statement covers multiple ARNs or `Resource: "*"`, apply the family-walk independently per service prefix in the `Action` list. The resource binding does not limit which sibling actions must appear — a missing sibling is still a missing sibling regardless of resource scope.
 
+- **Deny of a runtime-required cross-action/cross-service dependency** — An IAM policy document that **Allows** a write action while, in the same evaluation scope, **explicitly Denies** a *different* action that the allowed write requires at runtime. This is distinct from a same-literal-action Allow/Deny conflict (which set intersection catches): here the two actions differ — often across services — so detecting it requires AWS cross-service authorization knowledge. The document renders valid JSON and passes `terraform validate` and plan-only `terraform test`, but the operation fails at runtime with `AccessDenied`. Check this seed table (extend as new pairs are confirmed with an AWS doc reference or a reproducible runtime failure — do not treat it as exhaustive):
+
+  | Allowed action (context) | Runtime-required action that must NOT be denied |
+  |---|---|
+  | `s3:PutObject` to a bucket using SSE-KMS (an `aws:kms` / `aws_s3_bucket_server_side_encryption_configuration` with a `kms_master_key_id`) | `kms:GenerateDataKey` on the CMK — S3 encrypts with the *caller's* credentials |
+  | `s3:CreateMultipartUpload` to an SSE-KMS bucket | `kms:GenerateDataKey` on the CMK |
+
+  > **Note (informational — do not raise a finding from IaC alone):** `s3:PutObject` for multipart/large objects (≳ 8 MB) also requires `kms:Decrypt` on the CMK at assembly time. Object size at upload time is a runtime property with no corresponding Terraform attribute, so this pairing cannot be detected from a Terraform diff; include it only when direct runtime evidence is available.
+
+  **Before flagging, apply these narrowing checks:**
+  1. **SSE-KMS context must be confirmed in the visible diff.** Raise `high` only when `kms_master_key_id` or `aws:kms` appears in the same diff. If the Deny is present but SSE-KMS encryption cannot be confirmed from the visible diff alone, emit `info` noting that encryption mode is not visible in this diff and a runtime check is recommended.
+  2. **Resource overlap must be confirmed or unresolvable.** Before flagging, check whether the Deny's `Resource` is `*` or overlaps the `kms_master_key_id` referenced in the same diff. If the Deny's `Resource` is determinably scoped to a different CMK, do not raise — no runtime failure occurs for the bucket in scope.
+  3. **SCP / permission-boundary context.** If the policy resource type indicates an SCP (`aws_organizations_policy`) or a permission boundary (resource name includes `boundary`, `guardrail`, or the enclosing module signals boundary usage), downgrade severity to `medium` and phrase the suggestion as "verify with the security team before narrowing or removing the Deny — this may be an intentional guardrail" rather than directing removal.
+
+  Remember AWS evaluation order: **an explicit `Deny` always overrides any `Allow`.** So the fix is to **remove the runtime-required action from the `Deny` statement, or narrow the `Deny`'s `Resource` to exclude the CMK the allowed write uses** — adding an `Allow` does not help. In the finding's `suggestion`, name the exact action to drop from the `Deny`, and recommend `aws iam simulate-principal-policy` (or `simulate-custom-policy`) as the runtime-effectiveness check, since plan-only `terraform test` renders valid JSON and passes and therefore cannot surface this.
+
 - **IAM scope self-reference in CI roles** — When a stack manages its own CI execution roles (bootstrap patterns, self-provisioning runners), verify that the IAM write scope (resource ARN pattern on `iam:UpdateRole`, `iam:UpdateAssumeRolePolicy`, etc.) actually covers the role names being managed. A mismatch (IAM write scoped to `role/prefix-*` while managed roles are named differently) causes silent failures at apply time. Report this as `iac-overly-broad-iam` with a note that the scope is *too narrow* rather than too broad.
 
 - **Missing resource policies** — S3 buckets used for Terraform state or sensitive data without an HTTPS-only bucket policy (`aws:SecureTransport` condition); SNS topics or SQS queues without resource policies where cross-account or service access is configured.
@@ -155,7 +171,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 | Severity | Example |
 |----------|---------|
 | `critical` | Remote state bucket with public access allowed or no encryption at rest |
-| `high` | Missing `prevent_destroy` on a production database; S3 state bucket without HTTPS-only policy; OIDC trust policy missing `job_workflow_ref` allowing any repo workflow to assume the role; `sts:AssumeRoleWithWebIdentity` without `sts:TagSession` causing assumed-role failures |
+| `high` | Missing `prevent_destroy` on a production database; S3 state bucket without HTTPS-only policy; OIDC trust policy missing `job_workflow_ref` allowing any repo workflow to assume the role; `sts:AssumeRoleWithWebIdentity` without `sts:TagSession` causing assumed-role failures; explicit `Deny` of `kms:GenerateDataKey` while the same document Allows `s3:PutObject` to an SSE-KMS bucket (every write fails at runtime with `AccessDenied`) |
 | `medium` | Unpinned provider version in a production stack; sensitive value in a non-sensitive output; `iam:TagRole` without `iam:UntagRole` causing Terraform drift failures; an explicit `Deny` policy that omits sibling actions in a denied family (incomplete write-once/append-only enforcement); backend `region` hardcoded while the bootstrap exposes it as a variable |
 | `low` | Module source using `?ref=main`; `info`-level output exposing non-secret identifiers |
 | `info` | Informational observation with no direct exploitability or Terraform failure risk |
