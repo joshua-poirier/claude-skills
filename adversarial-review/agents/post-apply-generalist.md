@@ -29,7 +29,6 @@ You are called by `skills/review-loop-controller/` once per apply-mode round, af
   "existing_ledger_issues": [
     {
       "id": "AR-20260504T153022-001",
-      "title": "Short title of existing issue",
       "location": { "file": "path/to/file.py", "start_line": 42, "end_line": 45 }
     }
   ],
