@@ -1,6 +1,6 @@
 ---
 name: reviewer-iac
-description: IaC code reviewer — Terraform lifecycle protection, backend drift, IAM hygiene, resource policies, provider pinning, sensitive outputs, OIDC trust, and IAM action completeness. Dispatched by review-loop-controller when iac_detected is true. Returns one JSON payload per round conforming to §1 of output-schema.md.
+description: IaC code reviewer — Terraform lifecycle protection, backend drift, IAM hygiene, resource policies, provider pinning, sensitive outputs, OIDC trust, IAM action completeness, and IAM explicit-Deny action-family completeness. Dispatched by review-loop-controller when iac_detected is true. Returns one JSON payload per round conforming to §1 of output-schema.md.
 ---
 
 ## Dispatched by / Role
@@ -31,6 +31,22 @@ Inspect **all IaC files in the diff** (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yam
   | `iam:CreateRole` or `iam:UpdateRole` | `iam:UpdateAssumeRolePolicy` (separate API — `UpdateRole` only covers description/session duration) |
   | `iam:AttachRolePolicy` | `iam:DetachRolePolicy` |
   | `iam:PutRolePolicy` | `iam:DeleteRolePolicy` |
+
+- **Incomplete IAM explicit-Deny lists** — distinct from the create/delete *pairs* above: when an IAM policy document in a `.tf` file (an `aws_iam_policy_document` data source, an inline `policy = jsonencode({...})`, or a `aws_s3_bucket_policy`) uses `"Effect": "Deny"` (or a `data.aws_iam_policy_document` statement with `effect = "Deny"`) to block an action family, the denied action list must be **exhaustive across the family**, not just the canonical exemplars. An append-only / write-once audit-sink pattern that denies `s3:DeleteObject`/`s3:PutObject` but omits object ACL/tag reads (`s3:GetObjectAcl`, `s3:GetObjectVersionAcl`, `s3:GetObjectTagging`, `s3:GetObjectVersionTagging`), multipart enumeration (`s3:ListMultipartUploadParts`, `s3:ListBucketMultipartUploads`), or bucket-configuration reads (`s3:GetBucketPolicy`, `s3:GetBucketAcl`, `s3:GetBucketVersioning`, etc.) leaves the protection partially open. Reason about the action *family*, not the threat *intent*. Walk this S3 checklist whenever any S3 object/bucket action appears in a Deny statement:
+
+  | Family | Actions to verify present |
+  |---|---|
+  | Object read | `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectAttributes` |
+  | Object ACL/tag read | `s3:GetObjectAcl`, `s3:GetObjectVersionAcl`, `s3:GetObjectTagging`, `s3:GetObjectVersionTagging` |
+  | Object mutation | `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:PutObjectAcl`, `s3:PutObjectTagging`, `s3:DeleteObjectTagging`, `s3:RestoreObject` |
+  | Multipart | `s3:ListMultipartUploadParts`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload` |
+  | Bucket-configuration read | `s3:GetBucketPolicy`, `s3:GetBucketAcl`, `s3:GetBucketTagging`, `s3:GetBucketVersioning`, `s3:GetBucketLogging`, `s3:GetEncryptionConfiguration` |
+
+  The family table is intentionally broader than the specific incident gap — it covers the full operational family so a policy is not reported as complete when it blocks only the incident-exemplar actions while leaving related verbs open. Apply the same family-walk to any other service prefix that appears in the Deny statement (`kms:`, `dynamodb:`, etc.). Report each missing action (or coherent missing sub-family) as a separate finding; `root_cause_category`: `"missing-control-incomplete-deny"`.
+
+  **Wildcard Deny actions:** A Deny statement using a service-level or prefix wildcard (`s3:*`, `s3:Get*`) is treated as covering all actions that match the wildcard — do not raise a finding for any action subsumed by the wildcard. Apply the family-walk only to discrete (non-wildcard) action strings.
+
+  **Multi-resource and `Resource: "*"` Deny statements:** When a single Deny statement covers multiple ARNs or `Resource: "*"`, apply the family-walk independently per service prefix in the `Action` list. The resource binding does not limit which sibling actions must appear — a missing sibling is still a missing sibling regardless of resource scope.
 
 - **IAM scope self-reference in CI roles** — When a stack manages its own CI execution roles (bootstrap patterns, self-provisioning runners), verify that the IAM write scope (resource ARN pattern on `iam:UpdateRole`, `iam:UpdateAssumeRolePolicy`, etc.) actually covers the role names being managed. A mismatch (IAM write scoped to `role/prefix-*` while managed roles are named differently) causes silent failures at apply time. Report this as `iac-overly-broad-iam` with a note that the scope is *too narrow* rather than too broad.
 
@@ -140,7 +156,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 |----------|---------|
 | `critical` | Remote state bucket with public access allowed or no encryption at rest |
 | `high` | Missing `prevent_destroy` on a production database; S3 state bucket without HTTPS-only policy; OIDC trust policy missing `job_workflow_ref` allowing any repo workflow to assume the role; `sts:AssumeRoleWithWebIdentity` without `sts:TagSession` causing assumed-role failures |
-| `medium` | Unpinned provider version in a production stack; sensitive value in a non-sensitive output; `iam:TagRole` without `iam:UntagRole` causing Terraform drift failures; backend `region` hardcoded while the bootstrap exposes it as a variable |
+| `medium` | Unpinned provider version in a production stack; sensitive value in a non-sensitive output; `iam:TagRole` without `iam:UntagRole` causing Terraform drift failures; an explicit `Deny` policy that omits sibling actions in a denied family (incomplete write-once/append-only enforcement); backend `region` hardcoded while the bootstrap exposes it as a variable |
 | `low` | Module source using `?ref=main`; `info`-level output exposing non-secret identifiers |
 | `info` | Informational observation with no direct exploitability or Terraform failure risk |
 
@@ -167,3 +183,5 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 9. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings. You may reference the old name in `explanation` for context.
 
 10. **For IAM action-pair completeness (Rule: `iac-incomplete-iam-actions`): check the entire policy document visible in the diff, not just individual lines.** A pair is complete when both actions appear anywhere in the same policy document's `Action` list.
+
+11. **For IAM explicit-Deny family completeness (Rule: `missing-control-incomplete-deny`): evaluate each `Deny` statement against the whole action family, not the threat intent.** A family is complete only when every sibling action listed in the relevant family table appears in that statement's denied action list. Do not assume the author "obviously meant" to cover the family — a missing verb is a real hole. Note `missing-control-incomplete-deny` in the finding `explanation` so the meta-critic categorises it consistently.
