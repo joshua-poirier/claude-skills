@@ -21,6 +21,14 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    (each main-round reviewer, the main-round meta-critic, the implementer
    invocation, the post-apply generalist, each Phase D reviewer, the Phase D
    meta-critic). It is written to the run-metrics record at terminal summary.
+
+   Also initialise `post_impl_review_runs = []` — a session-local list of
+   `{round: N, ran: bool, findings: M}` entries. Append one entry per round in
+   Phase C4 (see Phase C4): `ran=false, findings=0` when the pass is gated off
+   (`post_implementation_review == false`) or the implementer made no changes;
+   `ran=true, findings=M` when the pass ran, where `M` is the count of NEW issues
+   it added to the ledger this round. Reported in the terminal summary and the
+   run-metrics record.
 5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
    - `generalist.round_1` = `haiku`
    - `generalist.default` = `sonnet`
