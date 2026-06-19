@@ -84,3 +84,9 @@ After handling every open issue, write the complete verdict array to `verdicts_p
 ```
 
 **Every open issue MUST have a verdict entry in this file.** Missing verdicts cause the controller to fail the round. The controller reads this file in phase C to apply verdict-driven ledger transitions — writing directly to `ledger.json` is never correct.
+
+> The controller also feeds your `accepted`/`modified` verdicts (with the
+> original issue text) to the post-implementation review pass (Phase C4), which
+> checks whether your fixes left any docstring, comment, error message, or
+> related code describing the pre-fix behaviour. Keeping prose in sync with the
+> code you change reduces findings on that pass.
