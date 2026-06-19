@@ -36,7 +36,7 @@ This is a thin shim. Its only jobs are **parse → init → hand off**. Do not p
 
 Note: `--no-post-implementation-review` disables only the Phase C4 staleness pass;
 the Phase D micro-diff pass (post-implementer re-engagement, issue #124) runs
-regardless and is not affected by this flag. See Decision D3.
+regardless and is not affected by this flag.
 
 If no arguments are provided, apply defaults from `.adversarial-review.yaml` or built-in defaults.
 
