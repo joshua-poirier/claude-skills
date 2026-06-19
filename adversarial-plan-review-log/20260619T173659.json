@@ -7,7 +7,7 @@
   "outcome": "revised",
   "tokens": null,
   "detail": {
-    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/davao-v1/docs/plans/2026-06-19-iam-explicit-deny-completeness.md",
+    "plan_path": "docs/plans/2026-06-19-iam-explicit-deny-completeness.md",
     "reviewers_configured": [
       "completeness",
       "feasibility",
