@@ -58,3 +58,17 @@ def test_iac_describes_removal_detection():
 
 def test_iac_references_new_slug():
     assert NEW_SLUG in _read(IAC), f"reviewer-iac.md must reference `{NEW_SLUG}`"
+
+
+DOMAINS = REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md"
+META_CRITIC = REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md"
+
+
+def test_new_slug_in_vocabulary():
+    assert NEW_SLUG in _read(DOMAINS), f"controlled vocabulary must define `{NEW_SLUG}`"
+
+
+def test_meta_critic_pins_new_slug():
+    assert NEW_SLUG in _read(META_CRITIC), (
+        "meta-critic must pin the removed-lifecycle-protection category for stable canonical_key"
+    )
