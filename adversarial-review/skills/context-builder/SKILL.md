@@ -242,13 +242,33 @@ This step is enrichment only. If any step fails, omit the field silently and con
 
 **Limitations:** Checks `[project.dependencies]`, `[project.optional-dependencies]`, and `[dependency-groups]` (PEP 735 / uv). Does not check `[tool.poetry.dependencies]` — projects using Poetry format will be skipped entirely to avoid false positives. Packages where the import name differs from the PyPI name (e.g. `PIL` → `Pillow`, `cv2` → `opencv-python`) will produce false-positive findings. The generalist reviewer may use judgment to dismiss false positives it can verify from the diff.
 
+## Step 9d — Detect removed lifecycle protection (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/check_lifecycle_protection_removal.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, emit a single-line note and skip this step (enrichment only, not a gate):
+   ```
+   [lifecycle-protection-scan] script not found at <path> — skipping enrichment
+   ```
+2. Call `check_lifecycle_protection_removal(raw_diff_text)` from that script, passing the RAW `git diff <base_ref>` text captured in Step 2 — **not** `diff_payload`. Unlike Steps 9b and 9c, which operate on `diff_payload`, this step requires the raw diff because `parse_diff()` drops removed (`-`) lines for modified files, so a removed `prevent_destroy = true` line is not present in `diff_payload` at all. The function scans removed (`-`) lines in Terraform files (`.tf`, `.tfvars`, `.tf.json`) for `prevent_destroy = true`, `deletion_protection = true`, or `termination_protection = true`, and anchors each finding to a nearby new-side line so the controller's fingerprinting can resolve it.
+3. If the result list is non-empty, set `lifecycle_protection_removals = result` and include it in the returned `diff_payload` (see Step 10). This mirrors the placement of `shared_symbols` and `dependency_gaps` — all live inside `diff_payload`, not as top-level fields.
+4. If the result is empty, omit `lifecycle_protection_removals` entirely — do not set it to `[]`. If any exception is raised, emit a single-line note and omit the field:
+   ```
+   [lifecycle-protection-scan] error: <exception> — skipping enrichment
+   ```
+   This logging lets operators distinguish "no removals found" (silent omission) from "enrichment crashed" (logged note).
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }] },
   "architecture_docs": [...],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
@@ -267,6 +287,8 @@ The `iac_detected` field is always present (true or false). It is never omitted.
 The `iac_ci_detected` field is always present (true or false). It is never omitted.
 
 The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
+
+The `lifecycle_protection_removals` field is optional. Omit it entirely (do not set to `[]`) when no removed protection lines were found or when the step was skipped.
 
 ## Important constraints
 

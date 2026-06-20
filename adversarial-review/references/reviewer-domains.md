@@ -134,6 +134,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | Value | Meaning |
 |---|---|
 | `iac-missing-lifecycle-protection` | Stateful resource (database, state bucket, DNS zone) lacks `lifecycle { prevent_destroy = true }` or equivalent deletion protection flag |
+| `iac-removed-lifecycle-protection` | A diff hunk removes an existing `prevent_destroy = true`, `deletion_protection = true`, or `termination_protection = true` line from a resource already in the tree, stripping a deliberately-added destroy guard. Distinct from `iac-missing-lifecycle-protection` (which is missing-on-new): here a control that existed is being deleted, which is higher-risk. Detected deterministically by context-builder's raw-diff scan because removed lines are not present in the parsed diff payload |
 | `iac-backend-drift` | Backend configuration values (region, bucket, key, dynamodb_table) diverge from the variables or outputs that configure them elsewhere in the same stack |
 | `iac-missing-resource-policy` | Storage or messaging resource (S3, SNS, SQS) lacks a required policy (e.g., HTTPS-only enforcement on an S3 bucket used for Terraform state) |
 | `iac-overly-broad-iam` | IAM permission policy grants `*` actions or `*` resources on new resources, or trust policy lacks required condition keys to restrict who can assume the role |
