@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "run_id": "20260619T214115",
+  "ts": "2026-06-19T22:01:25Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/jakarta-v3/docs/plans/2026-06-19-iac-kms-lifecycle-removal.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 22,
+      "by_severity": {
+        "critical": 0,
+        "high": 5,
+        "medium": 12,
+        "low": 5,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 16,
+      "modified": 3,
+      "rejected": 3,
+      "deferred": 0
+    }
+  }
+}
