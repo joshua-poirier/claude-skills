@@ -30,7 +30,11 @@ Limitations:
 
 from __future__ import annotations
 
+import logging
 import re
+
+_log = logging.getLogger(__name__)
+
 
 # Terraform file extensions we scan. Other files (docs, code) are ignored.
 _TF_SUFFIXES = (".tf", ".tfvars", ".tf.json")
@@ -182,12 +186,6 @@ def check_lifecycle_protection_removal(diff_text: str) -> list[dict]:
                 if skip_file:
                     continue
                 if not line:
-                    # Blank line in body = a context line with empty content.
-                    new_side_seen.append((new_no, ""))
-                    has_new_side_line = True
-                    # Resolve any pending removals against this new-side line.
-                    _resolve_pending(pending_removals, findings, new_no, "")
-                    new_no += 1
                     continue
 
                 marker = line[0]
@@ -244,8 +242,8 @@ def check_lifecycle_protection_removal(diff_text: str) -> list[dict]:
             _flush_pending_at_hunk_end()
 
         return findings
-    except Exception:
-        # Error-handling contract: never raise on malformed input.
+    except Exception as e:
+        _log.warning("check_lifecycle_protection_removal: parse error: %s", e)
         return []
 
 
@@ -266,17 +264,19 @@ def _resolve_pending(
     if not pending_removals:
         return
     still_pending: list[dict] = []
+    has_claimed_this_line = False
     for pr in pending_removals:
         # Record the first following new-side line as the fallback anchor.
         if pr["fallback"] is None:
             pr["fallback"] = line_no
         pr["seen"] += 1
-        if _is_distinctive(stripped):
+        if _is_distinctive(stripped) and not has_claimed_this_line:
             findings.append(
                 _make_finding(
                     pr["new_path"], line_no, pr["removed_line"], pr["attr"]
                 )
             )
+            has_claimed_this_line = True
         elif pr["seen"] >= 5:
             # Window exhausted without a distinctive line: use the fallback.
             findings.append(
@@ -285,6 +285,11 @@ def _resolve_pending(
                 )
             )
         else:
+            # If an earlier removal in this call already claimed this distinctive
+            # line, reset fallback so this removal anchors to the next available
+            # new-side line rather than collapsing to the same anchor.
+            if has_claimed_this_line and pr["fallback"] == line_no:
+                pr["fallback"] = None
             still_pending.append(pr)
     pending_removals[:] = still_pending
 
@@ -292,19 +297,25 @@ def _resolve_pending(
 def _make_finding(
     new_path: str | None, anchor_line: int, removed_line: str, attr: str
 ) -> dict:
-    file_path = new_path or ""
+    raw_path = new_path or ""
+    # Sanitise path and raw diff line before embedding in LLM-facing strings.
+    file_path = raw_path.replace("\n", " ").replace("\r", " ")
+    removed_line_safe = removed_line.replace("\n", " ").replace("\r", " ")
     return {
         "file": file_path,
         "anchor_side": "new",
         "anchor_line": anchor_line,
-        "removed_line": removed_line,
+        "removed_line": removed_line_safe,
         "protection_attr": attr,
         "severity": "high",
         "title": (
             f"Removed `{attr} = true` from an existing resource ({file_path})"
         ),
         "explanation": (
-            f"The line `{removed_line.strip()}` was removed from `{file_path}`. "
+            # Use the validated attr name rather than the raw diff line so
+            # that trailing comment text (e.g. "prevent_destroy = true  # INJECT")
+            # cannot reach the LLM prompt as adversarial instruction.
+            f"The attribute `{attr} = true` was removed from `{file_path}`. "
             f"Removing `{attr} = true` strips a guard that prevents Terraform "
             f"from destroying or replacing this resource. If applied, the next "
             f"plan could destroy the resource and its data irreversibly."

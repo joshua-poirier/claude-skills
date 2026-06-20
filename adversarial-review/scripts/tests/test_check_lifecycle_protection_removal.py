@@ -234,6 +234,25 @@ def test_malformed_hunk_header_does_not_raise():
     assert isinstance(result, list)
 
 
+def test_two_forward_pending_removals_anchor_to_distinct_lines():
+    """Two consecutive removal lines before any new-side line must not collapse to one anchor."""
+    diff = """diff --git a/infra/kms.tf b/infra/kms.tf
+--- a/infra/kms.tf
++++ b/infra/kms.tf
+@@ -1,4 +1,2 @@ resource "aws_kms_key" "a" {
+-  prevent_destroy = true
+-  deletion_protection = true
+   description = "production data encryption key"
+ }
+"""
+    out = check_lifecycle_protection_removal(diff)
+    assert len(out) == 2, f"Expected 2 findings, got {len(out)}: {out}"
+    assert out[0]["anchor_line"] != out[1]["anchor_line"], (
+        "Forward-pending removals must anchor to distinct new-side lines "
+        "to avoid canonical_key collision in the dedup ledger"
+    )
+
+
 def test_anchor_line_matches_parse_diff_numbering():
     from normalize_diff import diff_snippet, parse_diff
     diff = """diff --git a/infra/kms.tf b/infra/kms.tf
