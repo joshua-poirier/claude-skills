@@ -19,10 +19,13 @@ Limitations:
   the same new-side line; we pick the most distinctive nearby line within a
   5-line window to reduce (but not fully eliminate) collisions in the dedup
   ledger.
-- Pure-deletion hunks (`new_len == 0`, no new-side lines at all) are skipped:
-  there is no new-side line to anchor to, and we deliberately do NOT implement
-  an `anchor_side="old"` fallback because `parse_diff` would not retain those
-  lines for a modified file anyway.
+- Pure-deletion hunks (`new_len == 0`, no new-side lines at all) are skipped
+  explicitly when the hunk header carries a new-side count of 0: there is no
+  new-side line to anchor to, and we deliberately do NOT implement an
+  `anchor_side="old"` fallback because `parse_diff` would not retain those lines
+  for a modified file anyway. A hunk whose new-side count is implicit (e.g.
+  `@@ -5,3 +8 @@`) defaults to a new length of 1 and is NOT treated as a
+  pure-deletion hunk.
 """
 
 from __future__ import annotations
@@ -161,8 +164,19 @@ def check_lifecycle_protection_removal(diff_text: str) -> list[dict]:
                 new_start = int(m.group(3))
                 new_len = int(m.group(4)) if m.group(4) is not None else 1
                 new_no = new_start
-                in_hunk = True
                 _reset_hunk_state()
+                if new_len == 0:
+                    # Documented pure-deletion case (issue #169 gap 2): the
+                    # hunk's new side has zero lines, so it only destroys
+                    # content (resource destruction, out of scope) and has no
+                    # resolvable new-side anchor. Deactivate the hunk so its
+                    # `-` body lines are skipped. NOTE: an *implicit* new-side
+                    # count (e.g. `@@ -5,3 +8 @@`) defaults new_len to 1 and is
+                    # NOT caught here. The implicit drop below (no new-side line
+                    # -> pending removals discarded) remains as a safety net.
+                    in_hunk = False
+                    continue
+                in_hunk = True
 
             elif in_hunk:
                 if skip_file:

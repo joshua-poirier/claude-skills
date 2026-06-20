@@ -146,7 +146,7 @@ diff --git a/infra/db.tf b/infra/db.tf
 
 
 def test_anchor_line_with_no_newline_eof_marker():
-    from normalize_diff import parse_diff, diff_snippet
+    from normalize_diff import diff_snippet, parse_diff
     diff = """diff --git a/infra/kms.tf b/infra/kms.tf
 --- a/infra/kms.tf
 +++ b/infra/kms.tf
@@ -235,7 +235,7 @@ def test_malformed_hunk_header_does_not_raise():
 
 
 def test_anchor_line_matches_parse_diff_numbering():
-    from normalize_diff import parse_diff, diff_snippet
+    from normalize_diff import diff_snippet, parse_diff
     diff = """diff --git a/infra/kms.tf b/infra/kms.tf
 --- a/infra/kms.tf
 +++ b/infra/kms.tf
