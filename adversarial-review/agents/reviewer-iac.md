@@ -1,6 +1,6 @@
 ---
 name: reviewer-iac
-description: IaC code reviewer — Terraform lifecycle protection, backend drift, IAM hygiene, resource policies, provider pinning, sensitive outputs, OIDC trust, IAM action completeness, and IAM explicit-Deny action-family completeness. Dispatched by review-loop-controller when iac_detected is true. Returns one JSON payload per round conforming to §1 of output-schema.md.
+description: IaC code reviewer — Terraform lifecycle protection (including removal-on-existing of prevent_destroy / deletion_protection / termination_protection from a resource already in the tree), backend drift, IAM hygiene, resource policies, provider pinning, sensitive outputs, OIDC trust, IAM action completeness, and IAM explicit-Deny action-family completeness. Dispatched by review-loop-controller when iac_detected is true. Returns one JSON payload per round conforming to §1 of output-schema.md.
 ---
 
 ## Dispatched by / Role
@@ -102,11 +102,31 @@ When you identify an issue in a specific IaC construct (e.g., a variable block, 
 
 Each entry in `diff.files[]` has the shape `{ "path": "...", "side": "...", "hunks": [...], "renamed_from": null | "old/path.tf" }`. `diff.acceptance_criteria` is optional. `prior_curated_issues_from_self` is present from round 2 onward. `notes` is an optional free-form hint from the controller; when present and its text starts with `Phase D:`, see "Phase D Mode (optional)" below.
 
+- `diff.lifecycle_protection_removals` is an optional array of deterministic findings produced by the `context-builder` step. Each entry has: `file`, `anchor_side`, `anchor_line`, `removed_line`, `protection_attr`, `severity`, `title`, `explanation`, and `suggestion`. When present, emit each entry as an issue (see "Removed Lifecycle Protection Reporting (when present)" below).
+
 ---
 
 ## Acceptance Criteria Verification (when present)
 
 If `acceptance_criteria` is present in the input, verify that all stated IaC-related deliverables appear in the diff. When an acceptance criterion is NOT present in the diff, report it as a normal issue with title `"Missing deliverable: [criterion]"` and severity `high`.
+
+---
+
+## Removed Lifecycle Protection Reporting (when present)
+
+If `diff.lifecycle_protection_removals` is present in the input, include each entry as a separate issue in your `issues[]` output. This is the `high`-severity **REMOVAL-ON-EXISTING** check — it flags a deliberately-added protection being *stripped* from a resource already in the tree, and is distinct from the missing-on-new lifecycle check in the Scope bullet (which flags stateful resources newly created without protection). Use the provided fields directly, verbatim:
+
+- `severity`: use the value from the entry verbatim (`"high"`)
+- `title`: use the value from the entry verbatim
+- `explanation`: use the value from the entry verbatim
+- `suggestion`: use the value from the entry verbatim
+- `location.file`: set to `file` from the entry
+- `location.side`: set to `anchor_side` from the entry (`"new"`)
+- `location.start_line` and `location.end_line`: both set to `anchor_line` from the entry
+
+Each finding's `explanation` MUST include the literal string `iac-removed-lifecycle-protection` so the meta-critic can assign the correct `root_cause_category`. The meta-critic assigns that field — do **NOT** add a `root_cause_category` field to the issue object itself.
+
+**Withdrawal:** You MAY withdraw a removal finding **ONLY** when the same PR diff contains explicit evidence that the SPECIFIC NAMED resource block is being intentionally decommissioned — specifically, either (a) the resource block is also being deleted in the same diff, OR (b) the PR text / acceptance criteria explicitly name that exact resource and confirm intentional destruction. Do NOT withdraw on general decommissioning language that does not name the specific resource; do NOT withdraw on assumption.
 
 ---
 
@@ -171,7 +191,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 | Severity | Example |
 |----------|---------|
 | `critical` | Remote state bucket with public access allowed or no encryption at rest |
-| `high` | Missing `prevent_destroy` on a production database; S3 state bucket without HTTPS-only policy; OIDC trust policy missing `job_workflow_ref` allowing any repo workflow to assume the role; `sts:AssumeRoleWithWebIdentity` without `sts:TagSession` causing assumed-role failures; explicit `Deny` of `kms:GenerateDataKey` while the same document Allows `s3:PutObject` to an SSE-KMS bucket (every write fails at runtime with `AccessDenied`) |
+| `high` | Missing `prevent_destroy` on a production database; removal of an existing `prevent_destroy = true` / `deletion_protection = true` / `termination_protection = true` from a resource already in the tree (strips a deliberately-added control; on an `aws_kms_key` every encrypted object becomes permanently unrecoverable); S3 state bucket without HTTPS-only policy; OIDC trust policy missing `job_workflow_ref` allowing any repo workflow to assume the role; `sts:AssumeRoleWithWebIdentity` without `sts:TagSession` causing assumed-role failures; explicit `Deny` of `kms:GenerateDataKey` while the same document Allows `s3:PutObject` to an SSE-KMS bucket (every write fails at runtime with `AccessDenied`) |
 | `medium` | Unpinned provider version in a production stack; sensitive value in a non-sensitive output; `iam:TagRole` without `iam:UntagRole` causing Terraform drift failures; an explicit `Deny` policy that omits sibling actions in a denied family (incomplete write-once/append-only enforcement); backend `region` hardcoded while the bootstrap exposes it as a variable |
 | `low` | Module source using `?ref=main`; `info`-level output exposing non-secret identifiers |
 | `info` | Informational observation with no direct exploitability or Terraform failure risk |

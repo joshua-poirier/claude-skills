@@ -36,3 +36,25 @@ def test_iac_lists_irreversible_stateful_resource(resource_type: str) -> None:
         f"reviewer-iac.md must list `{resource_type}` in the lifecycle-protection "
         f"resource set (issue #169 Gap 1)"
     )
+
+
+NEW_SLUG = "iac-removed-lifecycle-protection"
+
+
+def test_iac_consumes_lifecycle_protection_removals_field():
+    text = _read(IAC)
+    assert "lifecycle_protection_removals" in text, (
+        "reviewer-iac.md must document consuming the lifecycle_protection_removals "
+        "enrichment field (issue #169 Gap 2)"
+    )
+
+
+def test_iac_describes_removal_detection():
+    text = _read(IAC).lower()
+    # the prompt must describe flagging REMOVAL of an existing protection, not just missing-on-new
+    assert "remov" in text and "prevent_destroy" in text
+    assert "deletion_protection" in text and "termination_protection" in text
+
+
+def test_iac_references_new_slug():
+    assert NEW_SLUG in _read(IAC), f"reviewer-iac.md must reference `{NEW_SLUG}`"
