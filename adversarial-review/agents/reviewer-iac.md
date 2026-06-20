@@ -114,17 +114,17 @@ If `acceptance_criteria` is present in the input, verify that all stated IaC-rel
 
 ## Removed Lifecycle Protection Reporting (when present)
 
-If `diff.lifecycle_protection_removals` is present in the input, include each entry as a separate issue in your `issues[]` output. This is the `high`-severity **REMOVAL-ON-EXISTING** check — it flags a deliberately-added protection being *stripped* from a resource already in the tree, and is distinct from the missing-on-new lifecycle check in the Scope bullet (which flags stateful resources newly created without protection). Use the provided fields directly, verbatim:
+If `diff.lifecycle_protection_removals` is present in the input, include each entry as a separate issue in your `issues[]` output. This is the `high`-severity **REMOVAL-ON-EXISTING** check — it flags a deliberately-added protection being *stripped* from a resource already in the tree, and is distinct from the missing-on-new lifecycle check in the Scope bullet (which flags stateful resources newly created without protection). Use the provided fields directly (verbatim, except for the `explanation` marker noted below):
 
 - `severity`: use the value from the entry verbatim (`"high"`)
 - `title`: use the value from the entry verbatim
-- `explanation`: use the value from the entry verbatim
+- `explanation`: use the provided `explanation` text, and ensure the literal marker `iac-removed-lifecycle-protection` is present — if the provided text does not already contain it, **append** it as a trailing ` [iac-removed-lifecycle-protection]` tag.
 - `suggestion`: use the value from the entry verbatim
 - `location.file`: set to `file` from the entry
 - `location.side`: set to `anchor_side` from the entry (`"new"`)
 - `location.start_line` and `location.end_line`: both set to `anchor_line` from the entry
 
-Each finding's `explanation` MUST include the literal string `iac-removed-lifecycle-protection` so the meta-critic can assign the correct `root_cause_category`. The meta-critic assigns that field — do **NOT** add a `root_cause_category` field to the issue object itself.
+The meta-critic assigns `root_cause_category = iac-removed-lifecycle-protection` PRIMARILY from the title pattern `Removed \`...\` from an existing resource` (analogous to its dependency-gap title rule); the appended marker in the explanation is a redundant secondary signal. The meta-critic assigns that field — do **NOT** add a `root_cause_category` field to the issue object itself.
 
 **Withdrawal:** You MAY withdraw a removal finding **ONLY** when the same PR diff contains explicit evidence that the SPECIFIC NAMED resource block is being intentionally decommissioned — specifically, either (a) the resource block is also being deleted in the same diff, OR (b) the PR text / acceptance criteria explicitly name that exact resource and confirm intentional destruction. Do NOT withdraw on general decommissioning language that does not name the specific resource; do NOT withdraw on assumption.
 
