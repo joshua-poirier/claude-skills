@@ -231,13 +231,18 @@ Include `implementer_changes_this_round` only when `implementer_changes_this_rou
     "base_ref": "...",
     "round": 1,
     "files": [...],
-    "acceptance_criteria": [...]  // optional, present only if context-builder found linked issue
+    "acceptance_criteria": [...],  // optional, present only if context-builder found linked issue
+    "lifecycle_protection_removals": [...]  // optional, present only if context-builder found removed protection lines; consumed by reviewer-iac
   },
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "prior_curated_issues_from_self": "<open issues attributable to iac, if re-running>",
   "round": N
 }
 ```
+
+`diff.lifecycle_protection_removals` is optional; it is present only when context-builder's Step 9d found removed lifecycle-protection lines (`prevent_destroy`/`deletion_protection`/`termination_protection` set to `true` and deleted in the diff). It is consumed by `reviewer-iac`. Mirror the placement of the generalist's `diff.dependency_gaps` — both are optional deterministic enrichments nested inside the `diff` object.
+
+**Known limitation (Phase D):** Phase D (post-implementer fix-commit dispatch) builds its micro-diff from `git diff <prior_round_baseline>` and dispatches reviewers directly (see Phase D below), without re-running `context-builder` or its enrichment scripts. So `check_lifecycle_protection_removal` is never executed on implementer micro-diffs — an implementer that strips `prevent_destroy` while applying a fix in Phase D will not be caught. This is an accepted limitation of the enrichment-only architecture (also recorded in the CHANGELOG).
 
 **iac_ci input:**
 ```json
