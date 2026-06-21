@@ -209,3 +209,21 @@ This script is required to parse the diff. See adversarial-review/scripts/README
 ```
 
 Do not fall back to manual diff assembly. Do not dispatch any reviewer. Truncated diff content produces false positives and false negatives that are worse than an explicit failure.
+
+---
+
+## 17. Phantom Diff Capture (Working-Tree Divergence)
+
+**Phase:** `context-builder` Step 4a (before reviewer dispatch)
+
+**Condition:** After the diff is parsed, one or more `side: "new"` files in `diff_payload` do not match the corresponding working-tree file when `verify_diff_capture(diff_payload, repo_root=<repo_root>)` from `adversarial-review/scripts/verify_diff_capture.py` returns a non-empty list; or the file count in `diff_payload["files"]` is less than the count from `git diff --name-only <base_ref>` (silent trailing-file truncation). A large diff truncated during capture, or a transient parse/transcription error, yields *phantom* content: wrong line numbers, missing functions, or a whole file version that is not on disk. Every finding a reviewer emits against phantom content is later discarded by the meta-critic (which reads the working tree to validate locations), so the round is burned with zero net output.
+
+**Action:** Run a file-count cross-check (`git diff --name-only <base_ref>`) and call `verify_diff_capture(diff_payload, repo_root=<repo_root>)`. If either check finds a divergence, recapture once via a fresh Bash invocation of `git diff <base_ref>`, re-run `parse_diff()`, and re-check. If the divergence clears, continue with the recaptured payload. If it persists, abort **before dispatching any reviewer**:
+
+```
+Diff capture is unreliable: the parsed diff does not match the working tree for the following file(s):
+  - <path>: <reason> — <detail>
+If the diverging file(s) are large, reduce `limits.max_diff_lines` in `.adversarial-review.yaml` or split the branch into smaller PRs — deterministic size-driven truncation will recur on every run. Otherwise, re-run /adversarial-review once to retry a transient capture error.
+```
+
+List one line per divergence record (`path`, `reason`, `detail`). No agents are dispatched and no review output is written. This is a hard gate — handing phantom content to reviewers wastes the entire round's reviewer budget. Detection is upstream in `context-builder` so it happens before reviewers are dispatched; the meta-critic's working-tree validation is the after-the-fact backstop this gate front-runs. The `context-builder` skill references this condition as FM-17.

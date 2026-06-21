@@ -102,6 +102,55 @@ If the file **is found**, call `parse_diff()` using that absolute path to parse 
 
 Each `FileEntry` in `files` includes a `renamed_from` field. When a file was renamed, `path` is the new filename and `renamed_from` is the old filename. For all other files, `renamed_from` is `null`. `path` is always the canonical identifier for the file — reviewers MUST use `path` (not `renamed_from`) as `location.file` in any findings. `renamed_from` is informational context only and may be referenced in a finding's `explanation` to help readers understand the change.
 
+## Step 4a — Verify diff capture against the working tree
+
+The parsed payload's new-side content must match the actual working-tree files. A large diff or a transient parse/transcription error during capture can produce a *phantom* payload — content that is not in the tree — which wastes an entire review round because the meta-critic discards every phantom-based finding after reviewers have already spent their budget (FM-17 in `adversarial-review/references/failure-modes.md`). Detect this **before dispatching any reviewer**.
+
+Resolve the script path the same way as Step 4:
+
+```
+<base_dir>/../../scripts/verify_diff_capture.py
+```
+
+Use the Read tool to confirm the file exists at that path. If it is **not found**, abort immediately — `verify_diff_capture.py` is committed by Task 1 in the same controlled scripts directory as `normalize_diff.py` (absent == corrupted install), consistent with how those scripts are treated:
+
+```
+[diff-capture-verify] fatal: verify_diff_capture.py not found at <path> — aborting (install may be incomplete). Re-clone or restore the scripts directory.
+```
+
+Do NOT skip silently: a missing script means the FM-17 gate is entirely disabled, which re-opens #214 with no protection and only an easily-missed log line.
+
+If found, call `verify_diff_capture(diff_payload, repo_root=<repo_root>)` from that script, passing the repository root directory so the helper can resolve repo-relative file paths without CWD-sensitivity. It reads each new-side file from disk and compares it (trailing-whitespace-stripped, preserving leading indentation) against the recorded hunk content, returning a list of divergence records — empty when the capture is faithful. Deleted files (`side: "old"`) and content-less entries (e.g. binary adds) are skipped automatically. Unreadable or binary files are skipped rather than flagged as divergences.
+
+**File-count cross-check (silent trailing-file truncation):** Before calling `verify_diff_capture`, also run:
+
+```bash
+git diff --name-only <base_ref>
+```
+
+Compare the number of distinct file paths in that output against `len(diff_payload["files"])`. If the captured payload contains fewer files than `git diff --name-only` reports, truncation silently dropped trailing files — `verify_diff_capture` cannot catch this shape because it only checks files that *are* present in the payload. In that case, treat it as an immediate-recapture trigger (run the recapture-once path below); if the mismatch persists after recapture, abort per FM-17 with a `reason: file-count-mismatch` detail: `diff captures N file(s) but git diff --name-only reports M`.
+
+Note: if `git diff --name-only` also truncates (same size issue), the counts may match with a silent miss — this is an accepted limitation covered by FM-3 size limits.
+
+**If the list is non-empty, recapture once:**
+
+Note: if corruption is deterministic (diff too large for the context window, reproducible parse bug), the recapture will produce the same divergent payload — the retry is a low-cost probe for *transient* corruption only. The FM-3 size gate (Step 5) fires after Step 4a, so a diff near `limits.max_diff_lines` can hit this retry even when size is the structural cause.
+
+1. Re-run `git diff <base_ref>` via a fresh Bash invocation (Step 2), re-run `parse_diff()` (Step 4), and call `verify_diff_capture(diff_payload, repo_root=<repo_root>)` again on the fresh payload. A fresh Bash call gives the LLM a new context slice and avoids reusing the already-captured (possibly truncated) text.
+2. If the second result is **empty**, continue to Step 5 using the recaptured payload.
+3. If the second result is **still non-empty**, abort immediately per FM-17 — do NOT dispatch any reviewer:
+
+```
+Diff capture is unreliable: the parsed diff does not match the working tree for the following file(s):
+  - <path1>: <reason> — <detail>
+  - <path2>: <reason> — <detail>
+If the diverging file(s) are large, reduce `limits.max_diff_lines` in `.adversarial-review.yaml` or split the branch into smaller PRs — deterministic size-driven truncation will recur on every run. Otherwise, re-run /adversarial-review once to retry a transient capture error.
+```
+
+List one line per divergence record (its `path`, `reason`, and `detail`). Do NOT fall back to handing the phantom payload to reviewers. This is a hard gate, like Steps 3 and 4.
+
+**If the list is empty**, continue to Step 5 normally.
+
 ## Step 5 — Enforce size limits
 
 Count `len(payload["files"])` and total lines across all hunk `content` arrays.
@@ -295,3 +344,4 @@ The `lifecycle_protection_removals` field is optional. Omit it entirely (do not 
 - Do NOT compute `snippet_fingerprint` or `canonical_key` — the controller computes these in Phase B for each curated issue location using `normalize_diff.snippet_fingerprint()` after the meta-critic produces output.
 - Do NOT load or read the issue ledger (`ledger.json`) — ledger reconciliation belongs to the controller, not context-building.
 - Enforce size limits in Step 5 BEFORE dispatching any reviewers — this is the FM-3 fail-fast gate.
+- Verify the parsed payload against the working tree in Step 4a BEFORE dispatching any reviewer — this is the FM-17 phantom-capture gate.

@@ -11,6 +11,7 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 | `changelog_checker.py` | Detects inconsistencies between `CHANGELOG.md` entries and actual repository state. |
 | `extract_acceptance_criteria.py` | Parses acceptance criteria from linked GitHub issue bodies. |
 | `resolve_base_ref.py` | Resolves git base refs for diff computation. |
+| `verify_diff_capture.py` | Verifies each new-side file in the parsed diff matches the working tree, catching phantom (stale/truncated) diff captures before reviewers are dispatched (FM-17). Used by `context-builder`. |
 
 ## Setup
 
