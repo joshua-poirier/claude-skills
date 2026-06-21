@@ -123,11 +123,12 @@ If `current != head_sha`:
 - If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any `in_progress` `round_tasks` entry unchanged before aborting (see "## Progress signals" — Exit handling, "Strict-head abort").
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_ci_detected`. Two optional enrichment fields may also be present:
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_ci_detected`. The following optional enrichment fields may also be present:
 - `acceptance_criteria` — a list of strings nested **inside** `diff_payload` (i.e., `diff_payload["acceptance_criteria"]`), populated from a linked issue if one was found.
 - `changelog_inconsistencies` — a list of strings at the **top level** of the context-builder output (alongside `diff_payload`, `architecture_docs`, etc.), populated by Step 6b changelog checks.
+- `pr_context` — an object at the **top level** of the context-builder output (alongside `diff_payload`), present only when an open PR exists for the current branch (issue #79). It carries `number`, `title`, and `body`. Treat it as absent when not present. It is consumed **only** by the generalist reviewer.
 
-Both fields are optional — treat them as absent when not present.
+These fields are optional — treat them as absent when not present.
 
 **Step A1b: Load previous-round implementer micro-diff (rounds >= 2 only).** If `N >= 2`, attempt to read `.adversarial-review/implementer-micro-diff-round-<N-1>.json`. If the file exists, parse it as JSON and assign its `files[]` array to the variable `implementer_changes_this_round`. If the file does not exist (because the prior round's implementer made no changes, or because we are in round 1), set `implementer_changes_this_round = None`.
 
@@ -199,10 +200,15 @@ Include `implementer_changes_this_round` as a top-level sibling of `diff` only w
   },
   "implementer_changes_this_round": [...],  // optional; array of file objects (same shape as diff.files) showing exactly the lines the implementer introduced in the previous round
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
+  "pr_context": {...},  // optional, present only if context-builder found an open PR; passed ONLY to the generalist
   "prior_curated_issues_from_self": "<open issues attributable to generalist, if re-running>",
   "round": N
 }
 ```
+
+Include `pr_context` only in the generalist input, and only when context-builder returned it. Omit the key entirely otherwise — do not emit `null` or `{}`. Do **not** add `pr_context` to the security, architecture, iac, or iac_ci inputs: PR-description consistency is a generalist-only concern (issue #79).
+
+**Known limitation (Phase D):** Phase D (post-implementer fix-commit dispatch) builds its micro-diff directly and does not re-run `context-builder`, so `pr_context` is unavailable to the Phase D generalist. This is consistent with the other enrichment fields (e.g. `lifecycle_protection_removals`) and is an accepted limitation of the enrichment-only architecture.
 
 **security input:**
 
