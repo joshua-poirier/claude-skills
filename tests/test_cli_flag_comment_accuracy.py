@@ -56,9 +56,21 @@ def test_generalist_names_well_known_tools() -> None:
 
 def test_generalist_distinguishes_vague_from_explicit_claims() -> None:
     text = _read(GENERALIST)
-    assert "vague" in text, (
+    section = _extract_subsection(text, "CLI Flag Comment Accuracy")
+    assert section, "### CLI Flag Comment Accuracy subsection not found in reviewer-generalist.md"
+    assert "vague" in section, (
         "reviewer-generalist.md must distinguish vague comments (no finding) from "
-        "explicit incorrect claims (finding) (issue #202)"
+        "explicit incorrect claims (finding) in the CLI Flag Comment Accuracy subsection (issue #202)"
+    )
+
+
+def test_generalist_cli_flag_do_not_flag_list_present() -> None:
+    text = _read(GENERALIST)
+    section = _extract_subsection(text, "CLI Flag Comment Accuracy")
+    assert section, "### CLI Flag Comment Accuracy subsection not found in reviewer-generalist.md"
+    assert "Do NOT flag" in section, (
+        "the CLI flag comment accuracy guidance must include a 'Do NOT flag' list "
+        "of false-positive guardrails in the subsection (issue #202)"
     )
 
 

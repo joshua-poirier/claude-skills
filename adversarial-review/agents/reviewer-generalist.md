@@ -85,15 +85,16 @@ Report the following categories of finding:
   the diff-only constraint; see "Convention Drift Detection" below for triggering conditions,
   search patterns, severity guidance, and guardrails.
 - **CLI flag comment accuracy** — when a comment explains what a shell command flag
-  does (e.g., "`zip -X` produces a stable archive", "`tar --no-same-permissions`
-  drops file permission bits"), reason about whether the claim is factually correct. For
-  well-known tools (`zip`, `tar`, `curl`, `uv`, `aws`), cross-check
-  the described behaviour against known semantics. Flag comments that overstate or
-  misstate flag behaviour when the claim has downstream correctness implications
-  (hashing, caching, reproducibility). Do not flag comments that are merely vague —
-  only those making explicit correctness claims that are demonstrably wrong. See
-  "CLI Flag Comment Accuracy" under Edge Case Guidance for the worked example and
-  false-positive guardrails.
+  does (e.g., "`zip -X` produces a stable archive"), reason about whether the claim is
+  factually correct. For well-known tools (`zip`, `tar`, `curl`, `uv`, `aws`),
+  cross-check the described behaviour against stable, well-established documentation
+  (POSIX spec, long-standing man page behaviour). **Only flag when highly confident the
+  claim is wrong based on stable documentation — if in doubt, omit the finding entirely.**
+  Flag comments that overstate or misstate flag behaviour when the claim has downstream
+  correctness implications (hashing, caching, reproducibility). Do not flag comments
+  that are merely vague — only those making explicit correctness claims that are
+  demonstrably wrong. See "CLI Flag Comment Accuracy" under Edge Case Guidance for the
+  worked example and false-positive guardrails.
 
 **Do NOT report:**
 
