@@ -12,6 +12,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SECURITY = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-security.md"
 DOMAINS = REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md"
+META_CRITIC = REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md"
 
 
 def _read(path: Path) -> str:
@@ -139,6 +140,29 @@ def test_section_is_scoped_to_diff_introduced_branches() -> None:
 def test_new_slug_present_in_vocabulary() -> None:
     assert "missing-test-security-branch" in _read(DOMAINS), (
         "missing-test-security-branch must be added to reviewer-domains.md (issue #215)"
+    )
+
+
+def test_meta_critic_pins_new_slug() -> None:
+    """The reviewer names `missing-test-security-branch`, so the meta-critic must pin
+    it (like the incomplete-Deny and lifecycle slugs) to keep canonical_key stable
+    across rounds. Without a pinning rule the meta-critic could re-bucket the finding
+    to the generic `maintainability-missing-test`, breaking cross-round dedup (issue #215).
+    """
+    assert "missing-test-security-branch" in _read(META_CRITIC), (
+        "meta-critic must pin the missing-test-security-branch category for a stable "
+        "canonical_key across rounds (issue #215)"
+    )
+
+
+def test_meta_critic_prefers_security_slug_over_maintainability() -> None:
+    """The pinning rule must explicitly direct preference for the security-specific slug
+    over the generic maintainability one, so untested security guards are not silently
+    re-normalised to maintainability-missing-test (issue #215).
+    """
+    text = _read(META_CRITIC)
+    assert "missing-test-security-branch" in text and "maintainability-missing-test" in text, (
+        "meta-critic pinning rule must mention both slugs to disambiguate them (issue #215)"
     )
 
 
