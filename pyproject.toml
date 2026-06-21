@@ -119,6 +119,10 @@ wikilinks = "wikilinks"
 invokable = "invokable"
 mis = "mis"
 Mis = "Mis"
+# Intentional identifiers from tests/test_semver_changelog_reexport.py (issue #69)
+substra_sdk = "substra_sdk"
+MetadataStore = "MetadataStore"
+DataStore = "DataStore"
 
 [tool.semantic_release.commit_parser_options]
 minor_tags = ["feat"]
