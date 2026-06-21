@@ -35,6 +35,26 @@ Report the following categories of finding:
   and the handler substitutes a generic message that would hide the real failure.
   The fix is typically a dedicated exception type raised only by the intended
   subsystem, or restructuring so each subsystem has its own narrow handler.
+- **Narrow exception scope** — the inverse of the previous bullet: instead of a
+  catch that is too *broad*, this is a catch that is too *narrow*. When a `try`
+  block catches one or more *specific* exception types (e.g. `except OSError`,
+  `except (ValueError, KeyError)`) but contains calls to library or framework code
+  that can raise types *outside* the caught set, the uncaught types propagate past
+  the handler as an unhandled traceback. Restrict this to high-confidence cases
+  where the block calls into a recognisable subsystem with a well-known exception
+  surface that is **not** a subclass of the caught type(s): ORM / database drivers
+  (`sqlalchemy.exc.*`, `psycopg2.*`), HTTP clients (`requests`/`httpx` raising
+  `ConnectionError`/`Timeout`), `subprocess` (`CalledProcessError`), or
+  config/serialization loaders. **Do not extend this list from training data —
+  if the called subsystem is not in the enumeration above, omit the finding.**
+  The canonical case to flag: `except OSError` (or
+  `IOError`/`FileNotFoundError`) wrapping ORM/database calls, where
+  `sqlalchemy.exc.OperationalError` and siblings are not `OSError` subclasses and
+  would escape the handler. Report as a `medium`-severity error-handling finding
+  (`correctness-error-handling`). Suggest adding a broad `except Exception` fallback
+  (or the appropriate domain exception) after the specific clause. See "Narrow
+  Exception Scope" under Edge Case Guidance for the worked example and
+  false-positive guardrails.
 - Dead or unreachable code
 - Misleading, ambiguous, or inconsistent naming that creates a maintenance burden
 - Readability problems severe enough to impede future change
