@@ -311,6 +311,51 @@ This step is enrichment only. If any step fails, omit the field silently and con
    ```
    This logging lets operators distinguish "no removals found" (silent omission) from "enrichment crashed" (logged note).
 
+## Step 9e — Fetch open PR context (optional enrichment)
+
+This step is enrichment only. If anything fails — no open PR for the branch, `gh`
+not installed, `gh` unauthenticated, or any non-zero exit — omit the field
+silently and continue. Never warn and never abort (issue #79).
+
+When an open pull request exists for the current branch, its description lets the
+generalist reviewer flag inconsistencies between claims in the PR body (e.g. a
+test-plan bullet asserting a property) and the actual code in the diff. Reviewers
+otherwise judge code only on its own merits and never see the PR narrative.
+
+1. Run:
+   ```bash
+   gh pr view --json number,title,body,state
+   ```
+   `gh pr view` with no positional argument resolves the PR for the current
+   branch. It exits non-zero when there is no PR of any state for the branch,
+   when `gh` is unauthenticated, or when `gh` is not installed.
+   **Minimum `gh` version:** argless branch resolution (`gh pr view` with no
+   positional argument auto-resolving to the current branch) is available in
+   `gh` ≥ 2.0 (released 2021). The review environment is expected to meet
+   this; if it does not, Step 9e exits non-zero and `pr_context` is silently
+   omitted per the enrichment-only contract.
+2. If the command exits non-zero, omit `pr_context` entirely and continue to
+   Step 10. Do not emit a warning — this is the no-PR / unavailable path and
+   is expected behaviour, not an error. Emit a debug trace line:
+   `[context-builder] Step 9e: pr_context omitted — gh exited <code>`.
+3. If the command exits zero, inspect the `state` field. If `state` is not
+   `"OPEN"`, omit `pr_context` silently and continue to Step 10. A closed or
+   merged PR's stale description must not be injected into the review context.
+   Emit a debug trace line: `[context-builder] Step 9e: pr_context omitted — PR state is <state>`.
+4. If the command succeeds and `state == "OPEN"`, parse the JSON and set the
+   top-level `pr_context` field on the context-builder output (a sibling of
+   `diff_payload` and `changelog_inconsistencies`, **not** nested inside
+   `diff_payload`). Do **not** include `state` in the returned object:
+   ```json
+   "pr_context": { "number": 470, "title": "...", "body": "..." }
+   ```
+   Use `number`, `title`, and `body` verbatim from the `gh` output. Keep the
+   full body — do not truncate or reformat it. Emit a debug trace line:
+   `[context-builder] Step 9e: pr_context fetched PR #<number>`.
+
+`pr_context` is consumed by the generalist reviewer only (the controller does
+not pass it to other reviewers). See `adversarial-review/references/contracts.md`.
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
@@ -323,7 +368,8 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "security_path_globs": [...],
   "iac_detected": true,
   "iac_ci_detected": true,
-  "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"]
+  "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"],
+  "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." }
 }
 ```
 
@@ -338,6 +384,8 @@ The `iac_ci_detected` field is always present (true or false). It is never omitt
 The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
 
 The `lifecycle_protection_removals` field is optional. Omit it entirely (do not set to `[]`) when no removed protection lines were found or when the step was skipped.
+
+The `pr_context` field is optional. Include it (with `number`, `title`, `body`) only when an open PR exists for the current branch and `gh pr view` succeeds. Omit it entirely when no open PR exists or `gh` is unavailable/unauthenticated — do not set it to `null` or `{}`.
 
 ## Important constraints
 
