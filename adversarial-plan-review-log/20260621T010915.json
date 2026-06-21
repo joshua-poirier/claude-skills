@@ -7,7 +7,7 @@
   "outcome": "revised",
   "tokens": null,
   "detail": {
-    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/melbourne-v1/docs/plans/2026-06-20-config-value-guard-completeness.md",
+    "plan_path": "docs/plans/2026-06-20-config-value-guard-completeness.md",
     "reviewers_configured": [
       "completeness",
       "feasibility",
