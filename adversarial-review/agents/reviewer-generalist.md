@@ -484,6 +484,104 @@ the diff. Do not grep the repository for existing flag comments.
   project-specific wrappers).
 - Comments that accurately describe one aspect of a flag even if they omit others.
 
+### Bare Callable Scan
+
+The reviewer's error-handling analysis must not be try/except-centric. Analysing what
+happens *inside* handlers (swallowed exceptions, over-broad catches) misses callable
+sites that have **no handler at all**. For functions that act as a system boundary,
+walk the entire body and flag bare calls that can raise.
+
+**A "system boundary" function is one where an uncaught exception surfaces directly to
+a user or external caller** — a CLI command (e.g. a `typer`/`click`/`argparse`
+entry point), an HTTP request handler, a message-queue consumer, or a scheduled
+background task. These are the functions where an unhandled exception becomes a raw
+traceback the user sees, rather than propagating to an outer handler.
+
+**Flag when all of the following hold:**
+1. The function in the diff is a system boundary (per the definition above).
+2. A statement makes a bare call — a function/method call **outside** any `try`
+   block — whose callee can plausibly raise (config load, store/DB/network
+   initialisation, filesystem access, state mutation, I/O).
+3. There is no surrounding `try/except` (and no outer guard such as a decorator that
+   converts exceptions to a user-facing error).
+
+**Two positions deserve special attention:**
+
+1. **Pre-workflow calls** at the top of the function — config load, store
+   initialisation. These typically surface as stack traces on misconfiguration before
+   any guarded work begins.
+2. **Post-workflow calls** after the primary `try/except` block — state cleanup,
+   session clear, audit logging. These are easy to overlook because the reviewer has
+   already analysed the main `try/except` and the primary operation has *succeeded*; a
+   failure here crashes the boundary with the user unsure whether their work was
+   committed.
+
+**Worked example (the `substra#466` pattern) — both positions in one function:**
+
+```python
+def sync() -> None:
+    settings = SubstraSettings()              # PRE-workflow: can raise on bad config,
+                                              # not in any try/except  <-- finding
+
+    try:
+        result = run_sync(...)                # primary operation, correctly guarded
+    except SyncError:
+        typer.echo("sync failed", err=True)
+        raise typer.Exit(code=1)
+
+    metadata_store.clear_active_checkout()    # POST-workflow: can raise after the
+                                              # Bronze commit already succeeded; the
+                                              # user gets a traceback with no idea
+                                              # whether their data was written
+                                              # <-- finding
+    typer.echo("done")
+```
+
+Both `SubstraSettings()` and `clear_active_checkout()` are bare calls that can raise.
+The fix in both cases is a `try/except Exception` with a user-facing error message and
+`raise typer.Exit(code=1)`:
+
+```python
+try:
+    settings = SubstraSettings()
+except Exception as exc:
+    typer.echo(f"failed to load settings: {exc}", err=True)
+    raise typer.Exit(code=1)
+```
+
+**Finding shape:** one `medium`-severity finding per unguarded bare call. Phrase the
+explanation as *missing error handling* (a callable that can raise with no surrounding
+handler at a system boundary). Maps to the existing `correctness-error-handling`
+root-cause category — **no new slug is required**. Anchor `location.file` to the file
+containing the bare call and set the line range to the unguarded statement. Emit a
+separate finding for each unguarded bare call (the Same-File Exhaustion Rule and the
+Final Pass — Pattern Completeness Sweep apply: a pre-workflow miss and a post-workflow
+miss in the same function are two findings).
+
+**Suggested fix wording (in `suggestion`):** "Wrap this call in `try/except Exception`,
+emit a user-facing error message (`typer.echo(..., err=True)` or the framework
+equivalent), and exit/propagate with a non-zero status (`raise typer.Exit(code=1)`)."
+
+**Scope guard (diff-local only):** Only inspect function bodies present in or modified
+by the diff. Do not grep the repository for callers or callees outside the diff, and do
+not infer a callee's raising behaviour from files outside the diff — reason only from
+what the call site and the diff make evident.
+
+**Do NOT flag:**
+- Calls inside a deep internal helper that is **not** a system boundary — these are
+  expected to let exceptions propagate to a boundary handler; flagging them is noise.
+- Calls already inside a `try` block, or covered by an outer guard (a decorator,
+  context manager, or framework middleware visible in the diff that converts
+  exceptions to a user-facing error).
+- Pure/total calls with no plausible failure mode (e.g. `len(x)`, `str(n)`, simple
+  attribute access, local arithmetic) — only flag calls that can realistically raise
+  (I/O, config/DB/network init, filesystem, parsing, state mutation).
+- Calls whose failure is already handled by the function's documented contract or an
+  `else`/`finally` arm that performs the cleanup safely.
+- A bare call where you cannot tell from the diff whether the enclosing function is a
+  system boundary — if the boundary status is indeterminable from the diff, omit the
+  finding rather than guess.
+
 ---
 
 ## Convention Drift Detection
