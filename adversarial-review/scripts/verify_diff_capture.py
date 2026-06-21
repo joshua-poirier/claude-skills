@@ -148,7 +148,15 @@ def verify_diff_capture(
         flagged = False
         for hunk in verifiable:
             content = hunk["content"]
-            start = hunk["start_line"]          # 1-indexed, inclusive
+            start = hunk.get("start_line")      # 1-indexed, inclusive; None if missing
+            if start is None:
+                divergences.append({
+                    "path": path,
+                    "reason": "invalid-start-line",
+                    "detail": "hunk is missing start_line",
+                })
+                flagged = True
+                break
             if start < 1:
                 divergences.append({
                     "path": path,
@@ -210,8 +218,8 @@ def verify_diff_capture(
         if (
             file.get("new_file")
             and len(verifiable) == 1
-            and verifiable[0]["start_line"] == 1
-            and len(verifiable[0]["content"]) < len(file_lines)
+            and verifiable[0].get("start_line") == 1
+            and len(verifiable[0].get("content", [])) < len(file_lines)
         ):
             captured = len(verifiable[0]["content"])
             total = len(file_lines)

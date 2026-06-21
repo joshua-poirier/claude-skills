@@ -271,3 +271,34 @@ def test_content_mismatch_detail_is_truncated():
     assert out[0]["reason"] == "content-mismatch"
     # Detail must not contain the full 200-char string on either side.
     assert long_line not in out[0]["detail"]
+
+
+def test_missing_start_line_flagged_as_invalid_start_line():
+    # A hunk that has content but no start_line key must not raise KeyError.
+    files = [{
+        "path": "src/foo.py", "side": "new", "renamed_from": None,
+        "hunks": [{"end_line": 1, "content": ["x"]}],
+    }]
+    tree = {"src/foo.py": ["x"]}
+    out = verify_diff_capture(_payload(files), _reader(tree))
+    assert len(out) == 1
+    assert out[0]["reason"] == "invalid-start-line"
+    assert "missing" in out[0]["detail"]
+
+
+def test_mirror_truncation_missing_start_line_does_not_raise():
+    # Mirror-truncation block uses .get("start_line") — must not raise when absent.
+    # A hunk without start_line is flagged by the main loop before reaching the
+    # mirror-truncation check, so this verifies the guard prevents a latent crash
+    # if the loop logic ever changes.
+    files = [{
+        "path": "new_file.py", "side": "new", "renamed_from": None,
+        "new_file": True,
+        "hunks": [{"end_line": 3, "content": ["a", "b", "c"]}],
+    }]
+    tree = {"new_file.py": ["a", "b", "c", "d", "e"]}
+    out = verify_diff_capture(_payload(files), _reader(tree))
+    # Must return a list (not raise); hunk without start_line → invalid-start-line
+    assert isinstance(out, list)
+    assert len(out) == 1
+    assert out[0]["reason"] == "invalid-start-line"
