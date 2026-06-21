@@ -29,7 +29,7 @@ def _read(path: Path) -> str:
 
 
 def _extract_subsection(text: str, heading: str) -> str:
-    """Return the body of the '### <heading>' subsection, or '' if not found.
+    r"""Return the body of the '### <heading>' subsection, or '' if not found.
 
     Splits on '### ' boundaries so assertions target only the relevant subsection
     and cannot be satisfied by an unrelated occurrence elsewhere in the file.
