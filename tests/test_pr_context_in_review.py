@@ -14,7 +14,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CB = REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
-CTRL = REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+CTRL = (
+    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+)
 GEN = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-generalist.md"
 SEC = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-security.md"
 ARCH = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-architecture.md"
@@ -27,6 +29,7 @@ def _read(p: Path) -> str:
 
 
 # --- context-builder ---------------------------------------------------------
+
 
 def test_context_builder_runs_gh_pr_view():
     text = _read(CB)
@@ -70,6 +73,7 @@ def test_context_builder_references_issue_79():
 
 # --- controller threading ----------------------------------------------------
 
+
 def test_controller_threads_pr_context():
     assert "pr_context" in _read(CTRL)
 
@@ -82,6 +86,7 @@ def test_controller_restricts_pr_context_to_generalist():
 
 
 # --- generalist prompt -------------------------------------------------------
+
 
 def test_generalist_documents_pr_context_input():
     assert "pr_context" in _read(GEN)
@@ -104,6 +109,7 @@ def test_generalist_references_issue_79():
 
 # --- security / architecture prompts must stay unchanged ---------------------
 
+
 def test_security_prompt_has_no_pr_context():
     assert "pr_context" not in _read(SEC)
 
@@ -113,6 +119,7 @@ def test_architecture_prompt_has_no_pr_context():
 
 
 # --- contracts doc -----------------------------------------------------------
+
 
 def test_contracts_documents_pr_context():
     assert "pr_context" in _read(CONTRACTS)
