@@ -84,6 +84,17 @@ Report the following categories of finding:
   at least 75% of same-kind siblings (with at least 2 present), flag the deviation. This is the one deliberate carve-out from
   the diff-only constraint; see "Convention Drift Detection" below for triggering conditions,
   search patterns, severity guidance, and guardrails.
+- **CLI flag comment accuracy** — when a comment explains what a shell command flag
+  does (e.g., "`zip -X` produces a stable archive"), reason about whether the claim is
+  factually correct. For well-known tools (`zip`, `tar`, `curl`, `uv`, `aws`),
+  cross-check the described behaviour against stable, well-established documentation
+  (POSIX spec, long-standing man page behaviour). **Only flag when highly confident the
+  claim is wrong based on stable documentation — if in doubt, omit the finding entirely.**
+  Flag comments that overstate or misstate flag behaviour when the claim has downstream
+  correctness implications (hashing, caching, reproducibility). Do not flag comments
+  that are merely vague — only those making explicit correctness claims that are
+  demonstrably wrong. See "CLI Flag Comment Accuracy" under Edge Case Guidance for the
+  worked example and false-positive guardrails.
 
 **Do NOT report:**
 
@@ -416,6 +427,51 @@ line range to the unguarded branch.
 - The field is a boolean toggle, or its value space cannot be determined from the
   diff (no `Literal`/`Enum` type and no value comparison present) — do not guess
   the value space from memory or from files outside the diff.
+
+### CLI Flag Comment Accuracy
+
+Flag only when a comment makes an **explicit factual claim** about what a flag does
+that is demonstrably incorrect for a well-known tool. Do not flag comments that are
+merely vague or that omit detail.
+
+**No finding (vague — acceptable):**
+```bash
+zip -X -r archive.zip .   # strip extra attributes
+```
+
+**Finding (incorrect explicit claim):**
+```bash
+zip -X -r archive.zip .   # -X produces a stable archive (drops platform-specific attributes)
+```
+
+`zip -X` strips uid/gid and ACL extra fields but does **not** strip file modification
+timestamps (mtime). Two runs over identical content with differing mtimes produce
+different bytes. The "stable archive" claim is factually wrong and can mislead
+downstream consumers that hash `archive.zip` to decide whether to re-upload, causing
+either spurious uploads or false "unchanged" conclusions.
+
+**Severity:** `medium`.
+
+**Finding shape:** Phrase the explanation as a *logic error* — a comment that states
+the wrong behaviour for a well-known flag. Anchor `location.file` to the file
+containing the incorrect comment and set the line range to the comment line.
+
+**Suggested fix wording (in `suggestion`):** Soften or correct the comment — e.g.
+`# -X strips uid/gid and ACL extra fields; archive is still mtime-sensitive — set
+SOURCE_DATE_EPOCH before zipping for a reproducible result.`
+
+**Category mapping:** `correctness-logic-error` — no new controlled-vocabulary slug
+is required.
+
+**Scope guard (diff-local only):** Only inspect comments present in or modified by
+the diff. Do not grep the repository for existing flag comments.
+
+**Do NOT flag:**
+- Comments that are vague or incomplete but make no explicit factual claim (e.g.,
+  `# compress with zip`).
+- Flags for tools with no widely documented semantics (internal scripts,
+  project-specific wrappers).
+- Comments that accurately describe one aspect of a flag even if they omit others.
 
 ---
 
