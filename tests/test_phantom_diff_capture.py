@@ -4,6 +4,7 @@ The fix spans a deterministic helper (verify_diff_capture.py), a context-builder
 verification step (Step 4a), and a failure mode (FM-17). These checks pin the
 wiring so a later edit cannot silently drop the gate and re-open the bug.
 """
+
 from __future__ import annotations
 
 from pathlib import Path

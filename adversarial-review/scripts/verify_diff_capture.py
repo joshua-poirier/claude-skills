@@ -105,11 +105,13 @@ def verify_diff_capture(
         # Guard against path traversal before any file I/O.
         _p = Path(path)
         if _p.is_absolute() or ".." in _p.parts:
-            divergences.append({
-                "path": path,
-                "reason": "invalid-path",
-                "detail": "path is absolute or contains '..' traversal components",
-            })
+            divergences.append(
+                {
+                    "path": path,
+                    "reason": "invalid-path",
+                    "detail": "path is absolute or contains '..' traversal components",
+                }
+            )
             continue
 
         verifiable = [h for h in file.get("hunks", []) if h.get("content")]
@@ -120,14 +122,16 @@ def verify_diff_capture(
         try:
             file_lines = reader(path)
         except FileNotFoundError:
-            divergences.append({
-                "path": path,
-                "reason": "file-absent",
-                "detail": (
-                    "diff records this file as present (side=new) but it is "
-                    "absent from the working tree"
-                ),
-            })
+            divergences.append(
+                {
+                    "path": path,
+                    "reason": "file-absent",
+                    "detail": (
+                        "diff records this file as present (side=new) but it is "
+                        "absent from the working tree"
+                    ),
+                }
+            )
             continue
         except (OSError, UnicodeDecodeError):
             # Unreadable or binary file: cannot confirm or deny a phantom.
@@ -138,46 +142,54 @@ def verify_diff_capture(
             # Defence-in-depth: _make_default_reader raises ValueError when the
             # resolved path escapes the repo root (unreachable when the
             # pre-validation above caught the traversal first).
-            divergences.append({
-                "path": path,
-                "reason": "invalid-path",
-                "detail": "path resolved outside the repository root",
-            })
+            divergences.append(
+                {
+                    "path": path,
+                    "reason": "invalid-path",
+                    "detail": "path resolved outside the repository root",
+                }
+            )
             continue
 
         flagged = False
         for hunk in verifiable:
             content = hunk["content"]
-            start = hunk.get("start_line")      # 1-indexed, inclusive; None if missing
+            start = hunk.get("start_line")  # 1-indexed, inclusive; None if missing
             if start is None:
-                divergences.append({
-                    "path": path,
-                    "reason": "invalid-start-line",
-                    "detail": "hunk is missing start_line",
-                })
+                divergences.append(
+                    {
+                        "path": path,
+                        "reason": "invalid-start-line",
+                        "detail": "hunk is missing start_line",
+                    }
+                )
                 flagged = True
                 break
             if start < 1:
-                divergences.append({
-                    "path": path,
-                    "reason": "invalid-start-line",
-                    "detail": f"hunk start_line={start} is < 1",
-                })
+                divergences.append(
+                    {
+                        "path": path,
+                        "reason": "invalid-start-line",
+                        "detail": f"hunk start_line={start} is < 1",
+                    }
+                )
                 flagged = True
                 break
-            begin = start - 1                    # 0-indexed slice start
+            begin = start - 1  # 0-indexed slice start
             end = begin + len(content)
 
             if end > len(file_lines):
-                divergences.append({
-                    "path": path,
-                    "reason": "line-count-short",
-                    "detail": (
-                        f"hunk claims lines {start}..{start + len(content) - 1} "
-                        f"but the working-tree file has only "
-                        f"{len(file_lines)} line(s)"
-                    ),
-                })
+                divergences.append(
+                    {
+                        "path": path,
+                        "reason": "line-count-short",
+                        "detail": (
+                            f"hunk claims lines {start}..{start + len(content) - 1} "
+                            f"but the working-tree file has only "
+                            f"{len(file_lines)} line(s)"
+                        ),
+                    }
+                )
                 flagged = True
                 break
 
@@ -192,15 +204,17 @@ def verify_diff_capture(
             )
             if mismatch is not None:
                 lineno = start + mismatch
-                divergences.append({
-                    "path": path,
-                    "reason": "content-mismatch",
-                    "detail": (
-                        f"line {lineno}: diff content does not match the working "
-                        f"tree (diff={_truncate(content[mismatch])} vs "
-                        f"tree={_truncate(actual[mismatch])})"
-                    ),
-                })
+                divergences.append(
+                    {
+                        "path": path,
+                        "reason": "content-mismatch",
+                        "detail": (
+                            f"line {lineno}: diff content does not match the working "
+                            f"tree (diff={_truncate(content[mismatch])} vs "
+                            f"tree={_truncate(actual[mismatch])})"
+                        ),
+                    }
+                )
                 flagged = True
                 break
 
@@ -223,14 +237,16 @@ def verify_diff_capture(
         ):
             captured = len(verifiable[0]["content"])
             total = len(file_lines)
-            divergences.append({
-                "path": path,
-                "reason": "line-count-mismatch",
-                "detail": (
-                    f"diff captures only {captured} line(s) but the working-tree "
-                    f"file has {total} line(s) — likely a truncated capture "
-                    f"(the #214 shape)"
-                ),
-            })
+            divergences.append(
+                {
+                    "path": path,
+                    "reason": "line-count-mismatch",
+                    "detail": (
+                        f"diff captures only {captured} line(s) but the working-tree "
+                        f"file has {total} line(s) — likely a truncated capture "
+                        f"(the #214 shape)"
+                    ),
+                }
+            )
 
     return divergences
