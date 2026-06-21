@@ -58,18 +58,20 @@ def verify_diff_capture(
     treated as unverifiable skips rather than divergences, to avoid conflating
     environment errors with phantom-diff detection.
 
-    For single-hunk whole-file entries (start_line == 1, one hunk), the
-    captured content must cover the entire working-tree file — a diff shorter
-    than the actual file (the #214 truncation shape) is flagged as
-    "line-count-mismatch".
+    For genuine new-file adds (new_file == True) captured as a single
+    line-1 hunk, the content must cover the entire working-tree file — a diff
+    shorter than the actual file (the #214 truncation shape) is flagged as
+    "line-count-mismatch". This check is gated on new_file: a modified file
+    whose single top-of-file hunk omits later lines is a faithful partial
+    capture (git only emits the hunk window) and is intentionally NOT flagged.
 
     Args:
         diff_payload: The parsed payload from parse_diff().
         read_file: Optional callable (path) -> list[str] for testing.
             When None, a default reader anchored at repo_root is used.
         repo_root: Root of the repository, used to resolve repo-relative paths.
-            Required when read_file is None. Defaults to Path.cwd() if absent
-            (preserves backward compatibility but should always be supplied).
+            Required when read_file is None. Defaults to Path.cwd() if absent;
+            callers should always supply it to avoid CWD-sensitivity.
 
     Returns:
         A list of divergence dicts (empty when the capture is faithful). Each
@@ -161,12 +163,17 @@ def verify_diff_capture(
         if flagged:
             continue
 
-        # Mirror-truncation check: for a single-hunk whole-file capture
-        # (start_line == 1, only one hunk), the captured content must cover the
-        # entire working-tree file. A diff that faithfully captures lines 1..N
-        # but the file has M > N lines is the #214 truncation shape.
+        # Mirror-truncation check: only for a genuine new-file add
+        # (new_file == True) captured as a single line-1 hunk, where the content
+        # must cover the entire working-tree file. A diff that faithfully
+        # captures lines 1..N but the file has M > N lines is the #214 shape.
+        # Gating on new_file is essential: a *modified* file also produces a
+        # single line-1 hunk that captures only the hunk window (git emits just
+        # the changed region + context), so without this gate every top-of-file
+        # edit in a longer file would be a false positive (#214 regression).
         if (
-            len(verifiable) == 1
+            file.get("new_file")
+            and len(verifiable) == 1
             and verifiable[0]["start_line"] == 1
             and len(verifiable[0]["content"]) < len(file_lines)
         ):

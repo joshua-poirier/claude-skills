@@ -66,10 +66,40 @@ def test_mirror_truncation_flagged():
     # This is the actual #214 shape (494-line file captured as 200 lines).
     files = [{
         "path": "build_oms_command.py", "side": "new", "renamed_from": None,
+        "new_file": True,
         "hunks": [{"start_line": 1, "end_line": 3,
                    "content": ["1", "2", "3"]}],
     }]
     tree = {"build_oms_command.py": [str(i) for i in range(1, 11)]}
+    out = verify_diff_capture(_payload(files), _reader(tree))
+    assert [d["reason"] for d in out] == ["line-count-mismatch"]
+
+
+def test_modified_file_single_top_hunk_not_flagged():
+    # A MODIFIED file (no new_file marker) whose single hunk starts at line 1
+    # captures only the hunk window, not the whole file. This is a faithful
+    # capture and must NOT be flagged as line-count-mismatch — the #214
+    # false-positive that hard-aborted legitimate reviews.
+    files = [{
+        "path": "f.py", "side": "new", "renamed_from": None,
+        "hunks": [{"start_line": 1, "end_line": 4,
+                   "content": ["CHANGED1", "line2", "line3", "line4"]}],
+    }]
+    tree = {"f.py": [f"line{i}" for i in range(1, 11)]}
+    tree["f.py"][0] = "CHANGED1"  # line 1 edited; lines 5..10 not in the diff
+    out = verify_diff_capture(_payload(files), _reader(tree))
+    assert out == []
+
+
+def test_new_file_truncated_capture_flagged():
+    # A genuine new-file add captured short of the full file is still the
+    # #214 truncation shape and must be flagged.
+    files = [{
+        "path": "added.py", "side": "new", "renamed_from": None,
+        "new_file": True,
+        "hunks": [{"start_line": 1, "end_line": 3, "content": ["1", "2", "3"]}],
+    }]
+    tree = {"added.py": [str(i) for i in range(1, 11)]}
     out = verify_diff_capture(_payload(files), _reader(tree))
     assert [d["reason"] for d in out] == ["line-count-mismatch"]
 

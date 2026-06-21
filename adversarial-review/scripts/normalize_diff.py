@@ -14,6 +14,7 @@ class FileEntry(TypedDict):
     side: str
     hunks: list[HunkEntry]
     renamed_from: str | None
+    new_file: NotRequired[bool]
 
 
 class SharedSymbol(TypedDict):
@@ -134,6 +135,7 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
                     "side": "new",
                     "hunks": [],
                     "renamed_from": old_path if is_rename else None,
+                    "new_file": old_path == "/dev/null",
                 }
 
         elif line.startswith("@@ "):

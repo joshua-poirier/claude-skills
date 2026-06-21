@@ -535,6 +535,17 @@ def test_count_added_lines_new_file():
     assert count_added_lines(NEW_FILE_DIFF) == 3
 
 
+def test_parse_new_file_sets_new_file_marker():
+    result = parse_diff(NEW_FILE_DIFF, base_ref="origin/main", round=1)
+    assert len(result["files"]) == 1
+    assert result["files"][0]["new_file"] is True
+
+
+def test_parse_modified_file_new_file_marker_falsy():
+    result = parse_diff(SIMPLE_DIFF, base_ref="origin/main", round=1)
+    assert not result["files"][0].get("new_file")
+
+
 def test_count_added_lines_deletion_only():
     assert count_added_lines(DELETION_DIFF) == 0
 
