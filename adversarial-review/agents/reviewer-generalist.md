@@ -26,6 +26,17 @@ Report the following categories of finding:
 - Missing or incorrect error handling (exceptions caught-and-ignored, ignored return
   codes, unchecked errors — for handlers whose catch type is too broad across
   subsystems, see the bullet below)
+  - **Bare callable scan:** For any function in the diff that acts as a system
+    boundary (CLI entry point, request handler, background task), scan every
+    top-level statement for bare function calls — calls outside any `try` block.
+    For each bare call that can plausibly raise, if there is no surrounding
+    `try/except`, flag a `medium`-severity `correctness-error-handling` finding.
+    Pay special attention to **pre-workflow** calls at the top of the function
+    (config load, store initialisation) and **post-workflow** calls after the
+    primary `try/except` block (state cleanup, session clear, audit logging) — the
+    latter are easy to overlook because the main operation has already succeeded.
+    See "Bare Callable Scan" under Edge Case Guidance for the worked example and
+    false-positive guardrails.
 - **Overly-broad exception catches** — when a `try` block spans operations from
   multiple subsystems (e.g. catalog client + storage backend + converter), check
   whether an `except SomeException:` handler is wide enough to swallow
