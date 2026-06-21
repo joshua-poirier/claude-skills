@@ -128,7 +128,7 @@ Obtain `<repo_root>` by running `git rev-parse --show-toplevel` (the repository 
 git diff --name-only <base_ref>
 ```
 
-Compare the number of distinct file paths in that output against `len(diff_payload["files"])`. If the captured payload contains fewer files than `git diff --name-only` reports, truncation silently dropped trailing files — `verify_diff_capture` cannot catch this shape because it only checks files that *are* present in the payload. In that case, treat it as an immediate-recapture trigger (run the recapture-once path below); if the mismatch persists after recapture, abort per FM-17 with a `reason: file-count-mismatch` detail: `diff captures N file(s) but git diff --name-only reports M`.
+Compare the line count of that output against `len(diff_payload["files"])`. Both counts include deletions and follow the same one-entry-per-file rule (renames produce one entry, not two), so they should match exactly. If the captured payload contains fewer files than `git diff --name-only` reports, truncation silently dropped trailing files — `verify_diff_capture` cannot catch this shape because it only checks files that *are* present in the payload. In that case, treat it as an immediate-recapture trigger (run the recapture-once path below); if the mismatch persists after recapture, abort per FM-17 with a `reason: file-count-mismatch` detail: `diff captures N file(s) but git diff --name-only reports M`.
 
 Note: if `git diff --name-only` also truncates (same size issue), the counts may match with a silent miss — this is an accepted limitation covered by FM-3 size limits.
 

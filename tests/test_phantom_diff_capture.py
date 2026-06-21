@@ -36,8 +36,8 @@ def test_context_builder_references_fm17():
 
 def test_context_builder_runs_verification_before_dispatch():
     # The gate is worthless if it runs after reviewers. Pin the ordering intent.
-    text = _read(CB).lower()
-    assert "before" in text and "reviewer" in text
+    text = _read(CB)
+    assert "before dispatching any reviewer" in text.lower()
 
 
 def test_context_builder_documents_recapture_retry():
@@ -75,6 +75,7 @@ def test_context_builder_has_important_constraints_section():
     assert "## Important constraints" in text, (
         "SKILL.md must have an '## Important constraints' section for the FM-17 bullet"
     )
+
 
 def test_context_builder_important_constraints_mentions_fm17():
     text = _read(CB)

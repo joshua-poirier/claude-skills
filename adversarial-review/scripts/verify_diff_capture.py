@@ -185,7 +185,7 @@ def verify_diff_capture(
             mismatch = next(
                 (
                     i
-                    for i, (c, a) in enumerate(zip(content, actual))
+                    for i, (c, a) in enumerate(zip(content, actual, strict=False))
                     if _normalize(c) != _normalize(a)
                 ),
                 None,

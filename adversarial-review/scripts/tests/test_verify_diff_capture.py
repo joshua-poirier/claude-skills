@@ -1,5 +1,4 @@
 # adversarial-review/scripts/tests/test_verify_diff_capture.py
-import pytest
 from verify_diff_capture import verify_diff_capture
 
 
