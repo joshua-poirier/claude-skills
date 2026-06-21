@@ -46,6 +46,26 @@ Report the following categories of finding:
   and the handler substitutes a generic message that would hide the real failure.
   The fix is typically a dedicated exception type raised only by the intended
   subsystem, or restructuring so each subsystem has its own narrow handler.
+- **Narrow exception scope** — the inverse of the previous bullet: instead of a
+  catch that is too *broad*, this is a catch that is too *narrow*. When a `try`
+  block catches one or more *specific* exception types (e.g. `except OSError`,
+  `except (ValueError, KeyError)`) but contains calls to library or framework code
+  that can raise types *outside* the caught set, the uncaught types propagate past
+  the handler as an unhandled traceback. Restrict this to high-confidence cases
+  where the block calls into a recognisable subsystem with a well-known exception
+  surface that is **not** a subclass of the caught type(s): ORM / database drivers
+  (`sqlalchemy.exc.*`, `psycopg2.*`), HTTP clients (`requests`/`httpx` raising
+  `ConnectionError`/`Timeout`), `subprocess` (`CalledProcessError`), or
+  config/serialization loaders. **Do not extend this list from training data —
+  if the called subsystem is not in the enumeration above, omit the finding.**
+  The canonical case to flag: `except OSError` (or
+  `IOError`/`FileNotFoundError`) wrapping ORM/database calls, where
+  `sqlalchemy.exc.OperationalError` and siblings are not `OSError` subclasses and
+  would escape the handler. Report as a `medium`-severity error-handling finding
+  (`correctness-error-handling`). Suggest adding a broad `except Exception` fallback
+  (or the appropriate domain exception) after the specific clause. See "Narrow
+  Exception Scope" under Edge Case Guidance for the worked example and
+  false-positive guardrails.
 - Dead or unreachable code
 - Misleading, ambiguous, or inconsistent naming that creates a maintenance burden
 - Readability problems severe enough to impede future change
@@ -483,6 +503,89 @@ the diff. Do not grep the repository for existing flag comments.
 - Flags for tools with no widely documented semantics (internal scripts,
   project-specific wrappers).
 - Comments that accurately describe one aspect of a flag even if they omit others.
+
+### Narrow Exception Scope
+
+The inverse of "Overly-broad exception catches": there, a single broad catch
+swallows unrelated exceptions; here, a *specific* catch is too narrow to cover
+everything its `try` block can raise, so the uncaught types propagate past the
+handler as an unhandled traceback. Both map to `correctness-error-handling` — pick
+this check only when the catch is *specific* and the block raises *outside* it; pick
+the other when the catch is broad and hides a real failure.
+
+**Flag when all of the following hold:**
+1. The `try` block catches one or more *specific* exception types — a named type or
+   tuple of named types (e.g. `except OSError`, `except (ValueError, KeyError)`),
+   **not** a catch-all (`except Exception`, `except BaseException`, bare `except:`).
+2. The block contains a call into a recognisable subsystem whose well-known
+   exception surface includes a type that is **not** a subclass of the caught
+   type(s) — for example ORM / database drivers (`sqlalchemy.exc.OperationalError`),
+   HTTP clients (`requests`/`httpx` `ConnectionError`/`Timeout`), `subprocess`
+   (`CalledProcessError`), or config/serialization loaders. You must be able to name
+   the escaping type from the visible call, not merely speculate that "something"
+   could escape.
+3. There is no broader fallback handler (no later `except Exception`, no bare
+   `except:`, no re-raise the caller is shown to handle) covering the gap.
+
+**Example (the `substra#466` pattern — canonical OS-catch + ORM case):**
+
+```python
+try:
+    settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)   # OSError — covered
+    metadata_store = make_metadata_store(str(settings.sqlite_path))  # SQLAlchemy engine + migrations
+    active = metadata_store.get_active_checkout()                    # SQL query
+except OSError as exc:
+    typer.echo(f"Error: could not prepare local store: {exc}", err=True)
+    raise typer.Exit(code=1) from None
+```
+
+`make_metadata_store` builds a SQLAlchemy engine and runs migrations;
+`get_active_checkout` issues a SQL query. Both can raise
+`sqlalchemy.exc.OperationalError` (and siblings), which is **not** an `OSError`
+subclass — a locked SQLite file or a misconfigured path escapes the `except OSError`
+handler entirely and surfaces as an uncaught traceback.
+
+The fix adds a broad fallback after the specific clause (the same dual-catch the
+analogous `checkout.py` command already uses):
+
+```python
+except OSError as exc:
+    typer.echo(f"Error: could not prepare local store: {exc}", err=True)
+    raise typer.Exit(code=1) from None
+except Exception as exc:                                             # <-- added fallback
+    typer.echo(f"Error: could not open local store: {exc}", err=True)
+    raise typer.Exit(code=1) from None
+```
+
+**Finding shape:** `medium` severity; phrase the explanation as *incomplete error
+handling* — a handler whose caught type(s) do not cover the exception surface of the
+operations in the `try` block — so it maps to the existing `correctness-error-handling`
+root-cause category (no new slug). Anchor `location.file` to the file containing the
+`try`/`except` and set the line range to the `except` clause.
+
+**Do NOT flag when:**
+- The catch is already a catch-all (`except Exception`, `except BaseException`,
+  bare `except:`) — that is either fine here or the concern of "Overly-broad
+  exception catches", not this check.
+- A broader fallback handler or a re-raise already covers the uncaught types.
+- You cannot name a specific escaping type from the visible calls — do not flag a
+  narrow catch merely because "some" exception could theoretically escape; that
+  describes almost every `try` block and is not actionable.
+- The operations in the block can only raise subclasses of the caught type(s)
+  (e.g. `except OSError` around pure filesystem calls with no DB/HTTP/subprocess
+  work).
+- **Mutual exclusion with "Overly-broad exception catches":** the two checks are
+  mutually exclusive per `except` clause. If an `except` clause appears to trigger
+  both (e.g. it is broad in one direction and narrow in another), report only the
+  higher-severity finding and note the other check in the explanation. Never emit
+  both findings anchored to the same `except` clause — the `canonical_key` would
+  collide and one finding would be silently deduplicated by the controller.
+
+**Scope guard (diff-local only):** Only reason about the `try`/`except` blocks and
+the calls visible in the diff. Do not grep the repository to enumerate a library's
+full exception hierarchy — rely on well-known surfaces (ORM raises `sqlalchemy.exc.*`,
+HTTP clients raise connection/timeout errors, `subprocess.run(check=True)` raises
+`CalledProcessError`).
 
 ### Bare Callable Scan
 
