@@ -4,6 +4,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 
+def _truncate(s: str, n: int = 40) -> str:
+    """Truncate a string for safe embedding in diagnostic messages."""
+    return repr(s[:n]) + ("..." if len(s) > n else "")
+
+
 def _normalize(line: str) -> str:
     """Strip trailing whitespace and normalize CR/LF line endings only.
 
@@ -30,7 +35,10 @@ def _make_default_reader(repo_root: str | Path) -> Callable[[str], list[str]]:
         OSError when it cannot be read as text; verify_diff_capture turns those
         into skip-or-divergence records rather than letting them propagate.
         """
-        with open(root / path, encoding="utf-8") as fh:
+        resolved = (root / path).resolve()
+        if not resolved.is_relative_to(root.resolve()):
+            raise ValueError(f"path {path!r} resolves outside repo root")
+        with open(resolved, encoding="utf-8") as fh:
             return fh.read().splitlines()
 
     return _read
@@ -78,7 +86,7 @@ def verify_diff_capture(
         dict has keys: path, reason, detail. At most one record per file — the
         first divergence is enough to flag it.
         Reasons: "file-absent" | "line-count-short" | "line-count-mismatch" |
-                 "content-mismatch"
+                 "content-mismatch" | "invalid-path" | "invalid-start-line"
     """
     if read_file is None:
         root = Path(repo_root) if repo_root is not None else Path.cwd()
@@ -92,6 +100,16 @@ def verify_diff_capture(
             continue
         path = file.get("path")
         if not path:
+            continue
+
+        # Guard against path traversal before any file I/O.
+        _p = Path(path)
+        if _p.is_absolute() or ".." in _p.parts:
+            divergences.append({
+                "path": path,
+                "reason": "invalid-path",
+                "detail": "path is absolute or contains '..' traversal components",
+            })
             continue
 
         verifiable = [h for h in file.get("hunks", []) if h.get("content")]
@@ -116,11 +134,29 @@ def verify_diff_capture(
             # Treat as unverifiable skip rather than a divergence to avoid
             # conflating environment errors with phantom-diff detection.
             continue
+        except ValueError:
+            # Defence-in-depth: _make_default_reader raises ValueError when the
+            # resolved path escapes the repo root (unreachable when the
+            # pre-validation above caught the traversal first).
+            divergences.append({
+                "path": path,
+                "reason": "invalid-path",
+                "detail": "path resolved outside the repository root",
+            })
+            continue
 
         flagged = False
         for hunk in verifiable:
             content = hunk["content"]
             start = hunk["start_line"]          # 1-indexed, inclusive
+            if start < 1:
+                divergences.append({
+                    "path": path,
+                    "reason": "invalid-start-line",
+                    "detail": f"hunk start_line={start} is < 1",
+                })
+                flagged = True
+                break
             begin = start - 1                    # 0-indexed slice start
             end = begin + len(content)
 
@@ -153,8 +189,8 @@ def verify_diff_capture(
                     "reason": "content-mismatch",
                     "detail": (
                         f"line {lineno}: diff content does not match the working "
-                        f"tree (diff={content[mismatch]!r} vs "
-                        f"tree={actual[mismatch]!r})"
+                        f"tree (diff={_truncate(content[mismatch])} vs "
+                        f"tree={_truncate(actual[mismatch])})"
                     ),
                 })
                 flagged = True

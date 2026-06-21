@@ -221,3 +221,53 @@ def test_default_reader_resolves_against_repo_root(tmp_path):
         {"base_ref": "x", "round": 1, "files": files},
         repo_root=tmp_path,
     ) == []
+
+
+def test_absolute_path_flagged_as_invalid_path():
+    # A payload entry with an absolute path is flagged without reading the file.
+    files = [{
+        "path": "/etc/passwd", "side": "new", "renamed_from": None,
+        "hunks": [{"start_line": 1, "end_line": 1, "content": ["root:x:0:0"]}],
+    }]
+    out = verify_diff_capture(_payload(files), _reader({}))
+    assert len(out) == 1
+    assert out[0]["reason"] == "invalid-path"
+    assert out[0]["path"] == "/etc/passwd"
+
+
+def test_dotdot_path_flagged_as_invalid_path():
+    # A payload entry with '..' traversal is flagged without reading the file.
+    files = [{
+        "path": "../../etc/shadow", "side": "new", "renamed_from": None,
+        "hunks": [{"start_line": 1, "end_line": 1, "content": ["secret"]}],
+    }]
+    out = verify_diff_capture(_payload(files), _reader({}))
+    assert len(out) == 1
+    assert out[0]["reason"] == "invalid-path"
+
+
+def test_zero_start_line_flagged_as_invalid_start_line():
+    # start_line=0 produces begin=-1; the guard must catch this before slicing.
+    files = [{
+        "path": "src/foo.py", "side": "new", "renamed_from": None,
+        "hunks": [{"start_line": 0, "end_line": 0, "content": ["line"]}],
+    }]
+    tree = {"src/foo.py": ["line"]}
+    out = verify_diff_capture(_payload(files), _reader(tree))
+    assert len(out) == 1
+    assert out[0]["reason"] == "invalid-start-line"
+
+
+def test_content_mismatch_detail_is_truncated():
+    # The mismatch detail must not embed unbounded raw content (secret exposure risk).
+    long_line = "x" * 200
+    files = [{
+        "path": "src/foo.py", "side": "new", "renamed_from": None,
+        "hunks": [{"start_line": 1, "end_line": 1, "content": [long_line]}],
+    }]
+    tree = {"src/foo.py": ["y" * 200]}
+    out = verify_diff_capture(_payload(files), _reader(tree))
+    assert len(out) == 1
+    assert out[0]["reason"] == "content-mismatch"
+    # Detail must not contain the full 200-char string on either side.
+    assert long_line not in out[0]["detail"]
