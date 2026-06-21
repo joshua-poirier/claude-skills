@@ -32,12 +32,16 @@ def _extract_subsection(text: str, heading: str) -> str:
     """Return the body of the '### <heading>' subsection, or '' if not found.
 
     Splits on '### ' boundaries so assertions target only the relevant subsection
-    and cannot be satisfied by an unrelated occurrence elsewhere in the file.
+    and cannot be satisfied by an unrelated occurrence elsewhere in the file. The
+    matched part is further bounded at the next '## '-level heading or '---'
+    separator so a trailing subsection does not over-capture into following
+    sections.
     """
     parts = re.split(r"(?m)^### ", text)
     for part in parts:
         if part.lower().startswith(heading.lower()):
-            return part
+            # Stop at the next ##-level heading or --- separator.
+            return re.split(r"(?m)^(?:## |---\s*$)", part)[0]
     return ""
 
 
