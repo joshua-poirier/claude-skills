@@ -1,14 +1,8 @@
 """Content guard for the reviewer-architecture semver CHANGELOG re-export check (issue #69).
 
-When a diff redirects a public re-export (an existing exported name now resolves to a
-different module or class) inside a package that declares strict semver, the architecture
-reviewer must flag a missing `### Changed -> **Breaking:**` CHANGELOG entry. The check
-lives in a prompt spec, so this test pins the guidance against edits.
-
-Issue #69 requires the finding to map to the EXISTING `architecture-api-contract-violation`
-root-cause category with no new slug. Because reviewers do not emit categories (meta-critic
-assigns them), we verify the mapping by (a) confirming the guidance names that existing slug,
-and (b) asserting no new category slug was added to the controlled vocabulary or meta-critic.
+Pins the prompt guidance that flags a missing `### Changed -> **Breaking:**` CHANGELOG entry
+when a public re-export is redirected in a strict-semver package, and asserts the finding maps
+to the existing `architecture-api-contract-violation` slug with no new category added.
 """
 from __future__ import annotations
 
@@ -29,39 +23,16 @@ def _read(path: Path) -> str:
 
 
 def _extract_subsection(text: str, heading: str) -> str:
-    r"""Return the body of the '### <heading>' subsection, or '' if not found.
+    """Return the body of the '### <heading>' subsection, or '' if not found.
 
-    Splits on '### ' boundaries so assertions target only the relevant subsection
-    and cannot be satisfied by an unrelated occurrence elsewhere in the file.
-
-    NOTE: This intentionally deviates from the tests/test_cli_flag_comment_accuracy.py
-    precedent, which splits the subsection body on r"(?m)^(?:## |---\s*$)".  That
-    pattern treats a bare '---' horizontal rule as a subsection boundary, which would
-    silently truncate the body if a thematic break is inserted inside the subsection.
-    Here we split only on '## ' section headings so horizontal rules inside the
-    subsection are not treated as boundaries.  Do NOT "fix" this back to match the
-    precedent — the difference is intentional.
+    Bounded only by the next '## ' heading so a '---' rule inside the subsection
+    does not truncate the body.
     """
     parts = re.split(r"(?m)^### ", text)
     for part in parts:
         if part.lower().startswith(heading.lower()):
             return re.split(r"(?m)^## ", part)[0]
     return ""
-
-
-def test_architecture_has_semver_changelog_scope_bullet() -> None:
-    text = _read(ARCHITECTURE)
-    assert re.search(r"semver changelog", text, re.IGNORECASE), (
-        "reviewer-architecture.md must add a semver CHANGELOG Scope bullet (issue #69)"
-    )
-
-
-def test_architecture_has_semver_changelog_subsection() -> None:
-    text = _read(ARCHITECTURE)
-    section = _extract_subsection(text, SUBSECTION_HEADING)
-    assert section, (
-        f"### {SUBSECTION_HEADING} subsection not found in reviewer-architecture.md (issue #69)"
-    )
 
 
 def test_check_names_init_re_export_redirect() -> None:
@@ -81,7 +52,7 @@ def test_check_names_init_re_export_redirect() -> None:
 def test_check_requires_strict_semver_condition() -> None:
     section = _extract_subsection(_read(ARCHITECTURE), SUBSECTION_HEADING)
     assert section, f"### {SUBSECTION_HEADING} subsection not found"
-    assert "strict semver" in section.lower(), (  # pins concept, not exact phrasing — 'follows strict semver', 'declares strict semver', etc. all satisfy this
+    assert "strict semver" in section.lower(), (
         "the check must be scoped to packages that declare strict semver (issue #69)"
     )
 
@@ -103,8 +74,7 @@ def test_check_files_finding_at_changelog_not_init() -> None:
     assert "CHANGELOG.md" in section, (
         "the check must name CHANGELOG.md as the finding location (issue #69)"
     )
-    # The guidance must explicitly direct the finding to CHANGELOG.md, NOT __init__.py.
-    assert re.search(r"not\W+`?__init__\.py`?", section, re.IGNORECASE), (  # pins concept, not exact wording — tolerates bold markers like **NOT**
+    assert re.search(r"not\W+`?__init__\.py`?", section, re.IGNORECASE), (
         "the check must state the finding is filed at CHANGELOG.md, NOT __init__.py (issue #69)"
     )
 
@@ -137,29 +107,26 @@ def test_check_has_do_not_flag_guardrails() -> None:
 def test_check_guards_against_non_semver_and_new_exports() -> None:
     section = _extract_subsection(_read(ARCHITECTURE), SUBSECTION_HEADING)
     assert section, f"### {SUBSECTION_HEADING} subsection not found"
-    # Must NOT fire for non-semver packages.
-    assert re.search(r"not\W+declare", section, re.IGNORECASE), (  # pins concept, not exact wording — tolerates bold markers like **not**
+    assert re.search(r"not\W+declare", section, re.IGNORECASE), (
         "guardrails must state the check does not fire when the package does not declare "
         "strict semver (issue #69)"
     )
-    # Must NOT fire for brand-new exports (those belong under ### Added).
-    # Pins the concept (new/added exports excluded) not any specific phrasing.
-    assert re.search(r"new\b.*\bexport|brand.new|newly.added|added.*not.*redirect|not.*redirect", section, re.IGNORECASE), (
-        "guardrails must state the check does not fire for brand-new exports (issue #69)"
-    )
+    assert re.search(
+        r"new\b.*\bexport|brand.new|newly.added|added.*not.*redirect|not.*redirect",
+        section,
+        re.IGNORECASE,
+    ), "guardrails must state the check does not fire for brand-new exports (issue #69)"
 
 
 def test_check_includes_worked_example() -> None:
     section = _extract_subsection(_read(ARCHITECTURE), SUBSECTION_HEADING)
     assert section, f"### {SUBSECTION_HEADING} subsection not found"
-    # Checks that a before/after re-export worked example is present, without
-    # pinning specific class names — any illustrative identifiers satisfy the requirement.
     assert re.search(r"worked example", section, re.IGNORECASE), (
         "the check must include a worked example (before/after re-export scenario) (issue #69)"
     )
-    assert re.search(r"__init__\.py.*CHANGELOG|CHANGELOG.*__init__\.py", section, re.DOTALL | re.IGNORECASE), (
-        "the worked example must reference both the entry module and CHANGELOG.md (issue #69)"
-    )
+    assert re.search(
+        r"__init__\.py.*CHANGELOG|CHANGELOG.*__init__\.py", section, re.DOTALL | re.IGNORECASE
+    ), "the worked example must reference both the entry module and CHANGELOG.md (issue #69)"
 
 
 def test_no_new_category_slug_added_to_vocabulary() -> None:
