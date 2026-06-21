@@ -63,6 +63,21 @@ Report the following categories of finding:
   breakage). Only reason across files that appear in `diff.files` — do not consult the
   full repository.
   (Exception: see Convention Drift Detection below for the one permitted carve-out.)
+- **Config value completeness** — when the diff loads a configuration object whose
+  field accepts a finite set of values (a `Literal[...]`, an `Enum`, or a setting
+  whose type/docstring shows multiple options) and the code acts on only one
+  specific value, verify there is an explicit guard — an early return, a raised
+  exception, or `typer.Exit` — for the unsupported values. A user who sets a valid
+  but currently-unsupported value should get a clear error, not a silent fallback
+  to different behaviour. Flag the absence of such a guard as a `medium`-severity
+  unhandled-edge-case finding. Anchor `location.file` to the file that reads the
+  setting and branches on it. This check is diff-local: only flag when the value
+  space is determinable from the diff (a `Literal`/`Enum` field type, or a
+  comparison such as `settings.metadata_backend == "sqlite"` that names one value
+  while the type admits others). Do not flag boolean toggles, settings where
+  every value is already handled, or settings whose value space cannot be
+  determined from the diff. See "Config Value Guard Completeness" under Edge
+  Case Guidance for the worked example and false-positive guardrails.
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
   kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
