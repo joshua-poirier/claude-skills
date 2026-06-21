@@ -7,7 +7,7 @@
   "outcome": "revised",
   "tokens": null,
   "detail": {
-    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/albuquerque-v1/docs/plans/2026-06-21-narrow-exception-scope.md",
+    "plan_path": "docs/plans/2026-06-21-narrow-exception-scope.md",
     "reviewers_configured": [
       "completeness",
       "feasibility",
