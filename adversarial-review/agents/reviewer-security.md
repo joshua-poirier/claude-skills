@@ -41,6 +41,7 @@ Inspect the **full diff** for the following classes of security issue:
 
   **Multi-resource and `Resource: "*"` Deny statements:** When a single Deny statement covers multiple ARNs or `Resource: "*"`, apply the family-walk independently per service prefix in the `Action` list. The resource binding does not limit which sibling actions must appear — a missing sibling is still a missing sibling regardless of resource scope.
 - **Tainted-input flow tracing** — for any tainted input the diff consumes (an external API field, request body, environment variable, file content, or any value sourced from an external system via the catalog/database), trace the value to its origin and enumerate **every** site in the diff where it crosses a sensitive boundary: a filesystem path, a shell argument, a SQL fragment, an HTTP request URL, a deserialization input, or a log line if the value may contain secrets. Tracing the value back to its source and then forward to *every* sink is the explicit ask — do not stop at the first sink you recognise. Report each unsanitised site as a separate finding, even when you have already raised another site for the same value. A value can be untrusted even when the obvious dataflow (an S3 key visible in the diff) is not the one in front of you — e.g. an `id` field fetched from an upstream API and threaded through the catalog is equally tainted at the point it lands in a path, prefix, or filename.
+- **Untested security-critical branches** — a security-critical conditional branch introduced or modified in the diff (allowlist/path rejection, fail-closed security error handler, file mode/type guard, containment boundary check) that no test exercises. See "Security-Critical Branch Test Coverage" below.
 
 `security_path_globs[]` in the input marks files warranting heightened scrutiny — use them as **priority hints only**. Do NOT restrict your review to those files; the full diff is always in scope.
 
@@ -53,6 +54,86 @@ When you identify a security issue in a specific construct (e.g., a regex patter
 **Example:** You identify that `reviewer_principal_arns` accepts wildcard role names (`role/*`) in `variables.tf`. Before moving to the next file, scan the remaining variable blocks for other regex or validation patterns that may allow equally dangerous wildcards or bypass intended access restrictions.
 
 **Why this matters:** Stopping after the first instance of a construct type is the most common source of same-file missed findings. A reviewer that has already identified the construct type has the cheapest possible path to full same-file coverage — it already knows exactly what to look for.
+
+---
+
+## Security-Critical Branch Test Coverage
+
+A security-critical conditional branch can be **correctly implemented yet completely
+untested**. When such a guard silently regresses, nothing visibly breaks — only the
+security boundary quietly opens. For each security-critical branch **introduced or
+modified in the diff**, verify that at least one test in the suite directly exercises
+that branch path; if none does, emit a finding.
+
+**Trigger set — what counts as a security-critical branch.** Scan the diff for:
+
+- **Allowlist / path-rejection branches** — the rejecting arm of executable-path,
+  URL, or host allowlist logic (the branch that *refuses* an out-of-policy value).
+- **Fail-closed security error handlers** — branches that fail-closed by raising or
+  returning a security error to deny an operation (e.g. `raise OMSConfigError`,
+  permission-denied paths, `403`/`401` returns guarding a resource).
+- **File mode/type guards** — `stat.S_ISREG`, `S_ISLNK`, `S_ISDIR` and equivalent
+  checks that reject a non-regular file, symlink, or directory in a sensitive position.
+- **Containment boundary checks** — `_within_root`, prefix/`startswith` containment,
+  path-normalisation-then-compare guards that prevent traversal outside a root.
+
+**Determining coverage — permitted test-suite Grep carve-out.** Existing tests are
+usually NOT in `diff.files`. This section is a **narrow, triggered carve-out from
+Rule 3**: once you have identified a security-critical branch in the diff, you MAY use
+the `Grep` and `Read` tools to search the repository's **test suite directories**
+(`test/`, `tests/`, `spec/`, `__tests__/`) for a test that references the guarded
+function by name. Scope `Grep` to these directories only to avoid context overflow on
+large repos. If the search fails, returns truncated output, or no test directory can be
+located, **do NOT silently conclude the branch is covered** — instead emit the finding
+at `info` noting "coverage could not be determined" rather than suppressing it. A
+branch counts as covered only when a test clearly constructs the rejected input and
+asserts the guard's observable effect (an exception raised, a denial returned, the
+value rejected). A test that merely imports the module or exercises only the accept
+path does NOT cover the rejection branch.
+
+**Location anchoring.** Despite consulting test files via Grep, every `location.file`
+MUST be the path of the **branch in `diff.files`** — never a test file. Reference the
+test files you searched (or their absence) in `explanation` only. This mirrors the
+generalist's convention-drift carve-out.
+
+**Severity and category.** Emit at **`medium`** severity with
+`root_cause_category: missing-test-security-branch`. The guard works today; the
+finding is about the *latent regression risk* of an unverified security boundary,
+which ranks below an actively exploitable vulnerability.
+
+**Worked example (from issue #215).**
+
+> `resolve_executable` contains `st = os.stat(real, follow_symlinks=False)` followed by
+> a `not stat.S_ISREG(st.st_mode)` rejection branch that refuses a directory or symlink
+> supplied as the executable path. The branch is correct, but no test supplies a
+> directory at the exe path and asserts `OMSConfigError`. Finding:
+> *"`resolve_executable` — the `not stat.S_ISREG(st.st_mode)` rejection branch has no
+> test exercising it. A directory at the exe path would be accepted in production if
+> this guard silently regresses. Add a test that creates a directory at the exe path
+> and asserts `OMSConfigError` is raised."* Location anchored to the branch line in the
+> source file (a `diff.files` path), `medium`, `missing-test-security-branch`.
+
+**Do NOT flag:**
+
+- A branch that a test **already exercises** — if Grep finds a test constructing the
+  rejected input and asserting the guard fires, do not raise a finding.
+- **Pre-existing** untested branches not introduced or modified in this diff. Scope is
+  diff-introduced/modified branches only — do NOT sweep the repository for legacy
+  untested guards.
+- **Non-security** conditional branches (ordinary validation, business-logic
+  branches with no security boundary). This check is for security-critical guards only;
+  general missing-test observations belong to the generalist
+  (`maintainability-missing-test`).
+- Cases where you **cannot locate a test suite at all** (no test directory in the
+  repo) — emit **exactly one** `info`-level finding titled "No test suite detected —
+  security branch coverage check skipped", listing all would-be branch paths in the
+  `explanation` field. Never emit one finding per branch in this case.
+- A guard you **cannot even identify by name** — e.g. an anonymous lambda with no
+  referenceable function name to grep for. This is the *only* "omit when uncertain"
+  case. Do NOT treat ambiguous coverage as a general escape hatch: when a named guard
+  exists but you cannot confirm a test drives its rejection branch, err toward emitting
+  (info-level when grep is inconclusive, per "Determining coverage" above) — prefer a
+  false positive over a silent false negative.
 
 ---
 
@@ -166,7 +247,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 |----------|---------|
 | `critical` | Unauthenticated RCE; hardcoded production credential committed to source |
 | `high` | Missing resource-level authorization (IDOR); SQL injection via user-controlled input |
-| `medium` | Weak session token handling; missing CSRF protection on state-changing endpoint; an explicit `Deny` list that omits sibling actions in a denied action family (incomplete write-once/append-only enforcement) |
+| `medium` | Weak session token handling; missing CSRF protection on state-changing endpoint; an explicit `Deny` list that omits sibling actions in a denied action family (incomplete write-once/append-only enforcement); a security-critical branch introduced or modified in the diff with no test exercising its rejection path — severity reflects the verification gap, not the active vulnerability class (`missing-test-security-branch`) |
 | `low` | Overly permissive CORS on a non-sensitive, read-only public endpoint |
 | `info` | Informational observation with no direct exploitability in the current diff |
 
