@@ -63,6 +63,21 @@ Report the following categories of finding:
   breakage). Only reason across files that appear in `diff.files` — do not consult the
   full repository.
   (Exception: see Convention Drift Detection below for the one permitted carve-out.)
+- **Config value completeness** — when the diff loads a configuration object whose
+  field accepts a finite set of values (a `Literal[...]`, an `Enum`, or a setting
+  whose type/docstring shows multiple options) and the code acts on only one
+  specific value, verify there is an explicit guard — an early return, a raised
+  exception, or `typer.Exit` — for the unsupported values. A user who sets a valid
+  but currently-unsupported value should get a clear error, not a silent fallback
+  to different behaviour. Flag the absence of such a guard as a `medium`-severity
+  unhandled-edge-case finding. Anchor `location.file` to the file that reads the
+  setting and branches on it. This check is diff-local: only flag when the value
+  space is determinable from the diff (a `Literal`/`Enum` field type, or a
+  comparison such as `settings.metadata_backend == "sqlite"` that names one value
+  while the type admits others). Do not flag boolean toggles, settings where
+  every value is already handled, or settings whose value space cannot be
+  determined from the diff. See "Config Value Guard Completeness" under Edge
+  Case Guidance for the worked example and false-positive guardrails.
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
   kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
@@ -346,6 +361,61 @@ Do **not** emit this finding when:
 - The return value is explicitly validated before use (e.g., `assert result.id == data.id` or `if result != expected: raise ValueError(...)`)
 - The method's concrete implementation is visible in the diff and confirms the return contract
 - The method's return type annotation is visible in the diff and confirms or refutes that the return value can equal the input (e.g., `def write(self, data: T) -> T` or `-> None`)
+
+### Config Value Guard Completeness
+
+When the diff loads a configuration object and branches on a single value of a
+field that accepts a finite set of values, the code must explicitly reject the
+values it does not support. Silently doing one thing while the user asked for
+another is an unhandled edge case, not a default.
+
+**Flag when all of the following hold:**
+1. The diff constructs/loads a config or settings object (e.g. `SubstraSettings()`,
+   a Pydantic `BaseSettings`, a parsed config dataclass).
+2. A field of that object has a value space wider than what the code handles, and
+   that width is visible in the diff — the field is typed `Literal[...]` or an
+   `Enum`, **or** the code compares it against one specific value
+   (`settings.metadata_backend == "sqlite"`) while the type clearly admits others.
+3. The code acts on exactly one value and there is **no** guard — no early
+   `return`, no `raise`, no `typer.Exit`, and no `else`/`default` arm that errors —
+   for the remaining values.
+
+**Example (the `substra#464` pattern):**
+
+```python
+# checkout command
+settings = SubstraSettings()          # metadata_backend: Literal["sqlite", "postgres"]
+store = SQLiteMetadataStore(settings.sqlite_path)   # acts on "sqlite" only
+# A user who sets SUBSTRA_METADATA_BACKEND=postgres silently gets a SQLite store
+# with no indication their setting was ignored. <-- finding
+```
+
+The fix adds an explicit guard for the unsupported value(s):
+
+```python
+settings = SubstraSettings()
+if settings.metadata_backend != "sqlite":
+    typer.echo(
+        f"checkout does not support metadata_backend={settings.metadata_backend!r}",
+        err=True,
+    )
+    raise typer.Exit(1)
+store = SQLiteMetadataStore(settings.sqlite_path)
+```
+
+**Finding shape:** `medium` severity; phrase the explanation as an *unhandled
+edge case* (a valid config value that produces silent fallback). Anchor
+`location.file` to the file that reads the setting and branches on it, and set the
+line range to the unguarded branch.
+
+**Do NOT flag when:**
+- A guard already exists (early `return`, `raise`, `typer.Exit`, or an
+  `else`/`default`/`case _:` arm that errors on the unsupported values).
+- Every value is genuinely handled (a complete `if/elif/else`, a `match` covering
+  all arms, or a dispatch dict keyed on the full enum).
+- The field is a boolean toggle, or its value space cannot be determined from the
+  diff (no `Literal`/`Enum` type and no value comparison present) — do not guess
+  the value space from memory or from files outside the diff.
 
 ---
 
