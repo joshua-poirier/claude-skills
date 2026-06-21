@@ -7,7 +7,7 @@
   "outcome": "revised",
   "tokens": null,
   "detail": {
-    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/chicago-v1/docs/plans/2026-06-21-bare-callable-scan.md",
+    "plan_path": "docs/plans/2026-06-21-bare-callable-scan.md",
     "reviewers_configured": [
       "completeness",
       "feasibility",
