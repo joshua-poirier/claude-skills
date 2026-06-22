@@ -14,6 +14,7 @@ such regression is caught immediately in CI.
 
 Mirrors the style of test_lifecycle_protection.py and test_narrow_exception_scope.py.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -26,11 +27,7 @@ CONTEXT_BUILDER_SKILL = (
     REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
 )
 CONTROLLER_SKILL = (
-    REPO_ROOT
-    / "adversarial-review"
-    / "skills"
-    / "review-loop-controller"
-    / "SKILL.md"
+    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
 )
 META_CRITIC = REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md"
 
@@ -41,7 +38,7 @@ def _read(path: Path) -> str:
 
 
 def test_generalist_documents_ruff_format_failures() -> None:
-    """reviewer-generalist.md must reference the ruff_format_failures enrichment field."""
+    """reviewer-generalist.md must reference the ruff_format_failures field."""
     assert "ruff_format_failures" in _read(GENERALIST), (
         "reviewer-generalist.md must document consuming the ruff_format_failures "
         "enrichment field (issue #227)"
@@ -57,7 +54,7 @@ def test_domains_defines_tooling_ruff_format_violation() -> None:
 
 
 def test_context_builder_skill_documents_ruff_format_failures() -> None:
-    """context-builder/SKILL.md must document building the ruff_format_failures field."""
+    """context-builder/SKILL.md must document the ruff_format_failures field."""
     assert "ruff_format_failures" in _read(CONTEXT_BUILDER_SKILL), (
         "context-builder/SKILL.md must document constructing the ruff_format_failures "
         "enrichment field (issue #227)"

@@ -130,12 +130,11 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
                  - A changed file does not exist on disk at review time (stale/
                    phantom path): ruff errors on the missing path and exits
                    non-zero with no 'Would reformat' lines, so the entire batch
-                   returns None. One phantom path can suppress real failures in
-                   other files of the same batch. Callers should pre-filter
-                   `files` to those that exist on disk before invoking, to
-                   isolate failures to individual files rather than the whole
-                   batch. Pre-filtering by existence is a known limitation (currently
-                   unimplemented); one phantom path suppresses the whole batch.
+                   returns None. To prevent one phantom path from suppressing
+                   real failures in the rest of the batch, the sole caller
+                   (check_ruff_format) pre-filters `files` to those that exist
+                   on disk before invoking, so phantom paths are dropped before
+                   they reach ruff.
                  The caller (check_ruff_format) treats None the same as []: emit
                  no gap dicts for this batch.
     """
@@ -211,10 +210,15 @@ def check_ruff_format(diff_payload: "DiffPayload", repo_root: str) -> list[dict]
         return []
     anchors = _changed_python_anchors(diff_payload)
     root_resolved = root.resolve()
+    # Pre-filter to paths that (a) resolve inside the repo root and (b) exist on
+    # disk at review time. The existence check isolates a single phantom/stale
+    # path to itself instead of letting it collapse the entire ruff batch to None
+    # (see _run_ruff_format_check). A path that fails either check simply yields
+    # no finding for that file.
     anchors = {
         p: line
         for p, line in anchors.items()
-        if _within_root(root / p, root_resolved)
+        if _within_root(root / p, root_resolved) and (root / p).is_file()
     }
     if not anchors:
         return []

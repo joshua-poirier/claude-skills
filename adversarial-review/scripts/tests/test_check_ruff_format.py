@@ -26,6 +26,17 @@ def _py_file(path, start_line=1, side="new"):
     }
 
 
+def _mk_py(tmp_path: Path, rel, start_line=1, side="new"):
+    """Create ``rel`` as a real .py file under ``tmp_path`` and return its payload
+    entry. check_ruff_format pre-filters anchors to paths that exist on disk, so a
+    payload entry must be backed by a real file to reach ruff (see the on-disk
+    existence pre-filter in check_ruff_format)."""
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("x = 1\n")
+    return _py_file(rel, start_line=start_line, side=side)
+
+
 # ---------------------------------------------------------------------------
 # detect_ruff_format_gate
 # ---------------------------------------------------------------------------
@@ -100,6 +111,7 @@ def test_empty_hunks_anchors_to_line_one(tmp_path: Path, monkeypatch):
         return R()
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    (tmp_path / "nohunks.py").write_text("x = 1\n")  # must exist on disk to reach ruff
     no_hunks_file = {
         "path": "nohunks.py",
         "side": "new",
@@ -162,8 +174,8 @@ def test_only_new_side_python_files_are_checked(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
     files = [
-        _py_file("keep.py", start_line=10),
-        _py_file("deleted.py", side="old"),
+        _mk_py(tmp_path, "keep.py", start_line=10),
+        _py_file("deleted.py", side="old"),  # old-side: filtered before existence check
         _py_file("keep.py", start_line=10),  # duplicate path -> dedup
     ]
     check_ruff_format(_payload(files), repo_root=str(tmp_path))
@@ -184,7 +196,9 @@ def test_all_formatted_returns_empty(tmp_path: Path, monkeypatch):
         return R()
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
-    gaps = check_ruff_format(_payload([_py_file("a.py")]), repo_root=str(tmp_path))
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "a.py")]), repo_root=str(tmp_path)
+    )
     assert gaps == []
 
 
@@ -201,7 +215,7 @@ def test_unformatted_file_produces_gap(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
     gaps = check_ruff_format(
-        _payload([_py_file("bad.py", start_line=42)]), repo_root=str(tmp_path)
+        _payload([_mk_py(tmp_path, "bad.py", start_line=42)]), repo_root=str(tmp_path)
     )
     assert len(gaps) == 1
     g = gaps[0]
@@ -228,19 +242,22 @@ def test_exit_two_is_suppressed(tmp_path: Path, monkeypatch):
         return R()
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
-    gaps = check_ruff_format(_payload([_py_file("a.py")]), repo_root=str(tmp_path))
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "a.py")]), repo_root=str(tmp_path)
+    )
     assert gaps == []  # exit 2 → no parseable lines → None → no gap emitted
 
 
-def test_file_not_found_on_disk_is_suppressed(tmp_path: Path, monkeypatch):
-    """A phantom/stale path: ruff errors → nonzero exit, no parseable lines → None → [].
-
-    Known batch-suppression risk: one missing file silences the whole batch.
-    """
+def test_phantom_path_is_filtered_before_ruff(tmp_path: Path, monkeypatch):
+    """A phantom/stale path (in the diff but absent on disk) is dropped by the
+    on-disk existence pre-filter before ruff runs. With no surviving anchors,
+    ruff is never invoked and no gaps are emitted."""
     _enable_gate(tmp_path)
-    # ruff exits non-zero with no 'Would reformat' lines when a named file is absent.
+    called = {"ran": False}
 
     def _fake_invoke(args, repo_root):
+        called["ran"] = True
+
         class R:
             returncode = 1
             stdout = ""
@@ -252,7 +269,43 @@ def test_file_not_found_on_disk_is_suppressed(tmp_path: Path, monkeypatch):
     gaps = check_ruff_format(
         _payload([_py_file("phantom.py")]), repo_root=str(tmp_path)
     )
-    assert gaps == []  # conservative: missing file → None → no gaps
+    assert gaps == []
+    assert called["ran"] is False  # phantom dropped pre-filter; ruff not invoked
+
+
+def test_phantom_path_does_not_suppress_real_findings(tmp_path: Path, monkeypatch):
+    """The on-disk existence pre-filter isolates a phantom path to itself: a real,
+    unformatted file co-batched with a phantom path still yields its finding.
+
+    This is the regression guard for the batch-suppression gap — previously one
+    missing path made ruff exit non-zero with no parseable lines, collapsing the
+    whole batch to None and silencing real findings for every other file.
+    """
+    _enable_gate(tmp_path)
+    seen_args = {}
+
+    def _fake_invoke(args, repo_root):
+        seen_args["args"] = args
+
+        class R:
+            returncode = 1
+            stdout = "Would reformat: real.py\n1 file would be reformatted\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    files = [
+        _py_file("phantom.py"),  # in diff, absent on disk -> dropped pre-filter
+        _mk_py(tmp_path, "real.py", start_line=7),  # real, unformatted -> survives
+    ]
+    gaps = check_ruff_format(_payload(files), repo_root=str(tmp_path))
+    # phantom.py never reaches ruff; real.py does and produces a finding.
+    assert "phantom.py" not in seen_args["args"]
+    assert any("real.py" in a for a in seen_args["args"])
+    assert len(gaps) == 1
+    assert gaps[0]["file"] == "real.py"
+    assert gaps[0]["start_line"] == 7
 
 
 def test_exit_one_without_parseable_output_is_conservative(tmp_path: Path, monkeypatch):
@@ -267,14 +320,18 @@ def test_exit_one_without_parseable_output_is_conservative(tmp_path: Path, monke
         return R()
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
-    gaps = check_ruff_format(_payload([_py_file("a.py")]), repo_root=str(tmp_path))
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "a.py")]), repo_root=str(tmp_path)
+    )
     assert gaps == []  # cannot attribute -> emit nothing
 
 
 def test_ruff_unavailable_returns_empty(tmp_path: Path, monkeypatch):
     _enable_gate(tmp_path)
     monkeypatch.setattr(crf, "_invoke_ruff", lambda args, repo_root: None)
-    gaps = check_ruff_format(_payload([_py_file("a.py")]), repo_root=str(tmp_path))
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "a.py")]), repo_root=str(tmp_path)
+    )
     assert gaps == []  # ruff unavailable (OSError) -> skip silently
 
 
@@ -295,9 +352,9 @@ def test_path_traversal_payload_paths_are_rejected(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
     files = [
-        _py_file("../evil.py"),    # parent-traversal escapes tmp_path
+        _py_file("../evil.py"),  # parent-traversal escapes tmp_path
         _py_file("/etc/evil.py"),  # absolute path outside repo root
-        _py_file("safe.py"),       # normal path must be retained
+        _mk_py(tmp_path, "safe.py"),  # normal path must be retained
     ]
     check_ruff_format(_payload(files), repo_root=str(tmp_path))
     # ruff was invoked because safe.py survived filtering
@@ -310,7 +367,7 @@ def test_path_traversal_payload_paths_are_rejected(tmp_path: Path, monkeypatch):
 def test_match_flagged_traversal_paths_in_ruff_output_are_rejected(
     tmp_path: Path, monkeypatch
 ):
-    """Traversal paths echoed by ruff in 'Would reformat:' output are silently dropped."""
+    """Traversal paths echoed by ruff in 'Would reformat:' output are dropped."""
     _enable_gate(tmp_path)
     seen_args = {}
 
@@ -329,7 +386,7 @@ def test_match_flagged_traversal_paths_in_ruff_output_are_rejected(
     # ruff's response lists ../evil.py — a traversal path outside the repo root.
     # _match_flagged's _within_root guard must prevent it from producing a gap.
     gaps = check_ruff_format(
-        _payload([_py_file("safe.py")]), repo_root=str(tmp_path)
+        _payload([_mk_py(tmp_path, "safe.py")]), repo_root=str(tmp_path)
     )
     assert "args" in seen_args, "ruff should have been invoked for safe.py"
     assert any("safe.py" in a for a in seen_args["args"])
@@ -370,7 +427,7 @@ def test_symlink_escaping_root_is_dropped(tmp_path: Path, monkeypatch):
 
     files = [
         _py_file("link_out.py"),  # resolves outside tmp_path via symlink
-        _py_file("safe.py"),      # normal path — must survive
+        _mk_py(tmp_path, "safe.py"),  # normal path — must survive
     ]
     check_ruff_format(_payload(files), repo_root=str(tmp_path))
 
