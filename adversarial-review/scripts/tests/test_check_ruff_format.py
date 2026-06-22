@@ -278,6 +278,110 @@ def test_ruff_unavailable_returns_empty(tmp_path: Path, monkeypatch):
     assert gaps == []  # ruff unavailable (OSError) -> skip silently
 
 
+def test_path_traversal_payload_paths_are_rejected(tmp_path: Path, monkeypatch):
+    """diff_payload paths that escape the repo root are silently dropped."""
+    _enable_gate(tmp_path)
+    seen_args = {}
+
+    def _fake_invoke(args, repo_root):
+        seen_args["args"] = args
+
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    files = [
+        _py_file("../evil.py"),    # parent-traversal escapes tmp_path
+        _py_file("/etc/evil.py"),  # absolute path outside repo root
+        _py_file("safe.py"),       # normal path must be retained
+    ]
+    check_ruff_format(_payload(files), repo_root=str(tmp_path))
+    # ruff was invoked because safe.py survived filtering
+    assert "args" in seen_args, "ruff should have been invoked for safe.py"
+    assert "../evil.py" not in seen_args["args"]
+    assert "/etc/evil.py" not in seen_args["args"]
+    assert any("safe.py" in a for a in seen_args["args"])
+
+
+def test_match_flagged_traversal_paths_in_ruff_output_are_rejected(
+    tmp_path: Path, monkeypatch
+):
+    """Traversal paths echoed by ruff in 'Would reformat:' output are silently dropped."""
+    _enable_gate(tmp_path)
+    seen_args = {}
+
+    def _fake_invoke(args, repo_root):
+        seen_args["args"] = args
+
+        class R:
+            returncode = 1
+            stdout = "Would reformat: ../evil.py\n1 file would be reformatted\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    # safe.py passes the input-side _within_root filter.
+    # ruff's response lists ../evil.py — a traversal path outside the repo root.
+    # _match_flagged's _within_root guard must prevent it from producing a gap.
+    gaps = check_ruff_format(
+        _payload([_py_file("safe.py")]), repo_root=str(tmp_path)
+    )
+    assert "args" in seen_args, "ruff should have been invoked for safe.py"
+    assert any("safe.py" in a for a in seen_args["args"])
+    assert gaps == []
+
+
+def test_symlink_escaping_root_is_dropped(tmp_path: Path, monkeypatch):
+    """A diff_payload path that looks safe as a string but resolves outside the
+    repo root via a symlink must be silently dropped by _within_root.
+
+    This pins the symlink-following behaviour of _within_root: it calls
+    path.resolve() (which follows symlinks) before relative_to(), so a path
+    that resolves outside root_resolved is rejected even if the string itself
+    appears repo-relative.
+
+    If a future refactor replaces resolve() with a string-only check, this test
+    will catch the symlink-escape regression.
+    """
+    _enable_gate(tmp_path)
+
+    # Create a symlink inside tmp_path whose target is outside tmp_path.
+    symlink = tmp_path / "link_out.py"
+    symlink.symlink_to("/etc/passwd")
+
+    seen_args: dict = {}
+
+    def _fake_invoke(args, repo_root):
+        seen_args["args"] = args
+
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+
+    files = [
+        _py_file("link_out.py"),  # resolves outside tmp_path via symlink
+        _py_file("safe.py"),      # normal path — must survive
+    ]
+    check_ruff_format(_payload(files), repo_root=str(tmp_path))
+
+    # ruff must be invoked (safe.py survived), but link_out.py must not reach ruff.
+    assert "args" in seen_args, "ruff should have been invoked for safe.py"
+    assert "link_out.py" not in seen_args["args"], (
+        "_within_root must drop paths that escape the repo root via symlink resolution"
+    )
+    assert any("safe.py" in a for a in seen_args["args"])
+
+
 # NOTE: No @pytest.mark.integration real-binary test is included. This is consistent
 # with the precedent set by all other enrichment scripts (check_python_dependencies.py,
 # check_lifecycle_protection_removal.py), which mock subprocess entirely. The real-ruff

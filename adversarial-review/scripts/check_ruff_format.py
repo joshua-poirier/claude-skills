@@ -10,6 +10,15 @@ if TYPE_CHECKING:
 _WOULD_REFORMAT_RE = re.compile(r"^Would reformat:\s*(.+)$")
 
 
+def _within_root(path: Path, root_resolved: Path) -> bool:
+    """Return True iff path resolves to a location inside root_resolved."""
+    try:
+        path.resolve().relative_to(root_resolved)
+        return True
+    except ValueError:
+        return False
+
+
 def _ci_configures_ruff_format(repo_root: Path) -> bool:
     """True if any GitHub Actions workflow file references `ruff format`."""
     workflows_dir = repo_root / ".github" / "workflows"
@@ -125,7 +134,8 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
                    other files of the same batch. Callers should pre-filter
                    `files` to those that exist on disk before invoking, to
                    isolate failures to individual files rather than the whole
-                   batch (see `_changed_python_anchors` implementation note).
+                   batch. Pre-filtering by existence is a known limitation (currently
+                   unimplemented); one phantom path suppresses the whole batch.
                  The caller (check_ruff_format) treats None the same as []: emit
                  no gap dicts for this batch.
     """
@@ -160,7 +170,12 @@ def _match_flagged(
     input path itself is absolute). Resolving both sides via .resolve() handles
     both cases uniformly without parsing ruff's output format version-by-version.
     """
-    flagged_abs = {(repo_root / p).resolve() for p in reformatted}
+    root_resolved = repo_root.resolve()
+    flagged_abs = {
+        (repo_root / p).resolve()
+        for p in reformatted
+        if _within_root(repo_root / p, root_resolved)
+    }
     matched: list[str] = []
     for path in anchors:
         if (repo_root / path).resolve() in flagged_abs:
@@ -168,19 +183,39 @@ def _match_flagged(
     return matched
 
 
-def check_ruff_format(diff_payload: "DiffPayload", repo_root: str = ".") -> list[dict]:
+def check_ruff_format(diff_payload: "DiffPayload", repo_root: str) -> list[dict]:
     """Detect a ruff-format CI gate and, if present, report changed Python files
     that fail `ruff format --check`.
 
+    ``repo_root`` must be an explicit absolute or CWD-relative path to the
+    repository root (e.g. from ``git rev-parse --show-toplevel``). There is no
+    default: the containment boundary computed by ``_within_root`` depends on
+    resolving ``repo_root``, and a caller launched from a subdirectory would
+    silently narrow the boundary to that subdirectory rather than the repo root,
+    causing legitimate files in sibling directories to be dropped. Forcing
+    callers to be explicit prevents this correctness trap.
+
     Returns a list of gap dicts (one per failing file) mirroring the shape the
-    generalist reviewer consumes for `dependency_gaps`. Returns [] when no gate
+    generalist reviewer consumes for ``dependency_gaps``. Returns [] when no gate
     is detected, no Python files changed, every file is formatted, or ruff could
     not be run — this is enrichment, never a hard gate.
+
+    **Enrichment-only exception contract:** this function does not swallow
+    exceptions internally — any exception propagates to the caller. Callers
+    must wrap the call in ``try/except`` and treat an exception identically to
+    a ``[]`` return (i.e., omit ``ruff_format_failures`` from the payload).
+    See ``context-builder/SKILL.md`` Step 9e for the canonical caller pattern.
     """
     root = Path(repo_root)
     if not detect_ruff_format_gate(root):
         return []
     anchors = _changed_python_anchors(diff_payload)
+    root_resolved = root.resolve()
+    anchors = {
+        p: line
+        for p, line in anchors.items()
+        if _within_root(root / p, root_resolved)
+    }
     if not anchors:
         return []
     reformatted = _run_ruff_format_check(list(anchors.keys()), root)
