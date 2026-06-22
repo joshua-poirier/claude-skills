@@ -44,8 +44,8 @@ Parse the output to extract `owner/repo`. Handle all common remote formats:
 - SSH (scp-like): `git@github.com:<owner>/<repo>[.git][/]` → `<owner>/<repo>`
 - SSH (URL): `ssh://git@github.com/<owner>/<repo>[.git][/]` → `<owner>/<repo>`
 
-Normalise by stripping any trailing `.git` and trailing `/`. Prefer `gh repo set-default --view`
-or `gh repo view --json nameWithOwner -q .nameWithOwner` when available, falling back to the
+Normalise by stripping any trailing `.git` and trailing `/`. Prefer
+`gh repo view --json nameWithOwner -q .nameWithOwner` when available, falling back to the
 manual parse above. Store as `github_repo`. On failure or unparseable output, abort:
 
 ```
