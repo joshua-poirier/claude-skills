@@ -181,3 +181,31 @@ def test_symlink_escape_via_default_reader(tmp_path):
     # default reader's resolve() guard catches the symlink escape
     assert out["report"][0]["reason"] == "invalid-path"
     assert out["architecture_docs"][0]["content_integrity"] == "suspect"
+
+
+def test_content_mismatch_detail_is_truncated():
+    # The detail field embeds _truncate()'d line content; a long mismatched line
+    # must NOT leak verbatim into the report (mirrors the verify_diff_capture test).
+    long_line = "SECRET-" + "x" * 300
+    docs = [{"path": "docs/a.md", "content": long_line}]
+    files = {"docs/a.md": "y" * 307}
+    out = verify_architecture_docs(docs, read_file=reader_from(files))
+    detail = out["report"][0]["detail"]
+    assert long_line not in detail
+    assert len(detail) < 200
+
+
+def test_backslash_path_flags_suspect_no_read():
+    # On POSIX a backslash is a valid filename byte, so the explicit guard (not
+    # the '..' parts check) must reject it before any reader is invoked.
+    sentinel = {"hit": False}
+
+    def reader(_path):
+        sentinel["hit"] = True
+        return ["should-not-be-read"]
+
+    docs = [{"path": "docs\\..\\secret.md", "content": "x"}]
+    out = verify_architecture_docs(docs, read_file=reader)
+    assert out["report"][0]["reason"] == "invalid-path"
+    assert out["architecture_docs"][0]["content_integrity"] == "suspect"
+    assert sentinel["hit"] is False  # guard fired before the reader ran

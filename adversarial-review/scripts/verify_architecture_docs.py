@@ -75,12 +75,17 @@ def verify_architecture_docs(
             continue
 
         _p = Path(path)
-        if _p.is_absolute() or ".." in _p.parts:
+        # Reject absolute paths, `..` traversal, and backslashes. On POSIX a
+        # backslash is a valid filename byte, so Path() treats "docs\\..\\x" as a
+        # single segment and the `..` check would not fire — guard it explicitly
+        # so a custom (test-double) reader that splits on backslash cannot be
+        # tricked into escaping the repo root.
+        if _p.is_absolute() or ".." in _p.parts or "\\" in path:
             report.append(
                 {
                     "path": path,
                     "reason": "invalid-path",
-                    "detail": "path is absolute or contains '..' traversal",
+                    "detail": "path is absolute or contains '..' / backslash traversal",
                     "repaired": False,
                 }
             )
