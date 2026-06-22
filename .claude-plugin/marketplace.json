@@ -31,6 +31,15 @@
         "name": "Lubricate-AI"
       },
       "keywords": ["plan", "review", "adversarial", "agents", "planning"]
+    },
+    {
+      "name": "ticket-pickup",
+      "description": "End-to-end ticket pickup workflow — read GitHub ticket(s), write and review an implementation plan, implement, and run adversarial + loop review",
+      "source": "./ticket-pickup",
+      "author": {
+        "name": "Lubricate-AI"
+      },
+      "keywords": ["workflow", "ticket", "planning", "implementation", "review"]
     }
   ]
 }
