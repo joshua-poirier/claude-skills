@@ -166,3 +166,11 @@ These slugs apply to cross-boundary issues where a Terraform `.tf` file and a `.
 | Value | Meaning |
 |---|---|
 | `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments |
+
+---
+
+## Tooling
+
+| Value | Meaning |
+|---|---|
+| `tooling-ruff-format-violation` | A changed Python file fails `ruff format --check` in a repository that gates merges on ruff formatting. Detected deterministically by context-builder's `check_ruff_format` enrichment. Orthogonal to lint-rule violations (`ruff check`) — a file can pass lint and still fail formatting |

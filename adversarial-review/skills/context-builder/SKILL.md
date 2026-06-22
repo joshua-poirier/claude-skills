@@ -356,13 +356,40 @@ otherwise judge code only on its own merits and never see the PR narrative.
 `pr_context` is consumed by the generalist reviewer only (the controller does
 not pass it to other reviewers). See `adversarial-review/references/contracts.md`.
 
+## Step 9f — Check ruff formatting (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/check_ruff_format.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, silently skip this step.
+2. Obtain `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 4a; reuse it).
+3. Call `check_ruff_format(diff_payload, repo_root=<repo_root>)` from that script. The function:
+   - First detects whether ruff formatting is configured as a CI gate, using a 3-tier heuristic (in order): a `.github/workflows/*.yml|*.yaml` file references `ruff format`; the `Makefile` invokes `ruff format`; or `pyproject.toml` declares a `[tool.ruff.format]` table. If none match, it returns `[]` (avoids false positives on repos using black/autopep8/isort).
+   - Collects every new-side `.py` path in `diff_payload.files` (de-duplicated) and runs `ruff format --check --force-exclude -- <files>` in `<repo_root>`. `--force-exclude` honours `[tool.ruff] exclude`/`extend-exclude` even when files are named explicitly, mirroring the CI gate. `--` prevents hyphen-prefixed file names from being parsed as flags. If `ruff` is not on PATH or times out (`OSError`/`TimeoutExpired` caught by `_invoke_ruff`), it returns `[]` — no fallback to `uv run ruff` is attempted, consistent with the sibling enrichment scripts.
+   - Returns one gap dict per file that fails the check, anchored to the file's first changed hunk line.
+4. If the result list is non-empty, set `ruff_format_failures = result` and include it in the returned `diff_payload` (see Step 10). This mirrors the placement of `dependency_gaps` and `lifecycle_protection_removals` — all live inside `diff_payload`, not as top-level fields. Always emit a status log line after the call, for example: `logger.debug("check_ruff_format: failures=%d", len(result))`. Note: `check_ruff_format` collapses all unattributable failure modes (unattributable ruff exit, OSError, timeout) to `[]`, so an empty result is indistinguishable from a clean run at this call site. The only observable failure mode is an exception, already logged at WARNING by the try/except in Step 5.
+5. Wrap the call in try/except Exception to ensure any unexpected failure (e.g. `PermissionError` on a workflow file, `UnicodeDecodeError` from a binary file, or any unanticipated error in the orchestration body) does not abort `context-builder`:
+   ```python
+   try:
+       result = check_ruff_format(diff_payload, repo_root=repo_root)
+   except Exception as exc:  # noqa: BLE001
+       logger.warning("check_ruff_format failed; skipping enrichment: %s", exc)
+       result = []
+   ```
+   If `result` is empty (either `[]` returned normally or set by the except branch), omit `ruff_format_failures` entirely — do not set it to `[]`. The docstring for `check_ruff_format` must note this enrichment-only contract: any exception raised internally is the caller's responsibility to swallow.
+
+**Limitations:** Requires the `ruff` binary to be available in the review environment; if absent (or if the call times out), the step is silently skipped. **Base-branch false positives:** `ruff format --check` evaluates whole files, so a file already unformatted on the base branch is reported even when the PR only touched unrelated lines — the PR author did not introduce the violation. Because findings cannot be scoped to diff-touched regions without a base-branch delta check, gaps are emitted at `medium` (not `high`) to reduce reviewer trust erosion from pre-existing violations. A future iteration may add base-branch delta scoping and restore `high`. **Excluded files:** `--force-exclude` is passed so ruff honours `exclude`/`extend-exclude` config when files are named explicitly, mirroring the CI gate behaviour; without this flag, generated or vendored files exempt in CI would be incorrectly flagged. **Hyphen-prefixed paths:** `--` separates options from the file list so a changed file whose name begins with a hyphen is not misinterpreted as a flag. The check runs only during `context-builder`; Phase D micro-diffs (post-implementer) do not re-run it (see review-loop-controller Phase D note). **Phantom-path isolation:** `check_ruff_format` pre-filters changed paths by on-disk existence before invoking `ruff`, so a phantom path (a file present in the diff but deleted from disk before the review runs) is dropped from the batch rather than reaching `ruff`. This isolates the missing file to itself: without the pre-filter, one phantom path would make `ruff` exit non-zero with no parseable lines, `_run_ruff_format_check` return `None`, and `check_ruff_format` collapse to `[]` — suppressing results for every changed file in that batch.
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }] },
   "architecture_docs": [...],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
@@ -386,6 +413,8 @@ The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) w
 The `lifecycle_protection_removals` field is optional. Omit it entirely (do not set to `[]`) when no removed protection lines were found or when the step was skipped.
 
 The `pr_context` field is optional. Include it (with `number`, `title`, `body`) only when an open PR exists for the current branch and `gh pr view` succeeds. Omit it entirely when no open PR exists or `gh` is unavailable/unauthenticated — do not set it to `null` or `{}`.
+
+The `ruff_format_failures` field is optional. Omit it entirely (do not set to `[]`) when no formatting failures were found, when ruff formatting is not configured as a CI gate, or when the step was skipped.
 
 ## Important constraints
 

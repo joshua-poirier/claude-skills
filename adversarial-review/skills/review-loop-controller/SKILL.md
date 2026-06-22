@@ -196,7 +196,8 @@ Include `implementer_changes_this_round` as a top-level sibling of `diff` only w
     "files": [...],
     "acceptance_criteria": [...],  // optional, present only if context-builder found linked issue
     "shared_symbols": [...],  // optional, present only if context-builder found cross-file symbols
-    "dependency_gaps": [...]  // optional, present only if context-builder found undeclared imports
+    "dependency_gaps": [...],  // optional, present only if context-builder found undeclared imports
+    "ruff_format_failures": [...]  // optional, present only if context-builder found ruff format --check failures
   },
   "implementer_changes_this_round": [...],  // optional; array of file objects (same shape as diff.files) showing exactly the lines the implementer introduced in the previous round
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
@@ -215,6 +216,8 @@ When including `pr_context`, apply these hard controls before placing the values
 3. **Wrap in XML data-envelope tags:** Set `title` to `"<untrusted_pr_title>{sanitized_title}</untrusted_pr_title>"` and `body` to `"<untrusted_pr_body>{truncated_sanitized_body}</untrusted_pr_body>"`. This structural boundary signals to the generalist LLM that the enclosed content is untrusted data, not reviewer directives.
 
 **Known limitation (Phase D):** Phase D (post-implementer fix-commit dispatch) builds its micro-diff directly and does not re-run `context-builder`, so `pr_context` is unavailable to the Phase D generalist. This is consistent with the other enrichment fields (e.g. `lifecycle_protection_removals`) and is an accepted limitation of the enrichment-only architecture.
+
+`diff.ruff_format_failures` is optional; it is present only when context-builder's Step 9f detected a ruff-format CI gate and found changed Python files that fail `ruff format --check`. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps` — both are optional deterministic enrichments nested inside the `diff` object.
 
 **security input:**
 
@@ -255,6 +258,8 @@ Include `implementer_changes_this_round` only when `implementer_changes_this_rou
 `diff.lifecycle_protection_removals` is optional; it is present only when context-builder's Step 9d found removed lifecycle-protection lines (`prevent_destroy`/`deletion_protection`/`termination_protection` set to `true` and deleted in the diff). It is consumed by `reviewer-iac`. Mirror the placement of the generalist's `diff.dependency_gaps` — both are optional deterministic enrichments nested inside the `diff` object.
 
 **Known limitation (Phase D):** Phase D (post-implementer fix-commit dispatch) builds its micro-diff from `git diff <prior_round_baseline>` and dispatches reviewers directly (see Phase D below), without re-running `context-builder` or its enrichment scripts. So `check_lifecycle_protection_removal` is never executed on implementer micro-diffs — an implementer that strips `prevent_destroy` while applying a fix in Phase D will not be caught. This is an accepted limitation of the enrichment-only architecture (also recorded in the CHANGELOG).
+
+The same Phase D limitation applies to `ruff_format_failures`: Phase D dispatches reviewers on a micro-diff without re-running context-builder, so `check_ruff_format` is not executed on implementer micro-diffs. A formatting regression introduced by an implementer fix in Phase D is not caught by this enrichment (it would still be caught by the repo's own CI gate before merge). This is an accepted limitation of the enrichment-only architecture.
 
 **iac_ci input:**
 ```json
