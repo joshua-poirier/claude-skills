@@ -312,8 +312,14 @@ for one-off reviewer judgment calls or style preferences.
 For each genuine coverage gap, file a GitHub issue on Lubricate-AI/claude-skills
 using the skill_improvement issue template. The gh CLI does not apply YAML form
 templates automatically, so you MUST construct the body manually to match the
-template's field structure exactly. Skipping or collapsing fields is not
-acceptable — if the body does not mirror the template, delete the issue and retry.
+template's field structure. Before filing, verify each `###` header below is
+present and matches the template's field labels; if any field is missing, add it
+rather than filing a partial body.
+
+Write the constructed body to a file under .context/ (e.g.
+.context/improvement-issue-<n>.md) and file it with --body-file — never pass the
+body via --body "..." (the captured "before" code snippet contains backticks,
+$(...), and quotes that would break shell quoting or execute substitutions).
 
 Use this exact body structure for every issue filed:
 
@@ -361,11 +367,11 @@ Filed automatically by /ticket-pickup --improve-review from PR: <PR URL>
 - [x] I have clearly described the value proposition
 - [x] I have provided concrete examples
 
-File the issue with:
+File the issue with (body passed by file, not interpolated):
   gh issue create --repo Lubricate-AI/claude-skills \
     --title "adversarial-review: missed <issue-type> — <brief description>" \
     --label "enhancement" \
-    --body "<body constructed above>"
+    --body-file .context/improvement-issue-<n>.md
 
 Print the URL of each issue filed.
 ```
