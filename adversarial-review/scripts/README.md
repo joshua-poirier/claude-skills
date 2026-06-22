@@ -13,6 +13,8 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 | `extract_acceptance_criteria.py` | Parses acceptance criteria from linked GitHub issue bodies. |
 | `resolve_base_ref.py` | Resolves git base refs for diff computation. |
 | `verify_diff_capture.py` | Verifies each new-side file in the parsed diff matches the working tree, catching phantom (stale/truncated) diff captures before reviewers are dispatched (FM-17). Used by `context-builder`. |
+| `verify_architecture_docs.py` | Re-reads architecture docs from the working tree and repairs (or flags `content_integrity: suspect`) any whose assembled content was mangled before they reach the architecture reviewer (FM-18). Used by `context-builder` (Step 6a). |
+| `_capture_utils.py` | Shared capture/normalisation helpers (`_normalize`, `_truncate`, `_make_default_reader`) used by both `verify_diff_capture.py` and `verify_architecture_docs.py`. |
 
 ## Setup
 
