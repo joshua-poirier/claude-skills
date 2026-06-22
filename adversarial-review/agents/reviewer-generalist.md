@@ -26,6 +26,17 @@ Report the following categories of finding:
 - Missing or incorrect error handling (exceptions caught-and-ignored, ignored return
   codes, unchecked errors — for handlers whose catch type is too broad across
   subsystems, see the bullet below)
+  - **Bare callable scan:** For any function in the diff that acts as a system
+    boundary (CLI entry point, request handler, background task), scan every
+    top-level statement for bare function calls — calls outside any `try` block.
+    For each bare call that can plausibly raise, if there is no surrounding
+    `try/except`, flag a `medium`-severity `correctness-error-handling` finding.
+    Pay special attention to **pre-workflow** calls at the top of the function
+    (config load, store initialisation) and **post-workflow** calls after the
+    primary `try/except` block (state cleanup, session clear, audit logging) — the
+    latter are easy to overlook because the main operation has already succeeded.
+    See "Bare Callable Scan" under Edge Case Guidance for the worked example and
+    false-positive guardrails.
 - **Overly-broad exception catches** — when a `try` block spans operations from
   multiple subsystems (e.g. catalog client + storage backend + converter), check
   whether an `except SomeException:` handler is wide enough to swallow
@@ -35,6 +46,26 @@ Report the following categories of finding:
   and the handler substitutes a generic message that would hide the real failure.
   The fix is typically a dedicated exception type raised only by the intended
   subsystem, or restructuring so each subsystem has its own narrow handler.
+- **Narrow exception scope** — the inverse of the previous bullet: instead of a
+  catch that is too *broad*, this is a catch that is too *narrow*. When a `try`
+  block catches one or more *specific* exception types (e.g. `except OSError`,
+  `except (ValueError, KeyError)`) but contains calls to library or framework code
+  that can raise types *outside* the caught set, the uncaught types propagate past
+  the handler as an unhandled traceback. Restrict this to high-confidence cases
+  where the block calls into a recognisable subsystem with a well-known exception
+  surface that is **not** a subclass of the caught type(s): ORM / database drivers
+  (`sqlalchemy.exc.*`, `psycopg2.*`), HTTP clients (`requests`/`httpx` raising
+  `ConnectionError`/`Timeout`), `subprocess` (`CalledProcessError`), or
+  config/serialization loaders. **Do not extend this list from training data —
+  if the called subsystem is not in the enumeration above, omit the finding.**
+  The canonical case to flag: `except OSError` (or
+  `IOError`/`FileNotFoundError`) wrapping ORM/database calls, where
+  `sqlalchemy.exc.OperationalError` and siblings are not `OSError` subclasses and
+  would escape the handler. Report as a `medium`-severity error-handling finding
+  (`correctness-error-handling`). Suggest adding a broad `except Exception` fallback
+  (or the appropriate domain exception) after the specific clause. See "Narrow
+  Exception Scope" under Edge Case Guidance for the worked example and
+  false-positive guardrails.
 - Dead or unreachable code
 - Misleading, ambiguous, or inconsistent naming that creates a maintenance burden
 - Readability problems severe enough to impede future change
@@ -537,6 +568,187 @@ their context.)
   meaning (wording, ordering, formatting).
 - Any claim you cannot conclusively verify or refute from the diff alone — when
   in doubt, omit the finding entirely.
+
+### Narrow Exception Scope
+
+The inverse of "Overly-broad exception catches": there, a single broad catch
+swallows unrelated exceptions; here, a *specific* catch is too narrow to cover
+everything its `try` block can raise, so the uncaught types propagate past the
+handler as an unhandled traceback. Both map to `correctness-error-handling` — pick
+this check only when the catch is *specific* and the block raises *outside* it; pick
+the other when the catch is broad and hides a real failure.
+
+**Flag when all of the following hold:**
+1. The `try` block catches one or more *specific* exception types — a named type or
+   tuple of named types (e.g. `except OSError`, `except (ValueError, KeyError)`),
+   **not** a catch-all (`except Exception`, `except BaseException`, bare `except:`).
+2. The block contains a call into a recognisable subsystem whose well-known
+   exception surface includes a type that is **not** a subclass of the caught
+   type(s) — for example ORM / database drivers (`sqlalchemy.exc.OperationalError`),
+   HTTP clients (`requests`/`httpx` `ConnectionError`/`Timeout`), `subprocess`
+   (`CalledProcessError`), or config/serialization loaders. You must be able to name
+   the escaping type from the visible call, not merely speculate that "something"
+   could escape.
+3. There is no broader fallback handler (no later `except Exception`, no bare
+   `except:`, no re-raise the caller is shown to handle) covering the gap.
+
+**Example (the `substra#466` pattern — canonical OS-catch + ORM case):**
+
+```python
+try:
+    settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)   # OSError — covered
+    metadata_store = make_metadata_store(str(settings.sqlite_path))  # SQLAlchemy engine + migrations
+    active = metadata_store.get_active_checkout()                    # SQL query
+except OSError as exc:
+    typer.echo(f"Error: could not prepare local store: {exc}", err=True)
+    raise typer.Exit(code=1) from None
+```
+
+`make_metadata_store` builds a SQLAlchemy engine and runs migrations;
+`get_active_checkout` issues a SQL query. Both can raise
+`sqlalchemy.exc.OperationalError` (and siblings), which is **not** an `OSError`
+subclass — a locked SQLite file or a misconfigured path escapes the `except OSError`
+handler entirely and surfaces as an uncaught traceback.
+
+The fix adds a broad fallback after the specific clause (the same dual-catch the
+analogous `checkout.py` command already uses):
+
+```python
+except OSError as exc:
+    typer.echo(f"Error: could not prepare local store: {exc}", err=True)
+    raise typer.Exit(code=1) from None
+except Exception as exc:                                             # <-- added fallback
+    typer.echo(f"Error: could not open local store: {exc}", err=True)
+    raise typer.Exit(code=1) from None
+```
+
+**Finding shape:** `medium` severity; phrase the explanation as *incomplete error
+handling* — a handler whose caught type(s) do not cover the exception surface of the
+operations in the `try` block — so it maps to the existing `correctness-error-handling`
+root-cause category (no new slug). Anchor `location.file` to the file containing the
+`try`/`except` and set the line range to the `except` clause.
+
+**Do NOT flag when:**
+- The catch is already a catch-all (`except Exception`, `except BaseException`,
+  bare `except:`) — that is either fine here or the concern of "Overly-broad
+  exception catches", not this check.
+- A broader fallback handler or a re-raise already covers the uncaught types.
+- You cannot name a specific escaping type from the visible calls — do not flag a
+  narrow catch merely because "some" exception could theoretically escape; that
+  describes almost every `try` block and is not actionable.
+- The operations in the block can only raise subclasses of the caught type(s)
+  (e.g. `except OSError` around pure filesystem calls with no DB/HTTP/subprocess
+  work).
+- **Mutual exclusion with "Overly-broad exception catches":** the two checks are
+  mutually exclusive per `except` clause. If an `except` clause appears to trigger
+  both (e.g. it is broad in one direction and narrow in another), report only the
+  higher-severity finding and note the other check in the explanation. Never emit
+  both findings anchored to the same `except` clause — the `canonical_key` would
+  collide and one finding would be silently deduplicated by the controller.
+
+**Scope guard (diff-local only):** Only reason about the `try`/`except` blocks and
+the calls visible in the diff. Do not grep the repository to enumerate a library's
+full exception hierarchy — rely on well-known surfaces (ORM raises `sqlalchemy.exc.*`,
+HTTP clients raise connection/timeout errors, `subprocess.run(check=True)` raises
+`CalledProcessError`).
+
+### Bare Callable Scan
+
+The reviewer's error-handling analysis must not be try/except-centric. Analysing what
+happens *inside* handlers (swallowed exceptions, over-broad catches) misses callable
+sites that have **no handler at all**. For functions that act as a system boundary,
+walk the entire body and flag bare calls that can raise.
+
+**A "system boundary" function is one where an uncaught exception surfaces directly to
+a user or external caller** — a CLI command (e.g. a `typer`/`click`/`argparse`
+entry point), an HTTP request handler, a message-queue consumer, or a scheduled
+background task. These are the functions where an unhandled exception becomes a raw
+traceback the user sees, rather than propagating to an outer handler.
+
+**Flag when all of the following hold:**
+1. The function in the diff is a system boundary (per the definition above).
+2. A statement makes a bare call — a function/method call **outside** any `try`
+   block — whose callee can plausibly raise (config load, store/DB/network
+   initialisation, filesystem access, state mutation, I/O).
+3. There is no surrounding `try/except` (and no outer guard such as a decorator that
+   converts exceptions to a user-facing error).
+
+**Two positions deserve special attention:**
+
+1. **Pre-workflow calls** at the top of the function — config load, store
+   initialisation. These typically surface as stack traces on misconfiguration before
+   any guarded work begins.
+2. **Post-workflow calls** after the primary `try/except` block — state cleanup,
+   session clear, audit logging. These are easy to overlook because the reviewer has
+   already analysed the main `try/except` and the primary operation has *succeeded*; a
+   failure here crashes the boundary with the user unsure whether their work was
+   committed.
+
+**Worked example (the `substra#466` pattern) — both positions in one function:**
+
+```python
+def sync() -> None:
+    settings = SubstraSettings()              # PRE-workflow: can raise on bad config,
+                                              # not in any try/except  <-- finding
+
+    try:
+        result = run_sync(...)                # primary operation, correctly guarded
+    except SyncError:
+        typer.echo("sync failed", err=True)
+        raise typer.Exit(code=1)
+
+    metadata_store.clear_active_checkout()    # POST-workflow: can raise after the
+                                              # Bronze commit already succeeded; the
+                                              # user gets a traceback with no idea
+                                              # whether their data was written
+                                              # <-- finding
+    typer.echo("done")
+```
+
+Both `SubstraSettings()` and `clear_active_checkout()` are bare calls that can raise.
+The fix in both cases is a `try/except Exception` with a user-facing error message and
+`raise typer.Exit(code=1)`:
+
+```python
+try:
+    settings = SubstraSettings()
+except Exception as exc:
+    typer.echo(f"failed to load settings: {exc}", err=True)
+    raise typer.Exit(code=1)
+```
+
+**Finding shape:** one `medium`-severity finding per unguarded bare call. Phrase the
+explanation as *missing error handling* (a callable that can raise with no surrounding
+handler at a system boundary). Maps to the existing `correctness-error-handling`
+root-cause category — **no new slug is required**. Anchor `location.file` to the file
+containing the bare call and set the line range to the unguarded statement. Emit a
+separate finding for each unguarded bare call (the Same-File Exhaustion Rule and the
+Final Pass — Pattern Completeness Sweep apply: a pre-workflow miss and a post-workflow
+miss in the same function are two findings).
+
+**Suggested fix wording (in `suggestion`):** "Wrap this call in `try/except Exception`,
+emit a user-facing error message (`typer.echo(..., err=True)` or the framework
+equivalent), and exit/propagate with a non-zero status (`raise typer.Exit(code=1)`)."
+
+**Scope guard (diff-local only):** Only inspect function bodies present in or modified
+by the diff. Do not grep the repository for callers or callees outside the diff, and do
+not infer a callee's raising behaviour from files outside the diff — reason only from
+what the call site and the diff make evident.
+
+**Do NOT flag:**
+- Calls inside a deep internal helper that is **not** a system boundary — these are
+  expected to let exceptions propagate to a boundary handler; flagging them is noise.
+- Calls already inside a `try` block, or covered by an outer guard (a decorator,
+  context manager, or framework middleware visible in the diff that converts
+  exceptions to a user-facing error).
+- Pure/total calls with no plausible failure mode (e.g. `len(x)`, `str(n)`, simple
+  attribute access, local arithmetic) — only flag calls that can realistically raise
+  (I/O, config/DB/network init, filesystem, parsing, state mutation).
+- Calls whose failure is already handled by the function's documented contract or an
+  `else`/`finally` arm that performs the cleanup safely.
+- A bare call where you cannot tell from the diff whether the enclosing function is a
+  system boundary — if the boundary status is indeterminable from the diff, omit the
+  finding rather than guess.
 
 ---
 

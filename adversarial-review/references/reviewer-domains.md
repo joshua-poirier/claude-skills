@@ -74,6 +74,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `missing-control-encryption-at-rest` | Database, queue, or volume lacks encryption-at-rest when platform supports it |
 | `missing-control-iam-wildcard` | IAM role or policy uses `*` resource or `*` action |
 | `missing-control-incomplete-deny` | An explicit IAM `Effect: Deny` statement intended to block an action family lists only exemplar actions, leaving sibling actions in the same operational family (ACL/tag reads, version variants, multipart enumeration, bucket-configuration reads) un-denied |
+| `missing-test-security-branch` | A security-critical conditional branch introduced or modified in the diff (allowlist/path-rejection branch, fail-closed security error handler, file mode/type guard such as `S_ISREG`/`S_ISLNK`, or containment boundary check such as `_within_root`/prefix match) has no test in the suite that exercises that branch path. The guard may be correct yet silently regress with no visible breakage |
 
 ---
 

@@ -1,6 +1,6 @@
 [project]
 name = "cognition"
-version = "1.44.0"
+version = "1.48.0"
 requires-python = ">=3.12"
 dependencies = ["pyyaml>=6.0"]
 
@@ -119,6 +119,10 @@ wikilinks = "wikilinks"
 invokable = "invokable"
 mis = "mis"
 Mis = "Mis"
+# Intentional identifiers from tests/test_semver_changelog_reexport.py (issue #69)
+substra_sdk = "substra_sdk"
+MetadataStore = "MetadataStore"
+DataStore = "DataStore"
 
 [tool.semantic_release.commit_parser_options]
 minor_tags = ["feat"]

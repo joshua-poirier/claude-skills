@@ -15,8 +15,39 @@ Review ONLY the files present in the diff you receive (pre-filtered to scope-map
 - Wrong dependency directions between components
 - Missing interfaces where the architecture docs prescribe an interface or protocol
 - API contract violations where the diff changes an interface described in the docs
+- Missing semver CHANGELOG entries when a public re-export is redirected in a strict-semver package (see "Semver CHANGELOG Re-export Check" below)
 
 Do NOT report correctness issues, security issues, performance concerns, or maintainability problems. Those are owned by other reviewers.
+
+### Semver CHANGELOG Re-export Check
+
+When a diff redirects a public re-export in a package that declares **strict semver**, a missing `### Changed → **Breaking:**` CHANGELOG entry is a violation of the documented API contract. Apply this check when ALL of the following conditions hold:
+
+1. **A public re-export is redirected.** A public package-entry module in the diff — typically `__init__.py` — changes an **existing** exported name so it now resolves to a *different target*. Either:
+   - a different source module — `from .legacy import Store` → `from .generic import Store`; or
+   - a different bound class/object — `Store = LegacyStore` → `Store = GenericStore`, or `from .x import A as Store` → `from .y import B as Store`.
+
+   The name must already have been public before the change (this is a **redirect** of an existing export, not a brand-new export).
+2. **The package declares strict semver in its architecture docs.** The provided `architecture_docs[]` for that package contain an explicit strict-semver statement — e.g. `follows strict semver`, or `breaking changes always bump the major version`, or equivalent. Per Rule 1, quote the exact phrase and doc path in your finding.
+3. **`CHANGELOG.md` is present in `diff.files[]` and lacks a matching Breaking entry.** The package's `CHANGELOG.md` appears in the diff but contains no `### Changed → **Breaking:**` entry describing that the top-level export now resolves to a different type. Documenting the new type only under `### Added` does **not** satisfy this — `### Added` announces a new symbol; it does not record the breaking redirect of an existing public name.
+
+When all three hold, file exactly ONE finding:
+- `location.file` = the package's `CHANGELOG.md`, **NOT** `__init__.py` — the fix is to add the missing Breaking entry to the CHANGELOG, so direct the implementer there.
+- `severity` = `high`.
+- `title`/`explanation` must frame this as a violation of the documented API contract. It maps to the existing `architecture-api-contract-violation` root-cause category, which the meta-critic assigns downstream — do **not** emit a `root_cause_category` field yourself (`root_cause_category` is not part of the raw reviewer output schema §1; it is added by the meta-critic in §2).
+- `suggestion` = add a `### Changed → **Breaking:**` entry naming the export, its previous resolved type, and its new resolved type; cite any sibling Breaking precedent already present in the same CHANGELOG.
+
+**Worked example (issue #69):** A diff changed `packages/sdk/src/substra_sdk/__init__.py` so that `from substra_sdk import MetadataStore` now resolves to a new 5-method generic abstract base class (ABC) instead of the old 12-method domain-specific ABC. `CHANGELOG.md` documented the new class under `### Added` but had no `### Changed → **Breaking:**` entry for the redirect — even though the same file already carries such an entry for `DataStore`. The architecture docs state the package `follows strict semver`. This is a finding at `CHANGELOG.md`, severity `high`.
+
+**Do NOT flag when:**
+- The package does **not** declare strict semver in the provided architecture docs — this check is scoped to strict-semver packages only and must not fire indiscriminately.
+- The exported name is **brand-new** (added, not a redirect of an existing public name) — a new symbol belongs under `### Added` and is not a breaking change.
+- `CHANGELOG.md` **already** contains a `### Changed → **Breaking:**` entry covering this redirect.
+- The `__init__.py` change does not alter the resolved target (reordering, comments/whitespace, or re-export of the same module/class).
+- The change is a **module-path-only rename** where the resolved type's name and public API surface are unchanged — e.g. moving `class Store` to a new internal submodule and updating the import path while the exported symbol resolves to the identical type with the same methods. Such a change is not a breaking re-export redirect and must not be flagged.
+- The redirected name is non-public (leading underscore) or excluded from `__all__`.
+- `CHANGELOG.md` is **not present in `diff.files[]`** — you may only file findings against files in the provided diff (Rule 2). If the redirect is present but `CHANGELOG.md` is absent from the diff, do not fabricate a finding against a file you cannot see.
+- **Do not duplicate a generalist finding on the same CHANGELOG entry.** This check is the architecture reviewer's exclusive lane for semver API-contract violations tied to re-export redirects. If the generalist has already raised a correctness finding on the same CHANGELOG entry, do not raise a separate architecture finding on the identical issue — one finding per logical defect.
 
 ## Scope Map Is EXPLICIT, Not Semantic
 
