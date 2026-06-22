@@ -1,6 +1,6 @@
 [project]
 name = "cognition"
-version = "1.48.0"
+version = "1.50.0"
 requires-python = ">=3.12"
 dependencies = ["pyyaml>=6.0"]
 
@@ -101,6 +101,7 @@ version_variables = [
     "adversarial-review/.claude-plugin/plugin.json:version",
     "adversarial-plan-review/.claude-plugin/plugin.json:version",
     "cognition/.claude-plugin/plugin.json:version",
+    "ticket-pickup/.claude-plugin/plugin.json:version",
 ]
 branch = "main"
 hvcs = "github"

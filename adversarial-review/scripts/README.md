@@ -9,7 +9,7 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 | `normalize_diff.py` | Parses raw `git diff` output into the structured `DiffPayload` used by all reviewers. Required by `context-builder`. |
 | `check_deletion_integrity.py` | Detects files marked as deleted in the diff that are still present in the git index (merge-reintroduced paths). |
 | `changelog_checker.py` | Detects inconsistencies between `CHANGELOG.md` entries and actual repository state. |
-| `check_ruff_format.py` | Detects whether ruff formatting is gated in the repo (CI workflow / Makefile / `[tool.ruff.format]`) and runs `ruff format --check` on changed Python files, reporting any that fail. Used by `context-builder` (Step 9e). |
+| `check_ruff_format.py` | Detects whether ruff formatting is gated in the repo (CI workflow / Makefile / `[tool.ruff.format]`) and runs `ruff format --check` on changed Python files, reporting any that fail. Used by `context-builder` (Step 9f). |
 | `extract_acceptance_criteria.py` | Parses acceptance criteria from linked GitHub issue bodies. |
 | `resolve_base_ref.py` | Resolves git base refs for diff computation. |
 | `verify_diff_capture.py` | Verifies each new-side file in the parsed diff matches the working tree, catching phantom (stale/truncated) diff captures before reviewers are dispatched (FM-17). Used by `context-builder`. |

@@ -1,0 +1,13 @@
+{
+  "name": "ticket-pickup",
+  "description": "End-to-end ticket pickup workflow — read GitHub ticket(s), write and review an implementation plan, implement, and run adversarial + loop review",
+  "version": "1.50.0",
+  "author": {
+    "name": "Lubricate-AI"
+  },
+  "homepage": "https://github.com/Lubricate-AI/claude-skills",
+  "repository": "https://github.com/Lubricate-AI/claude-skills",
+  "license": "MIT",
+  "keywords": ["workflow", "ticket", "planning", "implementation", "review"],
+  "skills": "./skills/"
+}
