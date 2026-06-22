@@ -230,6 +230,20 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - **Usage**: Passed through to reviewer agents to verify all stated deliverables appear in the diff
 - **When omitted**: If no linked issue is found or extraction fails (silently skipped — not a failure)
 
+#### pr_context (optional, top-level)
+
+- **Type**: object `{ number, title, body }` or omitted
+- **Placement**: a **top-level** field of the context-builder output (sibling of
+  `diff_payload` and `changelog_inconsistencies`) — NOT nested inside
+  `diff_payload`.
+- **Source**: `gh pr view --json number,title,body,state` for the current branch (only included when `state == "OPEN"`; `state` is dropped from the stored object).
+- **Usage**: Passed by the controller to the **generalist reviewer only**, which
+  cross-checks factual claims in `body` against the diff and flags
+  contradictions as ordinary correctness findings anchored to a diff file.
+- **When omitted**: No open PR for the branch, or `gh` unavailable/unauthenticated
+  (silently skipped — not a failure). Phase D dispatches do not re-run
+  context-builder, so `pr_context` is unavailable there.
+
 ---
 
 ## review-loop-controller (skill)
