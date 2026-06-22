@@ -165,7 +165,8 @@ You receive a JSON object with this shape:
         "note": "Path literal appears in 2 changed files. Changes to one may silently affect the other."
       }
     ],
-    "dependency_gaps": [...]
+    "dependency_gaps": [...],
+    "ruff_format_failures": [...]
   },
   "implementer_changes_this_round": [...],  // optional; lines introduced by the implementer in the previous round
   "prior_curated_issues_from_self": [...],
@@ -178,6 +179,7 @@ You receive a JSON object with this shape:
 - `diff.acceptance_criteria` is an optional array of acceptance criteria strings. When present, use this to verify that all stated deliverables appear in the diff (see "Acceptance Criteria Verification" section below).
 - `diff.shared_symbols` is an optional array identifying values (path literals or config attributes) that appear in two or more changed files. Use this map to check for cross-file aliasing bugs (see "Cross-file Aliasing via Shared Symbols" below).
 - `diff.dependency_gaps` is an optional array of deterministic findings from the context-builder step. Each entry has: `importer_file`, `importer_line`, `import_name`, `normalized`, `pyproject_toml`, `severity`, `title`, `explanation`, and `suggestion`. When present, include each gap as an issue in your `issues[]` output using the provided `severity`, `title`, `explanation`, and `suggestion`, with `location.file = importer_file`, `location.side = "new"`, `location.start_line = importer_line`, and `location.end_line = importer_line`. You may withdraw a gap only when a `pyproject.toml` in `diff.files` explicitly adds the missing package to a dependency section in this diff.
+- `diff.ruff_format_failures` is an optional array of deterministic findings from the context-builder step. Each entry has: `file`, `side`, `start_line`, `end_line`, `severity`, `title`, `explanation`, and `suggestion`. When present, include each entry as an issue in your `issues[]` output using the provided `severity`, `title`, `explanation`, and `suggestion`, with `location.file = file`, `location.side = side`, `location.start_line = start_line`, and `location.end_line = end_line`. These originate from a deterministic `ruff format --check` run; do not re-derive or second-guess them. You may withdraw an entry only if the same file appears in `diff.files` with a hunk that demonstrably reformats it in this diff.
 - `implementer_changes_this_round` is an optional array of file objects (same shape as `diff.files`) showing exactly the hunks the implementer wrote in the previous round to address findings. When present, treat these lines with elevated scrutiny — see "Implementer Changes — Elevated Scrutiny" below. The field is omitted in round 1 and in any round where the previous implementer pass made no changes.
 - `prior_curated_issues_from_self` is present only when the controller has provided prior curated issues attributable to you from a previous round. When present, you MUST emit exactly one `prior_issue_actions` entry for each issue in this array — no exceptions, no silent omissions.
 - `notes` is an optional free-form hint from the controller. When present and its text starts with `Phase D:`, see "Phase D Mode (optional)" below.
@@ -229,6 +231,22 @@ If `dependency_gaps` is present in the input, include each gap as a separate iss
 - `location.start_line` and `location.end_line`: set to `importer_line` from the gap dict
 
 **When to exercise judgment:** The checker already walks up to the nearest `pyproject.toml`, so workspace parent manifests above the package directory are not in scope. You MAY withdraw a gap only when a `pyproject.toml` file is visible **in `diff.files`** and that file's diff content explicitly adds the missing package to a dependency section. Do not dismiss gaps based on assumptions about the repo's package manager, install mode, or files outside the diff.
+
+## Ruff Format Failure Reporting (when present)
+
+If `ruff_format_failures` is present in the input, include each entry as a separate issue in your `issues[]` output. Use the provided fields directly:
+
+- `severity`: use the value from the entry (`"medium"`)
+- `title`: use the value from the entry verbatim
+- `explanation`: use the value from the entry verbatim
+- `suggestion`: use the value from the entry verbatim
+- `location.file`: set to `file` from the entry
+- `location.side`: set to `side` from the entry
+- `location.start_line` and `location.end_line`: set to `start_line` / `end_line` from the entry
+
+These findings come from a deterministic `ruff format --check` run performed by context-builder, which only runs when the repository gates merges on ruff formatting. `ruff format --check` is orthogonal to `ruff check` (lint rules): a file can pass lint and still fail formatting, blocking CI. Pass these through faithfully — do not invent additional formatting findings of your own (the deterministic check is authoritative for this category), and do not omit any provided entry.
+
+**When to exercise judgment:** You MAY withdraw an entry only when a hunk visible in `diff.files` for the same `file` demonstrably brings it into compliance in this diff. Do not dismiss an entry based on assumptions about the repo's formatter configuration or files outside the diff.
 
 ---
 
