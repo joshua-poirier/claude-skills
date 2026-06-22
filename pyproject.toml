@@ -101,6 +101,7 @@ version_variables = [
     "adversarial-review/.claude-plugin/plugin.json:version",
     "adversarial-plan-review/.claude-plugin/plugin.json:version",
     "cognition/.claude-plugin/plugin.json:version",
+    "ticket-pickup/.claude-plugin/plugin.json:version",
 ]
 branch = "main"
 hvcs = "github"

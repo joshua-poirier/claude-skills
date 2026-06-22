@@ -7,7 +7,7 @@ description: End-to-end ticket pickup workflow — read GitHub ticket(s) → pla
 
 Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes and adversarially reviews an implementation plan, archives the plan to the ticket, implements via subagent-driven development, runs adversarial + loop review, and verifies acceptance criteria. All ephemeral artifacts live under `.context/`.
 
-**Depends on:** `superpowers` plugin (writing-plans, adversarial-plan-review, subagent-driven-development, finishing-a-development-branch, requesting-code-review), `adversarial-review` plugin.
+**Depends on:** `superpowers` plugin (writing-plans, subagent-driven-development, finishing-a-development-branch, requesting-code-review), `adversarial-plan-review` plugin, `adversarial-review` plugin.
 
 ---
 
@@ -39,11 +39,14 @@ Error: ticket number must be a positive integer (e.g. --ticket 697).
 git remote get-url origin
 ```
 
-Parse the output to extract `owner/repo`. Handle both URL formats:
-- HTTPS: `https://github.com/<owner>/<repo>[.git]` → `<owner>/<repo>`
-- SSH: `git@github.com:<owner>/<repo>[.git]` → `<owner>/<repo>`
+Parse the output to extract `owner/repo`. Handle all common remote formats:
+- HTTPS: `https://github.com/<owner>/<repo>[.git][/]` → `<owner>/<repo>`
+- SSH (scp-like): `git@github.com:<owner>/<repo>[.git][/]` → `<owner>/<repo>`
+- SSH (URL): `ssh://git@github.com/<owner>/<repo>[.git][/]` → `<owner>/<repo>`
 
-Store as `github_repo`. On failure or unparseable output, abort:
+Normalise by stripping any trailing `.git` and trailing `/`. Prefer `gh repo set-default --view`
+or `gh repo view --json nameWithOwner -q .nameWithOwner` when available, falling back to the
+manual parse above. Store as `github_repo`. On failure or unparseable output, abort:
 
 ```
 Error: could not infer GitHub repository from git remote.
@@ -132,9 +135,9 @@ This phase runs in the current session.
 2. Invoke the `superpowers:writing-plans` skill, providing the ticket content as context.
 3. After `writing-plans` completes, locate the produced plan file:
    - If `.context/implementation-plan.md` was written, use it.
-   - Otherwise, find the most recently modified `.md` file under `docs/plans/` and copy it:
+   - Otherwise, if `docs/plans/` exists, find the most recently modified `.md` file under it and copy it:
      ```bash
-     cp docs/plans/<filename>.md .context/implementation-plan.md
+     [ -d docs/plans ] && cp "$(ls -t docs/plans/*.md 2>/dev/null | head -1)" .context/implementation-plan.md
      ```
    - If neither location contains a plan, write the plan content directly to `.context/implementation-plan.md`.
 4. Invoke `adversarial-plan-review`:
@@ -166,13 +169,18 @@ Dispatch the archive sub-agent in the background, then proceed with implementati
 Dispatch a sub-agent using model **haiku**:
 
 ```
-Read the full contents of .context/implementation-plan.md.
+Post the implementation plan as a comment on GitHub issue #<ticket> in <github_repo>.
 
-Post it as a comment on GitHub issue #<ticket> in <github_repo>:
-  gh issue comment <ticket> --repo <github_repo> --body "<content>"
+Pass the file directly — never interpolate the plan text into a shell argument
+(it contains backticks, $(...), and quotes that would break quoting or execute):
 
-If the content exceeds ~65,000 characters, split into sequential comments each
-prefixed with "Implementation Plan (part N/M):".
+  gh issue comment <ticket> --repo <github_repo> --body-file .context/implementation-plan.md
+
+GitHub's per-comment limit is 65,536 characters. If .context/implementation-plan.md
+exceeds ~65,000 characters, split the FILE into sequential part files under .context/
+(e.g. .context/plan-part-1.md), each prefixed with a "Implementation Plan (part N/M):"
+header line, and post each with its own --body-file. Do not build the body via string
+interpolation.
 
 Print the URL(s) of the posted comment(s).
 ```
@@ -230,11 +238,16 @@ Dispatch a foreground sub-agent using model **fable** (fall back to **opus** if 
 Run the following loop until the exit condition is met:
 
 1. Invoke /requesting-code-review.
-2. Post the review summary as a comment on the open GitHub PR for the current branch.
+2. Post the review summary as a comment on the open GitHub PR for the current
+   branch. Always write the summary to a file under .context/ first and post it
+   with `gh pr comment --body-file <file>` — never interpolate the summary into a
+   `--body "..."` argument (it contains code snippets, backticks, and quotes that
+   would break shell quoting or execute substitutions).
 3. If any medium or higher severity issues are found:
    a. Fix them in the working tree.
    b. Commit and push.
-   c. Post a follow-up PR comment describing what was resolved.
+   c. Post a follow-up PR comment describing what was resolved, again via
+      `gh pr comment --body-file <file>`.
    d. Return to step 1.
 4. Exit when /requesting-code-review finds no medium or higher severity issues.
 
@@ -341,6 +354,12 @@ Source: <link to the PR comment>
 
 ### Additional context
 Filed automatically by /ticket-pickup --improve-review from PR: <PR URL>
+
+### Checklist
+- [x] I have checked the latest version of the skill
+- [x] This improvement doesn't duplicate existing functionality
+- [x] I have clearly described the value proposition
+- [x] I have provided concrete examples
 
 File the issue with:
   gh issue create --repo Lubricate-AI/claude-skills \
