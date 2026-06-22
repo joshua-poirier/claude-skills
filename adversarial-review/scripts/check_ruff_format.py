@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from normalize_diff import DiffPayload
 
+# Ruff prints "Would reformat: <path>" (one per file) in `format --check` mode.
+_WOULD_REFORMAT_RE = re.compile(r"^Would reformat:\s*(.+)$")
+
 
 def _ci_configures_ruff_format(repo_root: Path) -> bool:
     """True if any GitHub Actions workflow file references `ruff format`."""
@@ -63,5 +66,149 @@ def detect_ruff_format_gate(repo_root: Path) -> bool:
     )
 
 
-def check_ruff_format(diff_payload, repo_root="."):  # replaced in Task 2
-    return []
+def _changed_python_anchors(diff_payload: "DiffPayload") -> dict[str, int]:
+    """Map each new-side .py path to its first changed hunk's start_line.
+
+    De-duplicated and order-independent (dict keyed by path). The anchor line is
+    used so the emitted finding lands on a real diff line, satisfying the
+    generalist reviewer's "lines must exist in the diff hunk" rule.
+    """
+    anchors: dict[str, int] = {}
+    for entry in diff_payload.get("files", []):
+        path: str = entry.get("path") or ""
+        if not path.endswith(".py") or entry.get("side") != "new":
+            continue
+        if path in anchors:
+            continue
+        hunks = entry.get("hunks", [])
+        # Fall back to line 1 when no hunk data is available (e.g. a newly added
+        # file with no diff hunks, or a stale diff_payload entry). Line 1 is safe:
+        # it always exists and ensures the gap lands on a real file line.
+        first_start = hunks[0].get("start_line", 1) if hunks else 1
+        anchors[path] = first_start
+    return anchors
+
+
+def _invoke_ruff(args: list[str], repo_root: Path):
+    """Run a ruff command in repo_root. Returns the CompletedProcess, or None if
+    the binary is unavailable or the call times out (caller treats None as
+    'cannot determine')."""
+    try:
+        return subprocess.run(  # nosec B603 B607
+            args,
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | None:
+    """Return the list of paths ruff would reformat.
+
+    Returns []   when every file is already formatted (exit 0).
+    Returns None when ruff could not be run or its result is unattributable:
+                 - Binary missing or TimeoutExpired (OSError / TimeoutExpired).
+                 - Exit 1 with no parseable 'Would reformat' lines (e.g. ruff
+                   printed an unexpected message format — conservative: do not
+                   invent findings).
+                 - Exit 2 (ruff internal error, broken config, unknown flag):
+                   falls into the nonzero branch, no 'Would reformat' lines are
+                   present, so None is returned. This is the intended conservative
+                   behaviour — a config error must not produce spurious findings.
+                 - A changed file does not exist on disk at review time (stale/
+                   phantom path): ruff errors on the missing path and exits
+                   non-zero with no 'Would reformat' lines, so the entire batch
+                   returns None. One phantom path can suppress real failures in
+                   other files of the same batch. Callers should pre-filter
+                   `files` to those that exist on disk before invoking, to
+                   isolate failures to individual files rather than the whole
+                   batch (see `_changed_python_anchors` implementation note).
+                 The caller (check_ruff_format) treats None the same as []: emit
+                 no gap dicts for this batch.
+    """
+    base = ["format", "--check", "--force-exclude", "--", *files]
+    result = _invoke_ruff(["ruff", *base], repo_root)
+    if result is None:
+        return None
+    if result.returncode == 0:
+        return []
+    reformatted: list[str] = []
+    combined = (result.stdout or "") + "\n" + (result.stderr or "")
+    for line in combined.splitlines():
+        m = _WOULD_REFORMAT_RE.match(line.strip())
+        if m:
+            reformatted.append(m.group(1).strip())
+    if not reformatted:
+        # Nonzero exit but nothing attributable (e.g. ruff config error). Be
+        # conservative: do not invent findings.
+        return None
+    return reformatted
+
+
+def _match_flagged(
+    anchors: dict[str, int], reformatted: list[str], repo_root: Path
+) -> list[str]:
+    """Intersect ruff's reported paths with the input paths, comparing resolved
+    absolute paths so it works whether ruff echoes relative or absolute paths.
+
+    Ruff's output format for 'Would reformat: <path>' uses paths relative to the
+    cwd passed to subprocess (repo_root here), but ruff may emit absolute paths
+    in some invocation modes (e.g. when called from a subdirectory or when the
+    input path itself is absolute). Resolving both sides via .resolve() handles
+    both cases uniformly without parsing ruff's output format version-by-version.
+    """
+    flagged_abs = {(repo_root / p).resolve() for p in reformatted}
+    matched: list[str] = []
+    for path in anchors:
+        if (repo_root / path).resolve() in flagged_abs:
+            matched.append(path)
+    return matched
+
+
+def check_ruff_format(diff_payload: "DiffPayload", repo_root: str = ".") -> list[dict]:
+    """Detect a ruff-format CI gate and, if present, report changed Python files
+    that fail `ruff format --check`.
+
+    Returns a list of gap dicts (one per failing file) mirroring the shape the
+    generalist reviewer consumes for `dependency_gaps`. Returns [] when no gate
+    is detected, no Python files changed, every file is formatted, or ruff could
+    not be run — this is enrichment, never a hard gate.
+    """
+    root = Path(repo_root)
+    if not detect_ruff_format_gate(root):
+        return []
+    anchors = _changed_python_anchors(diff_payload)
+    if not anchors:
+        return []
+    reformatted = _run_ruff_format_check(list(anchors.keys()), root)
+    if not reformatted:  # [] (all formatted) or None (could not run)
+        return []
+    gaps: list[dict] = []
+    for path in _match_flagged(anchors, reformatted, root):
+        anchor_line = anchors[path]
+        gaps.append(
+            {
+                "file": path,
+                "side": "new",
+                "start_line": anchor_line,
+                "end_line": anchor_line,
+                "severity": "medium",
+                "title": f"File not formatted per `ruff format --check`: {path}",
+                "explanation": (
+                    f"'{path}' fails `ruff format --check`. This repository gates merges "  # noqa: E501
+                    f"on ruff formatting (detected via a CI workflow, the Makefile, or a "  # noqa: E501
+                    f"[tool.ruff.format] table in pyproject.toml), so this file would block "  # noqa: E501
+                    f"CI until reformatted. `ruff format --check` is independent of "
+                    f"`ruff check`: a file can pass lint rules and still fail formatting "  # noqa: E501
+                    f"(dict-literal layout, blank-line placement, quote style, etc.)."
+                ),
+                "suggestion": (
+                    f"Run `ruff format {path}` (or the repo's format target, e.g. "
+                    f"`make format`) to reformat the file, then commit the result."
+                ),
+            }
+        )
+    return gaps
