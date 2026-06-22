@@ -161,9 +161,7 @@ def test_default_reader_against_tmp_repo(tmp_path):
     d = tmp_path / "docs" / "architecture"
     d.mkdir(parents=True)
     (d / "README.md").write_text("real-line-1\nreal-line-2\n", encoding="utf-8")
-    docs = [
-        {"path": "docs/architecture/README.md", "content": "real-line-1\nMANGLED"}
-    ]
+    docs = [{"path": "docs/architecture/README.md", "content": "real-line-1\nMANGLED"}]
     out = verify_architecture_docs(docs, repo_root=tmp_path)
     assert out["report"][0]["repaired"] is True
     assert out["architecture_docs"][0]["content"] == "real-line-1\nreal-line-2"
@@ -171,7 +169,7 @@ def test_default_reader_against_tmp_repo(tmp_path):
 
 
 def test_symlink_escape_via_default_reader(tmp_path):
-    # Symlink that resolves outside repo_root; default reader raises ValueError → suspect
+    # Symlink resolving outside repo_root; default reader raises ValueError → suspect
     outside = tmp_path.parent / "outside.md"
     outside.write_text("secret", encoding="utf-8")
     target_dir = tmp_path / "docs"

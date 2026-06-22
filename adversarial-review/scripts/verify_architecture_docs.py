@@ -146,10 +146,9 @@ def verify_architecture_docs(
             )
             if mismatch is not None:
                 reason = "content-mismatch"
-                detail = (
-                    f"line {mismatch + 1}: assembled {_truncate(content_lines[mismatch])} "
-                    f"vs disk {_truncate(disk_lines[mismatch])}"
-                )
+                got = _truncate(content_lines[mismatch])
+                want = _truncate(disk_lines[mismatch])
+                detail = f"line {mismatch + 1}: assembled {got} vs disk {want}"
 
         if reason is not None:
             doc["content"] = "\n".join(disk_lines)
