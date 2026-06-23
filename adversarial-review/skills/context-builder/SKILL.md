@@ -210,6 +210,44 @@ For each glob pattern in `architecture.docs`:
 
 If no files are found across all patterns, set `architecture_docs = []`.
 
+## Step 6a — Verify architecture-doc capture (repair or flag)
+
+The `architecture_docs` content assembled in Step 6 is whole-file content transcribed by this skill from Read-tool output. Large files and ASCII directory trees with Unicode box-drawing characters can be mangled during transcription, and a mangled architecture doc makes the architecture reviewer both fabricate findings (e.g. a phantom duplicate index entry) and silently miss real ones. Step 4a guards `diff_payload` only; this step guards `architecture_docs`. See `adversarial-review/references/failure-modes.md` FM-18.
+
+If `architecture_docs` is empty (Step 6 found no docs), skip this step.
+
+Resolve the script path the same way as Step 4:
+
+```
+<base_dir>/../../scripts/verify_architecture_docs.py
+```
+
+Use the Read tool to confirm the file exists at that path. If it is **not found**, emit a WARNING-level single-line note and skip this step (this guard is protective, not a hard gate — its absence must not abort the run, consistent with the enrichment scripts). The note must include `FM-18 guard INACTIVE` so it is greppable in run logs:
+
+```
+[arch-doc-verify] WARNING: script not found at <path> — FM-18 guard INACTIVE for this run, skipping architecture-doc fidelity guard
+```
+
+If found, reuse `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 4a — context-builder stops at Step 2 on an empty diff, so Step 6a never runs without Step 4a having set `<repo_root>`; but as a defensive guard: if `<repo_root>` is not already set for any reason, resolve it now via `git rev-parse --show-toplevel`; if that fails, log `[arch-doc-verify] cannot resolve repo_root — skipping` and skip Step 6a) and call:
+
+```
+verify_architecture_docs(architecture_docs, repo_root=<repo_root>)
+```
+
+It re-reads each architecture doc from the working tree (authoritative) and returns `{ "architecture_docs": [...], "report": [...] }`:
+
+- **Replace** your `architecture_docs` variable with the returned `architecture_docs` array and forward THAT (the repaired array) to Step 7 and Step 10 — do not re-transcribe it. Repaired entries have their `content` overwritten with the on-disk text and carry `content_integrity: "repaired"` (a durable audit signal; the content is authoritative). Unrepairable entries (absent / unreadable / invalid path) carry `content_integrity: "suspect"` and keep their original content. Clean entries carry no `content_integrity` field.
+- **Before replacing**: verify `len(returned["architecture_docs"]) == len(architecture_docs)`. On a length mismatch (which should never occur but is a defensive check), log `[arch-doc-verify] length mismatch — using original unverified array` and fall back to the original `architecture_docs` array without applying any repairs.
+- For each record in `report`, emit one debug line so operators can see what happened, e.g. `[arch-doc-verify] <path>: <reason> (repaired=<bool>)`.
+
+**IMPORTANT: After Step 6a, you MUST use the in-context `architecture_docs` variable returned by `verify_architecture_docs` — do NOT re-read any architecture doc files in Steps 7 or 10. Embed the content from this repaired in-context variable verbatim. Re-reading the files would bypass the repair and can re-introduce the same mangling Step 6a fixed.**
+
+This is **not** a hard gate: never abort. Repaired docs are now trustworthy; `suspect` docs are passed through with the flag so the architecture reviewer down-weights findings grounded solely in them (see `agents/reviewer-architecture.md`). Wrap the call in a try/except per the enrichment convention used in Step 9f: on any unexpected exception, log `[arch-doc-verify] error: <exc> — leaving architecture_docs unverified` and continue with the original `architecture_docs` (no repair, no flag).
+
+**Known limitation:** Step 6 and Step 6a are non-atomic. If a file changes on disk between them during a run, Step 6a replaces the Step 6 content with a different version. This is acceptable: the same assumption (working tree is stable during a single context-builder run) is already made by Step 4a / `verify_diff_capture`. Do NOT add HEAD-hash or file-lock machinery — it is over-engineering for a single-threaded skill run. Documented in FM-18.
+
+Because Step 7 derives the scope map from architecture-doc text, run it against the **repaired** `architecture_docs` content (it is at least as faithful as the pre-repair content).
+
 ## Step 6b — Detect changelog inconsistencies (optional enrichment)
 
 This step is enrichment only. If parsing fails or no changelog is found, omit the field silently and continue.
@@ -225,6 +263,8 @@ This step is enrichment only. If parsing fails or no changelog is found, omit th
 4. If the result list is empty or any exception is raised, omit `changelog_inconsistencies` entirely.
 
 ## Step 7 — Derive architecture scope map
+
+Use the `architecture_docs` array returned by Step 6a (already in context) — do not re-read architecture doc files.
 
 Apply the following token extraction grammar to the full text of all architecture docs:
 
@@ -390,7 +430,7 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
 ```json
 {
   "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }] },
-  "architecture_docs": [...],
+  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "...", "content_integrity": "suspect" }],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
   "iac_detected": true,
@@ -399,6 +439,8 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." }
 }
 ```
+
+Each `architecture_docs` entry is `{ path, content }` and may additionally carry `content_integrity`. Three states: omitted = verified clean; `"repaired"` = content was overwritten from the working-tree file (trustworthy); `"suspect"` = Step 6a could not re-read the file to verify/repair it (unreliable). The architecture reviewer treats repaired docs identically to clean ones and refuses to ground findings solely in suspect docs. Embed `architecture_docs` content verbatim from the Step 6a-returned in-context variable — do not re-read files.
 
 The `changelog_inconsistencies` field is optional. Omit it entirely (do not set to `[]`) when no inconsistencies were found or when the step was skipped.
 
