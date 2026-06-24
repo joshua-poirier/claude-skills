@@ -983,7 +983,11 @@ if converged:
             #    a synthetic reviewer named "verification-gate" (reuse the Phase D
             #    meta-critic dispatch shape; these issues are already severity=high
             #    with root_cause_category="tooling-verification-failure", title,
-            #    explanation, suggestion, and location). The meta-critic dedups and
+            #    explanation, suggestion, and location). Assign each a
+            #    source_issue_id of "verification-<index>" to satisfy the raw-issue
+            #    schema (output-schema §1); drop the cmd_signature field (it is not
+            #    part of the issue schema — the controller already recorded it in
+            #    _verification_block_counts above). The meta-critic dedups and
             #    normalises exactly as for any reviewer output.
             # 2. Run the standard ledger-integration step on the curated result —
             #    the controller computes id, canonical_key, and snippet_fingerprint

@@ -14,6 +14,8 @@ Issues below `min_severity` are reported in the terminal summary but do not keep
 
 A `blocked` reviewer is excluded from the eligible set for the rest of the run. Its absence does not prevent convergence, but the terminal summary MUST list every blocked reviewer by name.
 
+**Verification gate precondition (apply mode; ticket #234).** When the run would otherwise converge, the controller runs the repo's detected test/lint suite via `run_verification` before declaring convergence. Convergence additionally requires that this run produced **no `failed` command**: a `failed` (ran-to-completion, non-zero) command is curated as an `open` `high` finding (`tooling-verification-failure`) through the standard meta-critic + ledger-integration path, which un-converges the run and re-engages the implementer. An `inconclusive` result (missing binary/venv, timeout, or toolchain version mismatch) or no detected commands does **not** block — it is reported inline (no silent skip) so the loop can always terminate. To prevent an unfixable command from consuming every remaining round, a consecutive-block count of ≥ 2 for the same command triggers an early `cap-hit` STOP. The gate is skipped in dry-run mode.
+
 ---
 
 ## Round Cap
