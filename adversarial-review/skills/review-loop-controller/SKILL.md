@@ -1038,10 +1038,10 @@ the gate. Substitute `<repo_root>` with the absolute path from
 `git rev-parse --show-toplevel`:
 
 ```bash
-python3 -c "
-import json, sys
+REPO_ROOT="$(git rev-parse --show-toplevel)" python3 -c "
+import json, os, sys
 from pathlib import Path
-repo_root = '<repo_root>'
+repo_root = os.environ['REPO_ROOT']
 sys.path.insert(0, str(Path(repo_root) / 'adversarial-review' / 'scripts'))
 from run_verification import verify
 commands, results = verify(repo_root, timeout=600)
@@ -1050,6 +1050,8 @@ for r, c in zip(results, commands):
 print(json.dumps(results))
 "
 ```
+
+`repo_root` is passed via the `REPO_ROOT` environment variable rather than substituted as a literal into the inline Python string: a raw substitution would break (and could execute injected Python) if the path ever contained a quote character — the env-var form is injection-safe.
 
 **Gate semantics and guarantees:**
 
