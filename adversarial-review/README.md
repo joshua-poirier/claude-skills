@@ -25,7 +25,49 @@ Multi-agent PR review plugin that runs parallel reviewer agents, deduplicates fi
 3. A meta-critic deduplicates and normalizes findings into a curated issue ledger with stable IDs (`AR-<timestamp>-<seq>`).
 4. The implementer applies or rejects curated issues directly in the working tree.
 5. Non-converged reviewers re-run next round; converged reviewers re-engage only if the implementer touched their scope files.
-6. The loop terminates when all reviewers converge or the round cap is hit.
+6. Before declaring convergence (apply mode), the **verification gate** runs the repo's detected test/lint suite and refuses to converge on a failure (see below).
+7. The loop terminates when all reviewers converge or the round cap is hit.
+
+## Verification gate (apply mode)
+
+When the run would otherwise converge, the controller executes the repo's
+detected test and lint entrypoints against the working tree before declaring
+convergence — static review alone misses runtime defects and regressions
+introduced by the review's own fixes. Detection mirrors the existing
+`check_ruff_format` discipline: a command is emitted only when its tool is
+actually configured.
+
+| Detected entrypoint | Command run |
+|---|---|
+| Makefile `lint:` / `test:` target (recipe invokes a known tool) | `make lint` / `make test` |
+| `pyproject.toml` `[tool.ruff]` (no `make lint`) | `ruff check .` |
+| `pyproject.toml` `[tool.pytest.ini_options]` (no `make test`) | `uv run pytest -q` |
+| `*.tf` `required_version` + a `*.tftest.hcl` | `terraform test` |
+
+- **`failed` vs `inconclusive`.** A command that *runs and returns non-zero* is a
+  real failure: it is curated as a `high` finding (`tooling-verification-failure`)
+  through the normal meta-critic → ledger path and forces another round — the run
+  will not converge on a red suite or red linter. A command that *cannot be run*
+  (binary missing, timeout, missing venv, or a toolchain version mismatch) is
+  `inconclusive`: reported inline but never blocking, so the loop can always
+  terminate. Every non-executed command is named with its reason — no silent skip.
+- **Toolchain version mismatch.** When a tool declares a pinned version (e.g.
+  `terraform { required_version = "~> 1.9" }`) and the on-PATH binary does not
+  satisfy it, the command is classified `inconclusive` (reported with the detected
+  vs required version) rather than run against the wrong CLI and trusted.
+  Automatic toolchain switching is out of scope.
+- **Termination.** `max_rounds` is the outer backstop; additionally, a command
+  that blocks convergence twice in a row triggers an early `cap-hit` STOP so an
+  unfixable command does not burn every remaining round.
+- **Setup prerequisite.** Run `make install` (or `uv sync --dev`) once before the
+  gate will produce non-inconclusive results for `uv`-based commands — a missing
+  `.venv` is reported as `inconclusive`, not a failure.
+- **⚠️ Security trust boundary.** The gate executes repo-defined commands
+  (`make`, `pytest`, `terraform`) via `subprocess.run` **without sandboxing**,
+  using your OS privileges. A malicious `lint:`/`test:` recipe would run on every
+  convergence attempt. **Run adversarial-review in apply mode only on trusted
+  branches.** Emitted commands are constrained to the detection table — no
+  arbitrary recipe execution beyond the known tools.
 
 ## Configuration
 

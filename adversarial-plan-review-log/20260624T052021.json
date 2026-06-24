@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "run_id": "20260624T052021",
+  "ts": "2026-06-24T05:45:17Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 27,
+      "by_severity": {
+        "critical": 2,
+        "high": 9,
+        "medium": 11,
+        "low": 5,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 18,
+      "modified": 4,
+      "rejected": 1,
+      "deferred": 4
+    }
+  }
+}

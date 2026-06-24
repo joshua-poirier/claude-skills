@@ -251,3 +251,47 @@ plugin.
 - Emitted only at the terminal summary (covering all four converged/cap
   outcomes) and at the dry-run stop. Degenerate pre-round exits (empty-diff,
   no-eligible-reviewers, strict-head-abort) and mid-run aborts emit nothing.
+
+---
+
+## 7. Verification Gate Finding Payload (ticket #234)
+
+The verification gate (`run_verification` helper, invoked by the
+review-loop-controller's Convergence / cap check in apply mode) produces a
+structured finding payload for each `failed` command via
+`build_verification_finding(result, anchor)`. The controller presents these to
+the standard meta-critic + ledger-integration path as the issues of a synthetic
+reviewer named `verification-gate`.
+
+```json
+{
+  "severity": "high",
+  "root_cause_category": "tooling-verification-failure",
+  "title": "string — one line naming the failing command",
+  "explanation": "string — the command and a truncated output tail",
+  "suggestion": "string — run the command locally and fix",
+  "location": {
+    "file": "string — repo-relative path (the anchor)",
+    "side": "new",
+    "start_line": "integer",
+    "end_line": "integer"
+  },
+  "cmd_signature": "string — '<kind>|<space-joined cmd>', used by the controller's consecutive-block counter"
+}
+```
+
+**Field notes:**
+
+- The payload deliberately **omits** `canonical_key`, `snippet_fingerprint`,
+  `id`, `first/last_seen_round`, and `sources` — these are computed by the
+  controller's standard ledger-integration step (§3, §3.2) on the `location`
+  anchor, exactly as for any curated issue. This is why a recurring verification
+  failure dedups to a single ledger issue rather than re-injecting each round.
+- `cmd_signature` is the only field outside the curated-issue schema; the
+  controller reads it for the early-STOP consecutive-block guard and discards it
+  before ledger write.
+- **Source provenance:** curated issues minted from verification-gate findings
+  carry `sources[].reviewer = "verification-gate"` — a synthetic source injected
+  by the controller, not a real reviewer agent. Any consumer enumerating
+  `sources[].reviewer` must tolerate this value alongside the five real reviewer
+  names.

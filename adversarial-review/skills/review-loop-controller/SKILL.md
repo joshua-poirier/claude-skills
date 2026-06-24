@@ -31,6 +31,20 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    `ran=true, findings=M` (no `skip_reason`) when the pass ran, where `M` is the
    count of NEW issues it added to the ledger this round. Reported in the terminal
    summary and the run-metrics record.
+
+   Also initialise `_verification_block_counts = {}` — a session-local dict
+   mapping `cmd_signature → int` (where `cmd_signature` is `kind + "|" + cmd`,
+   set by `run_verification.build_verification_finding`). It tracks how many
+   consecutive convergence attempts a given verification command has blocked,
+   and is reset to `0` for a command whenever that command passes. Used by the
+   verification gate's early-STOP logic (see Convergence / cap check) and by the
+   terminal summary. The verification gate is always active in apply mode (no
+   `verify_before_converge` flag — disable by not running in apply mode) and uses
+   a hard-coded 600s-per-command timeout (no `verify_timeout` config key). Also
+   initialise `verification_runs = []` — a session-local list of
+   `{round: N, results: [...]}` entries appended each round the gate runs, used
+   only to render the terminal summary's per-command no-silent-skip report (not
+   written to run-metrics).
 5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
    - `generalist.round_1` = `haiku`
    - `generalist.default` = `sonnet`
@@ -910,30 +924,156 @@ If this command exits non-zero, emit a warning to the terminal — `"Warning: co
 converged = (every reviewer is converged/skipped/blocked) AND (no open issue >= min_severity)
 
 if converged:
-    if force_round_min_new_lines > 0
-       AND implementer_added_lines_this_round >= force_round_min_new_lines
-       AND N < max_rounds:
-        # The implementer wrote substantial new code that Phase D's narrow micro-diff
-        # pass did not flag. Force one more round so the main reviewers see it in
-        # full-PR context — next round's Phase A1b feeds round N's micro-diff back as
-        # implementer_changes_this_round.
-        Append {round: N, lines: implementer_added_lines_this_round} to forced_rounds (a session-local list, initialised to [] in Pre-flight alongside the ledger).
-        Emit to the terminal:
-            "Forcing round <N+1>: <implementer_added_lines_this_round> lines added since prior_round_baseline exceed threshold force_round_min_new_lines=<force_round_min_new_lines>; running an additional full-context reviewer pass."
-        # fall through to N += 1 — do NOT stop
-    else:
-        → STOP (determine outcome, produce terminal summary)
+    # --- Verification gate (apply mode only; ticket #234) ---
+    # Runs only when the run is about to converge, so the suite/linter executes
+    # at most once per convergence attempt. Skipped in dry-run mode (the dry-run
+    # exit fires before the implementer phase, so this point is unreachable there;
+    # reported as "N/A (dry-run)" in the summary). Routes failures through the
+    # existing Phase D pipeline — no bespoke ledger write.
+    if mode == 'apply':
+        Resolve repo_root = `git rev-parse --show-toplevel` (absolute path).
+        Emit: "Verification gate: running suite/linter before declaring convergence…"
+        Invoke run_verification.verify(repo_root, timeout=600) via the subprocess
+        one-liner below (Step 2; path anchored to repo_root). Parse its stdout as
+        a JSON list of result dicts. Treat ALL of the following as a non-blocking
+        inconclusive no-op (emit a warning, set results = [], do NOT block):
+          - non-zero exit of the one-liner
+          - empty stdout, or stdout that fails to parse as JSON (JSONDecodeError)
+          - import/path error
+        Append {round: N, results: results} to verification_runs.
+        Emit: "Verification gate complete: <per-command summary — see Task/Step in Terminal summary>."
+
+        failed = [r for r in results if r["status"] == "failed"]
+        # Reset the block counter for every command that passed this attempt.
+        for r in results:
+            if r["status"] == "passed":
+                _verification_block_counts[r["cmd_signature"]] = 0
+        # Emit each inconclusive command inline so skips are never silent.
+        for r in results:
+            if r["status"] == "inconclusive":
+                Emit: "  not executed: <r.kind> (<r.reason>)"
+
+        if failed:
+            # Consecutive-block guard: an unfixable command must not burn every
+            # remaining round through full reviewer fan-outs.
+            for r in failed:
+                sig = r["cmd_signature"]
+                _verification_block_counts[sig] = _verification_block_counts.get(sig, 0) + 1
+            if any(_verification_block_counts[r["cmd_signature"]] >= 2 for r in failed):
+                Emit: "Warning: a verification command has blocked convergence 2
+                       consecutive times. Stopping early as cap-hit rather than
+                       burning the remaining rounds."
+                → STOP (cap-hit; outcome reflects the unresolved verification failure)
+
+            # Resolve the anchor the Phase D generalist will attach the finding to.
+            # Priority order:
+            #   1. Traverse diff_payload["files"] in document order; pick the first
+            #      entry with side == "new" and a non-empty hunks list; anchor =
+            #      {file: entry["path"], side: "new",
+            #       start_line: hunks[0]["start_line"], end_line: hunks[0]["start_line"]}.
+            #   2. Else: pick the first OPEN ledger issue ordered by
+            #      (first_seen_round asc, id asc) whose location is non-null;
+            #      anchor = that issue's location (file/side/start_line/end_line).
+            #   3. Else (no new-side diff entry and no located open issue):
+            #      anchor = {file: <repo_root absolute path>, side: "new",
+            #                start_line: 1, end_line: 1}.
+
+            # Build the structured payloads and curate them through the standard
+            # meta-critic + ledger-integration path (the same machinery Phase D's
+            # D5/D6 use). NOTE: this is NOT a literal re-run of Phase D's reviewer
+            # fan-out (which has its own skip conditions and scope-set
+            # computation) — it is a targeted curation of pre-formed findings.
+            verification_failures = [
+                build_verification_finding(r, anchor) for r in failed
+            ]
+            # 1. Present verification_failures to the meta-critic as the issues of
+            #    a synthetic reviewer named "verification-gate" (reuse the Phase D
+            #    meta-critic dispatch shape; these issues are already severity=high
+            #    with root_cause_category="tooling-verification-failure", title,
+            #    explanation, suggestion, and location). Assign each a
+            #    source_issue_id of "verification-<index>" to satisfy the raw-issue
+            #    schema (output-schema §1); drop the cmd_signature field (it is not
+            #    part of the issue schema — the controller already recorded it in
+            #    _verification_block_counts above). The meta-critic dedups and
+            #    normalises exactly as for any reviewer output.
+            # 2. Run the standard ledger-integration step on the curated result —
+            #    the controller computes id, canonical_key, and snippet_fingerprint
+            #    (per output-schema §3.2, using the anchor's file + category +
+            #    snippet) and merges into ledger.json, deduping a recurring failure
+            #    to a single issue via the standard canonical_key. sources[] records
+            #    reviewer="verification-gate".
+            # 3. Recompute reviewer convergence: the new open high issue(s) make the
+            #    run non-converged.
+            Set converged = false   # the new open high issue(s) un-converge the run
+            Emit:
+                "Forcing round <N+1>: verification gate found <k> failing command(s)
+                 (<comma-separated kinds>); routed through Phase D and re-engaging
+                 the implementer. Will not converge on a red suite/linter."
+            # fall through to the cap check / N += 1 — do NOT evaluate the new-code
+            # gate this round (the two gates are mutually exclusive per round).
+
+    if converged:
+        # new-code gate (unchanged) — only reached when the verification gate did
+        # not route any findings this round.
+        if force_round_min_new_lines > 0
+           AND implementer_added_lines_this_round >= force_round_min_new_lines
+           AND N < max_rounds:
+            # The implementer wrote substantial new code that Phase D's narrow micro-diff
+            # pass did not flag. Force one more round so the main reviewers see it in
+            # full-PR context — next round's Phase A1b feeds round N's micro-diff back as
+            # implementer_changes_this_round.
+            Append {round: N, lines: implementer_added_lines_this_round} to forced_rounds (a session-local list, initialised to [] in Pre-flight alongside the ledger).
+            Emit to the terminal:
+                "Forcing round <N+1>: <implementer_added_lines_this_round> lines added since prior_round_baseline exceed threshold force_round_min_new_lines=<force_round_min_new_lines>; running an additional full-context reviewer pass."
+            # fall through to N += 1 — do NOT stop
+        else:
+            → STOP (determine outcome, produce terminal summary)
 if N == max_rounds:
-    # Applies to the non-converged path. The gate-fired converged path also reaches here, but N < max_rounds is guaranteed by the gate precondition so this check evaluates False and falls through to N += 1.
+    # Reached on the non-converged path AND on the verification-gate fall-through
+    # (where converged was set false and open high issues now exist) — in the
+    # latter case this correctly STOPs as cap-hit with the unresolved failure.
     → STOP (cap-hit)
 N += 1
 ```
+
+**Step 2-bash: Verification gate subprocess one-liner.**
+
+Invoke `verify()` with the script path anchored to `repo_root` (absolute), NOT a
+relative `skill_base_dir/../../scripts` traversal — the latter resolves to the
+wrong worktree's copy and would silently import a stale/absent module, bypassing
+the gate. Substitute `<repo_root>` with the absolute path from
+`git rev-parse --show-toplevel`:
+
+```bash
+REPO_ROOT="$(git rev-parse --show-toplevel)" python3 -c "
+import json, os, sys
+from pathlib import Path
+repo_root = os.environ['REPO_ROOT']
+sys.path.insert(0, str(Path(repo_root) / 'adversarial-review' / 'scripts'))
+from run_verification import verify
+commands, results = verify(repo_root, timeout=600)
+for r, c in zip(results, commands):
+    r['cmd_signature'] = c['kind'] + '|' + ' '.join(c['cmd'])
+print(json.dumps(results))
+"
+```
+
+`repo_root` is passed via the `REPO_ROOT` environment variable rather than substituted as a literal into the inline Python string: a raw substitution would break (and could execute injected Python) if the path ever contained a quote character — the env-var form is injection-safe.
 
 **Gate semantics and guarantees:**
 
 - The gate fires only inside the `converged` branch, i.e. only when Phase D's micro-diff pass produced no open issue at or above `min_severity`. When Phase D *does* find actionable issues the run is not converged and continues to N+1 normally, so the gate is moot — it never double-forces with Phase D.
 - `max_rounds` is the hard backstop. The gate requires `N < max_rounds`, so it can never push past the cap. When `converged` is true but the gate is suppressed because `N == max_rounds`, the run STOPs with a converged outcome (not `cap-hit`; `cap-hit` applies only to the not-converged path). Note: the gate does not self-terminate via a zero-added-lines count — because the implementer edits the working tree without committing, `git diff "$prior_round_baseline"` in a forced follow-up round still sees the prior round's uncommitted additions; `implementer_added_lines_this_round` remains above the threshold and the gate would re-fire each round until `max_rounds` if reviewers continue to converge. Rely on `max_rounds`, not on the zero-count path, as the termination guarantee.
 - Set `force_round_min_new_lines` to `0` to disable the gate entirely (preserves pre-gate behaviour).
+
+**Verification gate (ticket #234) semantics and guarantees:**
+
+- The verification gate runs **inside** the `converged` branch, **before** the new-code gate, and only in apply mode. It and the new-code gate are mutually exclusive within a round: if verification routes findings through Phase D, the new-code gate is not evaluated that round.
+- Only a `failed` (ran-to-completion, non-zero, not attributable to a missing venv) command blocks. `inconclusive` (binary missing / timeout / missing venv / toolchain version mismatch) and "no commands detected" never block — they are reported inline (no silent skip) — so the loop can always terminate. A version mismatch is reported as `inconclusive` with the detected vs required versions so the operator can install the correct toolchain; the gate never runs the wrong CLI and trusts its result.
+- Failures are curated by the standard meta-critic + ledger-integration path (the same machinery Phase D's D5/D6 use), presented as the issues of a synthetic `verification-gate` reviewer. No bespoke `canonical_key` formula or ledger write is introduced: the controller computes `id`/`canonical_key`/`snippet_fingerprint` per output-schema §3.2 on the anchor location, so a recurring failure dedups to a single ledger issue via the standard key.
+- The consecutive-block guard fires an early `cap-hit` STOP after 2 consecutive blocks by the same `cmd_signature`, preventing an unfixable command from burning every remaining round through full reviewer fan-outs. A deferred/rejected implementer verdict does not suppress the gate: the next convergence attempt re-evaluates the command and re-injects a finding if it still fails.
+- `max_rounds` remains the outer hard backstop.
+- **Security trust boundary:** the gate executes repo-defined commands (`make lint`, `make test`, `terraform test`) via `subprocess.run` without sandboxing, using the invoking user's OS privileges. Run adversarial-review in apply mode only on trusted branches. Emitted commands are constrained to the detection table (ruff/pytest/make/terraform) — no arbitrary recipe execution beyond those known tools, and a Makefile target is only honoured when its recipe invokes one of them.
 
 Update `run.json` with the new round number before looping:
 
@@ -988,6 +1128,17 @@ Open issue IDs:
 - AR-<id> (if any open issues remain)
 
 Forced rounds (new-code gate): <"none" if forced_rounds is empty; otherwise a comma-separated list like "round 1 (80 lines), round 3 (120 lines)">
+
+Verification gate: <evaluate in order; emit the first matching branch>
+  1. dry-run mode → "N/A (dry-run)" (the gate never runs in dry-run)
+  2. verification_runs is empty → "not reached" (the run ended before any convergence attempt)
+  3. otherwise → one line per entry in verification_runs, each rendering its round and per-command outcomes:
+       "round <N> — <FAILED if any command failed | passed if all passed | inconclusive>: <per-command details>"
+     where each command renders as:
+       - status "passed":       "<kind> — passed (<duration_seconds>s)"
+       - status "failed":       "<kind> — FAILED (rc=<returncode>, <duration_seconds>s)"
+       - status "inconclusive": "<kind> — not executed: <reason>"
+     Every inconclusive command is emitted individually by kind and reason — never aggregated or omitted (no silent skip; ticket #234 requirement).
 
 Post-implementation review: <evaluate these in order; emit the first that matches>
   1. dry-run mode → "N/A (dry-run)" (implementer never ran)
