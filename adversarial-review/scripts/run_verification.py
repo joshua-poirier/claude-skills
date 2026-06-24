@@ -1,0 +1,444 @@
+"""Verification gate helper for adversarial-review (ticket #234).
+
+Detects a repository's test/lint entrypoints, executes them against the working
+tree, and classifies each result so the review-loop-controller can refuse to
+declare convergence on a red suite or red linter (apply mode).
+
+Three responsibilities, each independently unit-tested:
+
+1. ``detect_verification_commands`` — discover the repo's test/lint/terraform
+   entrypoints from the Makefile, ``pyproject.toml``, and Terraform files,
+   mirroring the detection discipline of ``check_ruff_format.py`` (only emit a
+   command when its tool's configuration is actually present — no false
+   positives).
+2. ``run_verification`` — execute each detected command in a subprocess and
+   classify the outcome as ``passed`` / ``failed`` / ``inconclusive``. A command
+   that *runs and returns non-zero* is a real failure; a command that *cannot be
+   executed* (binary missing, timeout, missing venv, toolchain version mismatch)
+   is ``inconclusive`` — reported but never blocking, so the loop can always
+   terminate.
+3. ``build_verification_finding`` — turn a ``failed`` result into a structured
+   finding payload the controller routes through the existing Phase D generalist
+   → meta-critic → ledger pipeline. It deliberately does NOT compute
+   ``canonical_key`` / ``snippet_fingerprint`` / ``id`` — those are the Phase D
+   pipeline's job, on the supplied ``location`` anchor.
+
+Stdlib only. Enrichment discipline: a missing/unreadable config file yields no
+command rather than an exception.
+"""
+
+import re
+import subprocess  # nosec B404
+import time
+from pathlib import Path
+
+try:  # tomllib is stdlib since Python 3.11; repo requires >=3.12.
+    import tomllib
+except ImportError:  # pragma: no cover - defensive fallback
+    tomllib = None
+
+# Tools whose presence in a Makefile recipe confirms a target is a genuine
+# test/lint entrypoint (rather than a build rule that happens to exit 0).
+_RECOGNISED_TOOLS = ("ruff", "pytest", "uv", "make", "terraform")
+
+# uv emits this (or similar) when no .venv exists — an infra problem, not a real
+# test/lint failure, so it must classify as inconclusive rather than failed.
+_MISSING_VENV_MARKERS = ("no virtual environment", "no `.venv`", "no .venv")
+
+_OUTPUT_TAIL_LINES = 60
+_DEFAULT_TIMEOUT = 600
+
+# Only Terraform actually runs against the on-PATH binary (uv selects the Python
+# itself, so a requires-python pin is not an on-PATH mismatch). The version gate
+# therefore probes the toolchain only for the terraform descriptor.
+_VERSION_PROBED_TOOLS = {"terraform": ["terraform", "version"]}
+_VERSION_RE = re.compile(r"v?(?P<v>\d+\.\d+(?:\.\d+)?)")
+
+
+# --- detection -----------------------------------------------------------
+
+
+def _read_text(path: Path) -> str | None:
+    """Return file text, or None if the file is absent or unreadable."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _makefile_targets_with_recipes(repo_root: Path) -> dict[str, str]:
+    """Map each Makefile target name to its recipe block text.
+
+    A target header is a line beginning with ``name:`` (no leading tab — recipe
+    lines start with a tab). The recipe is the run of subsequent tab-indented
+    lines. Prerequisites and ``## comments`` after the colon are ignored.
+    """
+    text = _read_text(repo_root / "Makefile")
+    if text is None:
+        return {}
+    header_re = re.compile(r"^(?P<name>[A-Za-z0-9_-]+):")
+    targets: dict[str, str] = {}
+    current: str | None = None
+    recipe: list[str] = []
+    for line in text.splitlines():
+        m = header_re.match(line)
+        if m and not line.startswith("\t"):
+            if current is not None:
+                targets[current] = "\n".join(recipe)
+            current = m.group("name")
+            recipe = []
+        elif line.startswith("\t") and current is not None:
+            recipe.append(line)
+        elif not line.strip():
+            continue
+    if current is not None:
+        targets[current] = "\n".join(recipe)
+    return targets
+
+
+def _recipe_invokes_known_tool(recipe: str) -> bool:
+    """True if the recipe text mentions a recognised test/lint tool."""
+    return any(re.search(rf"\b{tool}\b", recipe) for tool in _RECOGNISED_TOOLS)
+
+
+def _pyproject_data(repo_root: Path) -> dict:
+    """Parse pyproject.toml, returning {} on any error or missing tomllib."""
+    if tomllib is None:
+        return {}
+    text = _read_text(repo_root / "pyproject.toml")
+    if text is None:
+        return {}
+    try:
+        return tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, ValueError):
+        return {}
+
+
+def _detect_terraform(repo_root: Path) -> dict | None:
+    """Return a tf-test descriptor when a pinned, testable TF config exists."""
+    pinned: str | None = None
+    version_re = re.compile(r'required_version\s*=\s*"(?P<v>[^"]+)"')
+    for tf in sorted(repo_root.glob("*.tf")):
+        text = _read_text(tf)
+        if text is None:
+            continue
+        m = version_re.search(text)
+        if m:
+            pinned = m.group("v")
+            break
+    if pinned is None:
+        return None
+    if not any(repo_root.rglob("*.tftest.hcl")):
+        return None
+    return {
+        "kind": "tf-test",
+        "cmd": ["terraform", "test"],
+        "source": "tf",
+        "pinned_version": pinned,
+    }
+
+
+def detect_verification_commands(repo_root: Path) -> list[dict]:
+    """Detect the repo's verification commands (lint, then test, then tf-test).
+
+    Mirrors ``check_ruff_format.py``'s discipline: a command is only emitted when
+    its tool's configuration is actually present. Makefile targets take
+    precedence over direct tool fallbacks (the Makefile is the CI-authoritative
+    entrypoint). A Makefile target is only honoured when its recipe invokes a
+    recognised tool, so a build rule named ``test:`` cannot masquerade as a test
+    suite. Returns ``[]`` for a repo with no detectable entrypoints.
+    """
+    repo_root = Path(repo_root)
+    make_targets = _makefile_targets_with_recipes(repo_root)
+    pyproject = _pyproject_data(repo_root)
+    tool_table = pyproject.get("tool", {}) if isinstance(pyproject, dict) else {}
+
+    commands: list[dict] = []
+
+    # lint: Makefile `lint:` target, else pyproject [tool.ruff].
+    if "lint" in make_targets and _recipe_invokes_known_tool(make_targets["lint"]):
+        commands.append(
+            {
+                "kind": "lint",
+                "cmd": ["make", "lint"],
+                "source": "makefile",
+                "pinned_version": None,
+            }
+        )
+    elif "ruff" in tool_table:
+        commands.append(
+            {
+                "kind": "lint",
+                "cmd": ["ruff", "check", "."],
+                "source": "pyproject",
+                "pinned_version": None,
+            }
+        )
+
+    # test: Makefile `test:` target, else pyproject [tool.pytest.ini_options].
+    if "test" in make_targets and _recipe_invokes_known_tool(make_targets["test"]):
+        commands.append(
+            {
+                "kind": "test",
+                "cmd": ["make", "test"],
+                "source": "makefile",
+                "pinned_version": None,
+            }
+        )
+    elif "pytest" in tool_table:
+        requires_python = None
+        project = pyproject.get("project", {}) if isinstance(pyproject, dict) else {}
+        if isinstance(project, dict):
+            requires_python = project.get("requires-python")
+        commands.append(
+            {
+                "kind": "test",
+                "cmd": ["uv", "run", "pytest", "-q"],
+                "source": "pyproject",
+                "pinned_version": requires_python,
+            }
+        )
+
+    # tf-test: top-level *.tf with required_version + a *.tftest.hcl somewhere.
+    tf = _detect_terraform(repo_root)
+    if tf is not None:
+        commands.append(tf)
+
+    return commands
+
+
+# --- execution + classification ------------------------------------------
+
+
+def _parse_version(text: str) -> tuple[int, ...] | None:
+    """Extract the first ``X.Y[.Z]`` version triple from text, or None."""
+    m = _VERSION_RE.search(text or "")
+    if not m:
+        return None
+    return tuple(int(p) for p in m.group("v").split("."))
+
+
+def _satisfies(constraint: str, actual: tuple[int, ...]) -> bool:
+    """Best-effort check that ``actual`` satisfies a version ``constraint``.
+
+    Handles the two operators that appear in practice: ``~>`` (pessimistic, e.g.
+    ``~> 1.9`` → same major, minor >= 9) and ``>=``. Any constraint that cannot
+    be parsed conservatively returns True — an undecidable constraint must not
+    manufacture a spurious mismatch.
+    """
+    constraint = constraint.strip()
+    op = ""
+    for candidate in ("~>", ">=", "<=", "==", ">", "<", "="):
+        if constraint.startswith(candidate):
+            op = candidate
+            constraint = constraint[len(candidate) :].strip()
+            break
+    base = _parse_version(constraint)
+    if base is None:
+        return True
+    n = min(len(base), len(actual))
+    if op == "~>":
+        # Same leading components except the last given one, which may grow.
+        if actual[: n - 1] != base[: n - 1]:
+            return False
+        return actual[n - 1] >= base[n - 1]
+    if op in (">=", "", "="):
+        return actual[:n] >= base[:n]
+    if op == ">":
+        return actual[:n] > base[:n]
+    if op == "<":
+        return actual[:n] < base[:n]
+    if op == "<=":
+        return actual[:n] <= base[:n]
+    if op == "==":
+        return actual[:n] == base[:n]
+    return True
+
+
+def _default_version_probe(cmd_desc: dict) -> tuple[int, ...] | None:
+    """Best-effort on-PATH version for a descriptor, or None if undeterminable."""
+    tool = cmd_desc["cmd"][0]
+    probe = _VERSION_PROBED_TOOLS.get(tool)
+    if probe is None:
+        return None
+    try:
+        proc = subprocess.run(  # nosec B603 B607
+            probe, capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return _parse_version((proc.stdout or "") + (proc.stderr or ""))
+
+
+def _version_mismatch_reason(cmd_desc: dict, version_probe) -> str | None:
+    """Return an inconclusive reason if the on-PATH version misses the pin.
+
+    Only descriptors carrying a non-null ``pinned_version`` for a probed tool are
+    checked. When the probe cannot determine a version, the command runs anyway
+    (inability to probe must not block).
+    """
+    pinned = cmd_desc.get("pinned_version")
+    if not pinned or cmd_desc["cmd"][0] not in _VERSION_PROBED_TOOLS:
+        return None
+    actual = version_probe(cmd_desc)
+    if actual is None:
+        return None
+    if _satisfies(pinned, actual):
+        return None
+    actual_str = ".".join(str(p) for p in actual)
+    return f"version mismatch: on-PATH {actual_str}, required {pinned}"
+
+
+def _default_runner(cmd: list[str], cwd: str, timeout: int):
+    return subprocess.run(  # nosec B603 B607
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _output_tail(stdout: str, stderr: str) -> str:
+    combined = (stdout or "") + ("\n" if stdout and stderr else "") + (stderr or "")
+    lines = combined.splitlines()
+    return "\n".join(lines[-_OUTPUT_TAIL_LINES:])
+
+
+def _result(cmd_desc: dict, **overrides) -> dict:
+    base = {
+        "kind": cmd_desc["kind"],
+        "cmd": cmd_desc["cmd"],
+        "source": cmd_desc.get("source"),
+        "pinned_version": cmd_desc.get("pinned_version"),
+        "status": None,
+        "returncode": None,
+        "reason": None,
+        "output_tail": "",
+        "duration_seconds": 0.0,
+    }
+    base.update(overrides)
+    return base
+
+
+def run_verification(
+    repo_root, commands, timeout=_DEFAULT_TIMEOUT, runner=None, version_probe=None
+):
+    """Execute each detected command and classify the outcome.
+
+    ``runner(cmd, cwd, timeout)`` is a seam for tests; the default runs the real
+    subprocess. Classification:
+
+    - ``passed``       — returncode 0.
+    - ``failed``       — ran to completion, non-zero, not attributable to a
+      missing venv (a real, attributable failure that blocks convergence).
+    - ``inconclusive`` — binary missing (``FileNotFoundError``/``OSError``),
+      timed out (``TimeoutExpired``), or a missing-venv diagnostic. Reported but
+      never blocking, so the loop can always terminate. Never raises.
+
+    Each result carries ``duration_seconds`` (wall time; ``0.0`` when the command
+    was not executed).
+    """
+    runner = runner or _default_runner
+    version_probe = version_probe or _default_version_probe
+    results: list[dict] = []
+    for cmd_desc in commands:
+        cmd = cmd_desc["cmd"]
+        # Toolchain version gate: never run the wrong CLI and trust its result.
+        mismatch = _version_mismatch_reason(cmd_desc, version_probe)
+        if mismatch is not None:
+            results.append(_result(cmd_desc, status="inconclusive", reason=mismatch))
+            continue
+        start = time.monotonic()
+        try:
+            proc = runner(cmd, str(repo_root), timeout)
+        except (FileNotFoundError, OSError):
+            results.append(
+                _result(
+                    cmd_desc,
+                    status="inconclusive",
+                    reason=f"binary not found: {cmd[0]}",
+                )
+            )
+            continue
+        except subprocess.TimeoutExpired:
+            results.append(
+                _result(
+                    cmd_desc,
+                    status="inconclusive",
+                    reason=f"timed out after {timeout}s",
+                    duration_seconds=round(time.monotonic() - start, 3),
+                )
+            )
+            continue
+
+        duration = round(time.monotonic() - start, 3)
+        tail = _output_tail(proc.stdout, proc.stderr)
+        combined_lower = ((proc.stdout or "") + (proc.stderr or "")).lower()
+
+        if proc.returncode == 0:
+            status, reason = "passed", None
+        elif any(marker in combined_lower for marker in _MISSING_VENV_MARKERS):
+            status = "inconclusive"
+            reason = "missing venv — run 'make install' or 'uv sync --dev' first"
+        else:
+            status, reason = "failed", None
+
+        results.append(
+            _result(
+                cmd_desc,
+                status=status,
+                returncode=proc.returncode,
+                reason=reason,
+                output_tail=tail,
+                duration_seconds=duration,
+            )
+        )
+    return results
+
+
+def verify(repo_root, timeout=_DEFAULT_TIMEOUT):
+    """Detect then run the repo's verification commands.
+
+    Returns ``(commands, results)``. Convenience wrapper for the controller's
+    one-liner.
+    """
+    commands = detect_verification_commands(Path(repo_root))
+    results = run_verification(repo_root, commands, timeout=timeout)
+    return commands, results
+
+
+# --- structured finding payload ------------------------------------------
+
+
+def build_verification_finding(result: dict, anchor: dict) -> dict:
+    """Build a structured finding payload from a ``failed`` verification result.
+
+    The payload is routed by the controller into the Phase D generalist's input
+    as ``verification_failures``; the existing D5 meta-critic → D6
+    ledger-integration pipeline mints the curated issue (computing
+    ``canonical_key``, ``snippet_fingerprint``, ``id``, and ``sources``). This
+    function therefore deliberately omits those fields and provides only the
+    human-readable content plus the ``location`` anchor and a ``cmd_signature``
+    the controller's consecutive-block counter uses to identify recurrences.
+    """
+    kind = result["kind"]
+    cmd_str = " ".join(result["cmd"])
+    tail_lines = (result.get("output_tail") or "").splitlines()[-40:]
+    tail = "\n".join(tail_lines)
+    return {
+        "severity": "high",
+        "root_cause_category": "tooling-verification-failure",
+        "title": f"Verification command failed before convergence: `{cmd_str}`",
+        "explanation": (
+            f"The {kind} command `{cmd_str}` exited non-zero against the "
+            f"post-implementer working tree, so the review must not converge on "
+            f"a red suite/linter. Output tail:\n{tail}"
+        ),
+        "suggestion": (
+            f"Run `{cmd_str}` locally, fix the reported failure(s), and re-run "
+            f"until the command passes."
+        ),
+        "location": anchor,
+        "cmd_signature": f"{kind}|{cmd_str}",
+    }
