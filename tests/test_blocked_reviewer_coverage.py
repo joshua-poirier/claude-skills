@@ -59,6 +59,26 @@ def test_fm6_has_repair_turn_prompt_template():
     assert "REPAIR TURN" in text
 
 
+def test_fm6_repair_turn_has_injection_controls():
+    # The prior raw output is attacker-influenced (it came from the PR diff), so
+    # the repair turn must wrap it in a data-envelope, truncate it, and instruct
+    # the reviewer to treat it as inert data — mirroring the pr_context controls.
+    text = _read(FM)
+    assert "untrusted_prior_output" in text, (
+        "repair-turn must wrap prior output in an untrusted_prior_output envelope"
+    )
+    assert "4000" in text or "4,000" in text, (
+        "repair-turn must cap the embedded prior output length"
+    )
+
+
+def test_controller_repair_turn_references_injection_controls():
+    # The controller dispatch instruction must point at the same injection
+    # controls so the implementation does not embed prior output unguarded.
+    text = _read(CONTROLLER)
+    assert "untrusted_prior_output" in text
+
+
 def test_controller_dispatch_documents_repair_retry():
     text = _read(CONTROLLER).lower()
     assert "repair retry" in text
