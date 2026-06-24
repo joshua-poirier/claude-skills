@@ -14,6 +14,8 @@ Issues below `min_severity` are reported in the terminal summary but do not keep
 
 A `blocked` reviewer is excluded from the eligible set for the rest of the run. Its absence does not prevent convergence, but the terminal summary MUST list every blocked reviewer by name.
 
+**Primary reviewers.** `generalist` and `security` are the **primary** reviewers — they run on essentially every diff (unlike `architecture`/`iac`/`iac_ci`, which are conditionally `skipped` based on repository content). A primary reviewer that ends the run `blocked` is a silently-dropped core dimension, not a deliberate exclusion. When a primary reviewer that was **eligible this run** (final status is not `skipped`) ends `blocked` — i.e. the FM-6 repair retry did not recover it — the run does NOT converge clean. Its outcome is `incomplete` (see §Run Outcomes), and the terminal summary surfaces the lost dimension in a headline `Coverage loss:` line. A blocked *non-primary* reviewer keeps the existing `converged-with-blocked-reviewers` behaviour. This is a terminal-classification rule only: the loop still terminates normally (a `blocked` reviewer stays excluded for the rest of the run — the repair retry is the single recovery attempt, so the loop never spins waiting on a reviewer that deterministically fails).
+
 ---
 
 ## Round Cap
@@ -164,7 +166,8 @@ Phase D reviews the implementer's micro-diff with *narrow* context (the micro-di
 
 | Outcome | Condition |
 |---------|-----------|
+| `incomplete` | A primary reviewer (`generalist` or `security`) that was eligible this run (final status not `skipped`) ended `blocked`, so a core dimension produced no coverage. Evaluated FIRST — takes precedence over every `converged-*` outcome and over `cap-hit`. |
 | `converged-clean` | Every reviewer converged/skipped; no open issue >= min_severity |
 | `converged-with-unresolved-issues` | Converged, but >= 1 issue is `deferred` or `rejected` |
-| `converged-with-blocked-reviewers` | Converged, but >= 1 reviewer's final status is `blocked` |
+| `converged-with-blocked-reviewers` | Converged, but >= 1 (non-primary) reviewer's final status is `blocked` |
 | `cap-hit` | Round cap reached with >= 1 open issue >= min_severity |

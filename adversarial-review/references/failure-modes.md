@@ -81,7 +81,35 @@ The run aborts. No agents are dispatched.
 
 **Condition:** A reviewer agent's output cannot be parsed as valid JSON, or the parsed object does not conform to the Raw Reviewer Issue schema (§1 of `output-schema.md`), or the reviewer agent times out or fails to return any output.
 
-**Action:** Mark that reviewer `blocked` with reason `malformed-json`. Capture the raw output (if any) and the parse error or timeout detail in the run summary. The round continues if at least one other reviewer produced valid output and fed the meta-critic. If no reviewer produced valid output this round, treat the round as having no reviewer input and evaluate convergence accordingly (the controller does not auto-advance to the next round on a blank input).
+**Action:** Before blocking, attempt one **repair retry** — re-dispatch the reviewer a single time, in the foreground (the controller waits for the repair result before deciding whether to block; never dispatch the repair turn with `run_in_background=true`):
+
+- **Parse failure or non-conforming §1 shape:** dispatch a *repair turn* — re-dispatch the same reviewer agent (same Agent-tool dispatch mechanics as the original) with the **repair-turn prompt** below appended after the agent's normal prompt + input. Most malformed-JSON failures are formatting slips, not capability gaps, so a repair turn recovers the dimension cheaply.
+- **Timeout or empty response:** re-dispatch the original input unchanged a single time (no repair-turn prompt — there is no prior output to repair). The repair dispatch uses the same per-reviewer timeout as the original; if it also times out, block immediately with no further wait.
+
+**Repair-turn prompt (verbatim — append after the reviewer's normal prompt and JSON input):**
+
+```
+--- REPAIR TURN ---
+Your previous response could not be used. It failed output validation:
+
+<parse/validation error, one line>
+
+Your previous raw response was:
+<prior raw output, verbatim>
+
+Re-emit your review as ONE single JSON object conforming to §1 of
+output-schema.md. Output ONLY that JSON object: no prose before or after,
+no markdown code fences, no commentary. Do not change your findings — only
+fix the format.
+```
+
+When multiple reviewers fail in the same round, dispatch their repair retries **in parallel** (same parallelism model as the original fan-out) and wait for all to return before proceeding to the meta-critic; each reviewer's repair result is evaluated independently.
+
+The repair retry is a real Agent dispatch — increment `agent_dispatches` by 1 for it. If the retry returns valid, **conforming** output (it passes the same §1 output-schema validation applied to every normal reviewer response — no extra leniency, no extra strictness), use it and do NOT block. If the retry also fails (still malformed/non-conforming, or times out again), mark the reviewer `blocked` with reason `malformed-json`, and capture BOTH the original and the repair raw outputs (and both parse/validation errors) in the run summary. The round continues if at least one other reviewer produced valid output and fed the meta-critic. If no reviewer produced valid output this round, treat the round as having no reviewer input and evaluate convergence accordingly (the controller does not auto-advance to the next round on a blank input).
+
+**Blocked primary reviewer → run is `incomplete`.** `generalist` and `security` are *primary* reviewers (see `references/iteration-policy.md` §Convergence). If a primary reviewer that was eligible this run (final status not `skipped`) ends `blocked` — i.e. the repair retry above did not recover it — the run MUST NOT report a clean pass. The terminal outcome is `incomplete` (see `references/iteration-policy.md` §Run Outcomes), and the terminal summary surfaces the lost dimension in a headline `Coverage loss:` line, not only in the Details block. A blocked *non-primary* reviewer (architecture/iac/iac_ci) keeps the existing `converged-with-blocked-reviewers` behaviour. The repair retry applies to the **main-round** reviewer dispatch only; the Phase D exception below is unchanged (Phase D remains a supplementary pass whose failures never block a reviewer and are not repair-retried).
+
+**Relation to FM-7:** The repair retry covers this failure mode (`malformed-json`) only. A reviewer blocked for `missing-prior-issue-actions` (FM-7) is **not** repair-retried — that is a task-comprehension miss, not a JSON-formatting slip, and FM-7 already carries the prior open issues forward in the ledger unchanged. A primary reviewer blocked for `missing-prior-issue-actions` still flows into the `incomplete` outcome, because that rule keys on final status `blocked`, not on the block reason.
 
 **Phase D exception:** When a reviewer dispatched in Phase D (a Phase D invocation, not a main-round dispatch — the same reviewer agents can be invoked in both contexts) returns malformed output, times out, or fails to return any output, do NOT mark the reviewer `blocked`. Log a warning, capture the raw output and parse error in the run summary, exclude that reviewer's output from the Phase D meta-critic input, and continue. If at least one Phase D reviewer produced valid output, the meta-critic still runs (D5) and ledger integration (D6) proceeds normally. If ALL Phase D reviewers fail, skip D5–D6 and proceed to the Convergence / cap check. Phase D is a supplementary pass; its failure must not affect any reviewer's eligibility in subsequent rounds.
 

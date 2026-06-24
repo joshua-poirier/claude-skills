@@ -15,19 +15,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTROLLER = (
-    REPO_ROOT
-    / "adversarial-review"
-    / "skills"
-    / "review-loop-controller"
-    / "SKILL.md"
+    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
 )
 FM = REPO_ROOT / "adversarial-review" / "references" / "failure-modes.md"
 POLICY = REPO_ROOT / "adversarial-review" / "references" / "iteration-policy.md"
 SCHEMA = REPO_ROOT / "adversarial-review" / "references" / "output-schema.md"
 AR_METRICS = REPO_ROOT / "adversarial-review" / "scripts" / "run_metrics.py"
-APR_METRICS = (
-    REPO_ROOT / "adversarial-plan-review" / "scripts" / "run_metrics.py"
-)
+APR_METRICS = REPO_ROOT / "adversarial-plan-review" / "scripts" / "run_metrics.py"
 
 
 def _read(p: Path) -> str:
@@ -169,6 +163,7 @@ def _load_module(path: Path, name: str):
     copies (the scripts-tests conftest may already have imported one).
     """
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

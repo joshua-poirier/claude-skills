@@ -323,7 +323,14 @@ Do **not** skip the architecture reviewer in this case — it remains eligible a
 
 `prior_curated_issues_from_self` is omitted in round 1. From round 2 onward, pass only open ledger issues whose `sources[]` include that reviewer.
 
-If a reviewer returns malformed JSON or times out — mark it `blocked` (reason: `malformed-json`), capture the raw output and parse error in the run summary; continue per FM-6 of `references/failure-modes.md`. If all reviewers are blocked this round, the convergence check will catch it (every reviewer blocked → STOP) — no separate handling is required.
+If a reviewer returns malformed JSON, a non-conforming §1 shape, or times out — perform one **repair retry** before blocking, per FM-6 of `references/failure-modes.md`. Dispatch the repair retry in the **foreground** (wait for its result before deciding to block — never `run_in_background=true`); when several reviewers failed this round, dispatch their repair retries in parallel and wait for all before proceeding to the meta-critic:
+
+- Parse failure / non-conforming §1 output: re-dispatch the same reviewer agent once with the *repair-turn prompt* (verbatim template in FM-6) appended after the agent's normal prompt + input — it carries the prior raw output and the parse/validation error and instructs the reviewer to re-emit ONLY a single conforming §1 JSON object (no prose, no code fences).
+- Timeout / empty output: re-dispatch the original input once, unchanged (same per-reviewer timeout; block immediately if it times out again).
+
+Increment `agent_dispatches` by 1 for the repair retry (it is a real Agent dispatch). If the retry yields **conforming** output (passes the same §1 validation as a normal response), use it and do NOT block. If the retry also fails, mark the reviewer `blocked` (reason: `malformed-json`) and capture BOTH the original and repair raw outputs (and both errors) in the run summary; continue. The repair retry is a main-round-only mechanism — Phase D dispatch keeps its existing non-fatal handling (FM-6 Phase D exception; no retry).
+
+If all reviewers are blocked this round, the convergence check will catch it (every reviewer blocked → STOP) — no separate handling is required. If a **primary** reviewer (`generalist`/`security`) that was eligible this run ends `blocked`, the terminal outcome is `incomplete` and the Coverage-loss headline surfaces it (see Terminal summary, below, and `references/iteration-policy.md` §Convergence).
 
 If a reviewer's output passes JSON parsing but is missing a `prior_issue_actions` entry for any prior issue it was given — mark it `blocked` (reason: `missing-prior-issue-actions`) and discard its entire output for this round per FM-7 Condition A.
 
@@ -952,22 +959,24 @@ Round <N> — post-apply pass complete.
 
 ## Terminal summary
 
-Determine outcome per `references/iteration-policy.md` §Run Outcomes:
+Determine outcome per `references/iteration-policy.md` §Run Outcomes by evaluating these conditions **in order** and using the FIRST that matches:
 
-| Outcome | Condition |
-|---|---|
-| `converged-clean` | Every reviewer converged/skipped; no open issue >= min_severity |
-| `converged-with-unresolved-issues` | Converged, but >= 1 issue is `deferred` or `rejected` |
-| `converged-with-blocked-reviewers` | Converged, but >= 1 reviewer's final status is `blocked` |
-| `cap-hit` | Round cap reached with >= 1 open issue >= min_severity |
+1. `incomplete` — at least one **primary** reviewer (`generalist` or `security`) that was eligible this run (final status not `skipped`) has final status `blocked`. This is evaluated first because a dropped core dimension invalidates a clean-looking pass; it takes precedence over `cap-hit` and every `converged-*` outcome. (Open issue IDs are still printed below, so `cap-hit` information is not lost when both conditions hold.)
+2. `cap-hit` — round cap reached with >= 1 open issue >= min_severity.
+3. `converged-with-blocked-reviewers` — converged, but >= 1 (non-primary) reviewer's final status is `blocked`.
+4. `converged-with-unresolved-issues` — converged, but >= 1 issue is `deferred` or `rejected`.
+5. `converged-clean` — every reviewer converged/skipped; no open issue >= min_severity.
+
+This ordered evaluation is the **authoritative** outcome classification, and it runs here at the Terminal summary regardless of which `→ STOP` branch in the Convergence / cap check led here. The `→ STOP (cap-hit)` and `→ STOP` labels in the Convergence / cap-check pseudocode are indicative control-flow markers, **not** the final outcome string — a run that STOPs on the cap-hit branch with a blocked primary reviewer is still classified `incomplete` here (condition 1 wins over condition 2). When both `incomplete` and `cap-hit` conditions hold, the outcome is `incomplete`; the open-issue IDs are still printed below and the durable run-metrics record still carries the open-issue count and `rounds_run` in its `detail` block, so the cap-hit signal is recoverable from the log even though the headline outcome string is `incomplete`.
 
 Print the terminal summary in this shape:
 
 ```
 ## Adversarial Review
 
-Outcome: <converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit>
+Outcome: <incomplete | converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit>
 Rounds run: <int>
+Coverage loss: <"none" if no reviewer ended blocked; otherwise one line per blocked reviewer, each as "- <reviewer> (<primary|supplementary>): no coverage this run (blocked: <reason>)". When the outcome is `incomplete`, at least one line names a primary reviewer.>
 
 Verdicts:
 - accepted: <count>
@@ -1006,6 +1015,7 @@ Round 2: <meta-critic round_summary>
 <summary>Details</summary>
 Per-reviewer rounds: generalist=<int>, security=<int>, architecture=<int|skipped>, iac=<int|skipped>, iac_ci=<int|skipped>
 Blocked reviewers: <list or "none">
+Repair retries: <"none" if no reviewer needed a repair retry; otherwise one entry per reviewer that triggered one, as "<reviewer> (round N): recovered" or "<reviewer> (round N): still blocked — <reason>">
 Per-issue verdicts, reviewers, and justifications
 </details>
 
@@ -1034,7 +1044,7 @@ Issues below `min_severity` are included in the terminal summary but do not affe
 After publishing is resolved (so `publish_status` is final), emit one durable
 run-metrics record. This runs for the normal terminal-summary outcomes
 (`converged-clean`, `converged-with-unresolved-issues`,
-`converged-with-blocked-reviewers`, `cap-hit`) and for the dry-run stop
+`converged-with-blocked-reviewers`, `cap-hit`, `incomplete`) and for the dry-run stop
 (`outcome = "dry-run"`, `publish_status = "skipped:dry-run"`). It does NOT run
 on degenerate pre-round exits (empty-diff, no-eligible-reviewers,
 strict-head-abort) or mid-run aborts.
