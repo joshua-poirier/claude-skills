@@ -11,3 +11,4 @@ docs/plans/
 .adversarial-review/
 .coverage
 htmlcov/
+.context/
