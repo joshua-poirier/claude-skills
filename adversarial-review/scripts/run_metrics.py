@@ -32,6 +32,7 @@ _VALID_OUTCOMES = {
         "converged-with-unresolved-issues",
         "converged-with-blocked-reviewers",
         "cap-hit",
+        "incomplete",
         "dry-run",
     },
     "adversarial-plan-review": {
@@ -130,8 +131,7 @@ def validate_record(record: dict[str, Any]) -> None:
         )
     if outcome not in _VALID_OUTCOMES[plugin]:
         raise ValueError(
-            f"run-metrics record outcome {outcome!r} is not valid "
-            f"for plugin {plugin!r}"
+            f"run-metrics record outcome {outcome!r} is not valid for plugin {plugin!r}"
         )
 
     ts = record["ts"]

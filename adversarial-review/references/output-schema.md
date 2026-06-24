@@ -212,7 +212,7 @@ plugin.
   "ts": "2026-06-04T14:35:10Z",
   "plugin": "adversarial-review",
   "mode": "apply | dry-run",
-  "outcome": "converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit | dry-run",
+  "outcome": "converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit | incomplete | dry-run",
   "tokens": null,
   "detail": {
     "base_ref": "origin/main",
