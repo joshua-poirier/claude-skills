@@ -53,10 +53,29 @@ def _extract_subsection(text: str, heading: str) -> str:
     return ""
 
 
+def _extract_h2_section(text: str, heading: str) -> str:
+    """Return the body of the '## <heading>' section, or '' if not found.
+
+    Splits on '## ' (level-2) boundaries only — '### ' subsection headings are not
+    consumed (they start with three hashes), so a returned section still contains its
+    own subsections but stops at the next level-2 heading.
+    """
+    parts = re.split(r"(?m)^## ", text)
+    for part in parts:
+        if part.lower().startswith(heading.lower()):
+            return part
+    return ""
+
+
 def test_generalist_has_pinned_dependency_api_scope_bullet() -> None:
     text = _read(GENERALIST)
+    # Scope the search to the '## Scope' section only. A full-file search would also
+    # match the subsection heading and the Rule 1 exception clause, so deleting the
+    # Scope bullet would not fail the test (gen-r1-001).
+    scope = _extract_h2_section(text, "Scope")
+    assert scope, "## Scope section not found in reviewer-generalist.md"
     # Tolerate hyphen/space/case variants of the phrase ("pinned-dependency API", etc.).
-    assert re.search(r"pinned.dependency.API", text, re.IGNORECASE), (
+    assert re.search(r"pinned.dependency.API", scope, re.IGNORECASE), (
         "reviewer-generalist.md must add a 'pinned dependency API' Scope bullet (#235)"
     )
 
@@ -77,9 +96,13 @@ def test_generalist_names_version_resolution_sources() -> None:
     assert "pyproject.toml" in section, (
         "guidance must resolve the pinned version from pyproject.toml (#235)"
     )
-    assert "uv.lock" in section or "site-packages" in section, (
-        "guidance must reference the lockfile / installed source "
-        "(uv.lock / site-packages) (#235)"
+    # Require both the reliable lockfile path and the best-effort installed source
+    # (gen-r1-003: an `or` would let either reference be removed silently).
+    assert "uv.lock" in section, (
+        "guidance must reference the lockfile (uv.lock) for version resolution (#235)"
+    )
+    assert "site-packages" in section, (
+        "guidance must reference the installed source (site-packages) (#235)"
     )
 
 
@@ -138,6 +161,12 @@ def test_generalist_has_injection_guardrail() -> None:
     assert "untrusted" in section, (
         "the guidance must treat installed package source as untrusted data "
         "(#235; risk-001)"
+    )
+    # Pin the actionable directive itself, not just the word "untrusted" — the
+    # refuse-embedded-instructions arm is the load-bearing control (sec-001).
+    assert "directive" in section and "command-like text" in section, (
+        "the guidance must instruct the reviewer to ignore directives / command-like "
+        "text embedded in installed source (#235; sec-001)"
     )
 
 
