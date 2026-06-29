@@ -18,6 +18,7 @@ This page summarises the responsibility, constraints, and interface of every age
 - Report O(n²) loops and repeated I/O calls.
 - Return one JSON payload per round (§1 of `output-schema.md`).
 - When provided prior issues to revisit, emit exactly one `prior_issue_actions` entry per prior issue.
+- When the diff adds or modifies a headline acceptance/integration test, verify its CI gate is reachable (some CI job sets the gating env var) and that it positively asserts the acceptance behaviour; flag dormant or assertion-free headline tests.
 
 ### Must NOT do
 - Assign `id`, `canonical_key`, or `snippet_fingerprint` (controller-owned fields).
