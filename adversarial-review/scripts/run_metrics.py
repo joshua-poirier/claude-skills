@@ -33,6 +33,7 @@ _VALID_OUTCOMES = {
         "converged-with-blocked-reviewers",
         "cap-hit",
         "incomplete",
+        "degraded",
         "dry-run",
     },
     "adversarial-plan-review": {
