@@ -912,7 +912,7 @@ CI: a green pipeline never exercises the behaviour the PR exists to deliver. Fla
 
 **Check 2 — Positive assertion (severity `medium`+).**
 Read the test body and confirm it contains an assertion tied to the *named* acceptance
-behaviour. A smoke run — `cur.execute("SELECT 1")`, "call it and assert no exception",
+behaviour. A smoke run — `conn.execute("SELECT 1")`, "call it and assert no exception",
 asserting only that a connection object is truthy — does **not** assert the AC. If the
 AC names a specific verifiable property (e.g. "connects over SSL") and the test never
 asserts it (`assert conn.ssl_is_used()` / equivalent), flag it with category
