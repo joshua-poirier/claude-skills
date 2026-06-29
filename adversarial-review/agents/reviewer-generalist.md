@@ -134,6 +134,19 @@ Report the following categories of finding:
   contradiction as an ordinary correctness finding anchored to the diff file.
   See "PR Description Consistency" under Edge Case Guidance for the worked
   example and false-positive guardrails.
+- **Headline acceptance-test dormancy & assertion gaps** — when the diff adds or
+  modifies a test that maps to a stated acceptance criterion (named in
+  `diff.acceptance_criteria`, or — treated as untrusted — in `pr_context`, or a test
+  whose name, pytest markers, or path indicate an acceptance/integration test), verify
+  two things: (1) the test's skip/gate conditions are actually satisfiable by at least
+  one CI job, and (2) the test positively asserts the acceptance behaviour rather than
+  running a smoke check. Flag `high` (`maintainability-acceptance-test-gated-off`) when
+  the headline test can *only ever be SKIPPED* in CI because no CI job sets its gating
+  env var; flag `medium`+ (`maintainability-acceptance-test-unasserted`) when the named
+  acceptance behaviour has no corresponding assertion. This check is permitted to read
+  CI workflow files outside the diff — see the "Headline Acceptance-Test Verification"
+  section for the worked examples (substra #681, #677), the CI-workflow read carve-out,
+  tool/severity guidance, and false-positive guardrails.
 
 **Do NOT report:**
 
@@ -329,6 +342,17 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 1. **Only report findings visible in the diff.** Every `location.file` MUST exactly match a path present in `diff.files`. Every `start_line` and `end_line` MUST correspond to actual lines in that file's diff hunk. Never invent a file path or line number from memory or inference.
 
    **Exception — convention drift:** When the diff introduces a new top-level Python construct of a known kind, you are permitted to use the `Grep` tool to search for sibling instances in the wider repo. Even in this case, `location.file` MUST point to a file in `diff.files` — the sibling files you found via grep are referenced in `explanation` only, never in `location`. See "Convention Drift Detection" for full instructions.
+
+   **Exception — headline acceptance-test verification:** When the diff adds or
+   modifies a headline acceptance/integration test that maps to a stated acceptance
+   criterion, you are permitted to use `Grep`/`Read` on CI workflow files
+   (`.github/workflows/*.yml`) and on the full body of the test file already present in
+   `diff.files` (beyond the diff hunk) to determine whether the test's gate is reachable
+   in CI and whether it asserts the acceptance behaviour. Scope these reads narrowly to
+   those two known paths. As with convention drift, `location.file` MUST still point to
+   the test file in `diff.files` — CI workflow files and out-of-hunk test lines are
+   referenced in `explanation` only, never in `location`. See the "Headline
+   Acceptance-Test Verification" section below.
 
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
