@@ -348,6 +348,94 @@ retype, paraphrase, or reformat any JSON by hand. For example:
   gh api --paginate repos/{owner}/{repo}/pulls/$(jq -r .number /tmp/si-pr.json)/comments \
     > /tmp/si-inline.json
 
+Redact secrets from both temp files, in place, before building any section
+below — PR comments and reviews are untrusted, externally-authored text and
+may contain accidentally-pasted credentials. Do this by writing a small script
+to a temp file with the Write tool (do not inline this as `python3 -c "..."` —
+the regexes below contain quote characters that are unsafe to nest inside a
+shell-quoted one-liner) and then running it with Bash:
+
+Write the following to /tmp/redact-secrets.py:
+```python
+import re, sys, pathlib
+
+# Bare, self-identifying tokens: safe to replace the whole match, no
+# surrounding quotes involved. Each covers one well-known credential format.
+WHOLE_MATCH_PATTERNS = [
+    r"A(?:KIA|SIA)[0-9A-Z]{16,}",  # AWS access key IDs: AKIA (long-term) and ASIA (STS temporary); open-ended so an abutted/longer run is fully consumed
+    r"gh[pousr]_[A-Za-z0-9]{36,}",  # classic GitHub PATs: ghp_/gho_/ghu_/ghs_/ghr_
+    r"github_pat_[A-Za-z0-9_]{20,}",  # GitHub fine-grained PATs
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",  # RSA/OpenSSH/generic PEM keys
+    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----",  # PGP key blocks (header ends in "BLOCK", not "KEY-----")
+    r"xox[baprs]-[A-Za-z0-9-]{10,}",  # Slack tokens
+    r"[sp]k_live_[A-Za-z0-9]{10,}",  # Stripe live secret/publishable keys
+    r"npm_[A-Za-z0-9]{30,}",  # npm access tokens
+    r"AIza[0-9A-Za-z_-]{35,}",  # Google API keys
+    r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",  # `Authorization: Bearer <token>` headers (space-separated, not colon/equals — handled here rather than in LABELED_VALUE_PATTERN below); includes `+`/`/` for the standard base64 alphabet, not just URL-safe base64; the digit lookahead requires the run to actually look like a token (real tokens/JWTs always contain digits) so plain slash-joined English phrases like "Bearer auth/authz" or "Bearer scheme/handshake" are not over-redacted
+]
+
+# Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside
+# free-form comment prose, or a JSON key/value pair like `"token": "..."`
+# where the key's own closing quote sits directly before the `:`/`=`).
+# The label group also tolerates a compound key where the keyword is a
+# PREFIX rather than the whole label -- e.g. `aws_secret_access_key`,
+# `SecretAccessKey`, `SECRET_KEY` -- via an underscore/hyphen-joined
+# continuation (`[_-][A-Za-z]+`) or an uppercase-led continuation
+# (`(?=[A-Z])(?>[A-Za-z]+)`, case-sensitive even though the rest of the
+# pattern is case-insensitive). Deliberately narrower than "any letters": a
+# bare lowercase continuation with no separator is NOT allowed, so ordinary
+# words that merely start with a keyword -- "secretary:", "tokenizer:",
+# "passwordless:" -- do NOT match and are left untouched; only an explicit
+# `_`/`-` separator or a capitalized continuation counts as "still part of
+# the label". The uppercase-led continuation uses an ATOMIC group
+# (`(?>...)`, requires Python 3.11+) rather than a plain `[A-Za-z]+`: a
+# plain (non-atomic) `[A-Za-z]+` here is vulnerable to catastrophic
+# backtracking (ReDoS) on a run of consecutive uppercase letters with no
+# reachable `:`/`=` after it, because the engine would otherwise try
+# exponentially many ways to re-partition the same run across repeated
+# iterations of the surrounding `*`. The atomic group commits to the
+# longest run in one shot with no backtracking, which also collapses the
+# outer repetition to effectively one iteration for this branch, closing
+# off the exponential blowup entirely (verified: linear time up to input
+# length 500+, versus multi-second hangs at length ~25 without it) -- this
+# matters because this script processes untrusted, externally-authored PR
+# comment/review text (and plan excerpts), so an adversarial or accidental
+# long uppercase run is a realistic input shape. Captures the label,
+# separator (including any quote/backslash immediately before the
+# delimiter), and any optional surrounding quote/backslash around the value
+# in groups so only the secret value itself is replaced -- this keeps the
+# file valid JSON.
+LABELED_VALUE_PATTERN = re.compile(
+    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)([^\'",\s\\]{8,})(\\?[\'"]?)'
+)
+
+
+def redact(text: str) -> str:
+    for pattern in WHOLE_MATCH_PATTERNS:
+        text = re.sub(pattern, "[REDACTED]", text)
+    return LABELED_VALUE_PATTERN.sub(
+        lambda m: m.group(1) + m.group(2) + m.group(3) + "[REDACTED]" + m.group(5),
+        text,
+    )
+
+
+# Takes one or more file paths as CLI arguments and redacts each in place.
+# Reusable so the same script can be invoked again later for other files
+# that need the identical redaction pass (see the Plan-Review Record
+# section below) without hardcoding a fixed path list here.
+for path in sys.argv[1:]:
+    p = pathlib.Path(path)
+    if p.exists():
+        p.write_text(redact(p.read_text()))
+```
+
+Then run:
+  python3 /tmp/redact-secrets.py /tmp/si-pr.json /tmp/si-inline.json
+
+This must run before either the PR Record or Copilot Record section below
+reads these files — both sections transcribe verbatim from the
+already-redacted content, not the raw fetch output.
+
 Once fetch 1 has succeeded, write .context/self-improvement.md with these
 exact sections, in order:
 
@@ -392,14 +480,36 @@ Otherwise, write, in order:
   .adversarial-plan-review/run.json (not the full file — just these four
   fields, as a small fenced ```json object).
 
+Before writing the next two sections: `ledger.json` entries and verdict
+entries both carry a verbatim `excerpt` field quoted from the plan (per
+`adversarial-plan-review/references/output-schema.md`) — human-authored free
+text that, like the PR comments handled above, may contain an accidentally-
+pasted credential (e.g. an example connection string or token used to
+illustrate a config value). Copy each file to a temp path and run it through
+the SAME redaction script already written to /tmp/redact-secrets.py, rather
+than reading the source files directly — do NOT redact
+`.adversarial-plan-review/ledger.json` or `verdicts-round-1.json` in place;
+these are live state owned by the adversarial-plan-review skill. Remove any
+pre-existing temp copies FIRST: these are fixed, non-random paths, and
+ticket-pickup may run repeatedly on the same host, so a leftover copy from an
+earlier, unrelated invocation must not be silently mistaken for this run's
+data when the current source file doesn't exist:
+  rm -f /tmp/si-ledger.json /tmp/si-verdicts.json
+  cp .adversarial-plan-review/ledger.json /tmp/si-ledger.json 2>/dev/null
+  cp .adversarial-plan-review/verdicts-round-1.json /tmp/si-verdicts.json 2>/dev/null
+  python3 /tmp/redact-secrets.py /tmp/si-ledger.json /tmp/si-verdicts.json
+
   ### ledger.json
-  The full, verbatim content of .adversarial-plan-review/ledger.json, fenced
-  as ```json.
+  The full, verbatim content of /tmp/si-ledger.json (the redacted copy — not
+  the original path), fenced as ```json.
 
   ### verdicts-round-1.json
-  The full, verbatim content of .adversarial-plan-review/verdicts-round-1.json,
-  fenced as ```json. If the file does not exist (e.g. the empty-findings guard
-  fired during plan review, so plan-reviser never ran), write instead:
+  The full, verbatim content of /tmp/si-verdicts.json (the redacted copy —
+  not the original path), fenced as ```json. If the original
+  `.adversarial-plan-review/verdicts-round-1.json` does not exist (e.g. the
+  empty-findings guard fired during plan review, so plan-reviser never ran —
+  in which case the `cp` above is a silent no-op via `2>/dev/null` and
+  `/tmp/si-verdicts.json` was never created), write instead:
   verdicts-round-1.json not present — no findings were curated this run.
 
 ## Implementation Record
