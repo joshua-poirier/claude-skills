@@ -271,10 +271,10 @@ Phase 6 / 6 — final verification…
 ```
 
 Dispatch the following sub-agents. The acceptance criteria check always runs
-in the foreground. If `--improve-review` was passed, the adversarial review
-improvement check also runs in the foreground (in parallel with the
-acceptance criteria check), and the context builder runs in the background
-and is best-effort — its failure never blocks or gates the other two.
+in the foreground. If `--improve-review` was passed, the context builder also
+runs, in the background and best-effort — its failure never blocks or gates
+the other two — and the adversarial review improvement check also runs, in
+the foreground (in parallel with the acceptance criteria check).
 
 ### Acceptance criteria check [Sonnet sub-agent — always]
 
@@ -524,10 +524,9 @@ Print the URL of each issue filed.
 ```
 
 Wait for the acceptance criteria check to return. If `--improve-review` was
-passed, also wait for the adversarial review improvement check (foreground)
-to return, then wait for the background context builder to finish —
-best-effort: warn on failure per above, do not block or fail the run either
-way.
+passed, also wait for the background context builder to finish — best-effort:
+warn on failure per above, do not block or fail the run either way — and for
+the adversarial review improvement check (foreground) to return.
 
 Print the acceptance criteria report.
 
