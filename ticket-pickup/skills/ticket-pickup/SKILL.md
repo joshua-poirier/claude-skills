@@ -453,10 +453,13 @@ Filter BOTH temp files for Copilot authorship and dump matches verbatim as
 JSON under this header, fenced as ```json:
   - from /tmp/si-pr.json: entries in .comments or .reviews whose
     .author.login contains "copilot" (case-insensitive), via
-    `jq '[.comments[], .reviews[]] | map(select(.author.login | test("copilot"; "i")))' /tmp/si-pr.json`
+    `jq '[.comments[], .reviews[]] | map(select((.author.login // "") | test("copilot"; "i")))' /tmp/si-pr.json`
   - from /tmp/si-inline.json: entries whose .user.login contains "copilot"
     (case-insensitive), via
-    `jq 'map(select(.user.login | test("copilot"; "i")))' /tmp/si-inline.json`
+    `jq 'map(select((.user.login // "") | test("copilot"; "i")))' /tmp/si-inline.json`
+  (the `// ""` null-guards a since-deleted "ghost" author — the REST
+  inline-comments endpoint returns `"user": null` for such comments, and a
+  bare `null | test(...)` is a hard jq error that would abort this section)
 If neither filter matches anything, write the literal line:
   Copilot: (none)
 
