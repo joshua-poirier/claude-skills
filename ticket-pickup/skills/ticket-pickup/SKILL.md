@@ -270,10 +270,11 @@ Loop review complete. No medium+ severity issues remaining.
 Phase 6 / 6 — final verification…
 ```
 
-Dispatch the following sub-agents. The acceptance criteria check and the
-adversarial review improvement check run in the foreground, in parallel with
-each other. The context builder runs in the background and is best-effort —
-its failure never blocks or gates the other two.
+Dispatch the following sub-agents. The acceptance criteria check always runs
+in the foreground. If `--improve-review` was passed, the adversarial review
+improvement check also runs in the foreground (in parallel with the
+acceptance criteria check), and the context builder runs in the background
+and is best-effort — its failure never blocks or gates the other two.
 
 ### Acceptance criteria check [Sonnet sub-agent — always]
 
