@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "run_id": "20260709T030335",
+  "ts": "2026-07-09T03:23:46Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/douala-v1/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 10,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 11,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 6,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 5,
+      "modified": 5,
+      "rejected": 1,
+      "deferred": 0
+    }
+  }
+}
