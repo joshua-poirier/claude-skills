@@ -19,15 +19,19 @@ convention in tests/test_pr_context_in_review.py.
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 
+_HEADING = "### Sibling 2a"
 
-def _read(p: Path) -> str:
-    assert p.is_file(), f"expected file missing: {p}"
-    return p.read_text(encoding="utf-8")
+
+@functools.lru_cache(maxsize=None)  # safe: no test mutates SKILL.md
+def _full_text() -> str:
+    assert SKILL.is_file(), f"expected file missing: {SKILL}"
+    return SKILL.read_text(encoding="utf-8")
 
 
 def _sibling_2a_block() -> str:
@@ -36,8 +40,8 @@ def _sibling_2a_block() -> str:
     Anchoring assertions to this block keeps the guards from being satisfied by
     unrelated prose elsewhere in the file.
     """
-    text = _read(SKILL)
-    start = text.index("### Sibling 2a")
+    text = _full_text()
+    start = text.index(_HEADING)
     end = text.index("## Terminal summary", start)
     return text[start:end]
 
@@ -46,11 +50,13 @@ def _sibling_2a_block() -> str:
 
 
 def test_sibling_2a_heading_present_and_background():
+    # exactly one sibling-2a heading — guards against a duplicate/renamed heading
+    # (a bare `_HEADING in block` would be tautological: the block starts with it).
+    assert _full_text().count(_HEADING) == 1
     block = _sibling_2a_block()
-    assert "### Sibling 2a" in block
     # dispatched background, not foreground
     assert "background sub-agent" in block
-    assert "foreground sub-agent using model **opus**" not in _read(SKILL)
+    assert "foreground sub-agent using model **opus**" not in _full_text()
 
 
 # --- guard 1: orchestrator-level dispatch skip -------------------------------
@@ -104,7 +110,9 @@ def test_sibling_2a_attribution_rule_present():
     assert "ATTRIBUTION RULE" in block
     assert "with the diff in hand" in block
     assert "plan-alone-catchable" in block or "from the plan alone" in block
-    assert "2b" in block
+    # anchor to the full cross-reference, not a bare "2b" substring that any
+    # unrelated step number / version tag in the block could satisfy.
+    assert "sibling 2b" in block.lower()
 
 
 # --- untrusted-data guard ----------------------------------------------------
