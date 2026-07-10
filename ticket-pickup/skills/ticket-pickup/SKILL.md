@@ -923,7 +923,7 @@ Phases:
   Phase 6 — acceptance criteria verified (+ improve-review issues filed, if requested)
 
 Improve-review (only when --improve-review; see Phase 6 output above for issue URLs):
-  Context builder          — written | failed (siblings skipped)
+  Context builder          — written | failed
   Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
   Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
 ```
