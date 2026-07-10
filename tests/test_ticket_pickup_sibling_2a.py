@@ -28,7 +28,7 @@ SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 _HEADING = "### Sibling 2a"
 
 
-@functools.lru_cache(maxsize=None)  # safe: no test mutates SKILL.md
+@functools.cache  # safe: no test mutates SKILL.md
 def _full_text() -> str:
     assert SKILL.is_file(), f"expected file missing: {SKILL}"
     return SKILL.read_text(encoding="utf-8")
@@ -132,3 +132,21 @@ def test_sibling_2a_retains_body_file_convention():
     block = _sibling_2a_block()
     assert "--body-file" in block
     assert "adversarial-review" in block  # files against the adversarial-review skill
+
+
+def test_sibling_2a_title_passed_by_file_not_interpolated():
+    # pins the shell-injection hardening (backported from sibling 2b): the
+    # issue title must be written via the Write tool and passed by file, never
+    # interpolated inline into the gh command.
+    block = _sibling_2a_block()
+    assert '--title "$(cat .context/improvement-title-<n>.txt)"' in block
+    assert '--title "adversarial-review: missed' not in block
+    # whitespace-normalized so prose reflow cannot break the guard
+    norm = " ".join(block.split())
+    assert "use the Write tool" in norm
+    # the title format must still be documented even though it is no longer
+    # embedded in the gh command line
+    assert (
+        "The title format is `adversarial-review: missed <issue-type> — "
+        "<brief description>`" in norm
+    )
