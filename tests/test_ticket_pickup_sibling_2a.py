@@ -141,4 +141,12 @@ def test_sibling_2a_title_passed_by_file_not_interpolated():
     block = _sibling_2a_block()
     assert '--title "$(cat .context/improvement-title-<n>.txt)"' in block
     assert '--title "adversarial-review: missed' not in block
-    assert "use the\nWrite tool" in block or "use the Write tool" in block
+    # whitespace-normalized so prose reflow cannot break the guard
+    norm = " ".join(block.split())
+    assert "use the Write tool" in norm
+    # the title format must still be documented even though it is no longer
+    # embedded in the gh command line
+    assert (
+        "The title format is `adversarial-review: missed <issue-type> — "
+        "<brief description>`" in norm
+    )

@@ -761,7 +761,7 @@ below). Findings only catchable with the diff in hand belong to sibling 2a
 schema's verdict vocabulary is only `accepted | modified | rejected |
 deferred`, so do not grep for a literal `pushed-back` status). Optionally also
 consider `deferred` verdicts, whose required justifications likewise record
-reviewer pushback. These are the already-collated `### ledger.json` and
+the plan-reviser's pushback against reviewer findings. These are the already-collated `### ledger.json` and
 `### verdicts-round-1.json` subsections rendered verbatim inside the
 Plan-Review Record section of `.context/self-improvement.md` by the T1 context
 builder — do not open `.adversarial-plan-review/ledger.json` or
@@ -857,9 +857,10 @@ Filed automatically by /ticket-pickup --improve-review from PR: <PR URL>
 - [x] I have clearly described the value proposition
 - [x] I have provided concrete examples
 
-Do not interpolate <issue-type> or <brief description> directly into a shell
-command line — both are derived from externally-influenced review text
-(Signal B's PR comments, Signal C's verdict rationales), and a title built
+The title format is `adversarial-plan-review: missed <issue-type> — <brief
+description>`. Do not interpolate <issue-type> or <brief description> directly
+into a shell command line — both are derived from externally-influenced review
+text (Signal B's PR comments, Signal C's verdict rationales), and a title built
 via inline shell string interpolation is exploitable even after stripping
 obvious metacharacters (a bare `$` still triggers variable expansion; an
 unescaped trailing backslash can reopen the quoted string). Instead, use the

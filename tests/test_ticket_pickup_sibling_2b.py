@@ -178,7 +178,15 @@ def test_sibling_2b_title_passed_by_file_not_interpolated():
     block = _sibling_2b_block()
     assert '--title "$(cat .context/improvement-title-2b-<n>.txt)"' in block
     assert '--title "adversarial-plan-review:' not in block
-    assert "use the\nWrite tool" in block or "use the Write tool" in block
+    # whitespace-normalized so prose reflow cannot break the guard
+    norm = " ".join(block.split())
+    assert "use the Write tool" in norm
+    # the title format must still be documented even though it is no longer
+    # embedded in the gh command line
+    assert (
+        "The title format is `adversarial-plan-review: missed <issue-type> — "
+        "<brief description>`" in norm
+    )
 
 
 def test_sibling_2b_body_template_has_reviewer_and_root_cause_fields():
