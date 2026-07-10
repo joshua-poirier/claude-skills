@@ -36,7 +36,7 @@ SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 _HEADING = "### Sibling 2b"
 
 
-@functools.lru_cache(maxsize=None)  # safe: no test mutates SKILL.md
+@functools.cache  # safe: no test mutates SKILL.md
 def _full_text() -> str:
     assert SKILL.is_file(), f"expected file missing: {SKILL}"
     return SKILL.read_text(encoding="utf-8")
@@ -83,8 +83,10 @@ def test_sibling_2b_skipped_when_builder_failed():
 
 
 def test_sibling_2b_dispatched_alongside_sibling_2a():
-    full = _full_text()
-    assert "concurrently" in full.lower() or "in parallel with sibling 2a" in full
+    # anchored to the 2b block so an unrelated "concurrently" elsewhere in the
+    # file cannot satisfy this guard.
+    block = _sibling_2b_block()
+    assert "in parallel with sibling 2a" in block
 
 
 # --- guard 2: sub-agent-level file-state check -------------------------------
@@ -130,7 +132,12 @@ def test_sibling_2b_signal_b_plan_attributable_pr_findings():
 def test_sibling_2b_signal_c_verdict_patterns_no_numeric_threshold():
     block = _sibling_2b_block()
     assert "Signal C" in block
-    assert "rejected" in block.lower() and "pushed-back" in block.lower()
+    # `rejected` is the schema verdict status; "pushed-back" is the epic's
+    # informal synonym and must be flagged as not-a-schema-status so the
+    # sub-agent does not grep the collated JSON for a literal `pushed-back`.
+    assert "`rejected` verdict rationales" in block
+    assert "do not grep for a literal `pushed-back` status" in block
+    assert "`deferred`" in block
     assert "systematic" in block.lower()
     assert "no numeric thresholds" in block.lower()
 
@@ -163,6 +170,15 @@ def test_sibling_2b_files_against_adversarial_plan_review():
     block = _sibling_2b_block()
     assert "--body-file" in block
     assert "adversarial-plan-review" in block
+
+
+def test_sibling_2b_title_passed_by_file_not_interpolated():
+    # pins the shell-injection hardening: the issue title must be written via
+    # the Write tool and passed by file, never interpolated inline.
+    block = _sibling_2b_block()
+    assert '--title "$(cat .context/improvement-title-2b-<n>.txt)"' in block
+    assert '--title "adversarial-plan-review:' not in block
+    assert "use the\nWrite tool" in block or "use the Write tool" in block
 
 
 def test_sibling_2b_body_template_has_reviewer_and_root_cause_fields():
