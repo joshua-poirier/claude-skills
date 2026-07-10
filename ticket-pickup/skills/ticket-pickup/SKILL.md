@@ -17,7 +17,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes and adversaria
 |----------|------|--------|
 | `--ticket <N>` | required | GitHub issue number for the task ticket |
 | `--epic <N>` | optional | GitHub issue number for the parent epic |
-| `--improve-review` | optional flag | After loop review, analyse PR comments for adversarial-review coverage gaps and file improvement tickets |
+| `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
 
 If `--ticket` is not provided, prompt interactively:
 
@@ -920,7 +920,30 @@ Phases:
   Phase 3 — plan archived, implementation complete
   Phase 4 — adversarial review
   Phase 5 — loop review (no medium+ issues)
-  Phase 6 — acceptance criteria verified
+  Phase 6 — acceptance criteria verified (+ improve-review issues filed, if requested)
+
+Improve-review (only when --improve-review; see Phase 6 output above for issue URLs):
+  Context builder          — written | failed (siblings skipped)
+  Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
+  Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
 ```
 
-If any phase produced warnings (e.g. archive sub-agent failure), list them here under `Warnings:`.
+The `Improve-review` block above is emitted **only when `--improve-review` was
+passed**; omit it entirely otherwise. It is a terse roll-up of the outcomes the
+Phase 6 print block already reported earlier in the same run — not a second
+computation or dispatch. Each `<N>` is the issue count already reported by that
+print block: copy it, do not recompute or re-derive it, and do not re-list the
+issue URLs here (they were already printed above). When `<N>` is 0 the line
+still reads `0 issue(s) filed`.
+
+On **context-builder failure**, both siblings are skipped and an explicit
+warning is emitted under `Warnings:` (e.g. `improve-review skipped — context
+build failed`), consistent with the archive sub-agent's best-effort failure
+handling. An **individual sibling's own failure** (builder succeeded, but that
+sibling's background wait errored, was cancelled, or otherwise failed to return)
+is reported **only** via its roll-up line above (`wait failed`) and does **not**
+also get a separate `Warnings:` entry — `Warnings:` is reserved for the
+builder-failure case and other phases' best-effort failures.
+
+If any phase produced warnings (e.g. archive sub-agent failure, or the
+context-builder failure above), list them here under `Warnings:`.
