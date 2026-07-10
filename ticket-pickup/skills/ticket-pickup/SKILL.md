@@ -837,9 +837,23 @@ Filed automatically by /ticket-pickup --improve-review from PR: <PR URL>
 - [x] I have clearly described the value proposition
 - [x] I have provided concrete examples
 
-File the issue with (body passed by file, not interpolated):
+Do not interpolate <issue-type> or <brief description> directly into a shell
+command line — both are derived from externally-influenced review text
+(Signal B's PR comments, Signal C's verdict rationales), and a title built
+via inline shell string interpolation is exploitable even after stripping
+obvious metacharacters (a bare `$` still triggers variable expansion; an
+unescaped trailing backslash can reopen the quoted string). Instead, use the
+Write tool — never a Bash `printf`/`echo` command — to write the title text
+verbatim to `.context/improvement-title-2b-<n>.txt` (the same treatment
+already used for the body). Writing via the Write tool never passes the
+untrusted text through a shell, so this fully avoids the interpolation risk
+a Bash-based write would reintroduce. Then pass the file's content via
+command substitution, which bash treats as opaque data with no further
+quote/metacharacter parsing of what it contains:
+
+File the issue with (both title and body passed by file, not interpolated):
   gh issue create --repo Lubricate-AI/claude-skills \
-    --title "adversarial-plan-review: missed <issue-type> — <brief description>" \
+    --title "$(cat .context/improvement-title-2b-<n>.txt)" \
     --label "enhancement" \
     --body-file .context/improvement-issue-2b-<n>.md
 
