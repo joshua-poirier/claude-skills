@@ -108,11 +108,11 @@ def test_run_shell_error_propagates():
 
 
 def test_malformed_merge_base_raises_valueerror():
-    # Criss-cross histories can yield multiple merge-base candidates on
-    # separate lines; unrelated histories can yield empty output. Both are
-    # malformed input to the downstream `git diff` calls and must fail loudly
-    # rather than silently producing a wrong "not behind" or crashing deep
-    # inside a git subprocess call.
+    # A real `git merge-base HEAD <ref>` (no `--all`) always returns at most
+    # one SHA, but a misbehaving or custom `run_shell` could still return
+    # empty or multi-line output. Either is malformed input to the downstream
+    # `git diff` calls and must fail loudly rather than silently producing a
+    # wrong "not behind" or crashing deep inside a git subprocess call.
     def multi_line_runner(cmd: list[str]) -> str:
         if cmd[1] == "merge-base":
             return "sha1\nsha2"

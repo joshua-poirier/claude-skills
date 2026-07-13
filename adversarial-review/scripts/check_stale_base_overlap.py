@@ -52,9 +52,12 @@ def check_stale_base_overlap(
         anchor in diff_payload).
 
     Raises:
-        ValueError: if `git merge-base` returns empty or multi-line output
-            (unrelated histories or a criss-cross merge), so a malformed ref
-            never silently masquerades as "not behind".
+        ValueError: if `run_shell` returns empty or multi-line output for the
+            `git merge-base` call, so a malformed ref never silently
+            masquerades as "not behind". A real `git merge-base HEAD <ref>`
+            invocation (no `--all`) always returns at most one SHA; this
+            guards against a misbehaving or unrelated-histories `run_shell`
+            rather than a scenario plain `git merge-base` can itself produce.
     """
     if run_shell is None:
         run_shell = _default_runner
@@ -63,8 +66,7 @@ def check_stale_base_overlap(
     if not merge_base.strip() or "\n" in merge_base.strip():
         raise ValueError(
             f"git merge-base returned malformed output (expected exactly one "
-            f"SHA, got {merge_base!r}) — unrelated histories or a criss-cross "
-            f"merge may be involved"
+            f"SHA, got {merge_base!r})"
         )
     base_tip = run_shell(["git", "rev-parse", base_ref])
 
