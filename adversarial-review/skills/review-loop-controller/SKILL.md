@@ -211,7 +211,8 @@ Include `implementer_changes_this_round` as a top-level sibling of `diff` only w
     "acceptance_criteria": [...],  // optional, present only if context-builder found linked issue
     "shared_symbols": [...],  // optional, present only if context-builder found cross-file symbols
     "dependency_gaps": [...],  // optional, present only if context-builder found undeclared imports
-    "ruff_format_failures": [...]  // optional, present only if context-builder found ruff format --check failures
+    "ruff_format_failures": [...],  // optional, present only if context-builder found ruff format --check failures
+    "stale_base_overlaps": [...]  // optional, present only if context-builder found stale-base concurrent overlap
   },
   "implementer_changes_this_round": [...],  // optional; array of file objects (same shape as diff.files) showing exactly the lines the implementer introduced in the previous round
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
@@ -232,6 +233,8 @@ When including `pr_context`, apply these hard controls before placing the values
 **Known limitation (Phase D):** Phase D (post-implementer fix-commit dispatch) builds its micro-diff directly and does not re-run `context-builder`, so `pr_context` is unavailable to the Phase D generalist. This is consistent with the other enrichment fields (e.g. `lifecycle_protection_removals`) and is an accepted limitation of the enrichment-only architecture.
 
 `diff.ruff_format_failures` is optional; it is present only when context-builder's Step 9f detected a ruff-format CI gate and found changed Python files that fail `ruff format --check`. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps` — both are optional deterministic enrichments nested inside the `diff` object.
+
+`diff.stale_base_overlaps` is optional; it is present only when context-builder's Step 9g detected that this branch is behind `base_ref` and found at least one path changed by both branches since they diverged. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps` and `diff.ruff_format_failures` — all three are optional deterministic enrichments nested inside the `diff` object.
 
 **security input:**
 
