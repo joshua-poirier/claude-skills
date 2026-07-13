@@ -423,13 +423,40 @@ This step is enrichment only. If any step fails, omit the field silently and con
 
 **Limitations:** Requires the `ruff` binary to be available in the review environment; if absent (or if the call times out), the step is silently skipped. **Base-branch false positives:** `ruff format --check` evaluates whole files, so a file already unformatted on the base branch is reported even when the PR only touched unrelated lines — the PR author did not introduce the violation. Because findings cannot be scoped to diff-touched regions without a base-branch delta check, gaps are emitted at `medium` (not `high`) to reduce reviewer trust erosion from pre-existing violations. A future iteration may add base-branch delta scoping and restore `high`. **Excluded files:** `--force-exclude` is passed so ruff honours `exclude`/`extend-exclude` config when files are named explicitly, mirroring the CI gate behaviour; without this flag, generated or vendored files exempt in CI would be incorrectly flagged. **Hyphen-prefixed paths:** `--` separates options from the file list so a changed file whose name begins with a hyphen is not misinterpreted as a flag. The check runs only during `context-builder`; Phase D micro-diffs (post-implementer) do not re-run it (see review-loop-controller Phase D note). **Phantom-path isolation:** `check_ruff_format` pre-filters changed paths by on-disk existence before invoking `ruff`, so a phantom path (a file present in the diff but deleted from disk before the review runs) is dropped from the batch rather than reaching `ruff`. This isolates the missing file to itself: without the pre-filter, one phantom path would make `ruff` exit non-zero with no parseable lines, `_run_ruff_format_check` return `None`, and `check_ruff_format` collapse to `[]` — suppressing results for every changed file in that batch.
 
+## Step 9g — Check stale-base concurrent overlap (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/check_stale_base_overlap.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, emit a single-line note and skip this step (enrichment only, not a gate):
+   ```
+   [stale-base-overlap] script not found at <path> — skipping enrichment
+   ```
+2. Call `check_stale_base_overlap(diff_payload, base_ref)` from that script, passing the `diff_payload` already parsed in Step 4 (never re-diff or re-parse). The function:
+   - Computes `git merge-base HEAD <base_ref>` and compares it against `git rev-parse <base_ref>`. If they are equal, `<base_ref>` is an ancestor of HEAD (this branch is not behind) and the function returns `[]` immediately.
+   - If they differ, this branch is behind `<base_ref>`. The function computes the set of paths `<base_ref>` changed since the merge-base (`git diff --name-only <merge_base> <base_ref>`) and the set of paths this branch changed since the merge-base (`git diff --name-only <merge_base> HEAD`), and returns one finding per path in the intersection of those sets — a path the base branch modified concurrently with this PR. A path in the intersection means merging may silently revert the base branch's concurrent change, with no textual conflict, because the two branches' edits do not have to overlap line-for-line to produce this risk.
+   - Anchors each finding to the affected path's first hunk `start_line`/`end_line` in `diff_payload`. A path in the intersection with no `side: "new"` entry in `diff_payload` (e.g. this PR deletes the file) has no valid anchor and is silently excluded.
+3. Wrap the call in try/except per the enrichment convention used in Step 9d/9f: on any unexpected exception (e.g. `base_ref` has no common ancestor with HEAD), log `[stale-base-overlap] error: <exc> — skipping enrichment` and continue with no result.
+4. If the result list is non-empty, set `stale_base_overlaps = result` and include it in the returned `diff_payload` (see Step 10). This mirrors the placement of `dependency_gaps`, `lifecycle_protection_removals`, and `ruff_format_failures` — all live inside `diff_payload`, not as top-level fields.
+5. If the result is empty, omit `stale_base_overlaps` entirely — do not set it to `[]`.
+
+**Limitations:** Detection is path-level only — it flags a file changed by both branches since the merge-base without checking whether the changed hunks/regions actually overlap, so a large file edited in unrelated regions by each branch is still flagged. This is a deliberate v1 scope decision (see ticket #256): path-level overlap on a behind-base branch is already a reproducible, actionable signal; hunk/target-level narrowing is a possible future refinement. Consistent with the "the plugin never auto-fetches" policy (FM-1), this step operates only on the already-resolved local `<base_ref>` — it makes no network calls and never fetches to "catch up" a stale local ref.
+
+Three further known limitations, all deliberate v1 scope decisions rather than bugs:
+- *Stale local `<base_ref>` is indistinguishable from "not behind":* if the local `<base_ref>` has not been fetched since the real remote base changed a shared path, `git rev-parse <base_ref>` returns the stale cached SHA, which then equals the computed merge-base, so this step reports "not behind" even though the real remote base already concurrently changed the path. This step does not detect or flag ref staleness — keeping `<base_ref>` fresh (e.g. a recent `git fetch`) is an operational precondition, not something this check verifies.
+- *Renamed files evade detection:* the `git diff --name-only` calls do not pass `-M`/`--find-renames`, so a rename is reported as delete-plus-add. If the base edits `old_name.py` while this PR renames it to `new_name.py`, the two path sets never intersect and the overlap goes undetected, even though `diff_payload` tracks `renamed_from`. `test_renamed_file_overlap_not_detected` (Task 1) pins this current behavior.
+- *Requires full (non-shallow) local history:* `git merge-base` needs enough local history to compute an accurate common ancestor; a shallow or partial clone can silently yield an incorrect or missing ancestor, producing a false "not behind" result with no error.
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }], "stale_base_overlaps": [{ "file": "Makefile", "side": "new", "start_line": 5, "end_line": 9, "severity": "medium", "title": "Branch is behind `origin/main`; `Makefile` was changed on both the base and this PR", "explanation": "...", "suggestion": "Rebase onto current `origin/main` and reconcile `Makefile` before merge." }] },
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "...", "content_integrity": "suspect" }],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
@@ -457,6 +484,8 @@ The `lifecycle_protection_removals` field is optional. Omit it entirely (do not 
 The `pr_context` field is optional. Include it (with `number`, `title`, `body`) only when an open PR exists for the current branch and `gh pr view` succeeds. Omit it entirely when no open PR exists or `gh` is unavailable/unauthenticated — do not set it to `null` or `{}`.
 
 The `ruff_format_failures` field is optional. Omit it entirely (do not set to `[]`) when no formatting failures were found, when ruff formatting is not configured as a CI gate, or when the step was skipped.
+
+The `stale_base_overlaps` field is optional. Omit it entirely (do not set to `[]`) when this branch is not behind `base_ref`, no overlapping path was found, no overlapping path had a resolvable anchor, or the step was skipped.
 
 ## Important constraints
 
