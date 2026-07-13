@@ -177,3 +177,11 @@ These slugs apply to cross-boundary issues where a Terraform `.tf` file and a `.
 |---|---|
 | `tooling-ruff-format-violation` | A changed Python file fails `ruff format --check` in a repository that gates merges on ruff formatting. Detected deterministically by context-builder's `check_ruff_format` enrichment. Orthogonal to lint-rule violations (`ruff check`) — a file can pass lint and still fail formatting |
 | `tooling-verification-failure` | The project's test suite, linter, or `terraform test` suite **fails when executed** against the post-implementer working tree before convergence. Detected by the verification gate (`run_verification`) in the review-loop-controller's Convergence / cap check (apply mode). Covers `make test`, `make lint`, `uv run pytest`, `ruff check`, and `terraform test`. Distinct from `tooling-ruff-format-violation` (static `--check`, no execution): this category requires an actual non-zero exit from running the command |
+
+---
+
+## Mergeability
+
+| Value | Meaning |
+|---|---|
+| `mergeability-stale-base-overlap` | This branch is behind its base ref, and the base branch has changed a path this PR also changes since they diverged. Detected deterministically by context-builder's `check_stale_base_overlap` enrichment. Merging may silently revert the base branch's concurrent change with no textual conflict, since the two branches' edits do not have to overlap line-for-line to trigger this risk |
