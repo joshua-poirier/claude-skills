@@ -57,6 +57,79 @@ When you identify a security issue in a specific construct (e.g., a regex patter
 
 ---
 
+## Sibling Backport Check
+
+When the diff **hardens** an injection/interpolation vulnerability — replacing an
+unsafe construct (unguarded string interpolation into a shell argument, SQL
+fragment, HTML output, or equivalent sink) with a safe equivalent — check whether
+the **same vulnerable construct** still exists, unfixed, elsewhere in a file
+already present in `diff.files`.
+
+**Why this matters:** A diff that fixes one instance of a pattern while an
+identical instance sits untouched nearby leaves the file self-contradictory — one
+block now demonstrates the pattern is unsafe while a sibling block still mandates
+it. This is a diff-introduced inconsistency even though the unfixed line itself
+was never touched by the diff.
+
+**How this differs from Same-File Exhaustion Rule / Final Pass.** Those two
+checks scan for additional occurrences of a pattern **within the diff content
+already provided** (other hunks, other control-flow paths). Sibling Backport
+Check is the one case authorized to Grep/Read **pre-existing, untouched** code
+in a `diff.files` file that the diff never shows you — because the only way to
+know the sibling is unfixed is to look outside the hunks.
+
+**No match found.** If no unfixed sibling is found, do not emit a finding for
+this check — move on silently.
+
+**Permitted carve-out from Rule 3.** Once you've identified a hardening fix in the
+diff, you MAY use `Grep`/`Read` to search the **file(s) already present in
+`diff.files`** for the identical unsafe construct (same interpolation shape, same
+sink type) outside the hunk that was fixed. Do not grep the wider repository for
+this check — scope is limited to files the diff already touches. A sibling
+pattern in a file that is not in `diff.files` at all is out of scope. This
+carve-out's cost is bounded in practice: it only fires once per hardening fix
+you've already identified in the diff, and hardening fixes are rare within a
+single round.
+
+**Location anchoring.** `location` MUST still point at the diff-visible hardened
+fix (a line within a hunk in `diff.files`) — never at the unfixed sibling's line,
+which lies outside the diff and would fail the controller's hunk-range check. Name
+the unfixed sibling's exact file and line in `explanation` and `suggestion` so the
+author can backport the fix.
+
+**Multiple unfixed siblings.** If more than one unfixed sibling exists for the
+same hardening fix, do not emit one finding per sibling — they would all share
+the same `location` (the single diff-visible fix) and the same
+`root_cause_category`, so the controller's location+category+snippet dedup would
+collapse them into one entry anyway. Instead, enumerate every sibling's exact
+file:line in the single finding's `explanation`/`suggestion`.
+
+**Severity.** Use the severity the vulnerability would carry if it were being
+introduced fresh (see Severity Guidance) — the sibling is exploitable today, not a
+latent risk.
+
+**Root cause category.** `security-unfixed-sibling-pattern`.
+
+**Worked example (from issue #279, PR #276).** The diff hardened a `gh issue
+create --title` interpolation ("sibling 2b") to read the title from a file
+(`--title "$(cat .context/improvement-title-2b-<n>.txt)"`). The identical
+interpolation pattern, unfixed, still existed in the same file's sibling 2a block
+(`ticket-pickup/skills/ticket-pickup/SKILL.md:680`). Finding: *"The fix hardens the
+2b `--title` interpolation, but the identical pattern is still unfixed at
+SKILL.md:680 (sibling 2a). Backport the title-file + `--title \"$(cat ...)\"`
+pattern so the file does not simultaneously forbid and mandate the vulnerable
+construct."* Location anchored to the 2b fix (a `diff.files` line); severity
+matched the original vulnerability class.
+
+**Do NOT flag:**
+
+- A sibling pattern in a file that is not in `diff.files` at all — out of scope
+  for this check (would require a repo-wide grep this check does not authorize).
+- A sibling that uses a different construct or sink — only identical or
+  near-identical shapes count; do not speculate about unrelated code.
+
+---
+
 ## Security-Critical Branch Test Coverage
 
 A security-critical conditional branch can be **correctly implemented yet completely
