@@ -78,6 +78,14 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 
 ---
 
+## Security — fix consistency
+
+| Value | Meaning |
+|---|---|
+| `security-unfixed-sibling-pattern` | A diff hardens a vulnerable construct (e.g. unsafe interpolation into a shell/SQL/HTML sink) while an identical, unfixed instance of the same construct remains elsewhere in a file already present in `diff.files`, leaving the file simultaneously forbidding and mandating the same vulnerable pattern |
+
+---
+
 ## Correctness
 
 | Value | Meaning |
