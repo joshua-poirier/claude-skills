@@ -262,6 +262,33 @@ This step is enrichment only. If parsing fails or no changelog is found, omit th
 3. If the result list is non-empty, store as `changelog_inconsistencies`.
 4. If the result list is empty or any exception is raised, omit `changelog_inconsistencies` entirely.
 
+## Step 6c — Discover referenced skill docs (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+When a changed `SKILL.md` names another skill in its prose (e.g. "the `implement-review` skill commits before advancing the baseline"), the referenced skill's own file is not in the diff, so no reviewer can verify the claim against how that skill actually behaves (issue #157). This step fetches the current on-disk content of any such referenced skill files as read-only reference context for the generalist reviewer — the same treatment `architecture_docs` already gets in Step 6/6a.
+
+1. Use the Glob tool with pattern `**/skills/*/SKILL.md` to find every skill in the repository. Build `skill_map: dict[name, path]` mapping each skill's directory name (the path segment immediately before `/SKILL.md`) to its path. If two or more discovered paths share the same directory name, the name is ambiguous: drop that name from `skill_map` entirely (it is then simply never detected as a reference, consistent with this step's fail-open philosophy) and log `[skill-reference-detect] ambiguous skill name '<name>' (<path1>, <path2>) — excluded from skill_map`. If no skills are found, omit `referenced_skill_docs` entirely and skip the rest of this step.
+2. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/detect_skill_references.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, emit a single-line note and skip this step (enrichment only, not a gate):
+   ```
+   [skill-reference-detect] script not found at <path> — skipping enrichment
+   ```
+3. Call `detect_skill_references(diff_payload, skill_map)` from that script, passing the `diff_payload` already parsed in Step 4 (never re-diff or re-parse). It scans the new-side hunk content of every changed file whose path is a value in `skill_map` for backtick-quoted mentions of other keys in `skill_map`, excluding a file's reference to its own skill name, and returns the sorted list of referenced skill names.
+4. Wrap the call in try/except per the enrichment convention used in Steps 9d/9f/9g: on any unexpected exception, log `[skill-reference-detect] error: <exc> — skipping enrichment` and continue with no result.
+5. For each referenced name, drop it if `skill_map[name]` is already present as a path in `diff_payload["files"]` — that file is already visible to reviewers directly, so no separate reference context is needed. If the remaining list is empty, omit `referenced_skill_docs` entirely and skip the rest of this step.
+6. For each remaining referenced name, wrap the Read in try/except: use the Read tool to read `skill_map[name]`; on failure (file missing, unreadable), log `[skill-reference-detect] could not read <path> — skipping this entry` and skip only that entry, continuing with the rest. Collect `{"path": skill_map[name], "content": "..."}` (full, untruncated content — Step 7 compares this against disk and needs the exact text to do so) into a `referenced_skill_docs` list.
+7. Reuse the Step 6a repair-or-flag helper — it is generic over any `{path, content}` list, not architecture-specific. Reuse `<repo_root>` from Step 4a and call `verify_architecture_docs(referenced_skill_docs, repo_root=<repo_root>)`. Note the return dict's key is always literally `architecture_docs`, regardless of what was passed in. Before replacing your variable, apply the same defensive length check as Step 6a: if `len(result["architecture_docs"]) != len(referenced_skill_docs)`, log `[skill-reference-detect] length mismatch — using original unverified list` and keep the original list unrepaired. Otherwise, replace `referenced_skill_docs` with `result["architecture_docs"]`.
+8. **After** repair-or-flag, cap each entry's `content` at 500 lines: if longer, keep the first 500 lines and append a trailing line `...(truncated, <N> lines total)`. Do this last, after Step 7's disk comparison — truncating earlier would make Step 7 treat the cap itself as mangling and "repair" it back to the full file, silently defeating the cap. SKILL.md files are structural, not operator-curated like `architecture_docs`, so an unbounded referenced file (e.g. a >1000-line SKILL.md) must not balloon the generalist's prompt.
+9. Include the (possibly repaired and capped) `referenced_skill_docs` in the returned payload (see Step 10). When the list is non-empty, emit a debug trace line naming the count and names, mirroring the success-path logging Steps 9e/9f/9g already do for their own enrichment: `[skill-reference-detect] referenced_skill_docs fetched <N> skill(s): <name1>, <name2>, ...`. **After this step, embed its content verbatim in Step 10 — do not re-read the referenced files.**
+
+If the result is empty at any point above, omit `referenced_skill_docs` entirely — do not set it to `[]`.
+
+**Limitations:** Detection is backtick-quoted-mention only, matching the same grammar preference already used for the architecture scope map (Step 7) — a skill referenced in plain prose with no code span is not detected; this is a deliberate v1 scope decision, and a false negative here only means the generalist reasons about fewer cross-skill claims, never an incorrect verification. Gated to `**/skills/*/SKILL.md` only, per the ticket's lightest-weight heuristic — `agents/*.md` reviewer-prompt files are not scanned; extend that scope if a concrete cross-agent-prompt case arises.
+
 ## Step 7 — Derive architecture scope map
 
 Use the `architecture_docs` array returned by Step 6a (already in context) — do not re-read architecture doc files.
@@ -458,6 +485,7 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
 {
   "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }], "stale_base_overlaps": [{ "file": "Makefile", "side": "new", "start_line": 5, "end_line": 9, "severity": "medium", "title": "Branch is behind `origin/main`; `Makefile` was changed on both the base and this PR", "explanation": "...", "suggestion": "Rebase onto current `origin/main` and reconcile `Makefile` before merge." }] },
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "...", "content_integrity": "suspect" }],
+  "referenced_skill_docs": [{ "path": "adversarial-review/skills/implement-review/SKILL.md", "content": "..." }],
   "architecture_scope_map": [...],
   "security_path_globs": [...],
   "iac_detected": true,
@@ -482,6 +510,8 @@ The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) w
 The `lifecycle_protection_removals` field is optional. Omit it entirely (do not set to `[]`) when no removed protection lines were found or when the step was skipped.
 
 The `pr_context` field is optional. Include it (with `number`, `title`, `body`) only when an open PR exists for the current branch and `gh pr view` succeeds. Omit it entirely when no open PR exists or `gh` is unavailable/unauthenticated — do not set it to `null` or `{}`.
+
+The `referenced_skill_docs` field is optional. Include it only when a changed `SKILL.md` backtick-references another skill not already in the diff. Omit it entirely (do not set to `[]`) when no such reference was found or the step was skipped. Each entry is `{ path, content }` and may additionally carry `content_integrity` under the same three-state contract as `architecture_docs`.
 
 The `ruff_format_failures` field is optional. Omit it entirely (do not set to `[]`) when no formatting failures were found, when ruff formatting is not configured as a CI gate, or when the step was skipped.
 
