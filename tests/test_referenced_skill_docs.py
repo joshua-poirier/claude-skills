@@ -82,14 +82,16 @@ def test_worked_example_end_to_end() -> None:
             {
                 "path": "adversarial-review/skills/review-loop-controller/SKILL.md",
                 "side": "new",
-                "hunks": [{
-                    "start_line": 1,
-                    "end_line": 1,
-                    "content": [
-                        "a forced round has no open issues, so the next "
-                        "`implement-review` pass makes no changes"
-                    ],
-                }],
+                "hunks": [
+                    {
+                        "start_line": 1,
+                        "end_line": 1,
+                        "content": [
+                            "a forced round has no open issues, so the next "
+                            "`implement-review` pass makes no changes"
+                        ],
+                    }
+                ],
                 "renamed_from": None,
             }
         ],
