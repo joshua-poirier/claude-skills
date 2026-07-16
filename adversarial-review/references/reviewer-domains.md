@@ -112,7 +112,6 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `maintainability-convention-drift` | New construct uses a different base class, decorator, or style than the established pattern used by sibling constructs of the same kind elsewhere in the repo |
 | `maintainability-acceptance-test-gated-off` | A headline acceptance/integration test that maps to a stated acceptance criterion is gated behind a skip condition or env-var flag (e.g. `pytest.mark.skipif`, `SUBSTRA_*_INTEGRATION_TESTS`) that **no CI job ever satisfies**, so the test can only ever be SKIPPED in CI and a green pipeline never exercises the acceptance behaviour |
 | `maintainability-acceptance-test-unasserted` | A test that maps to a stated acceptance criterion runs but contains **no positive assertion** on the named behaviour (smoke-only `SELECT 1`, no-exception run), so a passing test proves nothing about the acceptance criterion |
-| `maintainability-missing-registration` | Generalist's lighter secondary-net version of `architecture-missing-registration`: a new plugin/package/service/module directory is not referenced by a CI workflow's hardcoded paths-filter, `find`-based discovery step, CI matrix leg, or reusable-workflow call that already names its sibling directory |
 
 ---
 

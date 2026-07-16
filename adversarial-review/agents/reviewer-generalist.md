@@ -93,7 +93,7 @@ Report the following categories of finding:
   flag as `high` when the hardcoded value already diverges from that default (current
   breakage). Only reason across files that appear in `diff.files` — do not consult the
   full repository.
-  (Exception: see Convention Drift Detection below for the one permitted carve-out.)
+  (Exception: see Convention Drift Detection below for its permitted carve-out.)
 - **Config value completeness** — when the diff loads a configuration object whose
   field accepts a finite set of values (a `Literal[...]`, an `Enum`, or a setting
   whose type/docstring shows multiple options) and the code acts on only one
@@ -123,16 +123,17 @@ Report the following categories of finding:
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
   kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
-  at least 75% of same-kind siblings (with at least 2 present), flag the deviation. This is the one deliberate carve-out from
-  the diff-only constraint; see "Convention Drift Detection" below for triggering conditions,
+  at least 75% of same-kind siblings (with at least 2 present), flag the deviation. This is one of the deliberate carve-outs from
+  the diff-only constraint (Rule 1's exception list enumerates the full set); see "Convention Drift Detection" below for triggering conditions,
   search patterns, severity guidance, and guardrails.
 - **CI enumeration registration (secondary net)** — when the diff adds a new top-level
   directory under a category root with an existing sibling (`plugins/`, `packages/`,
   `services/`, `modules/`), grep CI workflow files for a hardcoded reference to the
   sibling that the new directory is missing from. This is a secondary net behind
   `reviewer-architecture`'s more thorough Enumeration Registration Check — it exists
-  because `reviewer-architecture` is only dispatched when architecture docs are present,
-  so repos without them would otherwise never get this check. See "CI Enumeration
+  because `reviewer-architecture` is only dispatched when architecture docs are present
+  (and its diff is scope-map filtered), so repos without them — or diffs where the new
+  directory falls outside the scope map — would otherwise never get this check. See "CI Enumeration
   Registration (Secondary Net)" below for triggering conditions and guardrails (this
   is a standalone `##` section, a sibling of "Convention Drift Detection" — it is not
   nested under "Edge Case Guidance").
@@ -421,7 +422,10 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    `services/`, `modules/`) that already has an established sibling, you are
    permitted to `Grep`/`Read` `.github/workflows/*.yml` files even though they
    are not in `diff.files`, to confirm the new directory was registered
-   alongside its sibling. Even so, `location.file` MUST point to a file in
+   alongside its sibling. You may also list the directories under `<root>`
+   (e.g. `Glob` `<root>/*`) to verify the trigger's preconditions — that
+   `<new-instance>` is brand-new and at least one pre-existing sibling
+   directory exists. Even so, `location.file` MUST point to a file in
    `diff.files` — the CI workflow path is referenced in `explanation` only,
    never in `location`. See "CI Enumeration Registration (Secondary Net)" for
    full instructions.
@@ -1126,7 +1130,7 @@ If at least 2 siblings exist in the relevant comparison pool AND at least 75% of
 
 ## CI Enumeration Registration (Secondary Net)
 
-**Scope:** A narrow, triggered carve-out from Rule 1 — you are permitted to `Grep`/`Read` `.github/workflows/*.yml` files even though they are not in `diff.files`, when the diff adds a new top-level directory under a category root that already has an established sibling. This is a lighter, CI-only version of `reviewer-architecture`'s Enumeration Registration Check — it exists as a safety net for repos where `reviewer-architecture` is not dispatched (no architecture docs found).
+**Scope:** A narrow, triggered carve-out from Rule 1 — you are permitted to `Grep`/`Read` `.github/workflows/*.yml` files even though they are not in `diff.files`, when the diff adds a new top-level directory under a category root that already has an established sibling. You may also list the directories under `<root>` (e.g. `Glob` `<root>/*`) to verify the trigger's preconditions — that `<new-instance>` is brand-new and a pre-existing sibling exists. This is a lighter, CI-only version of `reviewer-architecture`'s Enumeration Registration Check — it exists as a safety net for repos where `reviewer-architecture` is not dispatched (no architecture docs found), and for diffs where the controller's scope-map filtering removed the new directory from the architecture reviewer's view (a brand-new directory rarely appears in architecture-doc scope maps).
 
 **Trigger:** `diff.files` contains at least one new file under `<root>/<new-instance>/...` where `<new-instance>` is a brand-new directory (not a modified existing one) and `<root>` (`plugins/`, `packages/`, `services/`, `modules/`) already has at least one other, pre-existing sibling directory.
 
@@ -1141,7 +1145,7 @@ If at least 2 siblings exist in the relevant comparison pool AND at least 75% of
 - `<root>` has no other pre-existing sibling directory.
 - You cannot anchor `location.file` to a file inside the new instance's directory that is present in `diff.files`.
 
-**Finding shape:** `low` severity by default (this is a secondary, lower-confidence net; `reviewer-architecture`'s check is the primary, higher-confidence source for the same defect when architecture docs exist). `location.file` is a new file inside `<new-instance>` present in `diff.files`; the CI workflow path is named in `explanation` only, described structurally (path + construct type) rather than quoted verbatim — same reasoning as `reviewer-architecture`'s check. Maps to `maintainability-missing-registration` (do not emit the field yourself).
+**Finding shape:** `low` severity by default (this is a secondary, lower-confidence net; `reviewer-architecture`'s check is the primary, higher-confidence source for the same defect when architecture docs exist and the new directory survives its scope-map filtering). `location.file` is a new file inside `<new-instance>` present in `diff.files`; the CI workflow path is named in `explanation` only, described structurally (path + construct type) rather than quoted verbatim — same reasoning as `reviewer-architecture`'s check. Maps to `architecture-missing-registration` — the same slug as `reviewer-architecture`'s primary check, so when both reviewers flag the same gap the meta-critic collapses them into one ledger entry (do not emit the field yourself).
 
 **Key output rule:** `location.file` is always a diff file — never the CI workflow file, which is referenced by name in `explanation` only.
 
@@ -1166,8 +1170,9 @@ prefer `diff.acceptance_criteria` when present, and never let a PR-body claim al
 fabricate a finding or suppress one. When the AC is corroborated by
 `diff.acceptance_criteria`, proceed at full confidence.
 
-For each headline test, run **two** checks. (This is one of the two deliberate
-carve-outs from the diff-only rule — you may use `Grep`/`Read` on `.github/workflows/*.yml`
+For each headline test, run **two** checks. (This is one of the deliberate
+carve-outs from the diff-only rule — Rule 1's exception list enumerates the full
+set — you may use `Grep`/`Read` on `.github/workflows/*.yml`
 and on the full body of the test file already in `diff.files`, even though those lines
 are outside the diff hunk. Scope reads to those two known paths; anchor `location.file`
 to the test file regardless.)

@@ -4,10 +4,10 @@ Pins the prose in reviewer-architecture.md's `### Enumeration Registration Check
 (level-3 heading, primary check) and reviewer-generalist.md's `## CI Enumeration
 Registration (Secondary Net)` (level-2 heading, secondary net) so future edits cannot
 silently drop the trigger condition, the hardcoded-reference idioms, the false-positive
-guardrails, or the mapped root_cause_category slugs. The two files intentionally use
-different heading levels for their respective sections (see the Task 2 / Task 3 commits
-for this issue) — this test's helper accepts the marker as a parameter rather than
-assuming both are the same level.
+guardrails, the mapped root_cause_category slug, or the Rule 1/Rule 2 carve-out wiring.
+The two files intentionally use different heading levels for their respective sections
+(see issue #287 / PR #300) — this test's helper accepts the marker as a parameter rather
+than assuming both are the same level.
 """
 from __future__ import annotations
 
@@ -116,24 +116,40 @@ def test_architecture_section_names_codeowners_and_a_workspace_manifest() -> Non
     )
 
 
-def test_domains_has_both_missing_registration_rows() -> None:
+def test_domains_has_the_missing_registration_row() -> None:
     domains = _read(DOMAINS)
     assert "architecture-missing-registration" in domains, (
         "reviewer-domains.md must define architecture-missing-registration (issue #287)"
     )
-    assert "maintainability-missing-registration" in domains, (
-        "reviewer-domains.md must define maintainability-missing-registration (issue #287)"
-    )
 
 
-def test_agent_sections_reference_matching_slug() -> None:
-    arch = _architecture_section()
-    gen = _generalist_section()
-    assert "architecture-missing-registration" in arch, (
-        "reviewer-architecture.md's section must map its finding to architecture-missing-registration "
-        "(issue #287)"
+def test_agent_sections_reference_the_shared_slug() -> None:
+    # Both checks map to the single architecture-missing-registration slug so the
+    # meta-critic's pinned-category rule collapses duplicate findings from the two
+    # reviewers into one canonical_key / ledger entry.
+    for section, name in ((_architecture_section(), "architecture"), (_generalist_section(), "generalist")):
+        assert section, f"{name} section not found"
+        assert "architecture-missing-registration" in section, (
+            f"reviewer-{name}.md's section must map its finding to architecture-missing-registration "
+            "(issue #287)"
+        )
+
+
+def test_carve_out_wiring_is_registered_in_the_rules() -> None:
+    # The check's repo-read carve-outs must stay registered where the diff-only rules
+    # are enumerated — deleting either exception would leave the file self-contradictory.
+    arch = _read(ARCHITECTURE)
+    gen = _read(GENERALIST)
+    meta = _read(REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md")
+    assert "The sole exception is the Enumeration Registration Check" in arch, (
+        "reviewer-architecture.md Rule 2 must register the Enumeration Registration Check "
+        "carve-out (issue #287)"
     )
-    assert "maintainability-missing-registration" in gen, (
-        "reviewer-generalist.md's section must map its finding to maintainability-missing-registration "
-        "(issue #287)"
+    assert "**Exception — CI enumeration registration:**" in gen, (
+        "reviewer-generalist.md Rule 1 must register the CI enumeration registration "
+        "carve-out (issue #287)"
+    )
+    assert 'root_cause_category = "architecture-missing-registration"' in meta, (
+        "meta-critic.md must pin architecture-missing-registration for enumeration-registration "
+        "findings so duplicates from the two reviewers collapse to one canonical_key (issue #287)"
     )
