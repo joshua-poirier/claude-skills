@@ -834,7 +834,7 @@ The Phase D architecture input does NOT include the "fallback path" (full unfilt
   },
   "round": N,
   "notes": "Phase D: this is a targeted review of IaC code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger.",
-  "review_mode": "prompt-content"  // optional; include only when D3's `iac` match for this micro-diff was via the reviewer-iac.md exact-path rule
+  "review_mode": "prompt-content"  // optional; present when adversarial-review/agents/reviewer-iac.md is among this round's changed paths in the micro-diff — independent of whether a .tf/CF file also matched via D3's other iac sub-rules (mixed diffs still need this)
 }
 ```
 
