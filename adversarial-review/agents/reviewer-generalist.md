@@ -416,6 +416,16 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    entry flagged `content_integrity: "suspect"`. See "Cross-Skill Spec
    Verification" under Edge Case Guidance for full instructions.
 
+   **Exception — CI enumeration registration:** When the diff adds a new
+   top-level directory under a category root (`plugins/`, `packages/`,
+   `services/`, `modules/`) that already has an established sibling, you are
+   permitted to `Grep`/`Read` `.github/workflows/*.yml` files even though they
+   are not in `diff.files`, to confirm the new directory was registered
+   alongside its sibling. Even so, `location.file` MUST point to a file in
+   `diff.files` — the CI workflow path is referenced in `explanation` only,
+   never in `location`. See "CI Enumeration Registration (Secondary Net)" for
+   full instructions.
+
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
 3. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Including them in your output causes reconciliation errors. Emit only the fields defined in §1 of `output-schema.md`.
