@@ -126,6 +126,16 @@ Report the following categories of finding:
   at least 75% of same-kind siblings (with at least 2 present), flag the deviation. This is the one deliberate carve-out from
   the diff-only constraint; see "Convention Drift Detection" below for triggering conditions,
   search patterns, severity guidance, and guardrails.
+- **CI enumeration registration (secondary net)** — when the diff adds a new top-level
+  directory under a category root with an existing sibling (`plugins/`, `packages/`,
+  `services/`, `modules/`), grep CI workflow files for a hardcoded reference to the
+  sibling that the new directory is missing from. This is a secondary net behind
+  `reviewer-architecture`'s more thorough Enumeration Registration Check — it exists
+  because `reviewer-architecture` is only dispatched when architecture docs are present,
+  so repos without them would otherwise never get this check. See "CI Enumeration
+  Registration (Secondary Net)" below for triggering conditions and guardrails (this
+  is a standalone `##` section, a sibling of "Convention Drift Detection" — it is not
+  nested under "Edge Case Guidance").
 - **CLI flag comment accuracy** — when a comment explains what a shell command flag
   does (e.g., "`zip -X` produces a stable archive"), reason about whether the claim is
   factually correct. For well-known tools (`zip`, `tar`, `curl`, `uv`, `aws`),
@@ -1101,6 +1111,29 @@ If at least 2 siblings exist in the relevant comparison pool AND at least 75% of
 3. **Majority threshold.** Do not report unless: (a) at least 2 siblings exist, and (b) at least 75% of them use a pattern different from the new construct. If either condition is not met, there is no established convention to enforce.
 
 4. **`location.file` is always a diff file.** Despite consulting sibling files via grep, every `location.file` in your output MUST exactly match a path in `diff.files`. Sibling file paths appear in `explanation` only — never in `location`.
+
+---
+
+## CI Enumeration Registration (Secondary Net)
+
+**Scope:** A narrow, triggered carve-out from Rule 1 — you are permitted to `Grep`/`Read` `.github/workflows/*.yml` files even though they are not in `diff.files`, when the diff adds a new top-level directory under a category root that already has an established sibling. This is a lighter, CI-only version of `reviewer-architecture`'s Enumeration Registration Check — it exists as a safety net for repos where `reviewer-architecture` is not dispatched (no architecture docs found).
+
+**Trigger:** `diff.files` contains at least one new file under `<root>/<new-instance>/...` where `<new-instance>` is a brand-new directory (not a modified existing one) and `<root>` (`plugins/`, `packages/`, `services/`, `modules/`) already has at least one other, pre-existing sibling directory.
+
+**What to check:**
+1. Grep `.github/workflows/*.yml` for a hardcoded, sibling-specific reference under the same `<root>` — a `paths-filter` entry, a `find <root>/<sibling> ...` discovery step, or a matrix leg/reusable-workflow call naming one existing sibling by path.
+2. If found, and the same mechanism is not a glob already covering every directory under `<root>` (`<root>/**`, `find <root> -name ...`), confirm whether it also references `<new-instance>`.
+3. If the sibling is named but `<new-instance>` is not, flag it.
+
+**Do NOT flag when:**
+- The workflow already uses a glob or directory scan that covers every directory under `<root>`, including the new one.
+- No workflow file references any sibling under `<root>` by hardcoded path — there is nothing to confirm registration against.
+- `<root>` has no other pre-existing sibling directory.
+- You cannot anchor `location.file` to a file inside the new instance's directory that is present in `diff.files`.
+
+**Finding shape:** `low` severity by default (this is a secondary, lower-confidence net; `reviewer-architecture`'s check is the primary, higher-confidence source for the same defect when architecture docs exist). `location.file` is a new file inside `<new-instance>` present in `diff.files`; the CI workflow path is named in `explanation` only, described structurally (path + construct type) rather than quoted verbatim — same reasoning as `reviewer-architecture`'s check. Maps to `maintainability-missing-registration` (do not emit the field yourself).
+
+**Key output rule:** `location.file` is always a diff file — never the CI workflow file, which is referenced by name in `explanation` only.
 
 ---
 
