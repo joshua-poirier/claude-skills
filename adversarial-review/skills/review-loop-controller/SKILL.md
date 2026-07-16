@@ -137,7 +137,7 @@ If `current != head_sha`:
 - If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any `in_progress` `round_tasks` entry unchanged before aborting (see "## Progress signals" — Exit handling, "Strict-head abort").
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_ci_detected`. The following optional enrichment fields may also be present:
+**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`. The following optional enrichment fields may also be present:
 - `acceptance_criteria` — a list of strings nested **inside** `diff_payload` (i.e., `diff_payload["acceptance_criteria"]`), populated from a linked issue if one was found.
 - `changelog_inconsistencies` — a list of strings at the **top level** of the context-builder output (alongside `diff_payload`, `architecture_docs`, etc.), populated by Step 6b changelog checks.
 - `pr_context` — an object at the **top level** of the context-builder output (alongside `diff_payload`), present only when an open PR exists for the current branch (issue #79). It carries `number`, `title`, and `body`. Treat it as absent when not present. It is consumed **only** by the generalist reviewer.
@@ -167,9 +167,11 @@ Before stopping, mark the `round_tasks['context']` task `completed` and mark all
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty → mark architecture `skipped` (reason: `no-architecture-docs`)
 - `architecture_docs` non-empty but `architecture_scope_map` empty → mark architecture `skipped` (reason: `no-derivable-scope-map`)
-- `iac_detected` is `false` → mark iac `skipped` (reason: `no-iac-files`)
+- `iac_detected` is `false` AND `iac_prompt_modified` is `false` → mark iac `skipped` (reason: `no-iac-files`)
 - `iac_ci_detected` is `false` → mark iac_ci `skipped` (reason: `no-iac-ci-files`)
 - `reviewers` in `run.json` is non-null and a reviewer's name is not in that list → mark it `skipped` (reason: `excluded-by-reviewers-flag`). When `reviewers` is null, no reviewer is excluded by this rule.
+
+When iac is NOT skipped and `iac_prompt_modified` is `true`, append `(iac: prompt-content mode)` to the Reviewer Dispatch progress line (`Dispatching <count> reviewer(s)...`, see "## Round N — Reviewer Dispatch (parallel)") so later debugging can distinguish this dispatch from a normal Terraform-triggered one.
 
 **Step A4:** If no eligible reviewers remain — fail per FM-5 of `references/failure-modes.md`:
 
@@ -269,6 +271,9 @@ Include `implementer_changes_this_round` only when `implementer_changes_this_rou
 ```
 
 **iac input:**
+
+When `iac_prompt_modified` is `true` (reviewer-iac.md itself changed), include a top-level `"review_mode": "prompt-content"` field in the iac input below — regardless of whether `iac_detected` is also `true` (a Terraform/Pulumi/CloudFormation file changed in the same diff). A mixed diff (both a `.tf` file and `reviewer-iac.md` edited) must still get the prompt-content accuracy check: `reviewer-iac`'s Rule 1 exception (Task 4) treats `review_mode: "prompt-content"` as an ADDITIONAL check layered on top of, never a replacement for, its normal review of any other IaC files present in the same diff. Omit the key entirely when `iac_prompt_modified` is `false` — do not emit `"review_mode": "terraform"` or any other default value for the normal case.
+
 ```json
 {
   "diff": {
@@ -280,7 +285,8 @@ Include `implementer_changes_this_round` only when `implementer_changes_this_rou
   },
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
   "prior_curated_issues_from_self": [...],  // optional; array of curated issue objects from a prior round, if re-running
-  "round": N
+  "round": N,
+  "review_mode": "prompt-content"  // optional; present only when iac_prompt_modified is true (independent of iac_detected — a mixed diff still needs this)
 }
 ```
 
@@ -706,7 +712,7 @@ After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in
 | generalist | any changed file |
 | security | files matching configured or default security path globs |
 | architecture | files matching the architecture scope map |
-| iac | any file with extension `.tf`, `.tfvars`, `.tf.json`, any file named `pulumi.yaml`, `Pulumi.yaml`, or matching `Pulumi.<stack>.yaml`, or any `.yaml`/`.yml`/`.json` file containing CloudFormation markers (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`) |
+| iac | any file with extension `.tf`, `.tfvars`, `.tf.json`, any file named `pulumi.yaml`, `Pulumi.yaml`, or matching `Pulumi.<stack>.yaml`, any `.yaml`/`.yml`/`.json` file containing CloudFormation markers (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`), or `adversarial-review/agents/reviewer-iac.md` exactly |
 | iac_ci | any `.tf`, `.tfvars`, or `.tf.json` file, OR any `.yml`/`.yaml` file under `.github/workflows/` |
 
 A non-converged reviewer always runs next round regardless of which files changed. A `blocked` reviewer remains excluded for the rest of the run.
@@ -754,7 +760,7 @@ The Phase D dispatch set is the subset of reviewers whose scope was touched by t
      - `generalist`: any changed file → always add when `DiffPayload.files` is non-empty (which it is, per the D1 skip check)
      - `security`: any changed path matches `security_path_globs` (`security_path_globs` is the same value sourced from context-builder in Step A1 that was used for the main-round security dispatch — passed through unchanged to D4's security input.)
      - `architecture`: compute `arch_phase_d_files` = the subset of `diff_payload.files` whose path matches at least one pattern in `architecture_scope_map` (using `fnmatch.fnmatch`, same semantics as the main-round dispatch). If `arch_phase_d_files` is non-empty, add `architecture` to `phase_d_set` and retain `arch_phase_d_files` for D4's architecture input. (Note: when `architecture_docs` is empty (run-level skip reason `no-architecture-docs`) or when `architecture_scope_map` is empty (run-level skip reason `no-derivable-scope-map`), architecture is already marked `skipped` in Phase A3 and is excluded by the skipped/blocked check at the top of D3 — included here for clarity.)
-     - `iac`: a changed path whose basename ends with `.tf`, `.tfvars`, or `.tf.json`; OR whose basename is `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml` (path-only checks); OR is a file whose path ends with `.yaml`, `.yml`, or `.json` AND whose **full working-tree contents** contain a CloudFormation marker substring (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`). The full-file scan (not hunk-only) is required because CloudFormation markers commonly live at the top of a template, outside the hunks an implementer typically edits — restricting the scan to the micro-diff would cause Phase D to skip `iac` on a real CloudFormation template whenever the implementer didn't happen to touch the marker line. **Read the file directly from the working-tree filesystem path** (e.g., open the path and read bytes), not from `HEAD`: the implementer modifies the working tree but does NOT commit (see `adversarial-review/skills/implement-review/SKILL.md`), and Phase D's D2 staging step uses `git add -N` to surface untracked files in the diff without committing them. Reading from `HEAD` would miss uncommitted edits and newly created files. Deleted YAML/JSON files (`side == "old"`) are excluded from this content scan since there is nothing to read. (Note: this rule is intentionally stronger than `adversarial-review/scripts/detect_iac.py` — which only scans diff hunk content — because the implementer micro-diff is narrower than the main-round full PR diff and is more likely to omit CF marker lines. If `iac` was already marked run-level `skipped` because `detect_iac.py`'s hunk-only check missed a CF marker outside the main-round diff hunks, Phase D still excludes `iac` per the skipped/blocked check at the top of D3. Tightening `detect_iac.py` to use the same full-file scan is out of scope for this PR — file as a follow-up.)
+     - `iac`: a changed path whose basename ends with `.tf`, `.tfvars`, or `.tf.json`; OR whose basename is `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml` (path-only checks); OR is a file whose path ends with `.yaml`, `.yml`, or `.json` AND whose **full working-tree contents** contain a CloudFormation marker substring (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`); OR is exactly `adversarial-review/agents/reviewer-iac.md` (path-only check — mirrors `detect_iac_prompt_modified` in `detect_iac.py`, inlined here for the same reason the other `iac` sub-rules are inlined rather than calling the script). The full-file scan (not hunk-only) is required because CloudFormation markers commonly live at the top of a template, outside the hunks an implementer typically edits — restricting the scan to the micro-diff would cause Phase D to skip `iac` on a real CloudFormation template whenever the implementer didn't happen to touch the marker line. **Read the file directly from the working-tree filesystem path** (e.g., open the path and read bytes), not from `HEAD`: the implementer modifies the working tree but does NOT commit (see `adversarial-review/skills/implement-review/SKILL.md`), and Phase D's D2 staging step uses `git add -N` to surface untracked files in the diff without committing them. Reading from `HEAD` would miss uncommitted edits and newly created files. Deleted YAML/JSON files (`side == "old"`) are excluded from this content scan since there is nothing to read. (Note: this rule is intentionally stronger than `adversarial-review/scripts/detect_iac.py` — which only scans diff hunk content — because the implementer micro-diff is narrower than the main-round full PR diff and is more likely to omit CF marker lines. If `iac` was already marked run-level `skipped` because `detect_iac.py`'s hunk-only check missed a CF marker outside the main-round diff hunks, Phase D still excludes `iac` per the skipped/blocked check at the top of D3. Tightening `detect_iac.py` to use the same full-file scan is out of scope for this PR — file as a follow-up.)
      - `iac_ci`: a changed path whose basename ends with `.tf`, `.tfvars`, or `.tf.json`, OR is a `.yml`/`.yaml` file under `.github/workflows/`
    - If the rule matches, add the reviewer to `phase_d_set`.
 
@@ -827,7 +833,8 @@ The Phase D architecture input does NOT include the "fallback path" (full unfilt
     "files": [...]
   },
   "round": N,
-  "notes": "Phase D: this is a targeted review of IaC code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
+  "notes": "Phase D: this is a targeted review of IaC code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger.",
+  "review_mode": "prompt-content"  // optional; include only when D3's `iac` match for this micro-diff was via the reviewer-iac.md exact-path rule
 }
 ```
 
