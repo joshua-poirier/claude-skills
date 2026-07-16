@@ -153,3 +153,10 @@ def test_carve_out_wiring_is_registered_in_the_rules() -> None:
         "meta-critic.md must pin architecture-missing-registration for enumeration-registration "
         "findings so duplicates from the two reviewers collapse to one canonical_key (issue #287)"
     )
+    # Rule 4's blanket "Do NOT report architecture findings" must carry the exception,
+    # or a rule-literal generalist would suppress its own architecture-slugged finding.
+    assert gen.count("slug vocabulary") >= 2, (
+        "reviewer-generalist.md must state in both its scope list and Rule 4 that the "
+        "architecture-missing-registration slug does not make the secondary-net finding "
+        "out-of-scope (issue #287)"
+    )

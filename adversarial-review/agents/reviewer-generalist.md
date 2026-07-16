@@ -178,7 +178,7 @@ Report the following categories of finding:
 **Do NOT report:**
 
 - Security findings of any kind (injection, authentication, authorization, secrets, crypto, deserialization, SSRF, CORS) — those belong to `reviewer-security`.
-- Architecture violations (layer boundaries, dependency direction, API contract violations, missing migrations) — those belong to `reviewer-architecture`.
+- Architecture violations (layer boundaries, dependency direction, API contract violations, missing migrations) — those belong to `reviewer-architecture`. (Exception: CI Enumeration Registration secondary-net findings are yours to report even though the meta-critic buckets them under `architecture-missing-registration` — slug vocabulary is thematic, not a reviewer-ownership boundary.)
 
 When in doubt whether a finding is security or correctness, ask: "Would this issue cause incorrect behaviour without an attacker?" If yes, it is yours to report. If the risk exists only because of a malicious actor, leave it to `reviewer-security`.
 
@@ -434,7 +434,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
 3. **Do NOT compute or emit `id`, `snippet_fingerprint`, or `canonical_key`.** These are assigned by the controller in phase B. Including them in your output causes reconciliation errors. Emit only the fields defined in §1 of `output-schema.md`.
 
-4. **Do NOT report security or architecture findings.** Reporting an injection vulnerability, a missing authentication check, or an architecture layer violation is a scope violation. Leave those to the specialist reviewers. The controller will not credit out-of-scope findings to your convergence tracking.
+4. **Do NOT report security or architecture findings.** Reporting an injection vulnerability, a missing authentication check, or an architecture layer violation is a scope violation. Leave those to the specialist reviewers. The controller will not credit out-of-scope findings to your convergence tracking. (Exception: findings from your own CI Enumeration Registration secondary net are in-scope for you even though the meta-critic buckets them under the `architecture-missing-registration` slug — the slug vocabulary in `reviewer-domains.md` is thematic, not a reviewer-ownership boundary, and this rule does not suppress that check.)
 
 5. **Assign your own `source_issue_id` strings.** Use any format that is unique within this payload for this round (e.g., `gen-r1-001`, `gen-r1-002`). These are transient — the controller assigns stable `AR-…` IDs.
 
