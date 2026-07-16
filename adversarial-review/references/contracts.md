@@ -124,11 +124,12 @@ This page summarises the responsibility, constraints, and interface of every age
 {
   diff,
   prior_curated_issues_from_self?,   // present from round 2 onward
-  round
+  round,
+  review_mode?                       // "prompt-content" when iac_prompt_modified is true
 }
 ```
 
-**Skipped when:** `iac_detected` is `false` in the context-builder output (no IaC files found in the diff).
+**Skipped when:** `iac_detected` is `false` AND `iac_prompt_modified` is `false` in the context-builder output (no IaC files in the diff and `agents/reviewer-iac.md` unchanged).
 
 ---
 
@@ -176,6 +177,7 @@ This page summarises the responsibility, constraints, and interface of every age
 - Load architecture docs and resolve the scope map.
 - Load or derive the security path globs list.
 - Detect IaC files in the diff and return `iac_detected: bool` in the output payload.
+- Detect modification of `adversarial-review/agents/reviewer-iac.md` and return `iac_prompt_modified: bool` in the output payload.
 - Verify and repair architecture-doc content against the working tree (Step 6a); flag unrepairable docs `content_integrity: suspect`.
 
 ### Must NOT do

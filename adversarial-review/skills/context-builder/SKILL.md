@@ -177,7 +177,7 @@ Use the Read tool to confirm the file exists at that path. If not found, set `ia
 
 If found, call `detect_iac(diff_payload)` from that script. Store the boolean result as `iac_detected`.
 
-Also call `detect_iac_prompt_modified(diff_payload)` from the same script — same file-existence check as above; if the script was not found, set both `iac_detected = false` and `iac_prompt_modified = false` and continue. Store the boolean result as `iac_prompt_modified`. This is `true` only when the diff touches `adversarial-review/agents/reviewer-iac.md` exactly (never its sibling `reviewer-iac-ci.md`, which is a distinct reviewer). It lets `review-loop-controller` dispatch `reviewer-iac` in a prompt-content review mode even when no Terraform/Pulumi/CloudFormation file is present, so a change to the reviewer's own AWS IAM guidance gets checked for technical accuracy (issue #196).
+Also call `detect_iac_prompt_modified(diff_payload)` from the same script — same file-existence check as above; if the script was not found, set both `iac_detected = false` and `iac_prompt_modified = false` and continue. Store the boolean result as `iac_prompt_modified`. This is `true` only when the diff touches `adversarial-review/agents/reviewer-iac.md` exactly, or renames a file away from that path (never its sibling `reviewer-iac-ci.md`, which is a distinct reviewer). It lets `review-loop-controller` dispatch `reviewer-iac` in a prompt-content review mode even when no Terraform/Pulumi/CloudFormation file is present, so a change to the reviewer's own AWS IAM guidance gets checked for technical accuracy (issue #196).
 
 Files that trigger `iac_detected = true`:
 - Any file with extension `.tf`, `.tfvars`, or `.tf.json` (Terraform)

@@ -53,8 +53,8 @@ Inspect **all IaC files in the diff** (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yam
   | Allowed action (context) | Runtime-required action that must NOT be denied |
   |---|---|
   | `s3:PutObject` to a bucket using SSE-KMS (an `aws:kms` / `aws_s3_bucket_server_side_encryption_configuration` with a `kms_master_key_id`) | `kms:GenerateDataKey` on the CMK — S3 encrypts with the *caller's* credentials |
-  | `s3:CreateMultipartUpload` to an SSE-KMS bucket | `kms:GenerateDataKey` on the CMK — S3 generates the data key on the initiation call and reuses it to encrypt each subsequent part |
-  | `s3:UploadPart` / `s3:UploadPartCopy` during a multipart upload to an SSE-KMS bucket | `kms:Decrypt` on the CMK — S3 must decrypt the data key generated at initiation before it can use it to encrypt each part |
+  | `s3:PutObject` used for the `CreateMultipartUpload` API call (initiation) to an SSE-KMS bucket — note `CreateMultipartUpload` is the API call, not an IAM action; the action authorizing it is `s3:PutObject` | `kms:GenerateDataKey` on the CMK — S3 generates the data key on the initiation call and reuses it to encrypt each subsequent part |
+  | `s3:PutObject` used for the `UploadPart` / `UploadPartCopy` API calls during a multipart upload to an SSE-KMS bucket — API calls, not IAM actions; parts are authorized by `s3:PutObject` (copy-source reads by `s3:GetObject`) | `kms:Decrypt` on the CMK — S3 must decrypt the data key generated at initiation before it can use it to encrypt each part |
 
   > **Note (informational — do not raise a finding from IaC alone):** `s3:PutObject` for multipart/large objects (≳ 8 MB) also requires `kms:Decrypt` on the CMK at assembly time. Object size at upload time is a runtime property with no corresponding Terraform attribute, so this pairing cannot be detected from a Terraform diff; include it only when direct runtime evidence is available.
 
