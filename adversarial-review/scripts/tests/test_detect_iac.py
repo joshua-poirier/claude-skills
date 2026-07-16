@@ -1,4 +1,4 @@
-from detect_iac import detect_iac
+from detect_iac import detect_iac, detect_iac_prompt_modified
 
 # --- helpers ---
 
@@ -102,3 +102,60 @@ def test_multiple_files_one_is_tf():
 def test_multiple_files_none_is_iac():
     files = [_file("src/main.py"), _file("README.md")]
     assert detect_iac(_payload(files)) is False
+
+
+# --- reviewer-iac.md prompt-modified trigger ---
+
+def test_reviewer_iac_prompt_file_detected():
+    files = [_file("adversarial-review/agents/reviewer-iac.md")]
+    assert detect_iac_prompt_modified(_payload(files)) is True
+
+
+def test_reviewer_iac_ci_prompt_file_not_detected():
+    # reviewer-iac-ci.md is a distinct reviewer/prompt — must not match.
+    files = [_file("adversarial-review/agents/reviewer-iac-ci.md")]
+    assert detect_iac_prompt_modified(_payload(files)) is False
+
+
+def test_other_agent_prompt_file_not_detected():
+    files = [_file("adversarial-review/agents/reviewer-generalist.md")]
+    assert detect_iac_prompt_modified(_payload(files)) is False
+
+
+def test_reviewer_iac_prompt_wrong_directory_not_detected():
+    files = [_file("some/other/path/reviewer-iac.md")]
+    assert detect_iac_prompt_modified(_payload(files)) is False
+
+
+def test_reviewer_iac_prompt_alongside_tf_file_still_true():
+    files = [_file("adversarial-review/agents/reviewer-iac.md"), _file("infra/main.tf")]
+    assert detect_iac_prompt_modified(_payload(files)) is True
+
+
+def test_empty_files_prompt_modified_returns_false():
+    assert detect_iac_prompt_modified(_payload([])) is False
+
+
+def test_reviewer_iac_prompt_deletion_not_detected():
+    # Pure deletion: normalize_diff.py represents it as {"path": <old path>,
+    # "side": "old", ...} — there are no changed lines left to check AWS
+    # claims against, so deletion must not trigger prompt-content mode.
+    files = [{
+        "path": "adversarial-review/agents/reviewer-iac.md",
+        "side": "old",
+        "hunks": [],
+        "renamed_from": None,
+    }]
+    assert detect_iac_prompt_modified(_payload(files)) is False
+
+
+def test_reviewer_iac_prompt_rename_detected():
+    # Rename + content edit in the same commit: normalize_diff.py sets
+    # `path` to the NEW path and stashes the old path in `renamed_from`.
+    files = [{
+        "path": "adversarial-review/agents/reviewer-iac-renamed.md",
+        "side": "new",
+        "hunks": [{"start_line": 1, "end_line": 1, "content": ["line"]}],
+        "renamed_from": "adversarial-review/agents/reviewer-iac.md",
+    }]
+    assert detect_iac_prompt_modified(_payload(files)) is True

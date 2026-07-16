@@ -47,3 +47,25 @@ def _is_cloudformation(path: str, file_entry: dict) -> bool:
             if _CF_MARKERS.search(line):
                 return True
     return False
+
+
+_IAC_REVIEWER_PROMPT_PATH = "adversarial-review/agents/reviewer-iac.md"
+
+
+def detect_iac_prompt_modified(diff_payload: "DiffPayload") -> bool:
+    """Return True if the diff modifies reviewer-iac's own prompt file.
+
+    Exact-path match only (not a glob) so this never matches the sibling
+    reviewer-iac-ci.md prompt, which is a distinct reviewer gated by its
+    own iac_ci_detected flag. reviewer-iac-ci.md has the identical gap
+    (see issue #196 scope notes) but generalizing this detector to cover
+    it is deferred to a follow-up issue; not handled here.
+    """
+    for file_entry in diff_payload.get("files", []):
+        if file_entry.get("side") == "old":
+            continue  # pure deletion — no changed lines to check
+        if file_entry.get("path") == _IAC_REVIEWER_PROMPT_PATH:
+            return True
+        if file_entry.get("renamed_from") == _IAC_REVIEWER_PROMPT_PATH:
+            return True
+    return False
