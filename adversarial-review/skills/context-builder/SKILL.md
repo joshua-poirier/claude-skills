@@ -177,6 +177,8 @@ Use the Read tool to confirm the file exists at that path. If not found, set `ia
 
 If found, call `detect_iac(diff_payload)` from that script. Store the boolean result as `iac_detected`.
 
+Also call `detect_iac_prompt_modified(diff_payload)` from the same script — same file-existence check as above; if the script was not found, set both `iac_detected = false` and `iac_prompt_modified = false` and continue. Store the boolean result as `iac_prompt_modified`. This is `true` only when the diff touches `adversarial-review/agents/reviewer-iac.md` exactly (never its sibling `reviewer-iac-ci.md`, which is a distinct reviewer). It lets `review-loop-controller` dispatch `reviewer-iac` in a prompt-content review mode even when no Terraform/Pulumi/CloudFormation file is present, so a change to the reviewer's own AWS IAM guidance gets checked for technical accuracy (issue #196).
+
 Files that trigger `iac_detected = true`:
 - Any file with extension `.tf`, `.tfvars`, or `.tf.json` (Terraform)
 - Any file named `pulumi.yaml` or `Pulumi.yaml` (Pulumi project file, at any directory depth), or matching `Pulumi.<stack>.yaml` (Pulumi stack config)
@@ -489,6 +491,7 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "architecture_scope_map": [...],
   "security_path_globs": [...],
   "iac_detected": true,
+  "iac_prompt_modified": false,
   "iac_ci_detected": true,
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"],
   "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." }
@@ -502,6 +505,8 @@ The `changelog_inconsistencies` field is optional. Omit it entirely (do not set 
 The `shared_symbols` field is optional. Omit it entirely (do not set to `[]`) when no cross-file symbols were found or the step was skipped.
 
 The `iac_detected` field is always present (true or false). It is never omitted.
+
+The `iac_prompt_modified` field is always present (true or false). It is never omitted.
 
 The `iac_ci_detected` field is always present (true or false). It is never omitted.
 
