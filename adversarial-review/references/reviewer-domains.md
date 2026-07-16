@@ -137,6 +137,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `architecture-circular-dependency` | Circular import or dependency cycle introduced |
 | `architecture-schema-migration-missing` | Database schema changed without a migration file |
 | `architecture-api-contract-violation` | Change violates the documented API contract |
+| `architecture-missing-registration` | A new plugin/package/service/module directory was added without being wired into a hardcoded CI matrix, paths-filter, `find`-based discovery step, `CODEOWNERS`, or workspace manifest that already registers its sibling directories by name |
 
 ---
 

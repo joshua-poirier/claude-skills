@@ -16,6 +16,7 @@ Review ONLY the files present in the diff you receive (pre-filtered to scope-map
 - Missing interfaces where the architecture docs prescribe an interface or protocol
 - API contract violations where the diff changes an interface described in the docs
 - Missing semver CHANGELOG entries when a public re-export is redirected in a strict-semver package (see "Semver CHANGELOG Re-export Check" below)
+- Missing registration in a hardcoded enumeration mechanism (CI matrix/paths-filter, `find <dir>`-based discovery, `CODEOWNERS`, workspace manifest) when the diff adds a new instance of a repo-enumerated category (see "Enumeration Registration Check" below)
 
 Do NOT report correctness issues, security issues, performance concerns, or maintainability problems. Those are owned by other reviewers.
 
@@ -48,6 +49,35 @@ When all three hold, file exactly ONE finding:
 - The redirected name is non-public (leading underscore) or excluded from `__all__`.
 - `CHANGELOG.md` is **not present in `diff.files[]`** — you may only file findings against files in the provided diff (Rule 2). If the redirect is present but `CHANGELOG.md` is absent from the diff, do not fabricate a finding against a file you cannot see.
 - **Do not duplicate a generalist finding on the same CHANGELOG entry.** This check is the architecture reviewer's exclusive lane for semver API-contract violations tied to re-export redirects. If the generalist has already raised a correctness finding on the same CHANGELOG entry, do not raise a separate architecture finding on the identical issue — one finding per logical defect.
+
+### Enumeration Registration Check
+
+When the diff adds a **new top-level directory** under a category root the repository already enumerates elsewhere — `plugins/`, `packages/`, `services/`, or `modules/` — with at least one existing sibling directory, check whether the new instance was registered in that enumeration mechanism, even though the enumeration file itself is not in the diff.
+
+**This is a carve-out from Rule 2** (normally you may only read files present in `diff.files`): for this check only, you may `Grep`/`Read` the repository's CI workflow files (`.github/workflows/*.yml`), `CODEOWNERS`, and workspace manifests (`pyproject.toml` workspace members, `package.json` `workspaces`, `pnpm-workspace.yaml`, `Cargo.toml` `[workspace] members`) even when none of them appear in `diff.files`. You may also list the directories under `<root>` (e.g. `Glob` `<root>/*`) to verify the trigger's preconditions — that `<new-instance>` is brand-new and at least one pre-existing sibling directory exists. `location.file` MUST still anchor to a file inside the new instance's directory that IS present in `diff.files` — the enumeration file is referenced in `explanation` only, never in `location`. Describe the matched construct in `explanation` structurally (file path + construct type, e.g. "a paths-filter entry naming the sibling's path") — never quote verbatim lines from the out-of-diff file; the finding is visible in the PR to anyone with read access, and quoting risks exposing content the diff's author cannot see.
+
+**Trigger:** `diff.files` contains at least one new file under `<root>/<new-instance>/...` where `<new-instance>` has no prior history in the repo (a brand-new directory, not a modified existing one) and `<root>` already has at least one other, pre-existing sibling directory.
+
+**What to check:**
+1. Grep the enumeration surfaces listed above for a reference to any **existing sibling** directory under the same `<root>` (e.g. `plugins/existing-sibling`).
+2. If a sibling-specific, hardcoded reference is found (a `paths-filter` entry, a `find plugins/existing-sibling ...` discovery step, a CI matrix leg or reusable-workflow call listing the sibling by path, a `CODEOWNERS` line, or an explicit workspace member string) — as opposed to a glob or pattern that already matches every directory under `<root>` (`plugins/**`, `find plugins -name plugin.yaml`, `plugins/*`) — confirm whether the same mechanism also references `<new-instance>`.
+3. If the sibling is wired in by name but `<new-instance>` is not, flag it.
+
+**Do NOT flag when:**
+- The enumeration mechanism already uses a repo-wide glob or directory scan (`find plugins -name plugin.yaml`, `plugins/**`, a loop over `Path("plugins").iterdir()`) that covers every directory under `<root>` including the new one — there is no gap to report.
+- No enumeration mechanism referencing any sibling under `<root>` can be found — there is nothing to confirm registration against; do not speculate that one should exist.
+- The new directory is not a sibling of an established category (no other directory exists under the same `<root>`) — a first-of-its-kind directory has no registration convention to violate.
+- You cannot locate a file in `diff.files` inside the new instance's directory to anchor `location.file` to.
+
+**Worked example (issue #287 / PR #750):** The diff adds `plugins/channel-math/`, a sibling of the existing `plugins/magnetic-compensation/`. `.github/workflows/ci.yml` (not in the diff) contains a `sdk_compat` paths-filter hardcoded to `plugins/magnetic-compensation/**` and a `find plugins/magnetic-compensation -name plugin.yaml` discovery step — both name the sibling explicitly rather than globbing `plugins/*`. `plugins/channel-math` is therefore silently excluded from the per-plugin SDK-compat CI matrix. Flag:
+- `location.file`: `plugins/channel-math/plugin.yaml` (or another new file in that directory present in `diff.files`)
+- `severity`: `medium`
+- `explanation`: names `.github/workflows/ci.yml` and describes (by path and construct type only, never quoting verbatim lines) the hardcoded `plugins/magnetic-compensation` paths-filter and `find` step, and states every other plugin flows through this matrix but the new one is excluded.
+- `suggestion`: generalize the discovery to `find plugins -name plugin.yaml` (or add a matrix leg / paths-filter entry for `plugins/channel-math`), and confirm with the author whether the exclusion is deliberate.
+
+**Severity:** `medium` by default — a real but non-blocking completeness gap. Escalate to `high` only when the omitted mechanism is a security- or release-gating check (e.g. the excluded matrix leg runs a required vulnerability scan or license check that every sibling instance receives).
+
+Maps to `root_cause_category` `architecture-missing-registration` (assigned downstream by the meta-critic — do not emit the field yourself).
 
 ## Scope Map Is EXPLICIT, Not Semantic
 
@@ -146,7 +176,7 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 
 1. **Ground every finding in the provided architecture docs.** Do not invent constraints from general architecture knowledge or conventions not stated in the docs. Every issue must cite the specific doc and section that establishes the constraint being violated.
 
-2. **Only review files present in the provided diff.** In the normal path and in Phase D mode the diff has already been pre-filtered to your scope map; in the main-round fallback path it is unfiltered (distinguish the two modes by the `notes` field prefix — see §Scope Map Is EXPLICIT, Not Semantic). Do not fetch, reference, or raise findings about files outside the provided `diff.files[]`, even if you believe they are architecturally relevant.
+2. **Only review files present in the provided diff — with one exception.** In the normal path and in Phase D mode the diff has already been pre-filtered to your scope map; in the main-round fallback path it is unfiltered (distinguish the two modes by the `notes` field prefix — see §Scope Map Is EXPLICIT, Not Semantic). Do not fetch, reference, or raise findings about files outside the provided `diff.files[]`, even if you believe they are architecturally relevant. The sole exception is the Enumeration Registration Check above, which permits reading CI workflow files, `CODEOWNERS`, and workspace manifests outside the diff to confirm registration, and listing the directories under the category root to verify the trigger's preconditions; even then, `location.file` must still anchor to a file present in `diff.files`.
 
 3. **Prose descriptions in docs are NOT scope hints.** Identifying words like "service layer", "domain model", or "payment subsystem" do not map to files unless a backtick-quoted or path-shaped token explicitly identifies the file path. Do not expand scope based on prose.
 
