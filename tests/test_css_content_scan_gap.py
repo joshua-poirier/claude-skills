@@ -12,6 +12,7 @@ Issue #260 requires a NEW controlled-vocabulary slug (no existing slug describes
 a build-time content-scanning omission), so this suite also asserts the new slug
 is registered in reviewer-domains.md.
 """
+
 from __future__ import annotations
 
 import re
@@ -44,7 +45,9 @@ def _extract_subsection(text: str, heading: str) -> str:
 
 def test_generalist_has_scope_bullet() -> None:
     text = _read(GENERALIST)
-    assert re.search(r"cross-workspace css content-scanning gap", text, re.IGNORECASE), (
+    assert re.search(
+        r"cross-workspace css content-scanning gap", text, re.IGNORECASE
+    ), (
         "reviewer-generalist.md must add a 'Cross-workspace CSS content-scanning "
         "gap' Scope bullet (issue #260)"
     )
@@ -82,9 +85,7 @@ def test_generalist_has_read_carveout() -> None:
 
 def test_rule1_lists_css_content_scan_exception() -> None:
     text = _read(GENERALIST)
-    assert re.search(
-        r"Exception — cross-workspace CSS content-scanning gap", text
-    ), (
+    assert re.search(r"Exception — cross-workspace CSS content-scanning gap", text), (
         "Rule 1's exception list must add a 'cross-workspace CSS "
         "content-scanning gap' entry (issue #260)"
     )
@@ -114,9 +115,7 @@ def test_generalist_specifies_high_severity() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Cross-Workspace CSS Content-Scanning Gap")
     assert section, "subsection not found"
-    assert "`high`" in section, (
-        "the guidance must specify high severity (issue #260)"
-    )
+    assert "`high`" in section, "the guidance must specify high severity (issue #260)"
     assert "`critical`" in section, (
         "the guidance must define when severity escalates to critical, per "
         "ticket #260's 'flag high/critical when missing' criterion (issue #260)"
