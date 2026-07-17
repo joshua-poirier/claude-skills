@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "run_id": "20260717T021218",
+  "ts": "2026-07-17T02:43:07Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/tripoli-v1/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 4,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 11,
+      "by_severity": {
+        "critical": 0,
+        "high": 3,
+        "medium": 8,
+        "low": 0,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 5,
+      "modified": 4,
+      "rejected": 1,
+      "deferred": 1
+    }
+  }
+}
