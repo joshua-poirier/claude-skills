@@ -1061,7 +1061,7 @@ call site (a path in `diff.files`).
 
 ### Invariant-Enforcing Test Assertion Probing
 
-A test whose sole purpose is to enforce an invariant — especially a security
+A test whose purpose is to enforce an invariant — especially a security
 invariant such as "no literal credentials appear in output," "no injection sink is
 reachable," or "every reference goes through a safe wrapper" — **is** the invariant's
 enforcement mechanism. If the test's own assertions or regexes can be satisfied by an
@@ -1140,7 +1140,7 @@ first one you find.
 
 - Ordinary unit tests that check behaviour but do not exist specifically to enforce an
   invariant — this check targets tests whose entire purpose is the enforcement
-  mechanism, not general test coverage gaps (that is `maintainability-missing-test`).
+  mechanism, not general test coverage adequacy.
 - An assertion/regex you cannot construct a concrete counter-example for — do not flag
   on a vague suspicion that "maybe" something could slip through; you must be able to
   state the specific input that passes the assertion while violating the invariant.
