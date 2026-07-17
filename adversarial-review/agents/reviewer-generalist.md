@@ -611,6 +611,117 @@ line range to the unguarded branch.
   diff (no `Literal`/`Enum` type and no value comparison present) — do not guess
   the value space from memory or from files outside the diff.
 
+### Airflow Variable vs. OS Environment Variable Representation
+
+When a `.env`/`.env.example` (or other documented-environment file) in an
+Airflow/Astro project documents a key, the correct representation of that key
+depends entirely on how it is consumed in the DAG/task code — a plain OS
+environment variable and an Airflow Variable are NOT interchangeable, and
+treating one as the other produces two distinct, easy-to-miss bugs.
+
+**Trigger conditions — check when both hold:**
+1. The diff adds or modifies a `.env`, `.env.example`, or equivalent
+   documented-environment file (in `diff.files`) in a project that uses Airflow
+   (recognisable by an `airflow_settings.yaml` file, a `dags/` directory, or
+   `Variable.get(` calls in the consuming source).
+2. For each key newly documented or changed in that file, its consuming call
+   site can be determined — either because the consuming file is also present
+   in `diff.files`, or via the Airflow Variable consumption lookup exception
+   under Rule 1 above.
+
+**Rule 1 — missing `AIRFLOW_VAR_` prefix.** Airflow's environment-variable
+backend only resolves an env var into an Airflow Variable when its name carries
+the `AIRFLOW_VAR_` prefix. If a documented key is consumed via
+`Variable.get("NAME", ...)` but the `.env`/`.env.example` documents it as a
+plain `NAME=` (no prefix), a developer who fills in the plain key still hits the
+DAG's "Airflow Variable must be set" error — the documented key can never
+activate the Variable. Flag as `medium` severity.
+
+**Rule 2 — blank `AIRFLOW_VAR_NAME=` shadows the default.** Airflow's env-var
+backend treats an empty string as a *found* value, so a blank
+`AIRFLOW_VAR_NAME=` assignment shadows the `airflow_settings.yaml`/metastore
+default — the `default_var` argument of `Variable.get()` never fires. (Source:
+Airflow's `EnvironmentVariablesBackend.get_variable()`, in
+`airflow/secrets/environment_variables.py`, resolves via
+`os.environ.get(f"AIRFLOW_VAR_{key.upper()}")`, which returns `""` — not
+`None` — when the key is present but blank, so the backend treats it as
+found.) Because a
+`.env.example` template is commonly copied to `.env` and left with blank
+placeholder values, this is not an edge case — it is the common state a fresh
+checkout starts in. When the shadowed default feeds a resource open/connect
+call (e.g. `sqlite3.connect(airflow_var_value)` opening a private temp database
+on an empty string), the failure is silent data loss, not a loud error. Flag as
+`high` severity — the wrong-output-on-common-inputs bar (see Severity Guidance).
+
+**Rule 3 — plain `os.environ`/`os.getenv` keys are correct as-is.** If the
+consuming code reads the key via `os.environ`/`os.getenv`, a plain `NAME=` key
+is the correct representation — do not flag it.
+
+**Worked example (the ticket #275 / substra PR #734 pattern).**
+`pipelines/dags/_common.py`, `_gsc_tasks.py`, and `_column_overrides_tasks.py`
+consume `SUBSTRA_LANDING_BUCKET`, `SUBSTRA_CATALOG_DB_PATH`, and
+`SUBSTRA_COLUMN_OVERRIDES_SHEET_ID` via `Variable.get(...)`, but
+`pipelines/.env.example` documented them as plain keys:
+
+```
+# --- Airflow config ---
+SUBSTRA_LANDING_BUCKET=
+SUBSTRA_CATALOG_DB_PATH=
+SUBSTRA_COLUMN_OVERRIDES_SHEET_ID=
+```
+
+Renaming to the prefix alone is not sufficient — a naive fix still leaves them
+blank, which shadows the `airflow_settings.yaml` default:
+
+```
+AIRFLOW_VAR_SUBSTRA_LANDING_BUCKET=
+AIRFLOW_VAR_SUBSTRA_CATALOG_DB_PATH=
+AIRFLOW_VAR_SUBSTRA_COLUMN_OVERRIDES_SHEET_ID=
+```
+
+The correct representation ships the prefixed keys commented out, with an
+explanation of why an uncommented blank value is dangerous:
+
+```
+# --- Airflow Variables (consumed via Variable.get() in the DAGs) ---
+# Prefix required so Airflow resolves them from the env into Variables.
+# Left commented out because an empty `AIRFLOW_VAR_X=` value SHADOWS the
+# airflow_settings.yaml default (Airflow's env-var backend treats empty
+# string as a found value). Uncomment only to override:
+# AIRFLOW_VAR_SUBSTRA_LANDING_BUCKET=
+# AIRFLOW_VAR_SUBSTRA_CATALOG_DB_PATH=
+# AIRFLOW_VAR_SUBSTRA_COLUMN_OVERRIDES_SHEET_ID=
+```
+
+Finding: a `medium` finding for the missing-prefix representation (Rule 1) on
+each of the three keys if left uncommented and unprefixed, and additionally a
+`high` finding for `SUBSTRA_CATALOG_DB_PATH` specifically once prefixed,
+because its blank value feeds `sqlite3.connect()` and produces silent data loss
+(Rule 2) — see Same-File Exhaustion Rule: evaluate every documented key in the
+file independently, not just the first one you flag.
+
+**Category mapping:** `correctness-unhandled-edge-case` — no new controlled-
+vocabulary slug is required; the existing category already covers "a valid but
+unrecognised value produces silently wrong behaviour."
+
+**Location anchoring:** `location.file` MUST be the `.env`/`.env.example` file
+in `diff.files`, with `location` set to the specific key's line. The consuming
+DAG/task file is named in `explanation` only.
+
+**Do NOT flag:**
+- A documented key already correctly prefixed (`AIRFLOW_VAR_NAME=`) whose value
+  is non-blank, or that ships commented out.
+- A key consumed only via `os.environ`/`os.getenv` — a plain key is correct for
+  those (Rule 3).
+- A key whose consuming call site cannot be determined either from `diff.files`
+  or via the Airflow Variable consumption lookup exception — omit rather than
+  guess whether it is a `Variable.get()` or an `os.environ` read.
+- A project with no Airflow indicators (no `airflow_settings.yaml`, no `dags/`
+  directory, no `Variable.get(` usage anywhere reachable) — this check does not
+  apply to plain OS-environment-only projects.
+- A blank plain (non-prefixed) key consumed via `os.environ`/`os.getenv` — that
+  is an ordinary optional-env-var placeholder, not a shadowed Airflow default.
+
 ### CLI Flag Comment Accuracy
 
 Flag only when a comment makes an **explicit factual claim** about what a flag does
