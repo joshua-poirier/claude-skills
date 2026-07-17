@@ -650,8 +650,8 @@ found.) Because a
 placeholder values, this is not an edge case — it is the common state a fresh
 checkout starts in. When the shadowed default feeds a resource open/connect
 call (e.g. `sqlite3.connect(airflow_var_value)` opening a private temp database
-on an empty string), the failure is silent data loss, not a loud error. Flag as
-`high` severity — the wrong-output-on-common-inputs bar (see Severity Guidance).
+on an empty string), the failure is silent data loss, not a loud error. Flag as `high`
+severity — the wrong-output-on-common-inputs bar (see Severity Guidance).
 
 **Rule 3 — plain `os.environ`/`os.getenv` keys are correct as-is.** If the
 consuming code reads the key via `os.environ`/`os.getenv`, a plain `NAME=` key
