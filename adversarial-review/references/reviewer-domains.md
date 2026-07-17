@@ -97,6 +97,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `correctness-race-condition` | Concurrency issue or TOCTOU flaw |
 | `correctness-type-mismatch` | Wrong type passed or implicit coercion causes incorrect behaviour |
 | `correctness-unhandled-edge-case` | Input boundary or edge case not handled |
+| `correctness-css-content-scan-gap` | Cross-workspace component import lacks content-scanning coverage (Tailwind `@source`/`content`, UnoCSS) in the consuming app, so the imported component's utility classes are purged from the production CSS build and it renders unstyled |
 
 ---
 
