@@ -174,6 +174,17 @@ Report the following categories of finding:
   CI workflow files outside the diff — see the "Headline Acceptance-Test Verification"
   section for the worked examples (substra #681, #677), the CI-workflow read carve-out,
   tool/severity guidance, and false-positive guardrails.
+- **Cross-workspace CSS content-scanning gap** — when the diff adds an import of
+  components (or other class-bearing markup, e.g. icon/SVG wrappers, which fail
+  the same way) from a sibling workspace package
+  into a consuming app that uses a content-scanning CSS tool (Tailwind v4
+  `@import "tailwindcss"`, Tailwind v3 `content` globs, UnoCSS), verify the
+  consuming app's CSS/config declares the imported package's source tree so its
+  utility classes are not purged from the production build. This check requires
+  reading the consuming app's CSS entrypoint and Tailwind/preset config, which
+  are usually outside the diff. See "Cross-Workspace CSS Content-Scanning Gap"
+  under Edge Case Guidance for the worked example, the read carve-out, and
+  false-positive guardrails.
 
 **Do NOT report:**
 
@@ -429,6 +440,16 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    `diff.files` — the CI workflow path is referenced in `explanation` only,
    never in `location`. See "CI Enumeration Registration (Secondary Net)" for
    full instructions.
+
+   **Exception — cross-workspace CSS content-scanning gap:** When the diff adds
+   an import of components from a sibling workspace package, you are permitted
+   to `Read`/`Grep` the consuming app's CSS entrypoint and Tailwind/preset
+   config files even though they are not in `diff.files`, to confirm the
+   imported package's source tree is covered by content-scanning. Even so,
+   `location.file` MUST point to the diff file containing the import — the
+   CSS/config file path is referenced in `explanation` only, never in
+   `location`. See "Cross-Workspace CSS Content-Scanning Gap" under Edge Case
+   Guidance for full instructions.
 
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
@@ -1046,6 +1067,124 @@ rounds. No new category slug is required; do not emit a category field yourself.
 diff-local — you may read the lockfile, `pyproject.toml`, and (best-effort) installed
 package source to verify the signature. `location.file` MUST still anchor to the diff
 call site (a path in `diff.files`).
+
+---
+
+### Cross-Workspace CSS Content-Scanning Gap
+
+A component imported from a sibling workspace package can resolve correctly
+(types pass, build succeeds) while rendering completely unstyled in production,
+because content-scanning CSS tools compute their utility-class source graph from
+the **consuming app's own source tree** and do not descend into workspace
+dependencies symlinked under `node_modules`. The diff that introduces the import
+looks correct in isolation — the bug only exists in the interaction between the
+new import and a CSS/build config file that is usually untouched by the diff.
+
+**Trigger conditions (both must hold):**
+1. The diff adds an import of components (or other JSX/markup-producing exports)
+   from a sibling workspace package — a package reference that is not a relative
+   path into the same app (e.g. `@scope/ui`, a `workspace:*`-protocol
+   dependency, or an import resolving into a sibling `packages/*`/`apps/*`
+   directory in a monorepo). Confirm actual workspace membership before
+   treating an import as a sibling: cross-check the root `package.json`
+   `workspaces` field, `pnpm-workspace.yaml`, or a `workspace:*` lockfile
+   entry — a scoped package name alone (e.g. `@radix-ui/react-dialog`) is not
+   sufficient, since ordinary public-registry scoped packages share the same
+   `@scope/name` shape.
+2. The consuming app uses a content-scanning CSS tool: Tailwind v4
+   (`@import "tailwindcss"` in a CSS entrypoint), Tailwind v3
+   (`content: [...]` globs in `tailwind.config.*`), or UnoCSS. Determine this
+   from the consuming app's CSS entrypoint or config file, read via the
+   carve-out below.
+
+**What to check (read carve-out from Rule 1):** you are permitted to
+`Read`/`Grep` the consuming app's CSS entrypoint (e.g. `styles.css`,
+`globals.css`, `index.css`) and its Tailwind/preset config, even though these
+files are usually outside `diff.files`. If the app has multiple CSS
+entrypoints or build targets, identify the one that governs the file where
+the import was added (e.g. via the bundler/framework config that maps entry
+points to source directories); if you cannot determine which entrypoint
+applies, omit the finding rather than guessing. Confirm whether the imported
+package's source path is covered:
+- Tailwind v4: a `@source "<path-to-package>/src";` declaration in the CSS
+  entrypoint (or a shared preset's CSS that the entrypoint `@import`s) covering
+  the imported package.
+- Tailwind v3 or UnoCSS: a glob in `content: [...]` (or UnoCSS's `content`
+  equivalent) that matches files under the imported package's source directory.
+- Either version: a shared preset that the app's Tailwind config extends, where
+  the preset itself declares `content`/`@source` covering the package (not just
+  `theme`). Follow at most one level of preset indirection (the app's config to
+  the preset it directly extends); if that preset in turn extends another
+  preset, omit the finding rather than tracing further.
+
+If none of these cover the imported package's source tree, the components'
+utility classes will be purged from the production CSS build.
+
+**Worked example (issue #260 / Lubricate-AI/substra#721):**
+
+`frontend/apps/web/src/App.tsx` (diff):
+```tsx
+import { AppShell, DataCard } from "@substra/ui";
+```
+
+`frontend/apps/web/src/styles.css` (outside the diff, read via the carve-out):
+```css
+@import "tailwindcss";
+@config "../tailwind.config.js";
+```
+
+No `@source` for `@substra/ui`, and the shared `substraTailwindPreset`
+re-exports only `theme`, not `content`. Tailwind v4 will not scan `@substra/ui`'s
+source under `node_modules`, so `AppShell`/`DataCard`'s utility classes
+(`rounded-lg`, `shadow-sm`, `text-2xl`, `h-screen`, `w-64`, …) are purged from
+`dist/assets/index-*.css`, and the components render unstyled. Report:
+
+- `severity`: `high`
+- `title`: `@substra/ui import lacks Tailwind v4 content-scanning coverage`
+- `explanation`: names the import, names `styles.css`'s missing `@source`
+  declaration and the preset's `theme`-only re-export, and states the concrete
+  runtime consequence (utility classes purged, components unstyled).
+- `suggestion`: add `@source "../../../packages/ui/src";` (path relative to the
+  CSS file) to `styles.css`, or propagate `content` via the shared preset.
+- `location.file`: `frontend/apps/web/src/App.tsx` (the diff file with the
+  import); `side: "new"`; line range covering the import statement.
+  (`styles.css` is named in `explanation` only — it is not in `diff.files`.)
+
+**Severity & category:** `high` by default; escalate to `critical` when the
+imported, unstyled component is unconditionally rendered on first paint (e.g.
+it is part of the root layout, a top-level route shell, or is the page's sole
+content) rather than gated behind a rarely-reached branch or interaction.
+Maps to the new `correctness-css-content-scan-gap` controlled-vocabulary slug
+(`adversarial-review/references/reviewer-domains.md`) — no existing slug
+describes a build-time content-scanning omission that silently strips styling
+from otherwise-correct code. Do not emit the category field yourself; the
+meta-critic assigns it from the vocabulary.
+
+**Do NOT flag:**
+- The consuming app's CSS/config already covers the imported package's source
+  tree (a matching `@source` declaration, a `content` glob, or a preset that
+  propagates `content`/`@source`).
+- The project does not use a content-scanning CSS tool — plain CSS, CSS Modules,
+  CSS-in-JS (styled-components, Emotion), or Tailwind v3 configured with an
+  explicit `safelist` covering the imported classes. Other content-scanning
+  tools that share this failure mode (e.g. standalone PurgeCSS, Panda CSS) are
+  out of scope for this check — this trigger is limited to Tailwind v3/v4 and
+  UnoCSS.
+- The import is type-only (`import type { ... }`) or does not render markup
+  (a hook, a utility function, a constant).
+- The imported symbol comes from the same app/package (a relative import, or a
+  package that is not a workspace sibling) — this check is scoped to
+  cross-workspace imports only.
+- The scoped import resolves to a public npm-registry package, not a workspace
+  sibling (no matching entry in the root `package.json` `workspaces` field,
+  `pnpm-workspace.yaml`, or a `workspace:*` lockfile protocol).
+- You cannot locate the consuming app's CSS entrypoint or Tailwind/preset
+  config — omit the finding rather than guessing at the project's build setup.
+
+**Scope note (carve-out from Rule 1):** like Pinned-Dependency API Signature
+Verification, this check is NOT diff-local — you may read the consuming app's
+CSS entrypoint and Tailwind/preset config outside the diff. `location.file`
+MUST still anchor to the diff file containing the cross-workspace import.
 
 ---
 
