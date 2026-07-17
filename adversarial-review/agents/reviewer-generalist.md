@@ -109,6 +109,15 @@ Report the following categories of finding:
   every value is already handled, or settings whose value space cannot be
   determined from the diff. See "Config Value Guard Completeness" under Edge
   Case Guidance for the worked example and false-positive guardrails.
+- **Airflow Variable vs. OS environment variable representation** — when the diff
+  adds or modifies a `.env`/`.env.example` (or other documented-environment file)
+  in an Airflow/Astro project, cross-reference each newly-documented key against
+  how it is actually consumed in the DAG/task code: a key read via Airflow
+  `Variable.get(...)` requires the `AIRFLOW_VAR_` prefix to be represented
+  correctly, and a blank `AIRFLOW_VAR_NAME=` assignment silently shadows the
+  `airflow_settings.yaml`/metastore default. See "Airflow Variable vs. OS
+  Environment Variable Representation" under Edge Case Guidance for the worked
+  example, severity, and false-positive guardrails.
 - **Pinned-dependency API signature** — when the diff adds or changes a call into a
   third-party package or a non-trivial stdlib API, verify that the called symbol's
   kwargs/positional arguments/attributes actually exist in the **pinned/installed**
@@ -429,6 +438,17 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    `diff.files` — the CI workflow path is referenced in `explanation` only,
    never in `location`. See "CI Enumeration Registration (Secondary Net)" for
    full instructions.
+
+   **Exception — Airflow Variable consumption lookup:** When the diff adds or
+   modifies a `.env`/`.env.example` (or other documented-environment file) in a
+   project that uses Airflow, you are permitted to `Grep`/`Read` DAG/task source
+   files and `airflow_settings.yaml` outside `diff.files` to determine, for each
+   newly-documented key, whether it is consumed via `Variable.get(...)` or via
+   `os.environ`/`os.getenv(...)`. Even so, `location.file` MUST point to the
+   `.env`/`.env.example` file in `diff.files` — the consuming DAG/task file is
+   referenced in `explanation` only, never in `location`. See "Airflow Variable
+   vs. OS Environment Variable Representation" under Edge Case Guidance for full
+   instructions.
 
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
