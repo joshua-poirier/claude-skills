@@ -174,6 +174,18 @@ Report the following categories of finding:
   CI workflow files outside the diff — see the "Headline Acceptance-Test Verification"
   section for the worked examples (substra #681, #677), the CI-workflow read carve-out,
   tool/severity guidance, and false-positive guardrails.
+- **Invariant-enforcing test assertion probing** — when the diff adds or modifies a
+  test whose purpose is to enforce an invariant (especially a security invariant such
+  as "no secrets/credentials/PII in output," "no injection sink reachable," "all refs
+  go through a safe wrapper"), do not treat the test's own assertions/regexes as a
+  trusted oracle. Adversarially probe them: construct a candidate input that violates
+  the invariant and check whether the assertion would still pass it. Pay specific
+  attention to greedy/unanchored quantifiers, regexes that match only one of several
+  equivalent syntaxes, and assertions that check for presence of a good pattern but
+  never assert the absence of a bad one. Flag an assertion that admits an
+  invariant-violating input as a false-pass correctness finding. See
+  "Invariant-Enforcing Test Assertion Probing" under Edge Case Guidance for the worked
+  example and false-positive guardrails.
 
 **Do NOT report:**
 
@@ -1046,6 +1058,99 @@ rounds. No new category slug is required; do not emit a category field yourself.
 diff-local — you may read the lockfile, `pyproject.toml`, and (best-effort) installed
 package source to verify the signature. `location.file` MUST still anchor to the diff
 call site (a path in `diff.files`).
+
+### Invariant-Enforcing Test Assertion Probing
+
+A test whose sole purpose is to enforce an invariant — especially a security
+invariant such as "no literal credentials appear in output," "no injection sink is
+reachable," or "every reference goes through a safe wrapper" — **is** the invariant's
+enforcement mechanism. If the test's own assertions or regexes can be satisfied by an
+input that *violates* the invariant, the test is a false-pass hole: it goes green
+while the exact thing it claims to forbid slips through. Do not treat an
+invariant-enforcing test's assertions as a trusted oracle just because it is test
+code — review the assertions/regexes themselves with the same adversarial mindset you
+apply to production code.
+
+**Trigger:** the diff adds or modifies a test (or a validation helper the test calls)
+whose name, docstring, or comments state it enforces an invariant — most commonly a
+security property (no secrets/PII/credentials leaked, no unsafe interpolation reaches
+a sink, all references resolve through an approved wrapper).
+
+**What to check:** for each assertion or regex that is the test's enforcement
+mechanism, construct a candidate input that violates the stated invariant and
+determine whether the assertion would still pass it. Do not rely on mentally
+simulating the match — confirm it by actually running the regex/assertion against
+the candidate input (e.g. a one-line `python3 -c "import re; ..."` via Bash) before
+emitting the finding, and only report if that execution confirms the
+invariant-violating input passes. Pay specific attention to:
+
+- **Greedy or unanchored quantifiers** (`.+`, `.*`) that let disallowed content sit
+  between two occurrences of an allowed token, so the regex matches across a boundary
+  it should stop at.
+- **Regexes matching only one of several equivalent syntaxes** (single- vs.
+  double-quoted strings, whitespace variants, alternate call forms), letting an
+  alternate but equally valid form silently escape the check.
+- **Presence-only assertions** — the test verifies a good pattern is present but never
+  asserts the *absence* of the bad pattern, or never asserts a count/equality that
+  would catch extra, unaccounted-for content.
+
+**Worked example (the substra #743 pattern):**
+
+```python
+_ENV_VAR_TEMPLATE = re.compile(r"^\{\{\s*env_var\(.+\)\s*\}\}$")
+```
+
+This regex is the entire enforcement mechanism for "every credential in
+`profiles.yml` is an `env_var()` reference, never a literal secret." But `.+` is
+greedy and matches across `}}...{{`, so the value
+`{{ env_var('A') }}LITERAL{{ env_var('B') }}` — a literal secret sandwiched between
+two legitimate refs — still matches the "safe" pattern. A test built entirely to
+prove no literal credentials exist passes on a string that contains one.
+
+A second regex in the same file has the sibling defect from the "single syntax" case:
+
+```python
+_ENV_VAR_NAME = re.compile(r"env_var\(\s*'([^']+)'")
+```
+
+This only captures single-quoted names. A double-quoted `env_var("X")` is never
+extracted, so it silently skips whatever downstream check (e.g. a `.env.example`
+documentation cross-check) depends on the extracted name list.
+
+**Finding shape:** flag each defective assertion/regex as a `high`-severity finding
+when the invariant is a security property (the false-pass directly defeats a security
+control) — `medium` otherwise. Phrase the explanation as a false-pass hole: name the
+invariant the test claims to enforce, give the concrete input that violates the
+invariant while still passing, and explain why. Maps to the existing
+`correctness-logic-error` root-cause category — **no new slug is required**. Anchor
+`location.file` to the test file and the line range to the defective assertion/regex.
+
+**Suggested fix wording (in `suggestion`):** name the concrete regex/assertion change
+that closes the hole — e.g. replace a greedy `.+` with a negated character class
+anchored to the delimiter (`[^{}]+`), or broaden a quote-specific character class
+(`['"]`) to cover every equivalent syntax, or add an absence/count assertion
+alongside the presence check.
+
+**Same-File Exhaustion Rule applies:** a test file that enforces an invariant with
+multiple assertions/regexes commonly has more than one defective instance (as in the
+worked example above, which has two) — scan every assertion in the file, not just the
+first one you find.
+
+**Do NOT flag:**
+
+- Ordinary unit tests that check behaviour but do not exist specifically to enforce an
+  invariant — this check targets tests whose entire purpose is the enforcement
+  mechanism, not general test coverage gaps (that is `maintainability-missing-test`).
+- An assertion/regex you cannot construct a concrete counter-example for — do not flag
+  on a vague suspicion that "maybe" something could slip through; you must be able to
+  state the specific input that passes the assertion while violating the invariant.
+- Cases already covered by "Headline Acceptance-Test Verification" (a test that is
+  gated off or never runs an assertion at all) — this check is about an assertion that
+  DOES run but is too permissive, not one that is skipped or absent.
+
+**Scope guard (diff-local only):** only reason about assertions/regexes visible in the
+diff. Do not grep the repository for other invariant-enforcing tests outside
+`diff.files`.
 
 ---
 
