@@ -32,7 +32,9 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONTEXT_BUILDER = REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
+CONTEXT_BUILDER = (
+    REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
+)
 
 
 def _read(path: Path) -> str:
@@ -86,7 +88,9 @@ def test_normalize_bare_directory_token_matches_nested_file() -> None:
     assert token == "packages/observability/**"
     assert fnmatch.fnmatch("packages/observability/src/foo.py", token)
     # The pre-fix literal token must NOT match — pins the regression this fixes.
-    assert not fnmatch.fnmatch("packages/observability/src/foo.py", "packages/observability/")
+    assert not fnmatch.fnmatch(
+        "packages/observability/src/foo.py", "packages/observability/"
+    )
 
 
 def test_normalize_reproduces_substra_542_repro() -> None:
@@ -107,7 +111,8 @@ def test_normalize_reproduces_substra_542_repro() -> None:
 def test_normalize_leaves_glob_tokens_unchanged() -> None:
     for token in ("packages/observability/**", "src/**/*.py", "**/*.tf"):
         assert normalize_token(token) == token, (
-            f"tokens already containing '*' must be unchanged by normalization: {token!r}"
+            f"tokens already containing '*' must be unchanged by "
+            f"normalization: {token!r}"
         )
 
 
