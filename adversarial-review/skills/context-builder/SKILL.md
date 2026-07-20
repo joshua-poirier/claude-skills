@@ -307,7 +307,9 @@ Apply the following token extraction grammar to the full text of all architectur
 - Tokens starting with `/`
 - Single-segment names (no path separator)
 
-Take the union of all accepted tokens with any `architecture.path_globs` entries from config.
+**Normalize:** for each accepted token, if it ends in `/` and contains no `*`, append `**` (e.g. `packages/observability/` becomes `packages/observability/**`). A bare directory reference is what doc authors mean by "look at code under this package," but the controller's `fnmatch.fnmatch(file_path, pattern)` filter (see "Architecture diff filtering" in `review-loop-controller/SKILL.md`) does literal matching — without this normalization, `packages/observability/` never matches `packages/observability/src/foo.py`, so the architecture reviewer falls back to a full-diff best-effort review with `architecture.scope_genuinely_matched = false` instead of receiving a properly scoped diff. Glob tokens (already containing `*`) and file-path tokens (not ending in `/`) pass through unchanged.
+
+Take the union of all normalized tokens with any `architecture.path_globs` entries from config — config entries are operator-authored `fnmatch` patterns and always pass through unchanged, whether or not they end in `/`.
 
 Store the result as `architecture_scope_map: list[str]`. An empty list means `architecture` will be skipped this round (see `adversarial-review/references/failure-modes.md` FM-4).
 
