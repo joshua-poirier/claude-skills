@@ -1,6 +1,6 @@
 # adversarial-review/scripts/tests/test_check_target_conflict.py
 import pytest
-from check_target_conflict import check_target_conflict
+from check_target_conflict import _CONFLICT_RE, check_target_conflict
 
 
 def _payload(files):
@@ -36,10 +36,13 @@ CONFLICT_MERGE_TREE = (
 
 
 def _patch_resolve(monkeypatch, ref="origin/main"):
-    monkeypatch.setattr(
-        "check_target_conflict.resolve_base_ref",
-        lambda cli, cfg=".adversarial-review.yaml": ref,
-    )
+    def fake_resolve(cli, cfg=".adversarial-review.yaml"):
+        assert cli is None, (
+            "check_target_conflict must call resolve_base_ref with cli_base=None"
+        )
+        return ref
+
+    monkeypatch.setattr("check_target_conflict.resolve_base_ref", fake_resolve)
 
 
 def test_clean_merge_returns_empty(monkeypatch):
@@ -123,6 +126,19 @@ def test_multiple_conflicts_all_returned(monkeypatch):
         run_merge_tree=lambda ref, root: merge_tree_output,
     )
     assert sorted(f["file"] for f in result) == ["a.py", "b.py"]
+
+
+def test_conflict_re_ignores_non_content_conflict_message():
+    # Regression pin: a rename/delete CONFLICT message doesn't end in
+    # "Merge conflict in <path>", so _CONFLICT_RE must not match it at all
+    # (the old `.*\bin (.+)$` pattern greedily captured trailing garbage
+    # like "origin/main." here — masked in check_target_conflict's output
+    # only because that garbage never matches a real diff_payload path).
+    line = (
+        "CONFLICT (rename/delete): a.txt renamed to b.txt in HEAD, "
+        "but deleted in origin/main."
+    )
+    assert _CONFLICT_RE.match(line) is None
 
 
 def test_pinned_base_ref_does_not_suppress_detection(monkeypatch):

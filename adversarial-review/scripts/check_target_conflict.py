@@ -28,7 +28,7 @@ from collections.abc import Callable
 from check_stale_base_overlap import _anchor_by_path
 from resolve_base_ref import resolve_base_ref
 
-_CONFLICT_RE = re.compile(r"^CONFLICT \([^)]*\): .*\bin (.+)$")
+_CONFLICT_RE = re.compile(r"^CONFLICT \([^)]*\): .*\bMerge conflict in (.+)$")
 # Structured "Conflicted file info" stage line, e.g.:
 #   100644 a29bdeb434d874c9b1d8969c40c42161b03fafdc 1\tf.txt
 # More stable than the free-text CONFLICT message and present for
