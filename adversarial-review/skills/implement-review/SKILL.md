@@ -14,19 +14,21 @@ These constraints are derived from RED analysis. Each addresses a real failure m
 - **Do NOT skip any open issue** — every open issue must have a corresponding verdict in the output file. An issue with no verdict causes the controller to abort the round (`Implementer error: missing verdict for issue(s) <id list>`).
 - **Do NOT publish GitHub comments or interact with the GitHub CLI** — publication is the controller's responsibility.
 - **Do NOT write `prior_issue_actions`** — that is a reviewer-only field.
-- **`root_cause_category: "mergeability-target-conflict"` issues are always `deferred`, never `accepted`/`modified`** — resolving a live merge conflict against another branch's current tip is a human/CI decision (which side to keep, whether to re-test the combined state), not a diff-editing task; auto-resolving it risks silently reverting concurrently-merged sibling work. Use `justification`: `"Merge-conflict resolution against the target branch's tip is a human/CI decision outside automated diff-editing; see issue #320."`
+- **`root_cause_category: "mergeability-target-conflict"` issues have exactly one valid verdict: `deferred`** — never `accepted`, `modified`, or `rejected`. Resolving a live merge conflict against another branch's current tip is a human/CI decision (which side to keep, whether to re-test the combined state), not a diff-editing task; auto-resolving it risks silently reverting concurrently-merged sibling work, and `rejected` is equally wrong since the conflict is a real, deterministic fact, not a declined-to-fix judgment call. Use `justification`: `"Merge-conflict resolution against the target branch's tip is a human/CI decision outside automated diff-editing; see issue #320."`
 
 ---
 
 ## Step 1 — Read open issues
 
-Read the curated issue list provided by the controller: all issues with `status: open`, including `id`, `severity`, `title`, `explanation`, `suggestion`, and `location`.
+Read the curated issue list provided by the controller: all issues with `status: open`, including `id`, `severity`, `root_cause_category`, `title`, `explanation`, `suggestion`, and `location`.
 
 **Critical: Do NOT filter by severity** — all open issues are offered to the implementer regardless of `min_severity`. Severity filtering is the controller's responsibility at convergence time, not here.
 
 ---
 
 ## Step 2 — For each open curated issue, choose a verdict
+
+Before consulting the table below: if `root_cause_category == "mergeability-target-conflict"`, the only valid verdict is `deferred` — skip the table for this issue and use the `justification` given in the Rules section above.
 
 | Verdict | When to use | Required extra fields |
 |---------|-------------|----------------------|
