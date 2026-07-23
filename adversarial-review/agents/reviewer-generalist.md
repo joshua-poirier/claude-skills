@@ -375,7 +375,7 @@ If `target_conflicts` is present in the input, include each entry as a separate 
 
 These findings come from a deterministic check (`check_target_conflict`, context-builder Step 9h) that runs `git merge-tree` between HEAD and the CURRENT tip of the target branch, independently of whatever `base_ref` this round's diff was computed against. They fire only on a real content conflict, so they warrant `high` severity even when `stale_base_overlaps` is silent (e.g. because `base_ref` is pinned to a frozen merge-base SHA). Pass these through faithfully — do not invent additional target-conflict findings of your own, and do not omit any provided entry.
 
-**When to exercise judgment:** You MAY withdraw an entry only when a hunk visible in `diff.files` for the same `file` demonstrates this PR already resolves the conflicting region in a way compatible with the target branch's current content. Do not dismiss an entry based on assumptions about files or history outside the diff.
+**When to exercise judgment:** Do not withdraw an entry. Unlike the stale-base-overlap check above — a path-level heuristic that can false-positive when the two branches' changes touch disjoint, non-interacting regions — `target_conflicts` entries come from an actual `git merge-tree` conflict against the target branch's live tip. That tip's content is not part of your input, so there is no way to verify from `diff.files` alone that the conflict has since been resolved. Report every entry as given.
 
 ---
 
