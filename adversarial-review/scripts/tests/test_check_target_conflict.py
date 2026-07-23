@@ -154,10 +154,14 @@ def test_default_runner_honors_cwd(tmp_path):
 
 
 def test_default_run_shell_binds_repo_root(tmp_path, monkeypatch):
-    # End-to-end: with the default run_shell (not injected), the rev-parse
-    # guard is issued against repo_root. A ref absent in repo_root must make
-    # the guard fail rather than silently pass against the process cwd.
-    _patch_resolve(monkeypatch, ref="refs/heads/nonexistent-branch")
+    # End-to-end regression pin for the repo_root guard binding (issue #320).
+    # `HEAD` resolves in the process cwd (this repo) but NOT in the fresh
+    # empty repo used as repo_root. So this test DISCRIMINATES the fix from
+    # the bug: with cwd=repo_root the guard runs in the empty repo, HEAD is
+    # unresolvable, and it raises (pass); with the old cwd="." bug the guard
+    # runs in the process cwd where HEAD resolves, passes, and no exception
+    # is raised (fail). A ref absent in *both* repos would not discriminate.
+    _patch_resolve(monkeypatch, ref="HEAD")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     with pytest.raises(RuntimeError):
         check_target_conflict(
