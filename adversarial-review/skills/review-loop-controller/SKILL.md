@@ -215,7 +215,8 @@ Include `implementer_changes_this_round` as a top-level sibling of `diff` only w
     "shared_symbols": [...],  // optional, present only if context-builder found cross-file symbols
     "dependency_gaps": [...],  // optional, present only if context-builder found undeclared imports
     "ruff_format_failures": [...],  // optional, present only if context-builder found ruff format --check failures
-    "stale_base_overlaps": [...]  // optional, present only if context-builder found stale-base concurrent overlap
+    "stale_base_overlaps": [...],  // optional, present only if context-builder found stale-base concurrent overlap
+    "target_conflicts": [...]  // optional, present only if context-builder found a target-branch merge conflict
   },
   "implementer_changes_this_round": [...],  // optional; array of file objects (same shape as diff.files) showing exactly the lines the implementer introduced in the previous round
   "changelog_inconsistencies": [...],  // optional, present only if context-builder found inconsistencies
@@ -249,6 +250,8 @@ When including `referenced_skill_docs`, apply these hard controls to each entry'
 `diff.ruff_format_failures` is optional; it is present only when context-builder's Step 9f detected a ruff-format CI gate and found changed Python files that fail `ruff format --check`. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps` — both are optional deterministic enrichments nested inside the `diff` object.
 
 `diff.stale_base_overlaps` is optional; it is present only when context-builder's Step 9g detected that this branch is behind `base_ref` and found at least one path changed by both branches since they diverged. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps` and `diff.ruff_format_failures` — all three are optional deterministic enrichments nested inside the `diff` object.
+
+`diff.target_conflicts` is optional; it is present only when context-builder's Step 9h detected a `git merge-tree` content conflict between this branch and the current tip of the target branch. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps`, `diff.ruff_format_failures`, and `diff.stale_base_overlaps` — all four are optional deterministic enrichments nested inside the `diff` object.
 
 **security input:**
 
