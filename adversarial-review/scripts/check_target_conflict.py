@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import subprocess  # nosec B404
 from collections.abc import Callable
+from functools import partial
 
 from check_stale_base_overlap import _anchor_by_path
 from resolve_base_ref import resolve_base_ref
@@ -36,8 +37,8 @@ _CONFLICT_RE = re.compile(r"^CONFLICT \([^)]*\): .*\bMerge conflict in (.+)$")
 _STAGE_LINE_RE = re.compile(r"^[0-7]{6} [0-9a-f]{7,64} [123]\t(.+)$")
 
 
-def _default_runner(cmd: list[str]) -> str:
-    result = subprocess.run(cmd, capture_output=True, text=True)  # nosec B603 B607
+def _default_runner(cmd: list[str], cwd: str = ".") -> str:
+    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)  # nosec B603 B607
     if result.returncode != 0:
         raise RuntimeError(
             f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
@@ -83,9 +84,10 @@ def check_target_conflict(
         repo_root: Working directory for the `git merge-tree` call.
         run_shell: Optional callable (list[str]) -> str for testing, used for
             the `git rev-parse --verify` existence check. Defaults to
-            subprocess; raises RuntimeError on a non-zero exit (e.g. the
-            target ref is not resolvable locally), consistent with the
-            plugin's "never auto-fetch" policy (FM-1) — the caller is
+            subprocess with `cwd=repo_root`, so the guard checks the same repo
+            `git merge-tree` runs against; raises RuntimeError on a non-zero
+            exit (e.g. the target ref is not resolvable locally), consistent
+            with the plugin's "never auto-fetch" policy (FM-1) — the caller is
             responsible for wrapping this call in try/except.
         run_merge_tree: Optional callable (target_ref, repo_root) ->
             (returncode, stdout) for testing. Defaults to subprocess.
@@ -123,7 +125,13 @@ def check_target_conflict(
     network calls.
     """
     if run_shell is None:
-        run_shell = _default_runner
+        # Bind repo_root as cwd so the rev-parse existence guard checks the
+        # SAME repo `git merge-tree` runs against (issue #320). Without this,
+        # the guard resolves the target ref against the process cwd while
+        # merge-tree runs in repo_root — when the two differ, the guard is
+        # ineffective (a ref present in cwd but absent in repo_root passes the
+        # guard, then merge-tree errors and is swallowed as a clean merge).
+        run_shell = partial(_default_runner, cwd=repo_root)
     if run_merge_tree is None:
         run_merge_tree = _default_merge_tree_runner
 

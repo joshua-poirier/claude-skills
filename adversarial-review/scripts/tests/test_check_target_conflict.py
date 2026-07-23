@@ -1,6 +1,8 @@
 # adversarial-review/scripts/tests/test_check_target_conflict.py
+import subprocess
+
 import pytest
-from check_target_conflict import _CONFLICT_RE, check_target_conflict
+from check_target_conflict import _CONFLICT_RE, _default_runner, check_target_conflict
 
 
 def _payload(files):
@@ -139,6 +141,30 @@ def test_conflict_re_ignores_non_content_conflict_message():
         "but deleted in origin/main."
     )
     assert _CONFLICT_RE.match(line) is None
+
+
+def test_default_runner_honors_cwd(tmp_path):
+    # The rev-parse existence guard must run in repo_root, not the process
+    # cwd (issue #320): merge-tree uses cwd=repo_root, so the guard has to
+    # check the same repo or it protects the wrong one. This pins that
+    # _default_runner passes cwd through to subprocess.
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    top = _default_runner(["git", "rev-parse", "--show-toplevel"], cwd=str(tmp_path))
+    assert top.endswith(tmp_path.name)
+
+
+def test_default_run_shell_binds_repo_root(tmp_path, monkeypatch):
+    # End-to-end: with the default run_shell (not injected), the rev-parse
+    # guard is issued against repo_root. A ref absent in repo_root must make
+    # the guard fail rather than silently pass against the process cwd.
+    _patch_resolve(monkeypatch, ref="refs/heads/nonexistent-branch")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    with pytest.raises(RuntimeError):
+        check_target_conflict(
+            _payload([]),
+            repo_root=str(tmp_path),
+            run_merge_tree=lambda ref, root: CLEAN_MERGE_TREE,
+        )
 
 
 def test_pinned_base_ref_does_not_suppress_detection(monkeypatch):
