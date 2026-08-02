@@ -175,7 +175,7 @@ Skip directly to Phase 1 (the block below does not apply).
 
 ### Evaluate the gate
 
-If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 200`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below:
+If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 200`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below. Substitute `<allow_large>` as the Python literal `True`/`False`, not the JSON boolean `run.json` stores it as (`true`/`false` would raise `NameError` and fall through to fail-open):
 
 ```bash
 python3 -c "
