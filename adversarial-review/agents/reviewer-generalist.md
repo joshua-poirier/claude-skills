@@ -1471,8 +1471,9 @@ ending, not a no-op — unless the caller passes `newline=""` to disable the tra
 **Trigger conditions — flag when all of the following hold:**
 1. The diff writes CRLF-bearing content to a file via a text-mode API without `newline=""`
    (`newline="\n"` also disables translation and is equally exempt), in either form:
-   (a) an explicit string `s` written via `Path.write_text(s, ...)`, or `open(path, "w", ...)`
-       / `open(path, "wt", ...)` followed by a `.write(s)` call; or
+   (a) an explicit string `s` written via `Path.write_text(s, ...)`, or `open(path, ...)` /
+       `path.open(...)` in any text write mode (`"w"`, `"wt"`, `"a"`, `"at"`, `"w+"`, `"x"` —
+       append translates newlines exactly as write does) followed by a `.write(s)` call; or
    (b) `csv.writer(f)` / `csv.DictWriter(f, ...)` constructed directly from a text-mode file
        object opened without `newline=""`, followed by `.writerow(...)` / `.writerows(...)` —
        CRLF translation happens inside the `csv` module's internal writes to `f`, with no
@@ -1485,8 +1486,9 @@ ending, not a no-op — unless the caller passes `newline=""` to disable the tra
    `csv.DictWriter` building a string via `io.StringIO`, which emit `\r\n` row terminators by
    default; an HTTP response body; a value read from or documented as a Windows-authored
    template) rather than assembled purely with `"\n".join(...)` or an f-string with no CRLF
-   source. Form (b) satisfies this condition by construction, since `csv.writer`/
-   `csv.DictWriter` always emit `\r\n` row terminators.
+   source. For form (b), `csv.writer`/`csv.DictWriter` emit `\r\n` row terminators only by
+   default (the `excel` dialect) — check the writer's arguments: `dialect="unix"` or an
+   explicit `lineterminator="\n"` emits bare `\n`, leaving nothing to double-translate.
 3. The diff itself establishes that the real execution target for this code path is Windows —
    a docstring, comment, or a host/platform gate (e.g. `if sys.platform != "win32": raise ...`,
    an `--execute` flag documented as Windows-only) visible in `diff.files`. The declaration
@@ -1494,14 +1496,13 @@ ending, not a no-op — unless the caller passes `newline=""` to disable the tra
    whole diff for it, including `SKILL.md`, README/docs prose, and test docstrings. In the
    live case below, the writing module named no platform at all — the Windows target was
    declared in sibling diff files. Do not infer the target platform from the reviewer's own
-   host or from CI configuration — CI running on
-   POSIX proves nothing about the code's declared target, and a "correct on POSIX" text-mode
-   write can still be wrong on the platform the code is contractually meant to run on. This
-   condition is intentionally diff-local: if the Windows target is declared only in an
-   un-diffed `SKILL.md` or other file outside `diff.files` (common when an earlier PR
-   authored that declaration and this diff only adds the write call), condition 3 is not
-   satisfied and the finding is correctly omitted — an accepted coverage limitation, not an
-   exception to Rule 1.
+   host or from CI configuration — CI running on POSIX proves nothing about the code's
+   declared target, and a "correct on POSIX" text-mode write can still be wrong on the
+   platform the code is contractually meant to run on. This condition is intentionally
+   diff-local: if the Windows target is declared only in a file that is *not* in `diff.files`
+   (common when an earlier PR authored that declaration and this diff only adds the write
+   call), condition 3 is not satisfied and the finding is correctly omitted — an accepted
+   coverage limitation, not an exception to Rule 1.
 
 **Worked example (issue #340 / Lubricate-AI/oasis-montaj-skills#99):**
 
@@ -1538,6 +1539,8 @@ file will wrongly omit this finding. Report:
 - The written string has no plausible CRLF-emitting source in the diff — content assembled
   with `"\n".join(...)`, f-strings with no CRLF input, or JSON/YAML serializers that emit
   bare `\n`.
+- The `csv` writer is constructed with `dialect="unix"` or `lineterminator="\n"` — those emit
+  bare `\n` row terminators, so there is no pre-existing `\r\n` to double-translate.
 - The diff does not establish a Windows-specific execution target — a generic
   cross-platform script or library function with no host gate, docstring, or flag naming
   Windows. Do not flag merely because the reviewer's own host, or the repo's CI, happens to
@@ -1547,7 +1550,7 @@ file will wrongly omit this finding. Report:
 - Reading a file in text mode (`open(path, "r")`) — out of scope for this check, which is
   write-side only. Read-side universal-newline translation *does* rewrite `\r\n` (including
   inside quoted CSV fields, which is why the `csv` docs require `newline=""` on readers too),
-  but that is a distinct issue this check does not cover — do not report it here.
+  but that is a distinct issue this check does not cover — do not report it under this check.
 
 **Severity:** `medium` by default; escalate to `high` when the diff shows the corrupted
 output feeds a downstream consumer where malformed rows would silently corrupt a security-,

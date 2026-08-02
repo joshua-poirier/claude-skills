@@ -121,7 +121,8 @@ def test_generalist_crlf_requires_diff_determinable_platform_target() -> None:
         "the guidance must require the Windows target to be determinable from "
         "the diff, not assumed because CI runs POSIX (issue #340)"
     )
-    assert "any** file in `diff.files`" in section, (
+    # Markup-insensitive: emphasis around "any" is cosmetic, the clause is not.
+    assert re.search(r"may live in \W*any\W* file in `diff\.files`", section), (
         "the guidance must state the Windows declaration may live in any file in "
         "diff.files, not just the file containing the write (issue #340)"
     )
@@ -134,6 +135,34 @@ def test_generalist_crlf_do_not_flag_list_present() -> None:
     assert "Do NOT flag" in section, (
         "the CRLF guidance must include a 'Do NOT flag' list of false-positive "
         "guardrails (issue #340)"
+    )
+    # The header alone is not the guardrail — pin each bullet's substance, or the
+    # whole list can be deleted while this test stays green.
+    guardrails = {
+        'newline="\\n"': 'newline="\\n" is equally exempt (it disables translation)',
+        "write_bytes": "binary-mode writes are excluded",
+        'dialect="unix"': "csv writers emitting bare \\n are excluded",
+        "write-side only": "read-side text mode is out of scope for this check",
+        "cross-platform": "code with no diff-established Windows target is excluded",
+    }
+    for needle, why in guardrails.items():
+        assert needle in section, (
+            f"the CRLF 'Do NOT flag' list must state that {why} (issue #340)"
+        )
+
+
+def test_generalist_crlf_suggestion_flags_write_text_version_floor() -> None:
+    """`Path.write_text` gained `newline=` in 3.10; suggesting it on 3.9 raises."""
+    text = _read(GENERALIST)
+    section = _extract_subsection(text, HEADING)
+    assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
+    assert "3.10" in section and "TypeError" in section, (
+        "the suggestion must warn that Path.write_text(newline=) requires Python "
+        "3.10+ and raises TypeError on older targets (issue #340)"
+    )
+    assert 'open(path, "w", encoding="utf-8", newline="")' in section, (
+        "the suggestion must give the open(..., newline='') fallback for targets "
+        "older than 3.10 (issue #340)"
     )
 
 
