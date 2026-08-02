@@ -136,19 +136,65 @@ def test_generalist_crlf_do_not_flag_list_present() -> None:
         "the CRLF guidance must include a 'Do NOT flag' list of false-positive "
         "guardrails (issue #340)"
     )
-    # The header alone is not the guardrail — pin each bullet's substance, or the
-    # whole list can be deleted while this test stays green.
+    # The header alone is not the guardrail — pin each bullet's substance. Scoped to
+    # the list itself: several needles also appear in the trigger conditions, so a
+    # whole-section search would let individual bullets be deleted silently.
+    block = section.split("**Do NOT flag:**", 1)[1].split("**Severity:**")[0]
     guardrails = {
         'newline="\\n"': 'newline="\\n" is equally exempt (it disables translation)',
         "write_bytes": "binary-mode writes are excluded",
+        "no plausible CRLF-emitting source": "LF-only content is excluded",
         'dialect="unix"': "csv writers emitting bare \\n are excluded",
         "write-side only": "read-side text mode is out of scope for this check",
         "cross-platform": "code with no diff-established Windows target is excluded",
     }
     for needle, why in guardrails.items():
-        assert needle in section, (
+        assert needle in block, (
             f"the CRLF 'Do NOT flag' list must state that {why} (issue #340)"
         )
+
+
+def test_generalist_crlf_condition2_qualifies_csv_dialect_default() -> None:
+    """csv writers emit \\r\\n only by default — `dialect="unix"` emits bare \\n.
+
+    An earlier revision said "always ... by construction", which told the reviewer
+    to assert the CRLF precondition without inspecting the writer's arguments.
+    """
+    text = _read(GENERALIST)
+    section = _extract_subsection(text, HEADING)
+    assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
+    cond2 = section.split("2. The content plausibly", 1)[-1].split("\n3. ")[0]
+    assert "the `excel` dialect" in cond2 and "lineterminator=" in cond2, (
+        "condition 2 must qualify csv \\r\\n emission as the excel-dialect default "
+        "and tell the reviewer to check the writer's arguments (issue #340)"
+    )
+    assert "always" not in cond2, (
+        "condition 2 must not claim csv writers *always* emit \\r\\n (issue #340)"
+    )
+
+
+def test_generalist_crlf_covers_append_and_path_open() -> None:
+    """Append and `Path.open` translate newlines exactly as `open(path, "w")` does."""
+    text = _read(GENERALIST)
+    section = _extract_subsection(text, HEADING)
+    assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
+    for needle in ('`"a"`', '`"at"`', "path.open("):
+        assert needle in section, (
+            f"trigger 1 must cover {needle} — enumerating only w/wt reads as "
+            "exhaustive and silently drops append (issue #340)"
+        )
+
+
+def test_generalist_crlf_worked_example_present() -> None:
+    text = _read(GENERALIST)
+    section = _extract_subsection(text, HEADING)
+    assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
+    # Needle unique to the code block: `write_text(csv_seed` also appears in the
+    # `suggestion` bullet, so it would not detect deletion of the example itself.
+    assert "build_csv_seed(variant)" in section, (
+        "the CRLF guidance must keep the worked example from the live miss "
+        "(issue #340 / oasis-montaj-skills#99)"
+    )
 
 
 def test_generalist_crlf_suggestion_flags_write_text_version_floor() -> None:
@@ -170,8 +216,13 @@ def test_generalist_crlf_specifies_medium_severity() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
-    assert "`medium`" in section, (
+    # Anchored on the Severity paragraph — a bare "`medium`" is also satisfied by
+    # the worked example's severity bullet, leaving the escalation rule unpinned.
+    assert "**Severity:** `medium`" in section, (
         "the CRLF guidance must specify medium severity (issue #340)"
+    )
+    assert "`high`" in section, (
+        "the CRLF guidance must keep the high-severity escalation rule (issue #340)"
     )
 
 

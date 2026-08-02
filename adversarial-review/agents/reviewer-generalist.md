@@ -207,9 +207,10 @@ Report the following categories of finding:
   "Invariant-Enforcing Test Assertion Probing" under Edge Case Guidance for the worked
   example and false-positive guardrails.
 - **Windows CRLF double-translation on text-mode writes** — when the diff writes string
-  content that already contains `\r\n` line endings (produced by, e.g., the `csv` module,
-  an HTTP response body, or a Windows-authored template) to disk via a text-mode API
-  (`pathlib.Path.write_text(...)`, `open(path, "w", ...)`) without `newline=""`, and the
+  content that already contains `\r\n` line endings (produced by, e.g., the `csv` module or
+  a Windows-authored template) to disk via a text-mode API (`pathlib.Path.write_text(...)`,
+  `open(path, "w", ...)`, or a `csv.writer` built on a text-mode filehandle) without
+  `newline=""`, and the
   diff itself establishes that the real execution target is Windows, flag the missing
   `newline=""` — on Windows, text-mode write translates every `\n` to `\r\n`, so each
   existing `\r\n` becomes `\r\r\n`. See "Windows CRLF Double-Translation on Text-Mode
@@ -1473,7 +1474,9 @@ ending, not a no-op — unless the caller passes `newline=""` to disable the tra
    (`newline="\n"` also disables translation and is equally exempt), in either form:
    (a) an explicit string `s` written via `Path.write_text(s, ...)`, or `open(path, ...)` /
        `path.open(...)` in any text write mode (`"w"`, `"wt"`, `"a"`, `"at"`, `"w+"`, `"x"` —
-       append translates newlines exactly as write does) followed by a `.write(s)` call; or
+       append translates newlines exactly as write does) followed by a `.write(s)` /
+       `.writelines(...)` call or `print(s, file=f)` — all three go through the same
+       translation; or
    (b) `csv.writer(f)` / `csv.DictWriter(f, ...)` constructed directly from a text-mode file
        object opened without `newline=""`, followed by `.writerow(...)` / `.writerows(...)` —
        CRLF translation happens inside the `csv` module's internal writes to `f`, with no
@@ -1484,9 +1487,10 @@ ending, not a no-op — unless the caller passes `newline=""` to disable the tra
 2. The content plausibly already contains `\r\n` before translation. For form (a), the diff
    shows `s` produced by a CRLF-emitting source (the `csv` module's `csv.writer`/
    `csv.DictWriter` building a string via `io.StringIO`, which emit `\r\n` row terminators by
-   default; an HTTP response body; a value read from or documented as a Windows-authored
-   template) rather than assembled purely with `"\n".join(...)` or an f-string with no CRLF
-   source. For form (b), `csv.writer`/`csv.DictWriter` emit `\r\n` row terminators only by
+   default; a response body serving a CRLF-authored text file; a value read from or
+   documented as a Windows-authored template) rather than assembled purely with
+   `"\n".join(...)` or an f-string with no CRLF source. A generic HTTP/JSON response body is
+   *not* sufficient on its own — HTTP framing is CRLF, bodies usually are not. For form (b), `csv.writer`/`csv.DictWriter` emit `\r\n` row terminators only by
    default (the `excel` dialect) — check the writer's arguments: `dialect="unix"` or an
    explicit `lineterminator="\n"` emits bare `\n`, leaving nothing to double-translate.
 3. The diff itself establishes that the real execution target for this code path is Windows —
@@ -1534,8 +1538,8 @@ file will wrongly omit this finding. Report:
 - `location.file`: the file containing the `write_text`/`open` call, in `diff.files`.
 
 **Do NOT flag:**
-- The write already passes `newline=""` or `newline="\n"` (or opens in binary mode and
-  encodes/writes bytes directly).
+- The write already passes `newline=""` or `newline="\n"`, or goes through a binary-mode API
+  (`open(path, "wb")`, `Path.write_bytes`) — binary writes never translate newlines.
 - The written string has no plausible CRLF-emitting source in the diff — content assembled
   with `"\n".join(...)`, f-strings with no CRLF input, or JSON/YAML serializers that emit
   bare `\n`.
