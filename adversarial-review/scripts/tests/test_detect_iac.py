@@ -2,6 +2,7 @@ from detect_iac import detect_iac, detect_iac_prompt_modified
 
 # --- helpers ---
 
+
 def _payload(files):
     return {"base_ref": "origin/main", "round": 1, "files": files}
 
@@ -10,13 +11,19 @@ def _file(path, hunk_lines=None):
     return {
         "path": path,
         "side": "new",
-        "hunks": [{"start_line": 1, "end_line": max(1, len(hunk_lines or [])),
-                   "content": hunk_lines or ["line"]}],
+        "hunks": [
+            {
+                "start_line": 1,
+                "end_line": max(1, len(hunk_lines or [])),
+                "content": hunk_lines or ["line"],
+            }
+        ],
         "renamed_from": None,
     }
 
 
 # --- Terraform ---
+
 
 def test_tf_extension_detected():
     assert detect_iac(_payload([_file("terraform/main.tf")])) is True
@@ -31,6 +38,7 @@ def test_tf_json_extension_detected():
 
 
 # --- Pulumi ---
+
 
 def test_pulumi_yaml_root_detected():
     assert detect_iac(_payload([_file("pulumi.yaml")])) is True
@@ -54,6 +62,7 @@ def test_pulumi_stack_config_detected():
 
 # --- CloudFormation ---
 
+
 def test_cf_yaml_with_template_format_version_detected():
     lines = ["AWSTemplateFormatVersion: '2010-09-09'", "Resources:"]
     assert detect_iac(_payload([_file("stack.yaml", lines)])) is True
@@ -75,6 +84,7 @@ def test_cf_json_with_type_marker_no_afv_detected():
 
 
 # --- Non-IaC ---
+
 
 def test_python_file_not_detected():
     assert detect_iac(_payload([_file("src/main.py")])) is False
@@ -105,6 +115,7 @@ def test_multiple_files_none_is_iac():
 
 
 # --- reviewer-iac.md prompt-modified trigger ---
+
 
 def test_reviewer_iac_prompt_file_detected():
     files = [_file("adversarial-review/agents/reviewer-iac.md")]
@@ -140,22 +151,33 @@ def test_reviewer_iac_prompt_deletion_not_detected():
     # Pure deletion: normalize_diff.py represents it as {"path": <old path>,
     # "side": "old", ...} — there are no changed lines left to check AWS
     # claims against, so deletion must not trigger prompt-content mode.
-    files = [{
-        "path": "adversarial-review/agents/reviewer-iac.md",
-        "side": "old",
-        "hunks": [],
-        "renamed_from": None,
-    }]
+    files = [
+        {
+            "path": "adversarial-review/agents/reviewer-iac.md",
+            "side": "old",
+            "hunks": [],
+            "renamed_from": None,
+        }
+    ]
     assert detect_iac_prompt_modified(_payload(files)) is False
 
 
 def test_reviewer_iac_prompt_rename_detected():
     # Rename + content edit in the same commit: normalize_diff.py sets
     # `path` to the NEW path and stashes the old path in `renamed_from`.
-    files = [{
-        "path": "adversarial-review/agents/reviewer-iac-renamed.md",
-        "side": "new",
-        "hunks": [{"start_line": 1, "end_line": 1, "content": ["line"]}],
-        "renamed_from": "adversarial-review/agents/reviewer-iac.md",
-    }]
+    files = [
+        {
+            "path": "adversarial-review/agents/reviewer-iac-renamed.md",
+            "side": "new",
+            "hunks": [{"start_line": 1, "end_line": 1, "content": ["line"]}],
+            "renamed_from": "adversarial-review/agents/reviewer-iac.md",
+        }
+    ]
     assert detect_iac_prompt_modified(_payload(files)) is True
+
+
+def test_prompt_modified_still_excludes_iac_ci_sibling_after_delegation():
+    # Regression guard for the detect_prompt_modified.py refactor (issue #302):
+    # the wrapper must still exclude the iac_ci sibling.
+    files = [_file("adversarial-review/agents/reviewer-iac-ci.md")]
+    assert detect_iac_prompt_modified(_payload(files)) is False
