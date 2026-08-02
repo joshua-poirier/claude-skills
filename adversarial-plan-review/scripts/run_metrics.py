@@ -40,6 +40,7 @@ _VALID_OUTCOMES = {
         "revised",
         "no-findings",
         "dry-run",
+        "decompose-required",
     },
 }
 
