@@ -1,6 +1,8 @@
 import re
 from typing import TYPE_CHECKING
 
+from detect_prompt_modified import AGENT_PROMPT_PATHS, detect_prompt_modified
+
 if TYPE_CHECKING:
     from normalize_diff import DiffPayload
 
@@ -21,11 +23,7 @@ def detect_iac(diff_payload: "DiffPayload") -> bool:
 
 
 def _is_terraform(path: str) -> bool:
-    return (
-        path.endswith(".tf")
-        or path.endswith(".tfvars")
-        or path.endswith(".tf.json")
-    )
+    return path.endswith(".tf") or path.endswith(".tfvars") or path.endswith(".tf.json")
 
 
 def _is_pulumi(path: str) -> bool:
@@ -49,23 +47,17 @@ def _is_cloudformation(path: str, file_entry: dict) -> bool:
     return False
 
 
-_IAC_REVIEWER_PROMPT_PATH = "adversarial-review/agents/reviewer-iac.md"
+_IAC_REVIEWER_PROMPT_PATH = AGENT_PROMPT_PATHS[
+    "iac"
+]  # kept for any external readers of this name
 
 
 def detect_iac_prompt_modified(diff_payload: "DiffPayload") -> bool:
     """Return True if the diff modifies reviewer-iac's own prompt file.
 
-    Exact-path match only (not a glob) so this never matches the sibling
-    reviewer-iac-ci.md prompt, which is a distinct reviewer gated by its
-    own iac_ci_detected flag. reviewer-iac-ci.md has the identical gap
-    (see issue #196 scope notes) but generalizing this detector to cover
-    it is deferred to a follow-up issue; not handled here.
+    Thin backward-compatible wrapper over the generalized
+    detect_prompt_modified() (issue #302) — kept as its own public function
+    because context-builder Step 5b and test_detect_iac.py call it directly
+    by this name. Exact-path match only (not a glob), rename-from-aware.
     """
-    for file_entry in diff_payload.get("files", []):
-        if file_entry.get("side") == "old":
-            continue  # pure deletion — no changed lines to check
-        if file_entry.get("path") == _IAC_REVIEWER_PROMPT_PATH:
-            return True
-        if file_entry.get("renamed_from") == _IAC_REVIEWER_PROMPT_PATH:
-            return True
-    return False
+    return "iac" in detect_prompt_modified(diff_payload, AGENT_PROMPT_PATHS)

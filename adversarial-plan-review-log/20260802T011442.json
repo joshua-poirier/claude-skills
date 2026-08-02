@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "run_id": "20260802T011442",
+  "ts": "2026-08-02T01:43:11Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/tallinn-v1/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 1,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 12,
+      "by_severity": {
+        "critical": 1,
+        "high": 5,
+        "medium": 5,
+        "low": 1,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 10,
+      "modified": 2,
+      "rejected": 0,
+      "deferred": 0
+    }
+  }
+}

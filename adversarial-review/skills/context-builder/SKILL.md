@@ -184,6 +184,21 @@ Files that trigger `iac_detected = true`:
 - Any file named `pulumi.yaml` or `Pulumi.yaml` (Pulumi project file, at any directory depth), or matching `Pulumi.<stack>.yaml` (Pulumi stack config)
 - Any `.yaml`, `.yml`, or `.json` file whose hunk content contains `AWSTemplateFormatVersion`, `Type: AWS::` (YAML), or `"Type": "AWS::` (JSON) (CloudFormation)
 
+Next, resolve:
+
+```
+<base_dir>/../../scripts/detect_prompt_modified.py
+```
+
+Use the Read tool to confirm the file exists. If not found, set `prompt_modified_reviewers = []` and continue — enrichment only, not a hard gate.
+
+Call `detect_prompt_modified(diff_payload, AGENT_PROMPT_PATHS)` once, with the **full** seven-key map (importing `AGENT_PROMPT_PATHS` from the same script). Call the sorted result `modified_prompt_names`. Two separate values are derived from it — a narrow dispatch signal and a wider structural-check candidate set:
+
+- `prompt_modified_reviewers` = the members of `modified_prompt_names` that are in `{"generalist", "security", "architecture", "iac", "iac_ci"}`. This is the dispatch signal consumed downstream by `review-loop-controller/SKILL.md` Step A3, and it is always a subset of those five. `meta_critic` must be excluded because nothing downstream reads it — meta-critic's self-check reads `diff.files[]` directly, it needs no membership signal — and `post_apply_generalist` must be excluded because it is never dispatched against the main PR diff at all (its `review_mode` flag is computed separately in Phase C4 against the implementer's fix-diff). Including either would put a name in a dispatch-gating list that has no dispatch to gate. This generalizes `iac_prompt_modified` (issue #196) to five of the seven agent prompt files (issue #302).
+- `defense_check_names` = **all** of `modified_prompt_names`, including `meta_critic` and `post_apply_generalist`. Deliberately wider than the dispatch signal: whether a prompt file's self-defense text survived a diff is a content question about the file, entirely independent of whether that agent is dispatched this round. For `post_apply_generalist` this is the *only* main-round coverage that exists — a PR that strips its defense text with no later implementer round re-touching the file is invisible to both Phase C4 and Phase D, which compute against the implementer micro-diff rather than the PR diff.
+
+Next, compute `prompt_defense_missing` (the structural, self-report-independent check). For each name in `defense_check_names`, use the Read tool to read that name's current file content (path from `AGENT_PROMPT_PATHS`), build a `file_contents: dict[str, str]` mapping of name to that content, and call `detect_prompt_defense_missing(defense_check_names, DEFENSE_ANCHOR_PHRASES, file_contents)` (importing `DEFENSE_ANCHOR_PHRASES` from the same script). Store the sorted list result as `prompt_defense_missing`. **If a name's file cannot be read, omit that name from `file_contents` — do not drop it from `defense_check_names`.** `detect_prompt_defense_missing` fails closed on a name with no content and reports it as defense-missing, which is the correct outcome: a prompt file the diff just touched that can no longer be read (e.g. the diff renamed it away, which `detect_prompt_modified` reports via `renamed_from`) is the strongest possible defense-removal signal, not a reason to stay silent. If `detect_prompt_modified.py` was not found above, set both `prompt_modified_reviewers = []` and `prompt_defense_missing = []` and continue — same enrichment-only fallback.
+
 ## Step 5c — Detect Terraform-in-CI condition
 
 Determine whether the diff contains both Terraform files and GitHub Actions workflow files referencing Terraform — the precondition for cross-boundary IaC/CI checks.
@@ -517,6 +532,8 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "security_path_globs": [...],
   "iac_detected": true,
   "iac_prompt_modified": false,
+  "prompt_modified_reviewers": [],
+  "prompt_defense_missing": [],
   "iac_ci_detected": true,
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"],
   "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." }
@@ -534,6 +551,8 @@ The `iac_detected` field is always present (true or false). It is never omitted.
 The `iac_prompt_modified` field is always present (true or false). It is never omitted.
 
 The `iac_ci_detected` field is always present (true or false). It is never omitted.
+
+The `prompt_modified_reviewers` field is always present (a list, possibly empty, subset of `{"generalist", "security", "architecture", "iac", "iac_ci"}`). It is never omitted. `prompt_defense_missing` is always present (a list, possibly empty, subset of the seven `AGENT_PROMPT_PATHS` names — the `defense_check_names` set computed in Step 5b, deliberately WIDER than `prompt_modified_reviewers`: `meta_critic` and `post_apply_generalist` can both appear here, and for `post_apply_generalist` this is its only main-round coverage. Do not filter them back out) — see `agents/meta-critic.md` §Structural defense-removal escalation.
 
 The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
 
