@@ -52,7 +52,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    - `architecture` = `sonnet`
    - `iac` = `sonnet`
    - `iac_ci` = `sonnet`  ← agent file is `reviewer-iac-ci.md`; config key underscore becomes hyphen in the filename (same convention as `meta_critic` → `meta-critic.md`)
-   - `meta_critic` = `opus`  ← snake_case config key; the agent file is `meta-critic.md` (hyphen) but config keys follow the project's snake_case convention throughout
+   - `meta_critic` = `sonnet`  ← snake_case config key; the agent file is `meta-critic.md` (hyphen) but config keys follow the project's snake_case convention throughout
 
    If the `models` key is partially present, missing keys fall back to built-in defaults individually — do not replace the whole block.
 
