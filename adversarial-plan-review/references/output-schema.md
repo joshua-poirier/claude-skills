@@ -256,9 +256,12 @@ plugin.
 **Field notes:**
 
 - `tokens` is reserved (always `null` in schema_version 1).
-- `agent_dispatches` = triage (1) + N specialist reviewers + meta-critic (1) +
-  plan-reviser (1). On a `no-findings` or `dry-run` outcome the plan-reviser
-  does not run, so it is not counted.
+- `agent_dispatches` = estimator (1) + triage (1) + N specialist reviewers +
+  meta-critic (1) + plan-reviser (1). The estimator runs unconditionally
+  before Phase 1 on every invocation, so its dispatch is counted on every
+  outcome. On a `no-findings` or `dry-run` outcome the plan-reviser does not
+  run, so it is not counted. On `decompose-required`, only the estimator ran
+  (see below).
 - `verdicts` is `null` for the `no-findings` and `dry-run` outcomes (the
   plan-reviser never ran); it is an object only for `revised`.
 - `outcome` mapping: `revised` = Phase 4 completed; `no-findings` =

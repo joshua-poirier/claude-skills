@@ -115,9 +115,9 @@ Set field values from parsed arguments:
 - `allow_large`: `true` if `--allow-large` was passed, else `false`
 
 Also initialise `agent_dispatches = 0` — a session-local integer incremented by
-1 immediately before each Agent dispatch this orchestrator makes (the triage
-agent, each Phase 2 specialist reviewer, the meta-critic, and the plan-reviser).
-It is written to the run-metrics record at the terminal exit.
+1 immediately before each Agent dispatch this orchestrator makes (the estimator,
+the triage agent, each Phase 2 specialist reviewer, the meta-critic, and the
+plan-reviser). It is written to the run-metrics record at the terminal exit.
 
 ---
 
