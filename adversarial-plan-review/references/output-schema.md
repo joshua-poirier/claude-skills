@@ -195,9 +195,12 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
   "mode": "apply | dry-run",
   "current_round": "integer",
   "max_rounds": "integer — round cap for this run",
-  "reviewers": "array of strings — reviewer names active for this run (e.g. [\"completeness\", \"risk\"])"
+  "reviewers": "array of strings — reviewer names active for this run (e.g. [\"completeness\", \"risk\"])",
+  "allow_large": "boolean — true if --allow-large was passed"
 }
 ```
+
+The Step 6 gate threshold is a fixed constant (200), not user-configurable; see `adversarial-plan-review/scripts/gate.py`.
 
 ### ledger.json
 
@@ -225,9 +228,17 @@ plugin.
   "ts": "2026-06-04T14:35:10Z",
   "plugin": "adversarial-plan-review",
   "mode": "apply | dry-run",
-  "outcome": "revised | no-findings | dry-run",
+  "outcome": "revised | no-findings | dry-run | decompose-required",
   "tokens": null,
   "detail": {
+    "gate": {
+      "estimated_loc_total": 340,
+      "threshold": 200,
+      "allow_large": false,
+      "gated": true,
+      "overridden": false,
+      "estimator_failed": false
+    },
     "plan_path": "/abs/plan.md",
     "reviewers_configured": ["completeness", "feasibility", "alternatives", "scope", "risk"],
     "skipped_reviewers": [],
@@ -251,6 +262,40 @@ plugin.
 - `verdicts` is `null` for the `no-findings` and `dry-run` outcomes (the
   plan-reviser never ran); it is an object only for `revised`.
 - `outcome` mapping: `revised` = Phase 4 completed; `no-findings` =
-  empty-findings guard; `dry-run` = `--dry-run` exit after Phase 3.
-- Emitted at all three terminal exits (empty-findings, dry-run, post-Phase-4),
-  exactly once per run.
+  empty-findings guard; `dry-run` = `--dry-run` exit after Phase 3;
+  `decompose-required` = Step 6 gate halted the run before Phase 1.
+- Emitted at all four terminal exits (empty-findings, dry-run, post-Phase-4,
+  gate-halted), exactly once per run.
+- `detail.gate` is present on **every** outcome (including
+  `decompose-required`), not only when gated — it always records what Step 6
+  decided.
+- `detail.gate.estimated_loc_total` is `null` when `estimator_failed` is
+  `true` (no estimate was produced).
+- On `decompose-required`, `agent_dispatches` = 1 (the estimator only —
+  Phases 1-4 never ran), `reviewers_configured` is still the configured list
+  from `run.json`, `skipped_reviewers` = `[]`, `triage_findings` = `0`,
+  `issue_counts.total` = `0` (all severities `0`), `verdicts` = `null`.
+
+---
+
+## 7. Estimator Output (Step 6 gate signal)
+
+The estimator agent (`adversarial-plan-review:estimator`) produces a change-size signal vector, dispatched once per run before Phase 1.
+
+```json
+{
+  "estimated_loc_total": 340,
+  "tasks": [
+    {
+      "task": "Task 3: Implement auth middleware",
+      "estimated_loc": 180,
+      "files": ["src/auth/middleware.py"]
+    }
+  ]
+}
+```
+
+**Rules:**
+
+- The estimator does not compute `gated` or `overridden` — that decision belongs to the controller (see `adversarial-plan-review/scripts/gate.py::evaluate_gate`), applied against the fixed threshold (200) and `run.json`'s `allow_large`.
+- `tasks`, sorted by `estimated_loc` descending, is what the controller prints as split candidates in the `decompose-required` terminal state.
