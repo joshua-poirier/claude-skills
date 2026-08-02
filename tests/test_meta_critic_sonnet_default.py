@@ -12,6 +12,7 @@ to `sonnet` in both places the default is documented:
 A future edit reverting either location to `opus` (or letting the two drift)
 regresses the SI-2 cost win silently; this test catches it in CI.
 """
+
 from __future__ import annotations
 
 import re
@@ -31,11 +32,11 @@ def _read(path: Path) -> str:
 
 def test_controller_built_in_default_is_sonnet() -> None:
     text = _read(CONTROLLER_SKILL)
-    assert re.search(r"`meta_critic`\s*=\s*`sonnet`", text), (
+    assert re.search(r"`meta_critic`[ \t]*=[ \t]*`sonnet`", text), (
         "review-loop-controller/SKILL.md must document the meta_critic "
         "built-in default as sonnet (issue #177)"
     )
-    assert not re.search(r"`meta_critic`\s*=\s*`opus`", text), (
+    assert not re.search(r"`meta_critic`[ \t]*=[ \t]*`opus`", text), (
         "review-loop-controller/SKILL.md must not still document meta_critic's "
         "built-in default as opus (issue #177)"
     )
@@ -43,9 +44,9 @@ def test_controller_built_in_default_is_sonnet() -> None:
 
 def test_readme_example_config_is_sonnet() -> None:
     text = _read(README)
-    assert re.search(r"meta_critic:\s*sonnet", text), (
+    assert re.search(r"meta_critic:[ \t]*sonnet", text), (
         "README.md example config must show meta_critic: sonnet (issue #177)"
     )
-    assert not re.search(r"meta_critic:\s*opus", text), (
+    assert not re.search(r"meta_critic:[ \t]*opus", text), (
         "README.md example config must not still show meta_critic: opus (issue #177)"
     )
