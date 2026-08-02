@@ -200,11 +200,11 @@ This page summarises the responsibility, constraints, and interface of every age
   diff,
   reviewer_outputs[],
   skipped_reviewers[],
-  prompt_defense_missing[]   // always present, list (possibly empty); unfiltered pass-through from context-builder
+  prompt_defense_missing[]   // always present, list (possibly empty); main-round: unfiltered pass-through from context-builder. Phase D: recomputed by the controller from the D2 micro-diff (context-builder is not re-run there) — see review-loop-controller D5.
 }
 ```
 
-**Note:** `diff` here is always the round's full, unfiltered diff (never scope-filtered), so meta-critic self-triggers its own prompt-content self-review whenever `meta-critic.md` itself appears in `diff.files[]` — no input flag involved (see `agents/meta-critic.md` §Prompt-content self-review). Independently, `prompt_defense_missing` names any of this round's `prompt_modified_reviewers` whose current on-disk prompt file no longer contains its fixed self-defense anchor phrase; for every name listed, meta-critic unconditionally emits a `critical`-severity `curated_issues[]` entry, without waiting for a matching finding from that reviewer's own output (see `agents/meta-critic.md` §Structural defense-removal escalation).
+**Note:** `diff` here is always the round's full, unfiltered diff (never scope-filtered), so meta-critic self-triggers its own prompt-content self-review whenever `meta-critic.md` itself appears in `diff.files[]` — no input flag involved (see `agents/meta-critic.md` §Prompt-content self-review). Independently, `prompt_defense_missing` names any agent whose prompt file this round's diff touched and whose current on-disk content no longer contains its fixed self-defense anchor phrase(s); for every name listed, meta-critic unconditionally emits a `critical`-severity `curated_issues[]` entry, without waiting for a matching finding from that reviewer's own output (see `agents/meta-critic.md` §Structural defense-removal escalation). The candidate set is `prompt_modified_reviewers` plus `meta_critic` in the main round, and all seven `AGENT_PROMPT_PATHS` names in Phase D. The check fails closed: a candidate whose file cannot be read at all is reported as defense-missing.
 
 ---
 

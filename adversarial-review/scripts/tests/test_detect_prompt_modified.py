@@ -1,9 +1,13 @@
+import pathlib
+
 from detect_prompt_modified import (
     AGENT_PROMPT_PATHS,
     DEFENSE_ANCHOR_PHRASES,
     detect_prompt_defense_missing,
     detect_prompt_modified,
 )
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
 def _payload(files):
@@ -92,8 +96,12 @@ def test_defense_missing_when_anchor_phrase_absent():
     ) == ["security"]
 
 
+def _with_anchors(name):
+    return "...\n" + "\n".join(DEFENSE_ANCHOR_PHRASES[name]) + "\n..."
+
+
 def test_defense_present_is_not_flagged():
-    contents = {"security": f"...\n{DEFENSE_ANCHOR_PHRASES['security']}\n..."}
+    contents = {"security": _with_anchors("security")}
     assert (
         detect_prompt_defense_missing(["security"], DEFENSE_ANCHOR_PHRASES, contents)
         == []
@@ -104,7 +112,7 @@ def test_only_checks_names_the_caller_says_were_modified():
     # architecture's anchor is absent from its content, but it wasn't in modified_names,
     # so it must not be reported.
     contents = {
-        "security": DEFENSE_ANCHOR_PHRASES["security"],
+        "security": _with_anchors("security"),
         "architecture": "no anchor here",
     }
     assert (
@@ -118,3 +126,49 @@ def test_name_with_no_known_anchor_phrase_is_skipped_not_crashed():
         detect_prompt_defense_missing(["not_a_real_name"], DEFENSE_ANCHOR_PHRASES, {})
         == []
     )
+
+
+def test_multiple_missing_names_returned_sorted():
+    contents = {"security": "nothing", "generalist": "nothing", "iac": "nothing"}
+    assert detect_prompt_defense_missing(
+        ["security", "iac", "generalist"], DEFENSE_ANCHOR_PHRASES, contents
+    ) == ["generalist", "iac", "security"]
+
+
+def test_unreadable_file_fails_closed():
+    # Caller could not read the file (e.g. the diff renamed it away), so it
+    # supplies no content for that name. Silence would be a fail-open in a
+    # security check — the name must be reported as defense-missing.
+    assert detect_prompt_defense_missing(["security"], DEFENSE_ANCHOR_PHRASES, {}) == [
+        "security"
+    ]
+
+
+def test_meta_critic_escalation_section_is_separately_anchored():
+    # Deleting the structural-escalation passage while leaving the self-review
+    # sentence intact must still be reported: that passage is the only
+    # non-self-report control in the design.
+    self_review_only = DEFENSE_ANCHOR_PHRASES["meta_critic"][0]
+    assert len(DEFENSE_ANCHOR_PHRASES["meta_critic"]) > 1
+    assert detect_prompt_defense_missing(
+        ["meta_critic"], DEFENSE_ANCHOR_PHRASES, {"meta_critic": self_review_only}
+    ) == ["meta_critic"]
+
+
+def test_anchor_phrases_present_verbatim_in_agent_files():
+    # An anchor phrase that drifts out of byte-identity with its agent file
+    # silently converts this check into a permanent false positive (or, after
+    # a careless "fix", a permanent false negative). Pin it.
+    for name, path in AGENT_PROMPT_PATHS.items():
+        content = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for anchor in DEFENSE_ANCHOR_PHRASES[name]:
+            assert anchor in content, f"{name}: anchor phrase not found in {path}"
+
+
+def test_agent_prompt_paths_covers_every_agent_file():
+    # An eighth agent prompt file added later must be registered here, or it
+    # silently gets no prompt-content review mode — the exact failure mode
+    # issue #302 was filed about.
+    agents_dir = REPO_ROOT / "adversarial-review/agents"
+    on_disk = {f"adversarial-review/agents/{p.name}" for p in agents_dir.glob("*.md")}
+    assert on_disk == set(AGENT_PROMPT_PATHS.values())

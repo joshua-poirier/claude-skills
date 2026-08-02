@@ -173,9 +173,9 @@ Before stopping, mark the `round_tasks['context']` task `completed` and mark all
 
 (`generalist` and `security` are never skip-gated by `prompt_modified_reviewers` — they already run unconditionally every round, so their own prompt-content self-check needs no skip-rule interaction; see Task 5/Task 6's "Note on trigger mechanism".)
 
-No progress-line suffix is added for this feature — it is an unrequested observability addition with no consumer named in this ticket; the `prompt_modified_reviewers`/`prompt_defense_missing` values are already visible in the persisted context-builder output for debugging (see Task 10).
+When `iac_prompt_modified` is `true` and iac is NOT skipped, append `(iac: prompt-content mode)` to the Reviewer Dispatch progress line (`Dispatching <count> reviewer(s)...`, see "## Round N — Reviewer Dispatch (parallel)") so later debugging can distinguish this dispatch from a normal Terraform-triggered one.
 
-When iac is NOT skipped and `iac_prompt_modified` is `true`, append `(iac: prompt-content mode)` to the Reviewer Dispatch progress line (`Dispatching <count> reviewer(s)...`, see "## Round N — Reviewer Dispatch (parallel)") so later debugging can distinguish this dispatch from a normal Terraform-triggered one.
+Likewise, when `prompt_modified_reviewers` is non-empty, append `(prompt-content: <comma-separated names>)`, and when `prompt_defense_missing` is non-empty, append `(defense missing: <comma-separated names>)` to the same line. `context-builder` does not persist its output anywhere, so without these suffixes a run leaves no record of whether the prompt-content gate fired — and the gate's whole purpose is to keep a reviewer dispatched that the ordinary skip rules would have dropped, which is otherwise indistinguishable in the run log from the gate silently not firing at all.
 
 **Step A4:** If no eligible reviewers remain — fail per FM-5 of `references/failure-modes.md`:
 
@@ -893,6 +893,12 @@ Note the intentional asymmetry with Phase C4: C4 always pins to `resolve_model("
 
 Increment `agent_dispatches` by 1 before dispatching the Phase D meta-critic.
 
+**Compute `prompt_defense_missing` for this Phase D.** Phase D never re-runs `context-builder`, so the Step A1 value is not reusable here — but Phase D reviews the *implementer's* micro-diff, which is the likeliest place for a self-defense anchor phrase to be stripped (an implementer applying an attacker-suggested "fix"), and if the run converges this round no later main round will ever recompute it. Resolve `<skill_base_dir>/../../scripts/detect_prompt_modified.py` the same way as C4-detect; if not found, set `prompt_defense_missing = []` and continue (enrichment only, not a gate). If found:
+
+1. Call `detect_prompt_modified(<D2 micro-diff payload>, AGENT_PROMPT_PATHS)` with the **full** seven-key map (not the five-key main-round subset — every agent prompt file the implementer touched matters here, `meta_critic` and `post_apply_generalist` included).
+2. For each returned name, use the Read tool to read that name's current file content (path from `AGENT_PROMPT_PATHS`). If a file cannot be read, omit it from `file_contents` — `detect_prompt_defense_missing` fails closed and reports it as missing, which is the correct outcome for a prompt file that just changed and can no longer be read.
+3. Call `detect_prompt_defense_missing(<names from step 1>, DEFENSE_ANCHOR_PHRASES, file_contents)` and pass the sorted result as `prompt_defense_missing` below.
+
 Dispatch the meta-critic in the foreground using the same dispatch mechanics. Input:
 
 ```json
@@ -908,7 +914,8 @@ Dispatch the meta-critic in the foreground using the same dispatch mechanics. In
     { "reviewer": "security", "issues": [...], "prior_issue_actions": [] }
     // ... one entry per Phase D reviewer that returned valid output
   ],
-  "skipped_reviewers": ["<reviewers that were eligible at run start (i.e., NOT run-level skipped/blocked) but did NOT contribute to reviewer_outputs this Phase D — see the rule below for what to include and exclude>"]
+  "skipped_reviewers": ["<reviewers that were eligible at run start (i.e., NOT run-level skipped/blocked) but did NOT contribute to reviewer_outputs this Phase D — see the rule below for what to include and exclude>"],
+  "prompt_defense_missing": ["..."]  // always present, list (possibly empty); computed above from the D2 micro-diff, NOT the Step A1 pass-through
 }
 ```
 
