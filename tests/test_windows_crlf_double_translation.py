@@ -1,15 +1,17 @@
-"""Content guard for the reviewer-generalist Windows CRLF double-translation scope (issue #340).
+"""Content guard for the reviewer-generalist Windows CRLF double-translation scope
+(issue #340).
 
-The generalist reviewer must flag text-mode file writes of content that already contains
-`\\r\\n` line endings (e.g. Python's `csv` module) written without `newline=""`. On Windows,
-text-mode write translates every `\\n` to `\\r\\n`, so an existing `\\r\\n` becomes `\\r\\r\\n`,
-corrupting the output. The check lives in a prompt spec, so this test pins the guidance
-against edits.
+The generalist reviewer must flag text-mode file writes of content that already
+contains `\\r\\n` line endings (e.g. Python's `csv` module) written without
+`newline=""`. On Windows, text-mode write translates every `\\n` to `\\r\\n`, so an
+existing `\\r\\n` becomes `\\r\\r\\n`, corrupting the output. The check lives in a
+prompt spec, so this test pins the guidance against edits.
 
-Issue #340 requires the finding map to the EXISTING `correctness-logic-error` root-cause
-category with no new slug. Because the generalist does not emit categories (meta-critic
-assigns them), we verify the mapping by (a) confirming the guidance phrases the finding
-appropriately, and (b) asserting no new category slug was added to the controlled vocabulary.
+Issue #340 requires the finding map to the EXISTING `correctness-logic-error`
+root-cause category with no new slug. Because the generalist does not emit
+categories (meta-critic assigns them), we verify the mapping by (a) confirming the
+guidance phrases the finding appropriately, and (b) asserting no new category slug
+was added to the controlled vocabulary.
 """
 from __future__ import annotations
 
@@ -45,7 +47,8 @@ def _extract_subsection(text: str, heading: str) -> str:
 def test_generalist_has_crlf_scope_bullet() -> None:
     text = _read(GENERALIST)
     assert re.search(r"crlf|newline=\"\"", text, re.IGNORECASE), (
-        "reviewer-generalist.md must add a Windows CRLF double-translation Scope bullet (issue #340)"
+        "reviewer-generalist.md must add a Windows CRLF double-translation Scope "
+        "bullet (issue #340)"
     )
 
 
@@ -69,7 +72,8 @@ def test_generalist_crlf_explains_double_translation() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert r"\r\r\n" in section, (
-        "the guidance must explain the \\r\\n -> \\r\\r\\n double-translation mechanism (issue #340)"
+        "the guidance must explain the \\r\\n -> \\r\\r\\n double-translation "
+        "mechanism (issue #340)"
     )
 
 
@@ -78,7 +82,8 @@ def test_generalist_crlf_names_csv_module_source() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert "csv" in section.lower(), (
-        "the guidance must name the csv module as a canonical CRLF-emitting source (issue #340)"
+        "the guidance must name the csv module as a canonical CRLF-emitting "
+        "source (issue #340)"
     )
 
 
@@ -87,9 +92,9 @@ def test_generalist_crlf_covers_direct_filehandle_csv_writer() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert "writerow" in section, (
-        "the guidance must cover csv.writer/DictWriter writing directly to a text-mode "
-        "filehandle (no intermediate .write(s) call) — the most common real-world instance "
-        "of this bug (issue #340)"
+        "the guidance must cover csv.writer/DictWriter writing directly to a "
+        "text-mode filehandle (no intermediate .write(s) call) — the most common "
+        "real-world instance of this bug (issue #340)"
     )
 
 
@@ -98,8 +103,8 @@ def test_generalist_crlf_requires_diff_determinable_platform_target() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert "Windows" in section, (
-        "the guidance must require the Windows target to be determinable from the diff, "
-        "not assumed because CI runs POSIX (issue #340)"
+        "the guidance must require the Windows target to be determinable from "
+        "the diff, not assumed because CI runs POSIX (issue #340)"
     )
 
 
@@ -108,7 +113,8 @@ def test_generalist_crlf_do_not_flag_list_present() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert "Do NOT flag" in section, (
-        "the CRLF guidance must include a 'Do NOT flag' list of false-positive guardrails (issue #340)"
+        "the CRLF guidance must include a 'Do NOT flag' list of false-positive "
+        "guardrails (issue #340)"
     )
 
 
@@ -126,7 +132,8 @@ def test_generalist_crlf_maps_to_correctness_logic_error() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert "correctness-logic-error" in section, (
-        "the guidance must map findings to correctness-logic-error — no new slug needed (issue #340)"
+        "the guidance must map findings to correctness-logic-error — no new "
+        "slug needed (issue #340)"
     )
 
 
@@ -137,7 +144,8 @@ def test_no_new_category_slug_added_to_vocabulary() -> None:
     )
     for forbidden in (r"crlf", r"newline[_-]translation", r"double[_-]translation"):
         assert not re.search(r"\b" + forbidden + r"\b", domains, re.IGNORECASE), (
-            f"issue #340 requires NO new slug; found '{forbidden}' variant in reviewer-domains.md"
+            f"issue #340 requires NO new slug; found '{forbidden}' variant in "
+            "reviewer-domains.md"
         )
 
 
@@ -145,5 +153,6 @@ def test_meta_critic_unchanged_no_new_crlf_slug() -> None:
     meta = _read(META_CRITIC)
     for forbidden in (r"crlf", r"newline[_-]translation", r"double[_-]translation"):
         assert not re.search(r"\b" + forbidden + r"\b", meta, re.IGNORECASE), (
-            f"issue #340 requires NO new slug; found '{forbidden}' variant in meta-critic.md"
+            f"issue #340 requires NO new slug; found '{forbidden}' variant in "
+            "meta-critic.md"
         )
