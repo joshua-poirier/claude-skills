@@ -46,7 +46,7 @@ Return exactly one JSON object conforming to §7 of `adversarial-plan-review/ref
 
 ## Rules
 
-1. **What counts as a line.** `estimated_loc` is **diff lines the plan will add or change in repository files** — source, tests, markdown docs, and config all count equally, because the threshold is calibrated against observed diff size. Do NOT count plan prose that is never written to a file (rationale, background, discussion, acceptance criteria), and do not count deleted lines twice. Blank lines and comments inside a counted file do count — they are diff lines.
+1. **What counts as a line.** `estimated_loc` is **diff lines the plan will add or change in repository files** — source, tests, markdown docs, and config all count equally, because the threshold is calibrated against observed diff size. Do NOT count plan prose that is never written to a file (rationale, background, discussion, acceptance criteria), and do not count deleted lines twice — a modified line counts once, not as a delete plus an add, and a pure deletion counts once. Blank lines and comments inside a counted file do count — they are diff lines.
 2. **Estimate from the plan's own evidence.** When a task includes literal code blocks or explicit diffs destined for a file, count their lines. When a task is prose-only, estimate conservatively from the described scope of change.
 3. **`tasks` must cover every numbered task/step section in the plan.** Use the plan's own heading text verbatim for `task`.
 4. **`estimated_loc_total` MUST equal the sum of `tasks[].estimated_loc`.**

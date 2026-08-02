@@ -144,25 +144,35 @@ This phase runs in the current session.
    ```
    /adversarial-plan-review .context/implementation-plan.md --ticket <ticket>
    ```
-5. Check the plan-review outcome before continuing:
+5. Check the plan-review outcome before continuing.
+
+   **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
+   session, so you read its output directly. If it printed a
+   `## Change-Size Gate — decompose-required` block, **stop here**, regardless
+   of what the record check below returns. The Step 6 change-size gate halted
+   the run **before any reviewer ran**, so the plan is entirely unreviewed. Do
+   NOT continue to Phase 3. Report the split candidates the skill printed, so
+   the ticket can be split into smaller tickets. Re-running with
+   `--allow-large` reviews the oversized plan as-is, but that is the user's
+   call — do not add the flag yourself.
+
+   **Secondary confirmation.** Otherwise, read the durable record:
 
    ```bash
    jq -r '.outcome' "adversarial-plan-review-log/$(jq -r '.run_id' .adversarial-plan-review/run.json).json"
    ```
 
-   - `decompose-required` — the Step 6 change-size gate halted the run **before
-     any reviewer ran**, so the plan is entirely unreviewed. Do NOT continue to
-     Phase 3. Stop the workflow here and report the split candidates the skill
-     printed, so the ticket can be split into smaller tickets. Re-running with
-     `--allow-large` reviews the oversized plan as-is, but that is the user's
-     call — do not add the flag yourself.
+   - `decompose-required` — as above: stop, do not continue to Phase 3.
    - anything else (`revised`, `no-findings`, `dry-run`) — the plan-reviser
      updated `.context/implementation-plan.md` in place. Wait for it to
      complete, then continue to Phase 3.
    - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
-     plan review did not complete. Continue to Phase 3 only if
-     `.context/implementation-plan.md` exists; note in the terminal summary
-     that the plan-review outcome could not be confirmed.
+     record write is best-effort and the log path is repo-root-relative, so a
+     missing record does not by itself mean the gate did not fire; the primary
+     signal above is authoritative. Having already confirmed no gate banner was
+     printed, continue to Phase 3 only if `.context/implementation-plan.md`
+     exists, and note in the terminal summary that the plan-review outcome
+     could not be confirmed from the record.
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
