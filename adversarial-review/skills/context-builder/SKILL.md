@@ -184,6 +184,18 @@ Files that trigger `iac_detected = true`:
 - Any file named `pulumi.yaml` or `Pulumi.yaml` (Pulumi project file, at any directory depth), or matching `Pulumi.<stack>.yaml` (Pulumi stack config)
 - Any `.yaml`, `.yml`, or `.json` file whose hunk content contains `AWSTemplateFormatVersion`, `Type: AWS::` (YAML), or `"Type": "AWS::` (JSON) (CloudFormation)
 
+Next, resolve:
+
+```
+<base_dir>/../../scripts/detect_prompt_modified.py
+```
+
+Use the Read tool to confirm the file exists. If not found, set `prompt_modified_reviewers = []` and continue — enrichment only, not a hard gate.
+
+Build an explicit five-key subset — `{"generalist": AGENT_PROMPT_PATHS["generalist"], "security": AGENT_PROMPT_PATHS["security"], "architecture": AGENT_PROMPT_PATHS["architecture"], "iac": AGENT_PROMPT_PATHS["iac"], "iac_ci": AGENT_PROMPT_PATHS["iac_ci"]}` — and call `detect_prompt_modified(diff_payload, that_subset)` (importing `AGENT_PROMPT_PATHS` from the same script to build it). Store the sorted list result as `prompt_modified_reviewers`. **Do not pass the full `AGENT_PROMPT_PATHS` map here** — it has all seven names, and this call site's result is documented (and consumed downstream in `review-loop-controller/SKILL.md` Step A3) as covering only these five: passing the full map would wrongly include `post_apply_generalist` whenever the main PR diff touches its file (exactly the case Task 9 exercises), and would include `meta_critic` in the output even though nothing downstream ever reads that entry (meta-critic's self-check reads `diff.files[]` directly per Task 11 Step 5 — it needs no membership signal here). This generalizes `iac_prompt_modified` (issue #196) to five of the seven agent prompt files (issue #302). `prompt_modified_reviewers` is therefore always a subset of `{"generalist", "security", "architecture", "iac", "iac_ci"}` — `meta_critic` and `post_apply_generalist` are never members; `post_apply_generalist`'s own detection happens in Phase C4 against the implementer's fix-diff, not the main PR diff (see `review-loop-controller/SKILL.md` Phase C4).
+
+Next, compute `prompt_defense_missing` (Task 1B's structural, self-report-independent check): for each name in `prompt_modified_reviewers`, use the Read tool to read that name's current file content (path from `AGENT_PROMPT_PATHS`), build a `file_contents: dict[str, str]` mapping of name to that content, and call `detect_prompt_defense_missing(prompt_modified_reviewers, DEFENSE_ANCHOR_PHRASES, file_contents)` (importing `DEFENSE_ANCHOR_PHRASES` from the same script). Store the sorted list result as `prompt_defense_missing`. If `detect_prompt_modified.py` was not found above, set `prompt_defense_missing = []` and continue — same enrichment-only fallback.
+
 ## Step 5c — Detect Terraform-in-CI condition
 
 Determine whether the diff contains both Terraform files and GitHub Actions workflow files referencing Terraform — the precondition for cross-boundary IaC/CI checks.
@@ -517,6 +529,8 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "security_path_globs": [...],
   "iac_detected": true,
   "iac_prompt_modified": false,
+  "prompt_modified_reviewers": [],
+  "prompt_defense_missing": [],
   "iac_ci_detected": true,
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"],
   "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." }
@@ -534,6 +548,8 @@ The `iac_detected` field is always present (true or false). It is never omitted.
 The `iac_prompt_modified` field is always present (true or false). It is never omitted.
 
 The `iac_ci_detected` field is always present (true or false). It is never omitted.
+
+The `prompt_modified_reviewers` field is always present (a list, possibly empty, subset of `{"generalist", "security", "architecture", "iac", "iac_ci"}`). It is never omitted. `prompt_defense_missing` is always present (a list, possibly empty, subset of `prompt_modified_reviewers`) — see Task 1B and `agents/meta-critic.md` §Structural defense-removal escalation.
 
 The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
 
