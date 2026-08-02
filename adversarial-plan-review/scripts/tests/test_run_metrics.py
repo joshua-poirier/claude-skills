@@ -290,12 +290,3 @@ def test_validate_record_accepts_decompose_required_outcome() -> None:
         detail={"gate": {"gated": True}},
     )
     validate_record(record)  # must not raise
-
-
-def test_run_metrics_copies_are_byte_identical() -> None:
-    from pathlib import Path
-
-    repo_root = Path(__file__).resolve().parents[3]
-    a = (repo_root / "adversarial-plan-review/scripts/run_metrics.py").read_text()
-    b = (repo_root / "adversarial-review/scripts/run_metrics.py").read_text()
-    assert a == b

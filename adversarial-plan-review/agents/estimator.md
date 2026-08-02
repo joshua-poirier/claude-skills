@@ -46,8 +46,9 @@ Return exactly one JSON object conforming to §7 of `adversarial-plan-review/ref
 
 ## Rules
 
-1. **Estimate from the plan's own evidence.** When a task includes literal code blocks or explicit diffs, count their lines. When a task is prose-only, estimate conservatively from the described scope of change.
-2. **`tasks` must cover every numbered task/step section in the plan.** Use the plan's own heading text verbatim for `task`.
-3. **`estimated_loc_total` MUST equal the sum of `tasks[].estimated_loc`.**
-4. **Do not report on plan quality, feasibility, risk, or scope.** Those are Phase 1-4's responsibility, not yours.
-5. **If the plan has no discernible task breakdown**, return a single synthetic task named `"(whole plan)"` covering the full estimate, with `files` set from whatever file references exist in the prose.
+1. **What counts as a line.** `estimated_loc` is **diff lines the plan will add or change in repository files** — source, tests, markdown docs, and config all count equally, because the threshold is calibrated against observed diff size. Do NOT count plan prose that is never written to a file (rationale, background, discussion, acceptance criteria), and do not count deleted lines twice. Blank lines and comments inside a counted file do count — they are diff lines.
+2. **Estimate from the plan's own evidence.** When a task includes literal code blocks or explicit diffs destined for a file, count their lines. When a task is prose-only, estimate conservatively from the described scope of change.
+3. **`tasks` must cover every numbered task/step section in the plan.** Use the plan's own heading text verbatim for `task`.
+4. **`estimated_loc_total` MUST equal the sum of `tasks[].estimated_loc`.**
+5. **Do not report on plan quality, feasibility, risk, or scope.** Those are Phase 1-4's responsibility, not yours.
+6. **If the plan has no discernible task breakdown**, return a single synthetic task named `"(whole plan)"` covering the full estimate, with `files` set from whatever file references exist in the prose.

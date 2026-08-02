@@ -144,7 +144,25 @@ This phase runs in the current session.
    ```
    /adversarial-plan-review .context/implementation-plan.md --ticket <ticket>
    ```
-5. The plan-reviser updates `.context/implementation-plan.md` in place. Wait for it to complete.
+5. Check the plan-review outcome before continuing:
+
+   ```bash
+   jq -r '.outcome' "adversarial-plan-review-log/$(jq -r '.run_id' .adversarial-plan-review/run.json).json"
+   ```
+
+   - `decompose-required` — the Step 6 change-size gate halted the run **before
+     any reviewer ran**, so the plan is entirely unreviewed. Do NOT continue to
+     Phase 3. Stop the workflow here and report the split candidates the skill
+     printed, so the ticket can be split into smaller tickets. Re-running with
+     `--allow-large` reviews the oversized plan as-is, but that is the user's
+     call — do not add the flag yourself.
+   - anything else (`revised`, `no-findings`, `dry-run`) — the plan-reviser
+     updated `.context/implementation-plan.md` in place. Wait for it to
+     complete, then continue to Phase 3.
+   - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
+     plan review did not complete. Continue to Phase 3 only if
+     `.context/implementation-plan.md` exists; note in the terminal summary
+     that the plan-review outcome could not be confirmed.
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
