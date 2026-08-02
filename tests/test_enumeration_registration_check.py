@@ -141,9 +141,10 @@ def test_carve_out_wiring_is_registered_in_the_rules() -> None:
     arch = _read(ARCHITECTURE)
     gen = _read(GENERALIST)
     meta = _read(REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md")
-    assert "The sole exception is the Enumeration Registration Check" in arch, (
+    assert "The first exception is the Enumeration Registration Check" in arch, (
         "reviewer-architecture.md Rule 2 must register the Enumeration Registration Check "
-        "carve-out (issue #287)"
+        "carve-out (issue #287) — wording is 'first exception' since issue #302 added a "
+        "second exception (prompt-content review mode) to the same rule"
     )
     assert "**Exception — CI enumeration registration:**" in gen, (
         "reviewer-generalist.md Rule 1 must register the CI enumeration registration "
