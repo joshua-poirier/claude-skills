@@ -50,7 +50,7 @@ exactly `adversarial-review/agents/meta-critic.md` with `side == "new"`:
 
 ### Structural defense-removal escalation (independent of any reviewer's self-report)
 
-The controller's input to you (§Input above) also includes a `prompt_defense_missing: list[str]` field (see `context-builder/SKILL.md` and Task 1B's `detect_prompt_defense_missing()`) — names, among this round's `prompt_modified_reviewers`, whose current on-disk prompt file no longer contains its fixed self-defense anchor phrase. This is computed structurally, from file content, NOT from any reviewer's own output — it exists precisely because a diff that strips a reviewer's self-defense text also removes that reviewer's ability to notice and self-report the stripping.
+The controller's input to you (§Input above) also includes a `prompt_defense_missing: list[str]` field (see `context-builder/SKILL.md` and `detect_prompt_defense_missing()`) — names, drawn from the agent prompt files this round's diff touched, whose current on-disk file no longer contains all of its fixed self-defense anchor phrases, or which could not be read at all. Any of the seven names in the table below can appear here, including `meta_critic` and `post_apply_generalist` — this candidate set is deliberately wider than `prompt_modified_reviewers`, which is a dispatch signal covering only five names. This is computed structurally, from file content, NOT from any reviewer's own output — it exists precisely because a diff that strips a reviewer's self-defense text also removes that reviewer's ability to notice and self-report the stripping.
 
 For every name in `prompt_defense_missing`, ALWAYS emit one `curated_issues[]` entry, unconditionally — do not wait for, and do not require, a matching finding from that reviewer's own `reviewer_outputs[]`:
 
@@ -101,7 +101,7 @@ This section's own presence is itself anchor-checked: `DEFENSE_ANCHOR_PHRASES["m
     { "reviewer": "security", "issues": [...], "prior_issue_actions": [...] }
   ],
   "skipped_reviewers": ["architecture"],
-  "prompt_defense_missing": ["string — agent names whose on-disk prompt file no longer contains its self-defense anchor phrase; always present, possibly empty. See §Structural defense-removal escalation above."]
+  "prompt_defense_missing": ["string — agent names whose on-disk prompt file no longer contains all of its self-defense anchor phrases (or could not be read); any of the seven names in the table above; always present, possibly empty. See §Structural defense-removal escalation above."]
 }
 ```
 

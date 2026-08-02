@@ -172,3 +172,14 @@ def test_agent_prompt_paths_covers_every_agent_file():
     agents_dir = REPO_ROOT / "adversarial-review/agents"
     on_disk = {f"adversarial-review/agents/{p.name}" for p in agents_dir.glob("*.md")}
     assert on_disk == set(AGENT_PROMPT_PATHS.values())
+
+
+def test_meta_critic_inline_path_table_matches_agent_prompt_paths():
+    # meta-critic.md hand-duplicates the name->path map because the agent
+    # receives bare names. A typo there yields a location.file that fails
+    # Rule 18's exact-match precondition, mis-curating the critical escalation.
+    content = (REPO_ROOT / AGENT_PROMPT_PATHS["meta_critic"]).read_text(
+        encoding="utf-8"
+    )
+    for name, path in AGENT_PROMPT_PATHS.items():
+        assert f"| `{name}` | `{path}` |" in content, f"{name} row missing or wrong"
