@@ -13,6 +13,7 @@ categories (meta-critic assigns them), we verify the mapping by (a) confirming t
 guidance phrases the finding appropriately, and (b) asserting no new category slug
 was added to the controlled vocabulary.
 """
+
 from __future__ import annotations
 
 import re
@@ -46,9 +47,23 @@ def _extract_subsection(text: str, heading: str) -> str:
 
 def test_generalist_has_crlf_scope_bullet() -> None:
     text = _read(GENERALIST)
-    assert re.search(r"crlf|newline=\"\"", text, re.IGNORECASE), (
-        "reviewer-generalist.md must add a Windows CRLF double-translation Scope "
-        "bullet (issue #340)"
+    # Anchored on the bullet markup: a bare phrase match would also be satisfied by
+    # the '### ' subsection heading and the scope bullet's own cross-reference,
+    # leaving the load-bearing Scope-list entry unpinned.
+    bullet = re.search(
+        r"(?m)^- \*\*Windows CRLF double-translation on text-mode writes\*\*",
+        text,
+        re.IGNORECASE,
+    )
+    assert bullet, (
+        "reviewer-generalist.md must add a 'Windows CRLF double-translation on "
+        "text-mode writes' Scope bullet (issue #340)"
+    )
+    # ...and it must sit inside the 'Report the following categories of finding'
+    # list, i.e. before the '**Do NOT report:**' terminator.
+    assert bullet.start() < text.index("**Do NOT report:**"), (
+        "the CRLF Scope bullet must live in the 'Report the following categories "
+        "of finding' list (issue #340)"
     )
 
 
@@ -63,7 +78,7 @@ def test_generalist_crlf_names_newline_kwarg() -> None:
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
     assert 'newline=""' in section, (
-        "the CRLF guidance must name the newline=\"\" fix (issue #340)"
+        'the CRLF guidance must name the newline="" fix (issue #340)'
     )
 
 
@@ -102,9 +117,13 @@ def test_generalist_crlf_requires_diff_determinable_platform_target() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, HEADING)
     assert section, f"### {HEADING} subsection not found in reviewer-generalist.md"
-    assert "Windows" in section, (
+    assert "CI configuration" in section, (
         "the guidance must require the Windows target to be determinable from "
         "the diff, not assumed because CI runs POSIX (issue #340)"
+    )
+    assert "any** file in `diff.files`" in section, (
+        "the guidance must state the Windows declaration may live in any file in "
+        "diff.files, not just the file containing the write (issue #340)"
     )
 
 
@@ -142,8 +161,10 @@ def test_no_new_category_slug_added_to_vocabulary() -> None:
     assert "correctness-logic-error" in domains, (
         "correctness-logic-error must already exist in reviewer-domains.md"
     )
-    for forbidden in (r"crlf", r"newline[_-]translation", r"double[_-]translation"):
-        assert not re.search(r"\b" + forbidden + r"\b", domains, re.IGNORECASE), (
+    # Substring (not \b-anchored) match: \b would let snake_case slugs such as
+    # `crlf_double_translation` slip past every pattern.
+    for forbidden in ("crlf", r"newline[_-]translation", r"double[_-]translation"):
+        assert not re.search(forbidden, domains, re.IGNORECASE), (
             f"issue #340 requires NO new slug; found '{forbidden}' variant in "
             "reviewer-domains.md"
         )
@@ -151,8 +172,10 @@ def test_no_new_category_slug_added_to_vocabulary() -> None:
 
 def test_meta_critic_unchanged_no_new_crlf_slug() -> None:
     meta = _read(META_CRITIC)
-    for forbidden in (r"crlf", r"newline[_-]translation", r"double[_-]translation"):
-        assert not re.search(r"\b" + forbidden + r"\b", meta, re.IGNORECASE), (
+    # Substring (not \b-anchored) match: \b would let snake_case slugs such as
+    # `crlf_double_translation` slip past every pattern.
+    for forbidden in ("crlf", r"newline[_-]translation", r"double[_-]translation"):
+        assert not re.search(forbidden, meta, re.IGNORECASE), (
             f"issue #340 requires NO new slug; found '{forbidden}' variant in "
             "meta-critic.md"
         )

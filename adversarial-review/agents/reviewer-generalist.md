@@ -1469,8 +1469,8 @@ source that pre-bakes CRLF), each existing `\r\n` becomes `\r\r\n` — a corrupt
 ending, not a no-op — unless the caller passes `newline=""` to disable the translation.
 
 **Trigger conditions — flag when all of the following hold:**
-1. The diff writes CRLF-bearing content to a file via a text-mode API without `newline=""`,
-   in either form:
+1. The diff writes CRLF-bearing content to a file via a text-mode API without `newline=""`
+   (`newline="\n"` also disables translation and is equally exempt), in either form:
    (a) an explicit string `s` written via `Path.write_text(s, ...)`, or `open(path, "w", ...)`
        / `open(path, "wt", ...)` followed by a `.write(s)` call; or
    (b) `csv.writer(f)` / `csv.DictWriter(f, ...)` constructed directly from a text-mode file
@@ -1489,8 +1489,12 @@ ending, not a no-op — unless the caller passes `newline=""` to disable the tra
    `csv.DictWriter` always emit `\r\n` row terminators.
 3. The diff itself establishes that the real execution target for this code path is Windows —
    a docstring, comment, or a host/platform gate (e.g. `if sys.platform != "win32": raise ...`,
-   an `--execute` flag documented as Windows-only) visible in `diff.files`. Do not infer the
-   target platform from the reviewer's own host or from CI configuration — CI running on
+   an `--execute` flag documented as Windows-only) visible in `diff.files`. The declaration
+   may live in **any** file in `diff.files`, not just the file containing the write: scan the
+   whole diff for it, including `SKILL.md`, README/docs prose, and test docstrings. In the
+   live case below, the writing module named no platform at all — the Windows target was
+   declared in sibling diff files. Do not infer the target platform from the reviewer's own
+   host or from CI configuration — CI running on
    POSIX proves nothing about the code's declared target, and a "correct on POSIX" text-mode
    write can still be wrong on the platform the code is contractually meant to run on. This
    condition is intentionally diff-local: if the Windows target is declared only in an
@@ -1506,22 +1510,31 @@ csv_seed = build_csv_seed(variant)   # csv.writer -> rows end with "\r\n"
 seed_path.write_text(csv_seed, encoding="utf-8")   # text mode, no newline=""
 ```
 
-On Windows — the only platform the enclosing `--execute` path runs on — each `\r\n` becomes
-`\r\r\n`, producing malformed CSV (phantom blank rows) fed downstream. Report:
+On Windows each `\r\n` becomes `\r\r\n`, producing malformed CSV (phantom blank rows) fed
+downstream. Note where the Windows target came from: the writing module itself named no
+platform — its docstring was silent and the `--execute` flag's help text said only "Actually
+run oms.exe". The Windows declaration lived in *sibling files in the same diff* (a `SKILL.md`,
+a docs brief describing a "licensed Windows OMS host", a test docstring). Condition 3 is
+satisfied by those, not by the `--execute` gate; a reviewer that inspects only the writing
+file will wrongly omit this finding. Report:
 
 - `severity`: `medium`
 - `title`: `write_text on csv-module output missing newline="" — corrupts CRLF on Windows`
 - `explanation`: names the CRLF-emitting source (`csv.writer`/`build_csv_seed`), states that
   `write_text` in text mode without `newline=""` double-translates each existing `\r\n` into
   `\r\r\n` on Windows, and that Windows is the path's declared execution target (cite the
-  diff evidence for the target, e.g. the `--execute` gate).
+  specific diff evidence for the target and the file it came from, which is often not the
+  file containing the write).
 - `suggestion`: pass `newline=""` to disable text-mode newline translation, e.g.
-  `seed_path.write_text(csv_seed, encoding="utf-8", newline="")`.
+  `seed_path.write_text(csv_seed, encoding="utf-8", newline="")`. `Path.write_text` only
+  accepts `newline=` on Python 3.10+; if the target repo supports anything older, suggest
+  `with open(path, "w", encoding="utf-8", newline="") as f: f.write(s)` instead — a
+  `write_text(..., newline="")` suggestion raises `TypeError` on 3.9 and earlier.
 - `location.file`: the file containing the `write_text`/`open` call, in `diff.files`.
 
 **Do NOT flag:**
-- The write already passes `newline=""` (or opens in binary mode and encodes/writes bytes
-  directly).
+- The write already passes `newline=""` or `newline="\n"` (or opens in binary mode and
+  encodes/writes bytes directly).
 - The written string has no plausible CRLF-emitting source in the diff — content assembled
   with `"\n".join(...)`, f-strings with no CRLF input, or JSON/YAML serializers that emit
   bare `\n`.
@@ -1531,9 +1544,10 @@ On Windows — the only platform the enclosing `--execute` path runs on — each
   differ from the code's actual target; equally, do not flag purely cross-platform code just
   because it *could* run on Windows someday — the target must be established by the diff, not
   assumed either way.
-- Reading a file in text mode (`open(path, "r")`) — this check is write-side only; read-side
-  universal newline translation does not corrupt content the way write-side double-translation
-  does.
+- Reading a file in text mode (`open(path, "r")`) — out of scope for this check, which is
+  write-side only. Read-side universal-newline translation *does* rewrite `\r\n` (including
+  inside quoted CSV fields, which is why the `csv` docs require `newline=""` on readers too),
+  but that is a distinct issue this check does not cover — do not report it here.
 
 **Severity:** `medium` by default; escalate to `high` when the diff shows the corrupted
 output feeds a downstream consumer where malformed rows would silently corrupt a security-,
