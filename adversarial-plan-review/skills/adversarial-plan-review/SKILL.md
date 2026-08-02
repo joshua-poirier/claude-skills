@@ -175,7 +175,7 @@ Skip directly to Phase 1 (the block below does not apply).
 
 ### Evaluate the gate
 
-If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 200`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below. Substitute `<allow_large>` as the Python literal `True`/`False`, not the JSON boolean `run.json` stores it as (`true`/`false` would raise `NameError` and fall through to fail-open):
+If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 200`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below: pass `estimated_loc` and `allow_large` as a JSON object over stdin rather than substituting them into the Python source, since both values can carry attacker-influenced content (the estimate is LLM output derived from plan content, which may include untrusted ticket text). Substitute `<allow_large>` as the JSON boolean `run.json` stores it as (`true`/`false`) — `json.loads` parses it directly:
 
 ```bash
 python3 -c "
@@ -183,13 +183,16 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
 from gate import evaluate_gate
+params = json.loads(sys.stdin.read())
 result = evaluate_gate(
-    estimated_loc=<estimated_loc_total>,
+    estimated_loc=params['estimated_loc'],
     threshold=200,
-    allow_large=<allow_large>,
+    allow_large=params['allow_large'],
 )
 print(json.dumps(result))
-"
+" <<'JSON'
+{"estimated_loc": <estimated_loc_total>, "allow_large": <allow_large>}
+JSON
 ```
 
 Parse the printed JSON for `gated` and `overridden`. Best-effort: if the command exits non-zero or prints unparseable output, treat this identically to an estimator failure — see "Estimator failure — fail open" above. Otherwise set `estimator_failed = false`.
