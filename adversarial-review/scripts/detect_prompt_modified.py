@@ -36,7 +36,9 @@ AGENT_PROMPT_PATHS: dict[str, str] = {
 }
 
 
-def detect_prompt_modified(diff_payload: DiffPayload, prompt_map: dict[str, str]) -> list[str]:
+def detect_prompt_modified(
+    diff_payload: DiffPayload, prompt_map: dict[str, str]
+) -> list[str]:
     """Return names (keys of prompt_map) whose own prompt file this diff modifies.
 
     Args:
