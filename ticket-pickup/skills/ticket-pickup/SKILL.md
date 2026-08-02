@@ -163,9 +163,10 @@ This phase runs in the current session.
    ```
 
    - `decompose-required` — as above: stop, do not continue to Phase 3.
-   - anything else (`revised`, `no-findings`, `dry-run`) — the plan-reviser
-     updated `.context/implementation-plan.md` in place. Wait for it to
-     complete, then continue to Phase 3.
+   - `revised` — the plan-reviser updated `.context/implementation-plan.md` in
+     place. `no-findings` / `dry-run` — the plan was reviewed but left
+     unchanged (the plan-reviser does not run on those outcomes). Any of the
+     three: continue to Phase 3.
    - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
      record write is best-effort and the log path is repo-root-relative, so a
      missing record does not by itself mean the gate did not fire; the primary
