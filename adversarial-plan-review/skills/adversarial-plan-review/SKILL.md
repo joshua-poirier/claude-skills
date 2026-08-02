@@ -19,6 +19,7 @@ Full orchestrator for adversarial plan review. Owns all four phases: triage, par
 | `--ticket <number>` | optional | GitHub issue number; fetch context via `gh issue view` |
 | `--dry-run` | optional flag | Stop after Phase 3 (no plan edits, no file writes by reviser) |
 | `--reviewers <list>` | optional | Comma-separated subset of Phase 2 reviewers to run (e.g. `completeness,risk`) |
+| `--allow-large` | optional flag | Bypass the Step 6 size gate; still estimate and record `overridden: true` when the plan would otherwise have gated |
 
 Valid `--reviewers` values: `completeness`, `feasibility`, `alternatives`, `scope`, `risk`.
 
@@ -98,7 +99,8 @@ Write `.adversarial-plan-review/run.json`:
   "mode": "apply | dry-run",
   "current_round": 1,
   "max_rounds": 1,
-  "reviewers": ["completeness", "feasibility", "alternatives", "scope", "risk"]
+  "reviewers": ["completeness", "feasibility", "alternatives", "scope", "risk"],
+  "allow_large": false
 }
 ```
 
@@ -110,6 +112,7 @@ Set field values from parsed arguments:
 - `mode`: `"dry-run"` if `--dry-run` was passed, otherwise `"apply"`
 - `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
 - `current_round` and `max_rounds`: always `1`
+- `allow_large`: `true` if `--allow-large` was passed, else `false`
 
 Also initialise `agent_dispatches = 0` — a session-local integer incremented by
 1 immediately before each Agent dispatch this orchestrator makes (the triage
@@ -125,6 +128,104 @@ grep -qF '.adversarial-plan-review/' .gitignore 2>/dev/null || echo '.adversaria
 ```
 
 Run on every invocation (not just first), in case `.gitignore` was modified between runs. The `.adversarial-plan-review/` directory holds intermediate reviewer outputs and must never enter version history.
+
+---
+
+## Step 6 — Change-size estimation & gate
+
+Step 6 runs unconditionally, regardless of `--dry-run` — the gate is evaluated before Phase 1, while `--dry-run` only changes what happens after Phase 3 (Phase 4 apply vs. dry-run exit). If the plan gates here, `decompose-required` takes precedence: the run stops before Phase 1 ever runs, so there is nothing left for `--dry-run` to affect and no conflict between the two outcomes.
+
+**Progress signal.** Before dispatching the estimator, emit:
+
+```
+Estimating change size (Haiku)…
+```
+
+Increment `agent_dispatches` by 1 before dispatching the estimator.
+
+Dispatch `adversarial-plan-review:estimator` as a **foreground** agent using model **Haiku** (declared in the agent's frontmatter).
+
+Payload:
+
+```json
+{
+  "plan": { "path": "<plan_path>", "content": "<plan.content>" }
+}
+```
+
+Wait for the agent to return.
+
+### Estimator failure — fail open
+
+Before evaluating the gate, validate the estimator's output: it must be parseable JSON conforming to §7 of `output-schema.md`, and `estimated_loc_total` must equal the sum of `tasks[].estimated_loc`. Treat a schema violation or sum mismatch identically to "no parseable JSON or errors" below.
+
+If the agent returns no parseable JSON or errors (including a failed validation above), warn:
+
+```
+Warning: estimator returned no parseable output. Proceeding without the change-size gate (fail-open).
+```
+
+Set `estimate = null`, `gated = false`, `overridden = false`, `estimator_failed = true`. Print:
+
+```
+Estimate unavailable — proceeding ungated.
+```
+
+Skip directly to Phase 1 (the block below does not apply).
+
+### Evaluate the gate
+
+If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 200`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below:
+
+```bash
+python3 -c "
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
+from gate import evaluate_gate
+result = evaluate_gate(
+    estimated_loc=<estimated_loc_total>,
+    threshold=200,
+    allow_large=<allow_large>,
+)
+print(json.dumps(result))
+"
+```
+
+Parse the printed JSON for `gated` and `overridden`. Best-effort: if the command exits non-zero or prints unparseable output, treat this identically to an estimator failure — see "Estimator failure — fail open" above. Otherwise set `estimator_failed = false`.
+
+### If gated: `decompose-required` terminal state
+
+Print, with `tasks` sorted by `estimated_loc` descending:
+
+```
+## Change-Size Gate — decompose-required
+Run: <run_id> | Plan: <plan_path>
+Estimated LOC: <estimated_loc_total> ≥ threshold <threshold>
+
+### Split candidates (largest first)
+- <task> — ~<estimated_loc> LOC (<file1>, <file2>, ...)
+[repeat for each task, descending by estimated_loc]
+
+This plan exceeds the size threshold for reliable single-pass review. Split it
+into smaller plans/PRs, or re-run with an explicit override:
+
+Re-run with override: /adversarial-plan-review <plan_path> [--ticket <N>] --allow-large
+```
+
+**Re-run command construction rules:** include `--ticket <N>` only if `--ticket` was passed this run; preserve any `--reviewers <list>` the user passed; preserve `--dry-run` if it was passed this run. All other flags from the gated run are carried through verbatim except `--allow-large`, which is added (it was necessarily absent or the run would not have gated).
+
+Do not run Phases 1-4. Emit run metrics per "## Emit run metrics" (outcome = `decompose-required`). Stop here.
+
+### Else: proceed
+
+Print one line:
+
+```
+Estimate: <estimated_loc_total> LOC (threshold <threshold>)<, override applied — omit when not overridden>. Proceeding.
+```
+
+Continue to Phase 1.
 
 ---
 
@@ -552,7 +653,7 @@ Then emit run metrics per "## Emit run metrics" (outcome = revised).
 
 ## Emit run metrics (durable log)
 
-This is a shared step invoked from all three terminal exits (see "Emit routing"
+This is a shared step invoked from all four terminal exits (see "Emit routing"
 below). It writes exactly one durable record per run to
 `adversarial-plan-review-log/<run_id>.json` (committed by default; opt out by
 gitignoring). Metrics-only; no plan content; never auto-committed.
@@ -568,12 +669,14 @@ Assemble the `detail` object from values already computed this run:
   `critical/high/medium/low/info` across curated issues (all `0` when none)
 - `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
   plan-reviser verdict counts when Phase 4 ran; otherwise `null`
+- `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`)
 
 Pick `outcome`:
 
 - `"no-findings"` — empty-findings guard fired (no curated issues)
 - `"dry-run"` — `--dry-run` exit after Phase 3
 - `"revised"` — Phase 4 completed
+- `"decompose-required"` — Step 6 gate halted the run before Phase 1
 
 Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
 directory for this skill" absolute path from your runtime context header.
@@ -616,5 +719,8 @@ run.
 - **`--dry-run` exit point**: after printing the dry-run message, emit with
   `outcome = "dry-run"`, `mode = "dry-run"`, `verdicts = null`, `issue_counts`
   from the curated ledger, then stop.
+- **Step 6 gate** (in Step 6, "If gated: `decompose-required` terminal state"): after printing the
+  `## Change-Size Gate — decompose-required` block, emit with `outcome = "decompose-required"`,
+  `verdicts = null`, `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, then stop.
 - **Phase 4 completion**: after printing the `## Plan Revision Summary`, emit
   with `outcome = "revised"`, `verdicts` from the verdict counts, then stop.
