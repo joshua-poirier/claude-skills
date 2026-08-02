@@ -45,6 +45,13 @@ def test_rename_detected():
     assert detect_prompt_modified(_payload(files), AGENT_PROMPT_PATHS) == ["post_apply_generalist"]
 
 
+def test_path_and_renamed_from_can_match_different_names_independently():
+    # A single file entry where path matches one name and renamed_from matches
+    # a different name — both should be detected (not elif-shadowed).
+    files = [_file(AGENT_PROMPT_PATHS["security"], renamed_from=AGENT_PROMPT_PATHS["iac"])]
+    assert detect_prompt_modified(_payload(files), AGENT_PROMPT_PATHS) == ["iac", "security"]
+
+
 def test_caller_supplied_subset_map():
     # Phase C4's use case: caller passes only the one name it cares about.
     subset = {"post_apply_generalist": AGENT_PROMPT_PATHS["post_apply_generalist"]}

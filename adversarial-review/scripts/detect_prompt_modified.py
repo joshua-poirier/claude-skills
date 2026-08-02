@@ -68,7 +68,7 @@ def detect_prompt_modified(diff_payload: DiffPayload, prompt_map: dict[str, str]
         renamed_from = file_entry.get("renamed_from")
         if path in path_to_name:
             modified.add(path_to_name[path])
-        elif renamed_from in path_to_name:
+        if renamed_from in path_to_name:
             modified.add(path_to_name[renamed_from])
 
     return sorted(modified)
