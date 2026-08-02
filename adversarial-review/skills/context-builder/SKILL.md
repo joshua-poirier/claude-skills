@@ -552,7 +552,7 @@ The `iac_prompt_modified` field is always present (true or false). It is never o
 
 The `iac_ci_detected` field is always present (true or false). It is never omitted.
 
-The `prompt_modified_reviewers` field is always present (a list, possibly empty, subset of `{"generalist", "security", "architecture", "iac", "iac_ci"}`). It is never omitted. `prompt_defense_missing` is always present (a list, possibly empty, subset of `prompt_modified_reviewers` plus, conditionally, `"meta_critic"`) — see Task 1B and `agents/meta-critic.md` §Structural defense-removal escalation.
+The `prompt_modified_reviewers` field is always present (a list, possibly empty, subset of `{"generalist", "security", "architecture", "iac", "iac_ci"}`). It is never omitted. `prompt_defense_missing` is always present (a list, possibly empty, subset of the seven `AGENT_PROMPT_PATHS` names — the `defense_check_names` set computed in Step 5b, deliberately WIDER than `prompt_modified_reviewers`: `meta_critic` and `post_apply_generalist` can both appear here, and for `post_apply_generalist` this is its only main-round coverage. Do not filter them back out) — see `agents/meta-critic.md` §Structural defense-removal escalation.
 
 The `dependency_gaps` field is optional. Omit it entirely (do not set to `[]`) when no gaps were found or when the step was skipped.
 
