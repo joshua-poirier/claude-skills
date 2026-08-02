@@ -279,3 +279,23 @@ def test_write_record_raises_on_duplicate_run_id(tmp_path: pathlib.Path) -> None
     write_record(record, root=str(tmp_path))
     with pytest.raises(ValueError, match="already exists"):
         write_record(record, root=str(tmp_path))
+
+
+def test_validate_record_accepts_decompose_required_outcome() -> None:
+    record = build_record(
+        run_id="20260604T143022",
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome="decompose-required",
+        detail={"gate": {"gated": True}},
+    )
+    validate_record(record)  # must not raise
+
+
+def test_run_metrics_copies_are_byte_identical() -> None:
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    a = (repo_root / "adversarial-plan-review/scripts/run_metrics.py").read_text()
+    b = (repo_root / "adversarial-review/scripts/run_metrics.py").read_text()
+    assert a == b
