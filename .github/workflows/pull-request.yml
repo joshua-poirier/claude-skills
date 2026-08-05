@@ -13,24 +13,8 @@ jobs:
   changes:
     if: github.event.label.name == 'run-ci'
     runs-on: ubuntu-latest
-    outputs:
-      python: ${{ steps.filter.outputs.python }}
     steps:
       - uses: actions/checkout@v7
-
-      - uses: dorny/paths-filter@v4
-        id: filter
-        with:
-          filters: |
-            python:
-              - 'cognition/**/*.py'
-              - 'adversarial-review/scripts/**/*.py'
-              - 'tests/**/*.py'
-              - '*/.claude-plugin/plugin.json'
-              - 'pyproject.toml'
-              - 'uv.lock'
-              - 'Makefile'
-              - '.github/workflows/pull-request.yml'
 
   lint:
     needs: changes
@@ -64,7 +48,6 @@ jobs:
 
   unit-tests:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
