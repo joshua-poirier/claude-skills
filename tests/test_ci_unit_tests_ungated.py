@@ -18,17 +18,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "pull-request.yml"
 
 
-def test_unit_tests_job_has_no_path_filter_gate() -> None:
+def test_unit_tests_job_gated_identically_to_lint() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
     unit_tests = jobs["unit-tests"]
     lint = jobs["lint"]
 
-    assert "if" not in unit_tests, (
-        "unit-tests must run unconditionally once the 'changes' job "
-        "succeeds, the same as 'lint' -- a path-filter gate here has "
-        "already caused unit-tests to silently skip PRs that only edit "
-        "guarded markdown (issue #303, a recurrence of #287)"
+    assert unit_tests.get("if") == lint.get("if"), (
+        "unit-tests must be gated identically to lint -- a path-filter "
+        "gate on unit-tests alone has already caused it to silently skip "
+        "PRs that only edit guarded markdown (issue #303, a recurrence "
+        "of #287)"
     )
     assert unit_tests.get("needs") == lint.get("needs"), (
         "unit-tests and lint should depend on the same jobs so both "
