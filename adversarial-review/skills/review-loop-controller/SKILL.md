@@ -429,14 +429,14 @@ The run aborts. No ledger update is applied for this round. Leave `round_tasks['
 
 **B1: Compute snippet fingerprints** — for each curated issue from the meta-critic, use `adversarial-review/scripts/normalize_diff.py` `diff_snippet()` and `snippet_fingerprint()` to compute `snippet_fingerprint` for the issue location.
 
-**B2: Compute canonical keys** — for each curated issue, use `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` to compute `canonical_key` from `file`, `root_cause_category`, and the `snippet_fingerprint` computed in B1. Do not compute this hash by hand. `file` originates from the reviewed diff and is untrusted, so invoke via a one-line subprocess call passing the three values newline-delimited on stdin (never embedded as literal Python-source strings or shell-argv tokens), so paths containing quotes, backticks, or other shell metacharacters still compute correctly and cannot break out of the constructed command — mirroring the `count_added_lines` subprocess convention (Phase C5 Step 1), which pipes untrusted diff content via stdin for the same reason. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header:
+**B2: Compute canonical keys** — for each curated issue, use `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` to compute `canonical_key` from `file`, `root_cause_category`, and the `snippet_fingerprint` computed in B1. Do not compute this hash by hand. `file` originates from the reviewed diff and is untrusted, so invoke via a one-line subprocess call passing the three values NUL-delimited on stdin (never embedded as literal Python-source strings or shell-argv tokens, and never newline-delimited — git permits literal newline bytes in file paths, which would misalign a newline-split), so paths containing quotes, backticks, newlines, or other shell metacharacters still compute correctly and cannot break out of the constructed command — mirroring the `count_added_lines` subprocess convention (Phase C5 Step 1), which pipes untrusted diff content via stdin for the same reason. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header:
 
 ```bash
-canonical_key=$(printf '%s\n' "$file" "$root_cause_category" "$snippet_fingerprint" | python3 -c "
+canonical_key=$(printf '%s\0' "$file" "$root_cause_category" "$snippet_fingerprint" | python3 -c "
 import sys
 sys.path.insert(0, '<skill_base_dir>/../../scripts')
 from normalize_diff import canonical_key
-file, root_cause_category, snippet_fingerprint = sys.stdin.read().split('\n')[:3]
+file, root_cause_category, snippet_fingerprint = sys.stdin.read().split('\0')[:3]
 print(canonical_key(file, root_cause_category, snippet_fingerprint))
 ")
 ```
