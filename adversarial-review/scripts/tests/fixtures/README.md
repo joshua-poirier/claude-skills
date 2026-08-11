@@ -14,7 +14,7 @@ Each subdirectory pins one reviewer pattern with a positive/negative diff pair:
       "reviewer": "reviewer-generalist",
       "root_cause_category": "correctness-logic-error",
       "pattern": "Windows CRLF Double-Translation on Text-Mode Writes",
-      "positive": {"expect_finding": true, "finding_contains": ["newline", "CRLF"]},
+      "positive": {"expect_finding": true, "finding_contains": ["newline", "csv"]},
       "negative": {"expect_finding": false}
     }
 
