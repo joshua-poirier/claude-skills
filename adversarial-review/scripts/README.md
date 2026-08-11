@@ -33,3 +33,12 @@ These scripts are included when you install the adversarial-review plugin. If a 
 cd adversarial-review/scripts
 pytest tests/ -v
 ```
+
+## Fixture corpus
+
+`tests/fixtures/` pins reviewer *pattern behavior* (not just prompt prose) against
+regression — see `tests/fixtures/README.md` for the positive/negative pair
+convention. `test_fixture_corpus.py` validates structure in CI; the
+`fixture-check` skill (`adversarial-review/skills/fixture-check/`) actually
+dispatches each pair through its reviewer and checks the live verdict, run
+on-demand rather than in CI.
