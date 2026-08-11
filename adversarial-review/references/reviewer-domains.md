@@ -6,7 +6,7 @@
 canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)
 ```
 
-(`|` is a literal pipe character used as a delimiter between components.)
+(computed by `canonical_key()` in `adversarial-review/scripts/normalize_diff.py`; `|` is a literal pipe character used as a delimiter between components.)
 
 The vocabulary is intentionally specific — use `authz-missing-resource-check`, not `auth` or `authz`. When no slug fits precisely, select the closest match and note the mismatch in `conflicts_resolved` (meta-critic) or in the `explanation` field (reviewer).
 

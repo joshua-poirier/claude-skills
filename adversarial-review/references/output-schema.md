@@ -135,6 +135,8 @@ Example: `AR-20260504T153022-001`
 
 ### 3.2 canonical_key Computation (controller only)
 
+Computed by `canonical_key(file, root_cause_category, snippet_fingerprint)` in `adversarial-review/scripts/normalize_diff.py`, which implements:
+
 ```
 canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)
 ```
