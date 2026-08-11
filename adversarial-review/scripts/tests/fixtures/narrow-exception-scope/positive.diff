@@ -1,0 +1,15 @@
+diff --git a/cli/checkout.py b/cli/checkout.py
+index 5555555..6666666 100644
+--- a/cli/checkout.py
++++ b/cli/checkout.py
+@@ -40,2 +40,10 @@ def open_local_store(settings):
+     pass
+ 
++def prepare_local_store(settings):
++    try:
++        settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
++        metadata_store = make_metadata_store(str(settings.sqlite_path))  # SQLAlchemy engine + session factory
++        return metadata_store.get_active_checkout()  # SQLAlchemy query
++    except OSError as exc:
++        typer.echo(f"Error: could not prepare local store: {exc}", err=True)
++        raise typer.Exit(code=1) from None
