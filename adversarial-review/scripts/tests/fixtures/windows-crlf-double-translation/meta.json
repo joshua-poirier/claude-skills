@@ -1,0 +1,8 @@
+{
+  "issue": 340,
+  "reviewer": "reviewer-generalist",
+  "root_cause_category": "correctness-logic-error",
+  "pattern": "Windows CRLF Double-Translation on Text-Mode Writes",
+  "positive": {"expect_finding": true, "finding_contains": ["newline", "csv"]},
+  "negative": {"expect_finding": false}
+}
