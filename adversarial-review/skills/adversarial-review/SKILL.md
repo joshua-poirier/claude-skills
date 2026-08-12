@@ -42,7 +42,14 @@ override text into a quoted Python literal — if that text ever contains a
 quote or shell metacharacter, that interpolation is a shell/string injection
 risk. `init_run.py`'s `__main__` block forwards `sys.argv` (via `shlex.join`,
 safe even for values containing spaces) straight into `init_run()` with no
-interpolation, so passing flags as separate argv tokens is always safe.
+interpolation — that solves the Python-side re-tokenization, not the whole
+invocation path. The Bash tool command string itself still goes through a
+shell before `python3` ever sees it, so an override *value* containing shell
+metacharacters (`;`, backtick, `$()`, `|`, `&&`) is a separate risk `shlex`
+does not cover — quote each value appropriately when composing the Bash
+command, the same way `review-loop-controller/SKILL.md` passes `repo_root`
+via an env var rather than a literal string substitution to avoid an
+equivalent injection risk.
 
 Resolve the script path the same way as other skills in this plugin: the
 runtime provides a "Base directory for this skill" line in context. The path

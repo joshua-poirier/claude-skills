@@ -1,5 +1,7 @@
 import json
 import pathlib
+import subprocess
+import sys
 from datetime import datetime
 
 import pytest
@@ -242,3 +244,19 @@ def test_init_run_resolves_paths_against_repo_root_not_cwd(
     assert (repo_root / ".adversarial-review" / "run.json").exists()
     assert ".adversarial-review/" in (repo_root / ".gitignore").read_text()
     assert not (other_cwd / ".adversarial-review").exists()
+
+
+def test_main_prints_clean_message_on_bad_base_ref_no_traceback() -> None:
+    script = pathlib.Path(__file__).parent.parent / "init_run.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--base", "origin/does-not-exist"],
+        cwd=str(pathlib.Path(__file__).parent.parent.parent.parent),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert result.stderr.strip() == (
+        "Base ref 'origin/does-not-exist' not found locally. Run `git fetch "
+        "origin` then retry, or pass `--base <ref>` to specify a different base."
+    )

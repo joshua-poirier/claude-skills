@@ -181,5 +181,12 @@ def init_run(
 if __name__ == "__main__":
     import sys
 
-    result = init_run(shlex.join(sys.argv[1:]))
+    try:
+        result = init_run(shlex.join(sys.argv[1:]))
+    except InitRunError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:  # print a clean message instead of a raw traceback
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
     print(json.dumps(result, indent=2))
