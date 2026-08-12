@@ -1,5 +1,5 @@
 import pytest
-from validate_shapes import _validate_location
+from validate_shapes import _validate_location, validate_reviewer_issue
 
 
 def _valid_location():
@@ -34,3 +34,82 @@ def test_validate_location_rejects_non_integer_line():
     loc["start_line"] = "10"
     with pytest.raises(ValueError, match="start_line"):
         _validate_location(loc, "ctx")
+
+
+def _valid_reviewer_issue():
+    return {
+        "reviewer": "generalist",
+        "issues": [
+            {
+                "source_issue_id": "r1",
+                "severity": "high",
+                "title": "Unchecked None",
+                "explanation": "Crashes on empty input",
+                "suggestion": "Add a guard",
+                "location": _valid_location(),
+            }
+        ],
+    }
+
+
+def test_validate_reviewer_issue_accepts_valid_payload():
+    validate_reviewer_issue(_valid_reviewer_issue())  # must not raise
+
+
+def test_validate_reviewer_issue_rejects_bad_reviewer_name():
+    payload = _valid_reviewer_issue()
+    payload["reviewer"] = "not-a-reviewer"
+    with pytest.raises(ValueError, match="reviewer"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_rejects_bad_severity():
+    payload = _valid_reviewer_issue()
+    payload["issues"][0]["severity"] = "urgent"
+    with pytest.raises(ValueError, match="severity"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_rejects_duplicate_source_issue_id():
+    payload = _valid_reviewer_issue()
+    payload["issues"].append(dict(payload["issues"][0]))
+    with pytest.raises(ValueError, match="not unique"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_accepts_missing_prior_issue_actions():
+    payload = _valid_reviewer_issue()
+    assert "prior_issue_actions" not in payload
+    validate_reviewer_issue(payload)  # must not raise -- key is optional
+
+
+def test_validate_reviewer_issue_rejects_withdrawn_without_justification():
+    payload = _valid_reviewer_issue()
+    payload["prior_issue_actions"] = [{"issue_id": "AR-1", "disposition": "withdrawn"}]
+    with pytest.raises(ValueError, match="justification"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_rejects_dangling_superseded_replacement():
+    payload = _valid_reviewer_issue()
+    payload["prior_issue_actions"] = [
+        {
+            "issue_id": "AR-1",
+            "disposition": "superseded",
+            "replacement_source_issue_id": "does-not-exist",
+        }
+    ]
+    with pytest.raises(ValueError, match="does not match"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_accepts_valid_superseded_replacement():
+    payload = _valid_reviewer_issue()
+    payload["prior_issue_actions"] = [
+        {
+            "issue_id": "AR-1",
+            "disposition": "superseded",
+            "replacement_source_issue_id": "r1",
+        }
+    ]
+    validate_reviewer_issue(payload)  # must not raise

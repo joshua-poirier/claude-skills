@@ -51,3 +51,66 @@ def _validate_location(location: Any, ctx: str) -> None:
     _require_enum(location.get("side"), "side", f"{ctx}.location", _VALID_SIDES)
     _require_int(location.get("start_line"), "start_line", f"{ctx}.location")
     _require_int(location.get("end_line"), "end_line", f"{ctx}.location")
+
+
+def validate_reviewer_issue(payload: Any) -> None:
+    """Raise ValueError if payload does not conform to output-schema.md §1."""
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"reviewer issue payload must be an object, got {type(payload).__name__}"
+        )
+
+    _require_enum(payload.get("reviewer"), "reviewer", "payload", _VALID_REVIEWERS)
+
+    issues = payload.get("issues")
+    if not isinstance(issues, list):
+        raise ValueError(
+            f"payload.issues must be an array, got {type(issues).__name__}"
+        )
+
+    seen_source_ids: set[str] = set()
+    for i, issue in enumerate(issues):
+        ctx = f"payload.issues[{i}]"
+        if not isinstance(issue, dict):
+            raise ValueError(f"{ctx} must be an object, got {type(issue).__name__}")
+        _require_str(issue.get("source_issue_id"), "source_issue_id", ctx)
+        source_id = issue["source_issue_id"]
+        if source_id in seen_source_ids:
+            raise ValueError(
+                f"{ctx}.source_issue_id {source_id!r} is not unique within this payload"
+            )
+        seen_source_ids.add(source_id)
+        _require_enum(issue.get("severity"), "severity", ctx, _VALID_SEVERITIES)
+        _require_str(issue.get("title"), "title", ctx)
+        _require_str(issue.get("explanation"), "explanation", ctx)
+        _require_str(issue.get("suggestion"), "suggestion", ctx)
+        _validate_location(issue.get("location"), ctx)
+
+    if "prior_issue_actions" in payload:
+        actions = payload["prior_issue_actions"]
+        if not isinstance(actions, list):
+            raise ValueError(
+                "payload.prior_issue_actions must be an array, "
+                f"got {type(actions).__name__}"
+            )
+        for i, action in enumerate(actions):
+            ctx = f"payload.prior_issue_actions[{i}]"
+            if not isinstance(action, dict):
+                raise ValueError(
+                    f"{ctx} must be an object, got {type(action).__name__}"
+                )
+            _require_str(action.get("issue_id"), "issue_id", ctx)
+            _require_enum(
+                action.get("disposition"), "disposition", ctx, _VALID_DISPOSITIONS
+            )
+            disposition = action["disposition"]
+            if disposition == "superseded":
+                replacement = action.get("replacement_source_issue_id")
+                _require_str(replacement, "replacement_source_issue_id", ctx)
+                if replacement not in seen_source_ids:
+                    raise ValueError(
+                        f"{ctx}.replacement_source_issue_id {replacement!r} "
+                        "does not match any source_issue_id in payload.issues[]"
+                    )
+            if disposition == "withdrawn":
+                _require_str(action.get("justification"), "justification", ctx)
