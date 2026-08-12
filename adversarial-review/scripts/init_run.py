@@ -66,7 +66,9 @@ def build_run_config(
 
     base_ref: str = overrides.base or review.get("base_ref") or DEFAULT_BASE_REF
     try:
-        run_shell(["git", "rev-parse", "--verify", base_ref])
+        # --end-of-options prevents a base_ref starting with "-" (e.g. from a
+        # malicious .adversarial-review.yaml) from being parsed as a git flag.
+        run_shell(["git", "rev-parse", "--verify", "--end-of-options", base_ref])
     except RuntimeError as exc:
         raise InitRunError(
             f"Base ref '{base_ref}' not found locally. Run `git fetch origin` "

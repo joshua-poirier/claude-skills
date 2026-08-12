@@ -46,10 +46,26 @@ interpolation — that solves the Python-side re-tokenization, not the whole
 invocation path. The Bash tool command string itself still goes through a
 shell before `python3` ever sees it, so an override *value* containing shell
 metacharacters (`;`, backtick, `$()`, `|`, `&&`) is a separate risk `shlex`
-does not cover — quote each value appropriately when composing the Bash
-command, the same way `review-loop-controller/SKILL.md` passes `repo_root`
-via an env var rather than a literal string substitution to avoid an
-equivalent injection risk.
+does not cover.
+
+**Concrete quoting rule:** wrap every override *value* (not the flag names)
+in single quotes when composing the Bash command string, and if the value
+itself contains a single quote, close/escape/reopen it (`'` → `'\''`) rather
+than switching to double quotes (double quotes still let the shell expand
+`$`, backticks, and `!`). Example — an override value containing a shell
+metacharacter, correctly neutralised:
+
+```
+--reviewers value is: generalist; rm -rf /
+Composed command: python3 <path-to-init_run.py> --reviewers 'generalist; rm -rf /'
+```
+
+Single-quoting makes the whole value a literal argv token; the shell never
+interprets the `;` inside it. This mirrors how
+`review-loop-controller/SKILL.md` passes `repo_root` via an env var rather
+than a literal string substitution — same class of injection risk, adapted
+here to per-token quoting since override values arrive as discrete flag
+arguments rather than one path substitution.
 
 Resolve the script path the same way as other skills in this plugin: the
 runtime provides a "Base directory for this skill" line in context. The path

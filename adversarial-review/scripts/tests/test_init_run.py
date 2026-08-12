@@ -61,6 +61,28 @@ def test_missing_base_ref_raises_fm1(tmp_path: pathlib.Path):
     assert "not found locally" in str(exc.value)
 
 
+def test_verify_ref_call_has_end_of_options_before_untrusted_base_ref(
+    tmp_path: pathlib.Path,
+):
+    # Regression test: a config-supplied base_ref starting with "-" must not be
+    # parsed as a git flag (argument injection, CWE-88). --end-of-options must
+    # appear before base_ref in the argv passed to run_shell.
+    calls: list[list[str]] = []
+
+    def run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        return ""
+
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  base_ref: '--show-toplevel'\n")
+    overrides = parse_overrides("")
+    build_run_config(overrides, config_path=str(config_file), run_shell=run_shell)
+
+    assert calls == [
+        ["git", "rev-parse", "--verify", "--end-of-options", "--show-toplevel"]
+    ]
+
+
 def test_both_post_impl_flags_no_wins_and_warns():
     overrides = parse_overrides(
         "--post-implementation-review --no-post-implementation-review"
