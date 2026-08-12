@@ -1,0 +1,20 @@
+diff --git a/tools/seed_writer.py b/tools/seed_writer.py
+index 1111111..2222222 100644
+--- a/tools/seed_writer.py
++++ b/tools/seed_writer.py
+@@ -10,3 +10,6 @@ def build_csv_seed(variant):
+     writer.writerows(variant.rows)
+     return buf.getvalue()
+ 
++def write_seed(seed_path, variant):
++    csv_seed = build_csv_seed(variant)  # csv.writer -> rows end with \r\n
++    seed_path.write_text(csv_seed, encoding="utf-8", newline="")
+diff --git a/docs/oms_host.md b/docs/oms_host.md
+index 3333333..4444444 100644
+--- a/docs/oms_host.md
++++ b/docs/oms_host.md
+@@ -1,3 +1,4 @@
+ # OMS host
+ 
+ Seed files are consumed by the licensed Windows OMS host via oms.exe.
++write_seed() must run on that Windows host before invoking oms.exe.

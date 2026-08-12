@@ -1,0 +1,8 @@
+{
+  "issue": 71,
+  "reviewer": "reviewer-generalist",
+  "root_cause_category": "correctness-error-handling",
+  "pattern": "Narrow Exception Scope",
+  "positive": {"expect_finding": true, "finding_contains": ["OSError", "sqlalchemy"]},
+  "negative": {"expect_finding": false}
+}
