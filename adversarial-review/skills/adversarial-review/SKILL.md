@@ -55,7 +55,7 @@ Resolve the script path the same way as other skills in this plugin: the
 runtime provides a "Base directory for this skill" line in context. The path
 is `<base_dir>/../../scripts/init_run.py`. Use the Read tool to confirm the
 file exists before calling it — if missing, this is a corrupted install; stop
-with:
+with the complete FM-19 abort message:
 
 ```
 adversarial-review/scripts/init_run.py not found.
