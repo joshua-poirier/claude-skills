@@ -11,7 +11,10 @@ are out of scope.
 Each validator raises ValueError on the first violation found, with a
 field-scoped message (e.g. "payload.issues[2].severity must be one of
 [...], got 'urgent'") so a caller gets a specific diagnosis instead of a
-generic parse failure.
+generic parse failure. Exception: validate_run_metrics_record is a
+re-export of run_metrics.validate_record and lacks the top-level
+isinstance guard the other three validators have, so it may raise
+TypeError instead of ValueError if the top-level input isn't a dict.
 """
 
 from __future__ import annotations
