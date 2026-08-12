@@ -119,3 +119,83 @@ def validate_reviewer_issue(payload: Any) -> None:
                     )
             if disposition == "withdrawn":
                 _require_str(action.get("justification"), "justification", ctx)
+
+
+def validate_meta_critic_output(payload: Any) -> None:
+    """Raise ValueError if payload does not conform to output-schema.md §2."""
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"meta-critic payload must be an object, got {type(payload).__name__}"
+        )
+    data = cast(dict[str, Any], payload)
+
+    raw_curated_issues = data.get("curated_issues")
+    if not isinstance(raw_curated_issues, list):
+        raise ValueError(
+            "payload.curated_issues must be an array, "
+            f"got {type(raw_curated_issues).__name__}"
+        )
+    curated_issues = cast(list[Any], raw_curated_issues)
+
+    for i, raw_issue in enumerate(curated_issues):
+        ctx = f"payload.curated_issues[{i}]"
+        if not isinstance(raw_issue, dict):
+            raise ValueError(f"{ctx} must be an object, got {type(raw_issue).__name__}")
+        issue = cast(dict[str, Any], raw_issue)
+        _require_str(issue.get("root_cause_category"), "root_cause_category", ctx)
+        _require_enum(issue.get("severity"), "severity", ctx, _VALID_SEVERITIES)
+        _require_str(issue.get("title"), "title", ctx)
+        _require_str(issue.get("explanation"), "explanation", ctx)
+        _require_str(issue.get("suggestion"), "suggestion", ctx)
+        _validate_location(issue.get("location"), ctx)
+
+        raw_sources = issue.get("sources")
+        if not isinstance(raw_sources, list) or not raw_sources:
+            raise ValueError(
+                f"{ctx}.sources must be a non-empty array, got {raw_sources!r}"
+            )
+        sources = cast(list[Any], raw_sources)
+        for j, raw_source in enumerate(sources):
+            sctx = f"{ctx}.sources[{j}]"
+            if not isinstance(raw_source, dict):
+                raise ValueError(
+                    f"{sctx} must be an object, got {type(raw_source).__name__}"
+                )
+            source = cast(dict[str, Any], raw_source)
+            _require_enum(source.get("reviewer"), "reviewer", sctx, _VALID_REVIEWERS)
+            _require_str(source.get("source_issue_id"), "source_issue_id", sctx)
+            _require_int(source.get("round"), "round", sctx)
+
+    _require_str(data.get("round_summary"), "round_summary", "payload")
+
+    raw_conflicts = data.get("conflicts_resolved")
+    if not isinstance(raw_conflicts, list):
+        raise ValueError(
+            "payload.conflicts_resolved must be an array, "
+            f"got {type(raw_conflicts).__name__}"
+        )
+    conflicts = cast(list[Any], raw_conflicts)
+    for i, raw_conflict in enumerate(conflicts):
+        ctx = f"payload.conflicts_resolved[{i}]"
+        if not isinstance(raw_conflict, dict):
+            raise ValueError(
+                f"{ctx} must be an object, got {type(raw_conflict).__name__}"
+            )
+        conflict = cast(dict[str, Any], raw_conflict)
+        raw_conflicting_sources = conflict.get("conflicting_sources")
+        if not isinstance(raw_conflicting_sources, list) or not raw_conflicting_sources:
+            raise ValueError(
+                f"{ctx}.conflicting_sources must be a non-empty array, "
+                f"got {raw_conflicting_sources!r}"
+            )
+        conflicting_sources = cast(list[Any], raw_conflicting_sources)
+        for j, raw_source in enumerate(conflicting_sources):
+            sctx = f"{ctx}.conflicting_sources[{j}]"
+            if not isinstance(raw_source, dict):
+                raise ValueError(
+                    f"{sctx} must be an object, got {type(raw_source).__name__}"
+                )
+            source = cast(dict[str, Any], raw_source)
+            _require_str(source.get("reviewer"), "reviewer", sctx)
+            _require_str(source.get("source_issue_id"), "source_issue_id", sctx)
+        _require_str(conflict.get("resolution"), "resolution", ctx)

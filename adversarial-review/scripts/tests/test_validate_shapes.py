@@ -1,7 +1,11 @@
 from typing import Any
 
 import pytest
-from validate_shapes import _validate_location, validate_reviewer_issue
+from validate_shapes import (
+    _validate_location,
+    validate_meta_critic_output,
+    validate_reviewer_issue,
+)
 
 
 def _valid_location():
@@ -122,3 +126,68 @@ def test_validate_reviewer_issue_accepts_valid_superseded_replacement():
         }
     ]
     validate_reviewer_issue(payload)  # must not raise
+
+
+def _valid_meta_critic_output():
+    return {
+        "curated_issues": [
+            {
+                "root_cause_category": "correctness-null-handling",
+                "severity": "high",
+                "title": "Unchecked None",
+                "explanation": "Crashes on empty input",
+                "suggestion": "Add a guard",
+                "location": _valid_location(),
+                "sources": [
+                    {"reviewer": "generalist", "source_issue_id": "r1", "round": 1}
+                ],
+            }
+        ],
+        "round_summary": "One issue found.",
+        "conflicts_resolved": [],
+    }
+
+
+def test_validate_meta_critic_output_accepts_valid_payload():
+    validate_meta_critic_output(_valid_meta_critic_output())  # must not raise
+
+
+def test_validate_meta_critic_output_rejects_empty_sources():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"][0]["sources"] = []
+    with pytest.raises(ValueError, match="sources"):
+        validate_meta_critic_output(payload)
+
+
+def test_validate_meta_critic_output_rejects_bad_source_reviewer():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"][0]["sources"][0]["reviewer"] = "not-a-reviewer"
+    with pytest.raises(ValueError, match="reviewer"):
+        validate_meta_critic_output(payload)
+
+
+def test_validate_meta_critic_output_rejects_missing_root_cause_category():
+    payload = _valid_meta_critic_output()
+    del payload["curated_issues"][0]["root_cause_category"]
+    with pytest.raises(ValueError, match="root_cause_category"):
+        validate_meta_critic_output(payload)
+
+
+def test_validate_meta_critic_output_accepts_populated_conflicts_resolved():
+    payload = _valid_meta_critic_output()
+    payload["conflicts_resolved"] = [
+        {
+            "conflicting_sources": [
+                {"reviewer": "generalist", "source_issue_id": "r1"}
+            ],
+            "resolution": "Kept the higher-severity finding.",
+        }
+    ]
+    validate_meta_critic_output(payload)  # must not raise
+
+
+def test_validate_meta_critic_output_rejects_missing_round_summary():
+    payload = _valid_meta_critic_output()
+    del payload["round_summary"]
+    with pytest.raises(ValueError, match="round_summary"):
+        validate_meta_critic_output(payload)
