@@ -199,3 +199,41 @@ def validate_meta_critic_output(payload: Any) -> None:
             _require_str(source.get("reviewer"), "reviewer", sctx)
             _require_str(source.get("source_issue_id"), "source_issue_id", sctx)
         _require_str(conflict.get("resolution"), "resolution", ctx)
+
+
+def validate_issue_verdict(payload: Any) -> None:
+    """Raise ValueError if payload does not conform to output-schema.md §4."""
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"issue verdict must be an object, got {type(payload).__name__}"
+        )
+    verdict = cast(dict[str, Any], payload)
+
+    _require_str(verdict.get("issue_id"), "issue_id", "verdict")
+    _require_enum(verdict.get("verdict"), "verdict", "verdict", _VALID_VERDICTS)
+    outcome = verdict["verdict"]
+
+    if outcome in ("rejected", "deferred"):
+        _require_str(verdict.get("justification"), "justification", "verdict")
+
+    if outcome == "modified":
+        _require_str(verdict.get("implementer_notes"), "implementer_notes", "verdict")
+
+
+def validate_issue_verdicts(payload: Any) -> None:
+    """Raise ValueError if payload is not a conforming array of §4 objects.
+
+    §4 is written as a JSON array to .adversarial-review/verdicts-round-N.json
+    -- this validates the whole array, prefixing each per-item error with its
+    index so a caller can tell which verdict in the file is malformed.
+    """
+    if not isinstance(payload, list):
+        raise ValueError(
+            f"issue verdicts payload must be an array, got {type(payload).__name__}"
+        )
+    verdicts = cast(list[Any], payload)
+    for i, verdict in enumerate(verdicts):
+        try:
+            validate_issue_verdict(verdict)
+        except ValueError as exc:
+            raise ValueError(f"verdicts[{i}]: {exc}") from exc

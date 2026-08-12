@@ -3,6 +3,8 @@ from typing import Any
 import pytest
 from validate_shapes import (
     _validate_location,
+    validate_issue_verdict,
+    validate_issue_verdicts,
     validate_meta_critic_output,
     validate_reviewer_issue,
 )
@@ -191,3 +193,66 @@ def test_validate_meta_critic_output_rejects_missing_round_summary():
     del payload["round_summary"]
     with pytest.raises(ValueError, match="round_summary"):
         validate_meta_critic_output(payload)
+
+
+def test_validate_issue_verdict_accepts_valid_accepted():
+    valid = {"issue_id": "AR-1-001", "verdict": "accepted"}
+    validate_issue_verdict(valid)  # must not raise
+
+
+def test_validate_issue_verdict_rejects_bad_verdict_value():
+    with pytest.raises(ValueError, match="verdict"):
+        validate_issue_verdict({"issue_id": "AR-1-001", "verdict": "maybe"})
+
+
+def test_validate_issue_verdict_rejects_rejected_without_justification():
+    with pytest.raises(ValueError, match="justification"):
+        validate_issue_verdict({"issue_id": "AR-1-001", "verdict": "rejected"})
+
+
+def test_validate_issue_verdict_rejects_deferred_without_justification():
+    with pytest.raises(ValueError, match="justification"):
+        validate_issue_verdict({"issue_id": "AR-1-001", "verdict": "deferred"})
+
+
+def test_validate_issue_verdict_rejects_modified_without_implementer_notes():
+    with pytest.raises(ValueError, match="implementer_notes"):
+        validate_issue_verdict({"issue_id": "AR-1-001", "verdict": "modified"})
+
+
+def test_validate_issue_verdict_accepts_modified_with_notes():
+    validate_issue_verdict(
+        {
+            "issue_id": "AR-1-001",
+            "verdict": "modified",
+            "implementer_notes": "Applied a narrower fix.",
+        }
+    )  # must not raise
+
+
+def test_validate_issue_verdicts_rejects_non_array():
+    with pytest.raises(ValueError, match="array"):
+        validate_issue_verdicts({"issue_id": "AR-1-001", "verdict": "accepted"})
+
+
+def test_validate_issue_verdicts_prefixes_index_on_failure():
+    with pytest.raises(ValueError, match=r"verdicts\[1\]"):
+        validate_issue_verdicts(
+            [
+                {"issue_id": "AR-1-001", "verdict": "accepted"},
+                {"issue_id": "AR-1-002", "verdict": "rejected"},
+            ]
+        )
+
+
+def test_validate_issue_verdicts_accepts_valid_array():
+    validate_issue_verdicts(
+        [
+            {"issue_id": "AR-1-001", "verdict": "accepted"},
+            {
+                "issue_id": "AR-1-002",
+                "verdict": "rejected",
+                "justification": "Not a real bug.",
+            },
+        ]
+    )  # must not raise
