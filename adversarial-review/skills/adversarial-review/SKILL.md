@@ -15,20 +15,65 @@ This is a thin shim. Its only jobs are **parse → init → hand off**. Do not p
 
 1. **Performing reviewer dispatch here** — Invoking any reviewer agent or building diff context in the entry-point bypasses the `review-loop-controller`'s round cap enforcement and Phase B ledger reconciliation. The controller cannot enforce re-engagement rules (see `references/iteration-policy.md`) on a round it never initiated.
 
-2. **Forgetting to wipe `.adversarial-review/` before init** — Stale `ledger.json` or `verdicts-round-N.json` from a prior run bleeds into the new run's Phase B reconciliation. The controller would treat prior-run closed issues as still-open carry-forwards, producing ghost issues and incorrect convergence evaluation. v1 has no resume-from-crash support; the wipe must be unconditional.
+2. **Wiping `.adversarial-review/` before init** — `init_run.py`'s `init_run()` enforces this unconditionally on every invocation, so it is no longer something the entry-point must remember to do. It matters because stale `ledger.json` or `verdicts-round-N.json` from a prior run would otherwise bleed into the new run's Phase B reconciliation: the controller would treat prior-run closed issues as still-open carry-forwards, producing ghost issues and incorrect convergence evaluation. v1 has no resume-from-crash support, which is why the wipe cannot be conditional.
 
-3. **Skipping the `.gitignore` guard** — Without it, a user doing `git add .` could accidentally commit intermediate state (reviewer outputs, verdicts, ledger blobs), polluting version history and exposing internal review findings in PRs.
+3. **The `.gitignore` guard** — `init_run()` also enforces this on every invocation rather than relying on the entry-point to remember it. Without it, a user doing `git add .` could accidentally commit intermediate state (reviewer outputs, verdicts, ledger blobs), polluting version history and exposing internal review findings in PRs.
 
 ---
 
-## Step 1 — Parse per-run overrides
+## Step 1 — Initialise run state
+
+Run `adversarial-review/scripts/init_run.py`'s `init_run()` with the raw
+override text from this invocation (e.g. `--base origin/develop --dry-run`;
+empty string if none were passed).
+
+**Working directory contract:** invoke this from the repository root (the
+directory containing `.git`) — `init_run()`'s filesystem paths
+(`.adversarial-review.yaml`, `.adversarial-review/`, `.gitignore`) resolve
+against `repo_root`, which defaults to the process's CWD. If the invoking
+session's CWD is not already the repo root, `cd` there first.
+
+**Invocation mechanism:** invoke via the Bash tool as a subprocess, passing
+override flags as literal argv tokens —
+`python3 <path-to-init_run.py> --base origin/develop --dry-run` (only the
+flags actually present in this invocation). Do not build a `python3 -c
+"...init_run('<raw override text>')..."` string by interpolating the raw
+override text into a quoted Python literal — if that text ever contains a
+quote or shell metacharacter, that interpolation is a shell/string injection
+risk. `init_run.py`'s `__main__` block forwards `sys.argv` (via `shlex.join`,
+safe even for values containing spaces) straight into `init_run()` with no
+interpolation, so passing flags as separate argv tokens is always safe.
+
+Resolve the script path the same way as other skills in this plugin: the
+runtime provides a "Base directory for this skill" line in context. The path
+is `<base_dir>/../../scripts/init_run.py`. Use the Read tool to confirm the
+file exists before calling it — if missing, this is a corrupted install; stop
+with:
+
+```
+adversarial-review/scripts/init_run.py not found.
+This script is required to initialise the run. See adversarial-review/scripts/README.md for setup.
+```
+
+`init_run()` performs the full sequence in one call: parses the override
+flags below, resolves the base ref (CLI flag > `.adversarial-review.yaml`
+`review.base_ref` > `origin/main`), verifies the ref exists locally, wipes
+and recreates `.adversarial-review/` (unconditionally — v1 has no
+resume-from-crash support, and stale `ledger.json`/`verdicts-round-N.json`
+from a prior run would bleed into this run's Phase B reconciliation; v1 also
+assumes a single review run at a time per working tree — concurrent
+invocations are not supported and may race on this wipe), writes
+`.adversarial-review/run.json`, and appends `.adversarial-review/` to
+`.gitignore` if not already present (must run on every invocation in case
+`.gitignore` was modified or deleted between runs — this directory holds
+intermediate JSON blobs that must never enter version history).
 
 | Override | Effect |
 |----------|--------|
 | `--base <ref>` | Override base ref for this run |
 | `--no-comment` | Force `publish_summary=never`; publish status will be `skipped:disabled` |
 | `--max-rounds N` | Override round cap |
-| `--reviewers a,b,c` | Run a subset of reviewers (e.g. `generalist,security`) |
+| `--reviewers a,b,c` | Run a subset of reviewers (e.g. `generalist,security`); names are not validated against the known reviewer registry here — an unknown name is caught later by `review-loop-controller`, which owns that registry |
 | `--dry-run` | Inspection-only: no file edits, no publish, stops after first curation |
 | `--strict-head` | Turn HEAD drift warning into a hard abort; useful for CI |
 | `--post-implementation-review` | Force the post-implementation review pass ON for this run |
@@ -38,25 +83,13 @@ Note: `--no-post-implementation-review` disables only the Phase C4 staleness pas
 the Phase D micro-diff pass (post-implementer re-engagement, issue #124) runs
 regardless and is not affected by this flag.
 
-If no arguments are provided, apply defaults from `.adversarial-review.yaml` or built-in defaults.
+A malformed override (an unknown flag, or a bad value like a non-integer
+`--max-rounds`) makes `argparse` print its usage message to stderr and exit
+the process with status 2 — there is no custom recovery message for this in
+v1; the process just stops.
 
----
-
-## Step 2 — Resolve base ref
-
-Use `adversarial-review/scripts/resolve_base_ref.py` `resolve_base_ref()`. Priority order:
-
-1. `--base <ref>` flag (if provided)
-2. `review.base_ref` from `.adversarial-review.yaml`
-3. `origin/main`
-
-Verify the resolved ref exists locally:
-
-```bash
-git rev-parse --verify <base_ref>
-```
-
-If the exit code is non-zero, fail immediately per FM-1 in `adversarial-review/references/failure-modes.md`:
+If `init_run()` raises `InitRunError`, its message is the complete FM-1 abort
+message — print it verbatim and stop:
 
 ```
 Base ref '<ref>' not found locally. Run `git fetch origin` then retry, or pass `--base <ref>` to specify a different base.
@@ -64,56 +97,21 @@ Base ref '<ref>' not found locally. Run `git fetch origin` then retry, or pass `
 
 The plugin never auto-fetches. Do not make any network calls to recover from a missing ref.
 
----
+For any other exception `init_run()` raises (a missing `git` executable, a
+permission error reading `.adversarial-review.yaml` or writing
+`.adversarial-review/`, etc.), print the exception's message and stop — do
+not attempt automatic recovery or retry. Note that a syntactically malformed
+or non-dict `.adversarial-review.yaml` does *not* raise: `load_config()`
+swallows YAML parse errors and non-dict top-level values, silently falling
+back to built-in defaults for every setting.
 
-## Step 3 — Wipe and initialise run state
-
-Wipe first to prevent stale state from a previous run bleeding into this one (see failure mode 2 above):
-
-```bash
-rm -rf .adversarial-review && mkdir .adversarial-review
-```
-
-Write `.adversarial-review/run.json`:
-
-```json
-{
-  "run_id": "<YYYYMMDDTHHmmss UTC>",
-  "base_ref": "<resolved ref>",
-  "head_sha": "<output of git rev-parse HEAD>",
-  "started_at": "<ISO-8601 timestamp>",
-  "mode": "apply | dry-run",
-  "publish_summary": "auto | always | never",
-  "current_round": 1,
-  "max_rounds": <N from --max-rounds flag, or value from .adversarial-review.yaml review.max_rounds, or 5 if neither set>,
-  "reviewers": <parsed list from --reviewers flag, e.g. ["generalist","security"]; or list from .adversarial-review.yaml review.reviewers if flag was not passed and config sets it; or null if neither is set>,
-  "strict_head": <true if --strict-head was passed, false otherwise>,
-  "post_implementation_review": <true if --post-implementation-review; false if --no-post-implementation-review; else .adversarial-review.yaml review.post_implementation_review; else true>
-}
-```
-
-Set field values from the parsed overrides:
-
-- `mode`: `"dry-run"` if `--dry-run` was passed, otherwise `"apply"`
-- `publish_summary`: `"never"` if `--no-comment` was passed; otherwise read from `.adversarial-review.yaml` `review.publish_summary`, defaulting to `"auto"`
-- `current_round`: always `1` (the controller owns round transitions)
-- `head_sha`: output of `git rev-parse HEAD` captured at the moment of init (after the wipe and mkdir)
-- `strict_head`: `true` if `--strict-head` was passed, otherwise `false`
-- `post_implementation_review`: `false` if `--no-post-implementation-review` was passed; `true` if `--post-implementation-review` was passed; otherwise read from `.adversarial-review.yaml` `review.post_implementation_review`, defaulting to `true`. (If both flags are passed, `--no-post-implementation-review` wins — the safer, more explicit opt-out. When both are detected, emit a warning: `"Warning: both --post-implementation-review and --no-post-implementation-review were passed; --no-post-implementation-review takes precedence."` before setting the value.)
+If the returned config has a non-null `warning`, print it before continuing
+(this only occurs when both `--post-implementation-review` and
+`--no-post-implementation-review` were passed in the same invocation).
 
 ---
 
-## Step 4 — Ensure `.adversarial-review/` is gitignored
-
-```bash
-grep -q '.adversarial-review/' .gitignore 2>/dev/null || echo '.adversarial-review/' >> .gitignore
-```
-
-This must run on every invocation, not just the first, in case `.gitignore` was modified or the file was deleted between runs. The working directory contains intermediate JSON blobs that must never enter version history.
-
----
-
-## Step 5 — Hand off to review-loop-controller
+## Step 2 — Hand off to review-loop-controller
 
 Invoke the `review-loop-controller` skill. Pass the path to `.adversarial-review/run.json` as the run configuration source.
 
