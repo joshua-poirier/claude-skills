@@ -1,12 +1,14 @@
 from typing import Any
 
 import pytest
+from run_metrics import build_record
 from validate_shapes import (
     _validate_location,
     validate_issue_verdict,
     validate_issue_verdicts,
     validate_meta_critic_output,
     validate_reviewer_issue,
+    validate_run_metrics_record,
 )
 
 
@@ -256,3 +258,24 @@ def test_validate_issue_verdicts_accepts_valid_array():
             },
         ]
     )  # must not raise
+
+
+def _valid_run_metrics_record():
+    return build_record(
+        run_id="20260604T143022",
+        plugin="adversarial-review",
+        mode="apply",
+        outcome="converged-clean",
+        detail={"rounds_run": 1},
+    )
+
+
+def test_validate_run_metrics_record_accepts_valid_record():
+    validate_run_metrics_record(_valid_run_metrics_record())  # must not raise
+
+
+def test_validate_run_metrics_record_rejects_bad_mode():
+    bad_record = _valid_run_metrics_record()
+    bad_record["mode"] = "bogus"
+    with pytest.raises(ValueError, match="mode"):
+        validate_run_metrics_record(bad_record)

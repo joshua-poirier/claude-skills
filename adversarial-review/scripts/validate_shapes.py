@@ -18,6 +18,16 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from run_metrics import validate_record as validate_run_metrics_record
+
+__all__ = [
+    "validate_reviewer_issue",
+    "validate_meta_critic_output",
+    "validate_issue_verdict",
+    "validate_issue_verdicts",
+    "validate_run_metrics_record",
+]
+
 _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
 _VALID_REVIEWERS = {"generalist", "security", "architecture", "iac", "iac_ci"}
 _VALID_SIDES = {"new", "old"}
