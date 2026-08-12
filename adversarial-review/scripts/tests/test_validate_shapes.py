@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from validate_shapes import _validate_location, validate_reviewer_issue
 
@@ -63,15 +65,22 @@ def test_validate_reviewer_issue_rejects_bad_reviewer_name():
         validate_reviewer_issue(payload)
 
 
+def test_validate_reviewer_issue_rejects_non_string_reviewer():
+    payload: dict[str, Any] = _valid_reviewer_issue()
+    payload["reviewer"] = ["generalist"]
+    with pytest.raises(ValueError, match="reviewer"):
+        validate_reviewer_issue(payload)
+
+
 def test_validate_reviewer_issue_rejects_bad_severity():
-    payload = _valid_reviewer_issue()
+    payload: dict[str, Any] = _valid_reviewer_issue()
     payload["issues"][0]["severity"] = "urgent"
     with pytest.raises(ValueError, match="severity"):
         validate_reviewer_issue(payload)
 
 
 def test_validate_reviewer_issue_rejects_duplicate_source_issue_id():
-    payload = _valid_reviewer_issue()
+    payload: dict[str, Any] = _valid_reviewer_issue()
     payload["issues"].append(dict(payload["issues"][0]))
     with pytest.raises(ValueError, match="not unique"):
         validate_reviewer_issue(payload)

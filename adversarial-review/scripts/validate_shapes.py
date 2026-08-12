@@ -16,7 +16,7 @@ generic parse failure.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
 _VALID_REVIEWERS = {"generalist", "security", "architecture", "iac", "iac_ci"}
@@ -36,7 +36,7 @@ def _require_int(value: Any, field: str, ctx: str) -> None:
 
 
 def _require_enum(value: Any, field: str, ctx: str, allowed: set[str]) -> None:
-    if value not in allowed:
+    if not isinstance(value, str) or value not in allowed:
         raise ValueError(
             f"{ctx}.{field} must be one of {sorted(allowed)}, got {value!r}"
         )
@@ -59,20 +59,23 @@ def validate_reviewer_issue(payload: Any) -> None:
         raise ValueError(
             f"reviewer issue payload must be an object, got {type(payload).__name__}"
         )
+    data = cast(dict[str, Any], payload)
 
-    _require_enum(payload.get("reviewer"), "reviewer", "payload", _VALID_REVIEWERS)
+    _require_enum(data.get("reviewer"), "reviewer", "payload", _VALID_REVIEWERS)
 
-    issues = payload.get("issues")
-    if not isinstance(issues, list):
+    raw_issues = data.get("issues")
+    if not isinstance(raw_issues, list):
         raise ValueError(
-            f"payload.issues must be an array, got {type(issues).__name__}"
+            f"payload.issues must be an array, got {type(raw_issues).__name__}"
         )
+    issues = cast(list[Any], raw_issues)
 
     seen_source_ids: set[str] = set()
-    for i, issue in enumerate(issues):
+    for i, raw_issue in enumerate(issues):
         ctx = f"payload.issues[{i}]"
-        if not isinstance(issue, dict):
-            raise ValueError(f"{ctx} must be an object, got {type(issue).__name__}")
+        if not isinstance(raw_issue, dict):
+            raise ValueError(f"{ctx} must be an object, got {type(raw_issue).__name__}")
+        issue = cast(dict[str, Any], raw_issue)
         _require_str(issue.get("source_issue_id"), "source_issue_id", ctx)
         source_id = issue["source_issue_id"]
         if source_id in seen_source_ids:
@@ -86,19 +89,21 @@ def validate_reviewer_issue(payload: Any) -> None:
         _require_str(issue.get("suggestion"), "suggestion", ctx)
         _validate_location(issue.get("location"), ctx)
 
-    if "prior_issue_actions" in payload:
-        actions = payload["prior_issue_actions"]
-        if not isinstance(actions, list):
+    if "prior_issue_actions" in data:
+        raw_actions = data["prior_issue_actions"]
+        if not isinstance(raw_actions, list):
             raise ValueError(
                 "payload.prior_issue_actions must be an array, "
-                f"got {type(actions).__name__}"
+                f"got {type(raw_actions).__name__}"
             )
-        for i, action in enumerate(actions):
+        actions = cast(list[Any], raw_actions)
+        for i, raw_action in enumerate(actions):
             ctx = f"payload.prior_issue_actions[{i}]"
-            if not isinstance(action, dict):
+            if not isinstance(raw_action, dict):
                 raise ValueError(
-                    f"{ctx} must be an object, got {type(action).__name__}"
+                    f"{ctx} must be an object, got {type(raw_action).__name__}"
                 )
+            action = cast(dict[str, Any], raw_action)
             _require_str(action.get("issue_id"), "issue_id", ctx)
             _require_enum(
                 action.get("disposition"), "disposition", ctx, _VALID_DISPOSITIONS
