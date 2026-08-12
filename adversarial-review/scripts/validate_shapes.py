@@ -32,7 +32,16 @@ __all__ = [
 ]
 
 _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
+# The five real reviewer agents that emit a §1 payload of their own accord.
 _VALID_REVIEWERS = {"generalist", "security", "architecture", "iac", "iac_ci"}
+# The controller re-presents verification-gate findings (§7) to the meta-critic
+# as a §1-shaped payload with reviewer="verification-gate"
+# (skills/review-loop-controller/SKILL.md, Convergence / cap check).
+_VALID_ISSUE_REVIEWERS = _VALID_REVIEWERS | {"verification-gate"}
+# The meta-critic additionally attributes its own self-review and
+# prompt_defense_missing escalation entries to reviewer="meta-critic"
+# (agents/meta-critic.md), so §2 sources[] tolerates one more name than §1.
+_VALID_SOURCE_REVIEWERS = _VALID_ISSUE_REVIEWERS | {"meta-critic"}
 _VALID_SIDES = {"new", "old"}
 _VALID_DISPOSITIONS = {"still_applies", "superseded", "withdrawn"}
 _VALID_VERDICTS = {"accepted", "modified", "rejected", "deferred"}
@@ -74,7 +83,7 @@ def validate_reviewer_issue(payload: Any) -> None:
         )
     data = cast(dict[str, Any], payload)
 
-    _require_enum(data.get("reviewer"), "reviewer", "payload", _VALID_REVIEWERS)
+    _require_enum(data.get("reviewer"), "reviewer", "payload", _VALID_ISSUE_REVIEWERS)
 
     raw_issues = data.get("issues")
     if not isinstance(raw_issues, list):
@@ -134,8 +143,16 @@ def validate_reviewer_issue(payload: Any) -> None:
                 _require_str(action.get("justification"), "justification", ctx)
 
 
-def validate_meta_critic_output(payload: Any) -> None:
-    """Raise ValueError if payload does not conform to output-schema.md §2."""
+def validate_meta_critic_output(
+    payload: Any, allowed_categories: set[str] | None = None
+) -> None:
+    """Raise ValueError if payload does not conform to output-schema.md §2.
+
+    output-schema.md §2 says root_cause_category MUST come from
+    references/reviewer-domains.md, but this module does no file I/O, so the
+    caller supplies the vocabulary via allowed_categories to get that check.
+    When omitted, root_cause_category is only checked for non-empty string.
+    """
     if not isinstance(payload, dict):
         raise ValueError(
             f"meta-critic payload must be an object, got {type(payload).__name__}"
@@ -156,6 +173,14 @@ def validate_meta_critic_output(payload: Any) -> None:
             raise ValueError(f"{ctx} must be an object, got {type(raw_issue).__name__}")
         issue = cast(dict[str, Any], raw_issue)
         _require_str(issue.get("root_cause_category"), "root_cause_category", ctx)
+        category = issue["root_cause_category"]
+        # Not _require_enum: the vocabulary is ~200 slugs, so listing them all
+        # in the message would bury the offending value.
+        if allowed_categories is not None and category not in allowed_categories:
+            raise ValueError(
+                f"{ctx}.root_cause_category {category!r} is not in the "
+                "reviewer-domains.md vocabulary"
+            )
         _require_enum(issue.get("severity"), "severity", ctx, _VALID_SEVERITIES)
         _require_str(issue.get("title"), "title", ctx)
         _require_str(issue.get("explanation"), "explanation", ctx)
@@ -175,7 +200,9 @@ def validate_meta_critic_output(payload: Any) -> None:
                     f"{sctx} must be an object, got {type(raw_source).__name__}"
                 )
             source = cast(dict[str, Any], raw_source)
-            _require_enum(source.get("reviewer"), "reviewer", sctx, _VALID_REVIEWERS)
+            _require_enum(
+                source.get("reviewer"), "reviewer", sctx, _VALID_SOURCE_REVIEWERS
+            )
             _require_str(source.get("source_issue_id"), "source_issue_id", sctx)
             _require_int(source.get("round"), "round", sctx)
 
@@ -230,10 +257,10 @@ def validate_issue_verdict(payload: Any) -> None:
     _require_enum(verdict.get("verdict"), "verdict", "verdict", _VALID_VERDICTS)
     outcome = verdict["verdict"]
 
-    if outcome in ("rejected", "deferred"):
+    if outcome in ("rejected", "deferred") or "justification" in verdict:
         _require_str(verdict.get("justification"), "justification", "verdict")
 
-    if outcome == "modified":
+    if outcome == "modified" or "implementer_notes" in verdict:
         _require_str(verdict.get("implementer_notes"), "implementer_notes", "verdict")
 
 

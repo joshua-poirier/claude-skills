@@ -18,7 +18,7 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 | `check_target_conflict.py` | Detects a real `git merge-tree` content conflict between this branch and the CURRENT tip of the target branch, independent of whatever `base_ref` was pinned to for this review's diff — closes the gap `check_stale_base_overlap.py` cannot detect when `base_ref` is a frozen merge-base SHA. Used by `context-builder` (Step 9h). |
 | `detect_skill_references.py` | Detects which other skills a changed `SKILL.md` file references by backtick-quoted directory name, so context-builder can attach their content as read-only reference context for cross-skill spec verification (issue #157). Used by `context-builder` (Step 6c). |
 | `_capture_utils.py` | Shared capture/normalisation helpers (`_normalize`, `_truncate`, `_make_default_reader`) used by both `verify_diff_capture.py` and `verify_architecture_docs.py`. |
-| `validate_shapes.py` | Validates payloads against the four wire-emitted JSON shapes in `references/output-schema.md` (§1 Raw Reviewer Issue, §2 Meta-Critic Output, §4 Issue Verdict, §6 Run Metrics Record). Raises `ValueError` naming the specific field/shape violation. §6 delegates to `run_metrics.validate_record`. |
+| `validate_shapes.py` | Validates payloads against the four wire-emitted JSON shapes in `references/output-schema.md` (§1 Raw Reviewer Issue, §2 Meta-Critic Output, §4 Issue Verdict, §6 Run Metrics Record). Raises `ValueError` naming the specific field/shape violation. §6 delegates to `run_metrics.validate_record`. Not wired into the controller's parse path — exercised by unit tests, which also assert the validator's vocabularies still match `output-schema.md` and `reviewer-domains.md`. |
 
 ## Setup
 

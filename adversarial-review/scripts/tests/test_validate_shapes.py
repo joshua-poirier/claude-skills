@@ -1,8 +1,16 @@
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 from run_metrics import build_record
 from validate_shapes import (
+    _VALID_DISPOSITIONS,
+    _VALID_REVIEWERS,
+    _VALID_SEVERITIES,
+    _VALID_SIDES,
+    _VALID_SOURCE_REVIEWERS,
+    _VALID_VERDICTS,
     _validate_location,
     validate_issue_verdict,
     validate_issue_verdicts,
@@ -10,6 +18,83 @@ from validate_shapes import (
     validate_reviewer_issue,
     validate_run_metrics_record,
 )
+
+AR = Path(__file__).resolve().parents[2]
+SCHEMA_DOC = AR / "references" / "output-schema.md"
+DOMAINS = AR / "references" / "reviewer-domains.md"
+META_CRITIC = AR / "agents" / "meta-critic.md"
+
+
+def _documented_enum(field: str) -> set[str]:
+    """The alternation vocabulary output-schema.md documents for `field`.
+
+    The schema doc's JSON blocks carry type-descriptor strings, so enums read
+    as e.g. `"side": "new | old"`. Descriptors without a `|` (§7 pins
+    `"side": "new"`) are skipped; every alternation for a field must agree.
+    """
+    found = {
+        frozenset(descriptor.split(" | "))
+        for descriptor in re.findall(
+            rf'"{field}": "([^"]+)"', SCHEMA_DOC.read_text(encoding="utf-8")
+        )
+        if " | " in descriptor
+    }
+    assert found, f"output-schema.md documents no vocabulary for {field!r}"
+    assert len(found) == 1, (
+        f"output-schema.md documents conflicting vocabularies for {field!r}: {found}"
+    )
+    return set(next(iter(found)))
+
+
+def _documented_categories() -> set[str]:
+    """The root_cause_category slugs reviewer-domains.md defines."""
+    return set(
+        re.findall(
+            r"^\| `([a-z0-9-]+)` \|", DOMAINS.read_text(encoding="utf-8"), re.MULTILINE
+        )
+    )
+
+
+# --- Drift guards: the validator's vocabularies vs the documents they encode.
+# Without these, the hand-written fixtures below only prove the validator
+# agrees with itself (issue #386's actual ask is docs/emitter drift detection).
+
+
+def test_valid_severities_match_schema_doc():
+    assert _VALID_SEVERITIES == _documented_enum("severity")
+
+
+def test_valid_reviewers_match_schema_doc():
+    assert _VALID_REVIEWERS == _documented_enum("reviewer")
+
+
+def test_valid_sides_match_schema_doc():
+    assert _VALID_SIDES == _documented_enum("side")
+
+
+def test_valid_dispositions_match_schema_doc():
+    assert _VALID_DISPOSITIONS == _documented_enum("disposition")
+
+
+def test_valid_verdicts_match_schema_doc():
+    assert _VALID_VERDICTS == _documented_enum("verdict")
+
+
+def test_synthetic_reviewer_names_are_still_emitted():
+    """The two names outside the five-reviewer enum must stay documented.
+
+    If either emitter stops producing its synthetic name, the extra tolerance
+    in _VALID_ISSUE_REVIEWERS / _VALID_SOURCE_REVIEWERS should be dropped too.
+    """
+    assert "verification-gate" in SCHEMA_DOC.read_text(encoding="utf-8")
+    assert '"reviewer": "meta-critic"' in META_CRITIC.read_text(encoding="utf-8")
+
+
+def test_documented_categories_parse():
+    """Guard the reviewer-domains.md table parse used by the §2 category check."""
+    categories = _documented_categories()
+    assert len(categories) > 50
+    assert "tooling-verification-failure" in categories
 
 
 def _valid_location():
@@ -70,6 +155,21 @@ def test_validate_reviewer_issue_rejects_bad_reviewer_name():
     payload = _valid_reviewer_issue()
     payload["reviewer"] = "not-a-reviewer"
     with pytest.raises(ValueError, match="reviewer"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_accepts_verification_gate():
+    """The controller emits a §1-shaped payload for verification-gate findings."""
+    payload = _valid_reviewer_issue()
+    payload["reviewer"] = "verification-gate"
+    validate_reviewer_issue(payload)  # must not raise
+
+
+def test_validate_reviewer_issue_rejects_meta_critic_reviewer():
+    """meta-critic appears in §2 sources[], never as a §1 payload emitter."""
+    payload = _valid_reviewer_issue()
+    payload["reviewer"] = "meta-critic"
+    with pytest.raises(ValueError, match="payload.reviewer"):
         validate_reviewer_issue(payload)
 
 
@@ -192,8 +292,38 @@ def test_validate_meta_critic_output_rejects_empty_sources():
 def test_validate_meta_critic_output_rejects_bad_source_reviewer():
     payload = _valid_meta_critic_output()
     payload["curated_issues"][0]["sources"][0]["reviewer"] = "not-a-reviewer"
-    with pytest.raises(ValueError, match="reviewer"):
+    with pytest.raises(ValueError, match=r"sources\[0\]\.reviewer"):
         validate_meta_critic_output(payload)
+
+
+@pytest.mark.parametrize("reviewer", sorted(_VALID_SOURCE_REVIEWERS))
+def test_validate_meta_critic_output_accepts_every_source_reviewer(reviewer: str):
+    """Includes the synthetic verification-gate and meta-critic attributions."""
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"][0]["sources"][0]["reviewer"] = reviewer
+    validate_meta_critic_output(payload)  # must not raise
+
+
+def test_validate_meta_critic_output_rejects_unknown_root_cause_category():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"][0]["root_cause_category"] = "made-up-slug"
+    with pytest.raises(ValueError, match="reviewer-domains.md vocabulary"):
+        validate_meta_critic_output(
+            payload, allowed_categories=_documented_categories()
+        )
+
+
+def test_validate_meta_critic_output_fixture_category_is_documented():
+    """The fixture's category is a real slug, so the check above tests the rule."""
+    validate_meta_critic_output(
+        _valid_meta_critic_output(), allowed_categories=_documented_categories()
+    )  # must not raise
+
+
+def test_validate_meta_critic_output_skips_category_check_without_vocabulary():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"][0]["root_cause_category"] = "made-up-slug"
+    validate_meta_critic_output(payload)  # must not raise -- opt-in check
 
 
 def test_validate_meta_critic_output_rejects_missing_root_cause_category():
@@ -294,6 +424,31 @@ def test_validate_issue_verdict_accepts_modified_with_notes():
             "implementer_notes": "Applied a narrower fix.",
         }
     )  # must not raise
+
+
+def test_validate_issue_verdict_rejects_non_string_optional_field():
+    """Optional fields are type-checked when supplied, not only when required."""
+    with pytest.raises(ValueError, match="implementer_notes"):
+        validate_issue_verdict(
+            {"issue_id": "AR-1-001", "verdict": "accepted", "implementer_notes": 42}
+        )
+
+
+def test_validate_issue_verdict_rejects_null_justification_on_accepted():
+    with pytest.raises(ValueError, match="justification"):
+        validate_issue_verdict(
+            {"issue_id": "AR-1-001", "verdict": "accepted", "justification": None}
+        )
+
+
+def test_validate_issue_verdict_accepts_optional_notes_on_accepted():
+    validate_issue_verdict(
+        {
+            "issue_id": "AR-1-001",
+            "verdict": "accepted",
+            "implementer_notes": "Applied as suggested.",
+        }
+    )  # must not raise -- optional for accepted per §4
 
 
 def test_validate_issue_verdicts_rejects_non_array():
