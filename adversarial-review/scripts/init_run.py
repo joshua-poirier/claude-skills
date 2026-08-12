@@ -1,7 +1,12 @@
 import argparse
+import json
+import pathlib
 import shlex
+import shutil
 import subprocess  # nosec B404
 from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any, cast
 
 from resolve_base_ref import DEFAULT_BASE_REF, load_config
@@ -109,3 +114,72 @@ def build_run_config(
         "post_implementation_review": post_implementation_review,
         "warning": warning,
     }
+
+
+def ensure_gitignored(gitignore_path: str = ".gitignore") -> None:
+    path = pathlib.Path(gitignore_path)
+    existing = path.read_text() if path.exists() else ""
+    if ".adversarial-review/" in existing.splitlines():
+        return
+    with path.open("a") as f:
+        if existing and not existing.endswith("\n"):
+            f.write("\n")
+        f.write(".adversarial-review/\n")
+
+
+def init_run(
+    raw_args: str,
+    config_path: str | None = None,
+    repo_root: str = ".",
+    run_shell: Callable[[list[str]], str] | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> dict[str, Any]:
+    """Full run-init sequence: parse -> resolve -> verify -> wipe -> write run.json
+    -> gitignore guard. Raises InitRunError on FM-1 (missing base ref).
+
+    All filesystem paths (`.adversarial-review.yaml` default, `.adversarial-review/`,
+    `.gitignore`) resolve against `repo_root`, not the process's CWD — the caller
+    (SKILL.md Step 1) must invoke this with CWD already at the repo root, since
+    `repo_root` defaults to `"."`."""
+    root = pathlib.Path(repo_root)
+    if config_path is None:
+        config_path = str(root / ".adversarial-review.yaml")
+    if run_shell is None:
+        run_shell = partial(_default_run_shell, cwd=str(root))
+
+    overrides = parse_overrides(raw_args)
+    config = build_run_config(overrides, config_path=config_path, run_shell=run_shell)
+
+    run_dir = root / ".adversarial-review"
+    shutil.rmtree(run_dir, ignore_errors=True)
+    run_dir.mkdir()
+
+    head_sha = run_shell(["git", "rev-parse", "HEAD"])
+    timestamp = now()
+    run_id = timestamp.strftime("%Y%m%dT%H%M%S")
+
+    run_json = {
+        "run_id": run_id,
+        "base_ref": config["base_ref"],
+        "head_sha": head_sha,
+        "started_at": timestamp.isoformat(),
+        "mode": config["mode"],
+        "publish_summary": config["publish_summary"],
+        "current_round": config["current_round"],
+        "max_rounds": config["max_rounds"],
+        "reviewers": config["reviewers"],
+        "strict_head": config["strict_head"],
+        "post_implementation_review": config["post_implementation_review"],
+    }
+    (run_dir / "run.json").write_text(json.dumps(run_json, indent=2) + "\n")
+
+    ensure_gitignored(str(root / ".gitignore"))
+
+    return {**config, "run_id": run_id, "head_sha": head_sha}
+
+
+if __name__ == "__main__":
+    import sys
+
+    result = init_run(" ".join(sys.argv[1:]))
+    print(json.dumps(result, indent=2))

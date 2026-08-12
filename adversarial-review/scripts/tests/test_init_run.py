@@ -1,7 +1,15 @@
+import json
 import pathlib
+from datetime import datetime
 
 import pytest
-from init_run import InitRunError, build_run_config, parse_overrides
+from init_run import (
+    InitRunError,
+    build_run_config,
+    ensure_gitignored,
+    init_run,
+    parse_overrides,
+)
 
 
 def test_defaults_are_none_or_false():
@@ -123,3 +131,90 @@ def test_dry_run_sets_mode():
         run_shell=lambda cmd: "",
     )
     assert config["mode"] == "dry-run"
+
+
+def test_ensure_gitignored_appends_when_absent(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".gitignore").write_text("node_modules/\n")
+    ensure_gitignored()
+    assert ".adversarial-review/" in (tmp_path / ".gitignore").read_text().splitlines()
+
+
+def test_ensure_gitignored_noop_when_present(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".gitignore").write_text(".adversarial-review/\n")
+    ensure_gitignored()
+    content: str = (tmp_path / ".gitignore").read_text()
+    assert content.count(".adversarial-review/") == 1
+
+
+def test_ensure_gitignored_creates_file_when_missing(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    ensure_gitignored()
+    assert ".adversarial-review/" in (tmp_path / ".gitignore").read_text()
+
+
+def test_init_run_wipes_stale_state_and_writes_run_json(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    stale_dir: pathlib.Path = tmp_path / ".adversarial-review"
+    stale_dir.mkdir()
+    (stale_dir / "ledger.json").write_text("stale")
+
+    def run_shell(cmd: list[str]) -> str:
+        if cmd[:2] == ["git", "rev-parse"] and cmd[-1] == "HEAD":
+            return "deadbeef"
+        if cmd[:2] == ["git", "rev-parse"]:
+            return "origin/main"
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    config = init_run(
+        "",
+        config_path=str(tmp_path / ".adversarial-review.yaml"),
+        run_shell=run_shell,
+        now=lambda: datetime(2026, 8, 12, 0, 0, 0),
+    )
+
+    assert not (stale_dir / "ledger.json").exists()
+    run_json = json.loads((tmp_path / ".adversarial-review" / "run.json").read_text())
+    assert run_json["run_id"] == "20260812T000000"
+    assert run_json["head_sha"] == "deadbeef"
+    assert run_json["current_round"] == 1
+    assert config["run_id"] == run_json["run_id"]
+    assert ".adversarial-review/" in (tmp_path / ".gitignore").read_text()
+
+
+def test_init_run_resolves_paths_against_repo_root_not_cwd(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regression test: all filesystem side effects must resolve against the
+    # explicit repo_root, not the process's CWD, even when they differ.
+    other_cwd: pathlib.Path = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
+    repo_root: pathlib.Path = tmp_path / "repo"
+    repo_root.mkdir()
+
+    def run_shell(cmd: list[str]) -> str:
+        if cmd[-1] == "HEAD":
+            return "deadbeef"
+        return "origin/main"
+
+    init_run(
+        "",
+        config_path=str(repo_root / ".adversarial-review.yaml"),
+        repo_root=str(repo_root),
+        run_shell=run_shell,
+        now=lambda: datetime(2026, 8, 12, 0, 0, 0),
+    )
+
+    assert (repo_root / ".adversarial-review" / "run.json").exists()
+    assert ".adversarial-review/" in (repo_root / ".gitignore").read_text()
+    assert not (other_cwd / ".adversarial-review").exists()
