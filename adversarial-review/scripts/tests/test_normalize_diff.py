@@ -1,5 +1,6 @@
 from normalize_diff import (
     DiffPayload,
+    canonical_key,
     count_added_lines,
     diff_snippet,
     extract_shared_symbols,
@@ -135,6 +136,38 @@ def test_snippet_fingerprint_content_sensitive():
     fp1 = snippet_fingerprint(["def foo():", "    return 1"])
     fp2 = snippet_fingerprint(["def bar():", "    return 2"])
     assert fp1 != fp2
+
+
+def test_canonical_key_format():
+    key = canonical_key("src/foo.py", "logic-error", "sha1:abc123")
+    assert key.startswith("sha1:")
+    assert len(key) == 45  # "sha1:" (5) + 40 hex chars
+
+
+def test_canonical_key_deterministic():
+    key1 = canonical_key("src/foo.py", "logic-error", "sha1:abc123")
+    key2 = canonical_key("src/foo.py", "logic-error", "sha1:abc123")
+    assert key1 == key2
+
+
+def test_canonical_key_matches_manual_sha1():
+    import hashlib
+
+    file, category, fingerprint = "src/foo.py", "logic-error", "sha1:abc123"
+    expected = (
+        "sha1:"
+        + hashlib.sha1(
+            f"{file}|{category}|{fingerprint}".encode(), usedforsecurity=False
+        ).hexdigest()
+    )
+    assert canonical_key(file, category, fingerprint) == expected
+
+
+def test_canonical_key_sensitive_to_each_input():
+    base = canonical_key("src/foo.py", "logic-error", "sha1:abc123")
+    assert base != canonical_key("src/bar.py", "logic-error", "sha1:abc123")
+    assert base != canonical_key("src/foo.py", "security", "sha1:abc123")
+    assert base != canonical_key("src/foo.py", "logic-error", "sha1:def456")
 
 
 def test_diff_snippet_extracts_lines():

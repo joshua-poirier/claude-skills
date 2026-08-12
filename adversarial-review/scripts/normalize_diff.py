@@ -188,6 +188,26 @@ def snippet_fingerprint(content_lines: list[str]) -> str:
     return "sha1:" + digest
 
 
+def canonical_key(file: str, root_cause_category: str, snippet_fingerprint: str) -> str:
+    """Compute sha1 canonical key joining file, root cause category, and fingerprint.
+
+    This is the sole join key for ledger exact-match carry-forward
+    (see review-loop-controller SKILL.md Phase B). Must be deterministic
+    across rounds for the same inputs — computed here rather than by an LLM.
+
+    Delimiter assumption: inputs are joined with a literal "|". `root_cause_category`
+    always comes from the controlled vocabulary in reviewer-domains.md (no "|" chars).
+    `file` is a repo-relative path; a path containing a literal "|" byte could in
+    theory collide two distinct (file, category) pairs onto the same joined string.
+    This mirrors the pre-existing canonical_key formula documented in
+    adversarial-review/references/output-schema.md §3.2 — not a new risk introduced
+    by moving the computation into this function.
+    """
+    joined = f"{file}|{root_cause_category}|{snippet_fingerprint}"
+    digest = hashlib.sha1(joined.encode(), usedforsecurity=False).hexdigest()
+    return "sha1:" + digest
+
+
 def diff_snippet(
     payload: DiffPayload, file_path: str, start_line: int, end_line: int
 ) -> list[str]:

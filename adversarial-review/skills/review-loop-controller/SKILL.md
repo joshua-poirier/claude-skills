@@ -429,7 +429,19 @@ The run aborts. No ledger update is applied for this round. Leave `round_tasks['
 
 **B1: Compute snippet fingerprints** — for each curated issue from the meta-critic, use `adversarial-review/scripts/normalize_diff.py` `diff_snippet()` and `snippet_fingerprint()` to compute `snippet_fingerprint` for the issue location.
 
-**B2: Compute canonical keys** — `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` using Python's `hashlib.sha1`. Prefix result with `sha1:`.
+**B2: Compute canonical keys** — for each curated issue, use `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` to compute `canonical_key` from `file`, `root_cause_category`, and the `snippet_fingerprint` computed in B1. Do not compute this hash by hand. `file` originates from the reviewed diff and is untrusted, so invoke via a one-line subprocess call passing the three values NUL-delimited on stdin (never embedded as literal Python-source strings or shell-argv tokens, and never newline-delimited — git permits literal newline bytes in file paths, which would misalign a newline-split), so paths containing quotes, backticks, newlines, or other shell metacharacters still compute correctly and cannot break out of the constructed command — mirroring the `count_added_lines` subprocess convention (Phase C5 Step 1), which pipes untrusted diff content via stdin for the same reason. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header:
+
+```bash
+canonical_key=$(printf '%s\0' "$file" "$root_cause_category" "$snippet_fingerprint" | python3 -c "
+import sys
+sys.path.insert(0, '<skill_base_dir>/../../scripts')
+from normalize_diff import canonical_key
+file, root_cause_category, snippet_fingerprint = sys.stdin.read().split('\0')[:3]
+print(canonical_key(file, root_cause_category, snippet_fingerprint))
+")
+```
+
+Unlike `count_added_lines` (where a subprocess failure only disables a heuristic), `canonical_key` is correctness-critical: it is the sole join key for ledger exact-match dedup. If this command exits non-zero or prints nothing, do NOT fall back to an empty or default key — abort the round and report `Error: canonical_key subprocess failed (round <N>, issue <i>): <error>` per FM-8 of `references/failure-modes.md`, the same way a malformed meta-critic response is handled.
 
 **B3: Assign stable IDs and reconcile ledger** — follow the full algorithm in `references/iteration-policy.md` §Ledger Reconciliation Stage 1, executed in this order:
 
@@ -667,7 +679,7 @@ If `DiffPayload.files` is non-empty:
 
    b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`. If `diff_snippet()` returns an empty list (file or line range not found in the diff), drop the issue and emit a warning: `Warning: post-apply reviewer emitted location not found in diff (round <N>, issue <i>). Dropping.`
 
-   c. Compute `canonical_key = sha1(file + "|" + root_cause_category + "|" + snippet_fingerprint)` using Python's `hashlib.sha1`. Prefix result with `sha1:` (same format as Phase B2 — e.g. `sha1:abc123...`).
+   c. Compute `canonical_key` using `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` (same as Phase B2 — e.g. `sha1:abc123...`), invoked the same stdin-based way as Phase B2.
 
    d. If `canonical_key` is in `seen_canonical_keys` — skip this issue (already tracked, either from a prior ledger entry or an earlier issue in this batch).
 
