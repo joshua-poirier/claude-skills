@@ -285,3 +285,20 @@ This complements FM-17 (`verify_diff_capture`, a hard gate on `diff_payload`): F
 **Known limitations of FM-18:**
 - *Non-atomicity*: Step 6 reads the file and Step 6a re-reads it; they are not atomic. If the working tree changes between them during a run, the repaired content may differ from what Step 6 saw. Accepted assumption: working tree is stable during a single context-builder run (same assumption made by FM-17 / Step 4a).
 - *Size cap*: Repair restores the full on-disk file; large auto-generated docs could exceed the reviewer's context window. FM-3 covers only `diff_payload`; architecture docs are not size-gated. This is a pre-existing property of Step 6 (which already loads full files today); no size cap is added in this change (YAGNI / scope).
+
+---
+
+## 19. Missing `init_run.py`
+
+**Phase:** `adversarial-review` entry-point Step 1 (before run initialisation)
+
+**Condition:** `adversarial-review/scripts/init_run.py` is not found at the path resolved by the entry-point `adversarial-review` skill (see Step 1 of `skills/adversarial-review/SKILL.md` for derivation — `<base_dir>/../../scripts/init_run.py`).
+
+**Action:** Abort immediately with:
+
+```
+adversarial-review/scripts/init_run.py not found.
+This script is required to initialise the run. See adversarial-review/scripts/README.md for setup.
+```
+
+Do not attempt to initialise the run without it. Do not dispatch any reviewer or hand off to `review-loop-controller`. This is a corrupted-install signal, not a recoverable state.

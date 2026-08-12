@@ -6,6 +6,7 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 
 | Script | Purpose |
 |--------|---------|
+| `init_run.py` | Deterministic run-init: parses per-invocation overrides, resolves base ref, wipes/writes `.adversarial-review/run.json`, and enforces the `.gitignore` guard. Used by the adversarial-review entry-point (Step 1). |
 | `normalize_diff.py` | Parses raw `git diff` output into the structured `DiffPayload` used by all reviewers. Required by `context-builder`. |
 | `check_deletion_integrity.py` | Detects files marked as deleted in the diff that are still present in the git index (merge-reintroduced paths). |
 | `changelog_checker.py` | Detects inconsistencies between `CHANGELOG.md` entries and actual repository state. |
