@@ -9,7 +9,6 @@ from validate_shapes import (
     _VALID_REVIEWERS,
     _VALID_SEVERITIES,
     _VALID_SIDES,
-    _VALID_SOURCE_REVIEWERS,
     _VALID_VERDICTS,
     _validate_location,
     validate_issue_verdict,
@@ -25,23 +24,31 @@ DOMAINS = AR / "references" / "reviewer-domains.md"
 META_CRITIC = AR / "agents" / "meta-critic.md"
 
 
-def _documented_enum(field: str) -> set[str]:
-    """The alternation vocabulary output-schema.md documents for `field`.
+# meta-critic.md inlines its own copy of the §2 schema block, so it is parsed
+# alongside output-schema.md -- the single-vocabulary assertion below then
+# keeps the copy from drifting from the source of truth.
+_SCHEMA_SOURCES = (SCHEMA_DOC, META_CRITIC)
 
-    The schema doc's JSON blocks carry type-descriptor strings, so enums read
-    as e.g. `"side": "new | old"`. Descriptors without a `|` (§7 pins
-    `"side": "new"`) are skipped; every alternation for a field must agree.
+
+def _documented_enum(field: str) -> set[str]:
+    """The alternation vocabulary the schema documents declare for `field`.
+
+    The docs' JSON blocks carry type-descriptor strings, so enums read as e.g.
+    `"side": "new | old"`. Descriptors without a `|` (§7 pins `"side": "new"`,
+    §2's conflicting_sources uses `"reviewer": "string"`) are skipped; every
+    alternation for a field, in every document, must agree.
     """
     found = {
         frozenset(descriptor.split(" | "))
+        for path in _SCHEMA_SOURCES
         for descriptor in re.findall(
-            rf'"{field}": "([^"]+)"', SCHEMA_DOC.read_text(encoding="utf-8")
+            rf'"{field}": "([^"]+)"', path.read_text(encoding="utf-8")
         )
         if " | " in descriptor
     }
-    assert found, f"output-schema.md documents no vocabulary for {field!r}"
+    assert found, f"no vocabulary documented for {field!r}"
     assert len(found) == 1, (
-        f"output-schema.md documents conflicting vocabularies for {field!r}: {found}"
+        f"conflicting vocabularies documented for {field!r}: {found}"
     )
     return set(next(iter(found)))
 
@@ -68,6 +75,21 @@ def test_valid_reviewers_match_schema_doc():
     assert _VALID_REVIEWERS == _documented_enum("reviewer")
 
 
+def test_valid_reviewers_match_agent_prompts():
+    """Pin the vocabulary to the emitters, not just to the docs.
+
+    Without this, a new reviewer agent whose author forgets output-schema.md
+    leaves doc, validator and reality all disagreeing with a green suite --
+    the exact drift issue #386 exists to catch.
+    """
+    emitted: set[str] = set()
+    for prompt in sorted((AR / "agents").glob("reviewer-*.md")):
+        emitted.update(
+            re.findall(r'"reviewer": "([a-z_]+)",', prompt.read_text(encoding="utf-8"))
+        )
+    assert _VALID_REVIEWERS == emitted
+
+
 def test_valid_sides_match_schema_doc():
     assert _VALID_SIDES == _documented_enum("side")
 
@@ -90,10 +112,20 @@ def test_synthetic_reviewer_names_are_still_emitted():
     assert '"reviewer": "meta-critic"' in META_CRITIC.read_text(encoding="utf-8")
 
 
-def test_documented_categories_parse():
-    """Guard the reviewer-domains.md table parse used by the §2 category check."""
+def test_documented_categories_parse_is_complete():
+    """The §2 category parse must capture every vocabulary row, not merely many.
+
+    A silently dropped row makes validate_meta_critic_output reject a valid
+    slug, so compare the strict parse against an independent count of table
+    body rows (excluding the header and the |---| separator).
+    """
+    rows = [
+        line
+        for line in DOMAINS.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| ") and not line.startswith(("| Value |", "|---"))
+    ]
     categories = _documented_categories()
-    assert len(categories) > 50
+    assert len(categories) == len(rows)
     assert "tooling-verification-failure" in categories
 
 
@@ -158,10 +190,16 @@ def test_validate_reviewer_issue_rejects_bad_reviewer_name():
         validate_reviewer_issue(payload)
 
 
-def test_validate_reviewer_issue_accepts_verification_gate():
-    """The controller emits a §1-shaped payload for verification-gate findings."""
+@pytest.mark.parametrize(
+    "reviewer",
+    # Spelled out rather than derived from _VALID_ISSUE_REVIEWERS: a test that
+    # iterates the constant under test can only ever agree with itself.
+    ["generalist", "security", "architecture", "iac", "iac_ci", "verification-gate"],
+)
+def test_validate_reviewer_issue_accepts_every_emitter(reviewer: str):
+    """verification-gate is the controller re-presenting §7 findings as §1."""
     payload = _valid_reviewer_issue()
-    payload["reviewer"] = "verification-gate"
+    payload["reviewer"] = reviewer
     validate_reviewer_issue(payload)  # must not raise
 
 
@@ -296,7 +334,10 @@ def test_validate_meta_critic_output_rejects_bad_source_reviewer():
         validate_meta_critic_output(payload)
 
 
-@pytest.mark.parametrize("reviewer", sorted(_VALID_SOURCE_REVIEWERS))
+@pytest.mark.parametrize(
+    "reviewer",
+    ["generalist", "iac_ci", "verification-gate", "meta-critic"],
+)
 def test_validate_meta_critic_output_accepts_every_source_reviewer(reviewer: str):
     """Includes the synthetic verification-gate and meta-critic attributions."""
     payload = _valid_meta_critic_output()
