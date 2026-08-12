@@ -43,6 +43,7 @@ Each reviewer agent (generalist, security, architecture, iac, iac_ci) emits a si
 - One action per prior issue provided — omitting an action causes the controller to mark the reviewer `blocked` with reason `missing-prior-issue-actions`.
 - `replacement_source_issue_id` must reference a `source_issue_id` in the same payload's `issues[]`; a dangling reference causes `blocked`.
 - Reviewers do NOT compute `snippet_fingerprint` or `canonical_key`.
+- **Synthetic emitter:** the controller re-presents verification-gate findings (§7) to the meta-critic as a payload of this shape with `reviewer` set to `verification-gate`. That value is not a reviewer agent and never appears in a reviewer's own output, but any consumer validating this shape must tolerate it alongside the five reviewer-agent names.
 
 ---
 
@@ -89,6 +90,7 @@ The meta-critic agent consolidates raw reviewer issues into a deduplicated, prio
 **Rules:**
 
 - `root_cause_category` MUST be from `references/reviewer-domains.md`.
+- **Synthetic `sources[].reviewer` values:** beyond the five reviewer-agent names, `sources[].reviewer` may be `verification-gate` (findings minted by the controller's verification gate — see §7) or `meta-critic` (the meta-critic's own prompt-injection self-review and `prompt_defense_missing` escalation entries — see `agents/meta-critic.md`). Any consumer enumerating `sources[].reviewer` must tolerate both.
 - `conflicts_resolved` may be an empty array when no conflicts or location errors arose this round.
 - The meta-critic does NOT assign `id`, `canonical_key`, or `snippet_fingerprint`.
 - When a finding is discarded or reformulated due to a factual location error (the claimed `location.file` is absent from both `diff.files[].path` and `diff.files[].renamed_from` (note: a match via `renamed_from` is a tolerated pre-rename reference — reviewers are expected to use canonical `path` per the context-builder contract, but the meta-critic normalizes silently rather than treating it as an error), or the full `location.start_line..location.end_line` range does not fall within any single hunk's `start_line..end_line` for the resolved canonical `path`), a `conflicts_resolved` entry MUST be emitted regardless of whether a reformulation was found. The `resolution` string must state: what was wrong with the original location, whether a reformulation was found, and if so, the full target location (`file`, `side`, `start_line..end_line`). If a reformulated curated issue was emitted, its `sources[]` must reference the original `source_issue_id` so the provenance chain is preserved. See also: `adversarial-review/agents/meta-critic.md` Rule 8 for a worked example.

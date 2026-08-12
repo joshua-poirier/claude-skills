@@ -128,7 +128,7 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
       },
       "sources": [
         {
-          "reviewer": "generalist | security | architecture",
+          "reviewer": "generalist | security | architecture | iac | iac_ci",
           "source_issue_id": "string",
           "round": "integer"
         }
