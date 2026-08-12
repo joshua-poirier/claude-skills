@@ -128,7 +128,7 @@ def test_validate_reviewer_issue_accepts_valid_superseded_replacement():
     validate_reviewer_issue(payload)  # must not raise
 
 
-def _valid_meta_critic_output():
+def _valid_meta_critic_output() -> dict[str, Any]:
     return {
         "curated_issues": [
             {
