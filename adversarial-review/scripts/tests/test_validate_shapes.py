@@ -132,6 +132,32 @@ def test_validate_reviewer_issue_accepts_valid_superseded_replacement():
     validate_reviewer_issue(payload)  # must not raise
 
 
+def test_validate_reviewer_issue_rejects_non_dict_payload():
+    with pytest.raises(ValueError, match="must be an object"):
+        validate_reviewer_issue(["not", "a", "dict"])
+
+
+def test_validate_reviewer_issue_rejects_non_list_issues():
+    payload = _valid_reviewer_issue()
+    payload["issues"] = "none"
+    with pytest.raises(ValueError, match="issues"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_rejects_non_dict_issue_entry():
+    payload: dict[str, Any] = _valid_reviewer_issue()
+    payload["issues"] = ["not a dict"]
+    with pytest.raises(ValueError, match=r"issues\[0\]"):
+        validate_reviewer_issue(payload)
+
+
+def test_validate_reviewer_issue_rejects_non_list_prior_issue_actions():
+    payload = _valid_reviewer_issue()
+    payload["prior_issue_actions"] = "none"
+    with pytest.raises(ValueError, match="prior_issue_actions"):
+        validate_reviewer_issue(payload)
+
+
 def _valid_meta_critic_output() -> dict[str, Any]:
     return {
         "curated_issues": [
@@ -197,9 +223,47 @@ def test_validate_meta_critic_output_rejects_missing_round_summary():
         validate_meta_critic_output(payload)
 
 
+def test_validate_meta_critic_output_rejects_non_dict_payload():
+    with pytest.raises(ValueError, match="must be an object"):
+        validate_meta_critic_output(["not", "a", "dict"])
+
+
+def test_validate_meta_critic_output_rejects_non_list_curated_issues():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"] = "none"
+    with pytest.raises(ValueError, match="curated_issues"):
+        validate_meta_critic_output(payload)
+
+
+def test_validate_meta_critic_output_rejects_non_dict_curated_issue_entry():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"] = ["not a dict"]
+    with pytest.raises(ValueError, match=r"curated_issues\[0\]"):
+        validate_meta_critic_output(payload)
+
+
+def test_validate_meta_critic_output_rejects_non_list_sources():
+    payload = _valid_meta_critic_output()
+    payload["curated_issues"][0]["sources"] = "none"
+    with pytest.raises(ValueError, match="sources"):
+        validate_meta_critic_output(payload)
+
+
+def test_validate_meta_critic_output_rejects_non_list_conflicts_resolved():
+    payload = _valid_meta_critic_output()
+    payload["conflicts_resolved"] = "none"
+    with pytest.raises(ValueError, match="conflicts_resolved"):
+        validate_meta_critic_output(payload)
+
+
 def test_validate_issue_verdict_accepts_valid_accepted():
     valid = {"issue_id": "AR-1-001", "verdict": "accepted"}
     validate_issue_verdict(valid)  # must not raise
+
+
+def test_validate_issue_verdict_rejects_non_dict():
+    with pytest.raises(ValueError, match="must be an object"):
+        validate_issue_verdict(["not", "a", "dict"])
 
 
 def test_validate_issue_verdict_rejects_bad_verdict_value():

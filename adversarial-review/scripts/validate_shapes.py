@@ -209,6 +209,10 @@ def validate_meta_critic_output(payload: Any) -> None:
                     f"{sctx} must be an object, got {type(raw_source).__name__}"
                 )
             source = cast(dict[str, Any], raw_source)
+            # Plain string, not the closed reviewer enum -- output-schema.md §2
+            # documents this field as a bare string, unlike sources[].reviewer
+            # above which is the closed 5-value enum; do not tighten without
+            # updating the schema doc first.
             _require_str(source.get("reviewer"), "reviewer", sctx)
             _require_str(source.get("source_issue_id"), "source_issue_id", sctx)
         _require_str(conflict.get("resolution"), "resolution", ctx)
