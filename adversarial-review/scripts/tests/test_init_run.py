@@ -191,6 +191,30 @@ def test_init_run_wipes_stale_state_and_writes_run_json(
     assert ".adversarial-review/" in (tmp_path / ".gitignore").read_text()
 
 
+def test_init_run_does_not_wipe_when_base_ref_verify_fails(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    stale_dir: pathlib.Path = tmp_path / ".adversarial-review"
+    stale_dir.mkdir()
+    (stale_dir / "ledger.json").write_text("stale")
+
+    def run_shell(cmd: list[str]) -> str:
+        if cmd[:3] == ["git", "rev-parse", "--verify"]:
+            raise RuntimeError("git rev-parse --verify failed")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    with pytest.raises(InitRunError):
+        init_run(
+            "",
+            config_path=str(tmp_path / ".adversarial-review.yaml"),
+            run_shell=run_shell,
+            now=lambda: datetime(2026, 8, 12, 0, 0, 0),
+        )
+
+    assert (stale_dir / "ledger.json").read_text() == "stale"
+
+
 def test_init_run_resolves_paths_against_repo_root_not_cwd(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

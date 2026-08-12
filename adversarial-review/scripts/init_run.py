@@ -181,5 +181,5 @@ def init_run(
 if __name__ == "__main__":
     import sys
 
-    result = init_run(" ".join(sys.argv[1:]))
+    result = init_run(shlex.join(sys.argv[1:]))
     print(json.dumps(result, indent=2))
