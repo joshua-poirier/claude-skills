@@ -27,6 +27,12 @@ META_CRITIC = AR / "agents" / "meta-critic.md"
 # meta-critic.md inlines its own copy of the §2 schema block, so it is parsed
 # alongside output-schema.md -- the single-vocabulary assertion below then
 # keeps the copy from drifting from the source of truth.
+#
+# Every `"reviewer": "a | b"` JSON descriptor across these files is
+# deliberately pinned to the five reviewer-agent names. The synthetic
+# tolerances (verification-gate in §1, plus meta-critic in §2 sources[]) live
+# in each section's prose rules, NOT in the descriptors -- widening a
+# descriptor to 6 or 7 names will fire the conflicting-vocabularies assertion.
 _SCHEMA_SOURCES = (SCHEMA_DOC, META_CRITIC)
 
 
@@ -85,7 +91,9 @@ def test_valid_reviewers_match_agent_prompts():
     emitted: set[str] = set()
     for prompt in sorted((AR / "agents").glob("reviewer-*.md")):
         emitted.update(
-            re.findall(r'"reviewer": "([a-z_]+)",', prompt.read_text(encoding="utf-8"))
+            # [a-z_-]: current wire names use underscores (iac_ci), but a
+            # hyphenated one would otherwise be dropped silently.
+            re.findall(r'"reviewer": "([a-z_-]+)",', prompt.read_text(encoding="utf-8"))
         )
     assert _VALID_REVIEWERS == emitted
 
