@@ -129,3 +129,25 @@ def auto_commit(
     if push_result["status"] == "failed":
         return {**result, **push_result}
     return {**result, "pushed": True}
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    import sys
+
+    parser = argparse.ArgumentParser(prog="auto_commit")
+    parser.add_argument(
+        "-F",
+        "--file",
+        required=True,
+        help="path to a file containing the commit message",
+    )
+    parser.add_argument(
+        "--no-push", action="store_true", help="commit only; skip git push"
+    )
+    args = parser.parse_args()
+
+    outcome = auto_commit(args.file, push_after=not args.no_push)
+    print(json.dumps(outcome, indent=2))
+    sys.exit(1 if outcome["status"] == "failed" else 0)

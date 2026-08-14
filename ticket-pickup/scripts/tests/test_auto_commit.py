@@ -1,3 +1,8 @@
+import json
+import pathlib
+import subprocess
+import sys
+
 from auto_commit import auto_commit, commit_with_retry, has_staged_changes, push
 
 
@@ -168,3 +173,55 @@ def test_auto_commit_no_push_flag_skips_push():
         "retried": False,
         "pushed": False,
     }
+
+
+def test_main_exits_0_and_prints_committed_status_on_success(
+    tmp_path: pathlib.Path,
+) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=tmp_path, check=True
+    )
+    (tmp_path / "foo.txt").write_text("hello\n")
+    subprocess.run(["git", "add", "foo.txt"], cwd=tmp_path, check=True)
+    (tmp_path / "msg.txt").write_text("test: smoke\n")
+    script = pathlib.Path(__file__).parent.parent / "auto_commit.py"
+
+    result = subprocess.run(
+        [sys.executable, str(script), "-F", "msg.txt", "--no-push"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "committed"
+
+
+def test_main_exits_1_and_prints_failed_status_on_rejected_commit(
+    tmp_path: pathlib.Path,
+) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=tmp_path, check=True
+    )
+    hooks_dir = tmp_path / ".git" / "hooks"
+    hook = hooks_dir / "pre-commit"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    (tmp_path / "foo.txt").write_text("hello\n")
+    subprocess.run(["git", "add", "foo.txt"], cwd=tmp_path, check=True)
+    (tmp_path / "msg.txt").write_text("test: smoke\n")
+    script = pathlib.Path(__file__).parent.parent / "auto_commit.py"
+
+    result = subprocess.run(
+        [sys.executable, str(script), "-F", "msg.txt", "--no-push"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    outcome = json.loads(result.stdout)
+    assert outcome["status"] == "failed"
+    assert outcome["stage"] == "commit"
