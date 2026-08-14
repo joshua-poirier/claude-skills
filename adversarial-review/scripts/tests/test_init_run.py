@@ -268,6 +268,98 @@ def test_init_run_resolves_paths_against_repo_root_not_cwd(
     assert not (other_cwd / ".adversarial-review").exists()
 
 
+def test_max_rounds_wrong_type_in_config_falls_back_to_default(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  max_rounds: 'three'\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["max_rounds"] == 5
+
+
+def test_post_implementation_review_string_false_falls_back_to_default(
+    tmp_path: pathlib.Path,
+):
+    # Regression: bool("false") == True in Python; must not be silently accepted.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  post_implementation_review: 'false'\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["post_implementation_review"] is True
+
+
+def test_publish_summary_invalid_value_falls_back_to_auto(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  publish_summary: 'sometimes'\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["publish_summary"] == "auto"
+
+
+def test_reviewers_list_with_non_str_element_falls_back_to_none(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  reviewers: [generalist, 5]\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["reviewers"] is None
+
+
+def test_invalid_reviewers_in_config_surfaces_warning(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  reviewers: [generalist, 5]\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["warning"] is not None
+    assert "reviewers" in config["warning"]
+
+
+def test_config_warning_combines_with_cli_conflict_warning(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("security:\n  path_globs: 'not-a-list'\n")
+    overrides = parse_overrides(
+        "--post-implementation-review --no-post-implementation-review"
+    )
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["warning"] is not None
+    assert (
+        "Warning: both --post-implementation-review and "
+        "--no-post-implementation-review were passed; "
+        "--no-post-implementation-review takes precedence." in config["warning"]
+    )
+    assert "security.path_globs" in config["warning"]
+
+
+def test_mode_from_config_file_alone(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  mode: dry-run\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["mode"] == "dry-run"
+
+
+def test_cli_dry_run_overrides_config_mode_apply(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  mode: apply\n")
+    overrides = parse_overrides("--dry-run")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["mode"] == "dry-run"
+
+
 def test_main_prints_clean_message_on_bad_base_ref_no_traceback() -> None:
     script = pathlib.Path(__file__).parent.parent / "init_run.py"
     result = subprocess.run(

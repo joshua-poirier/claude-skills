@@ -266,7 +266,7 @@ This page summarises the responsibility, constraints, and interface of every age
 }
 ```
 
-**Note:** context-builder also reads `architecture.docs`, `architecture.path_globs`, and `security.path_globs` from `.adversarial-review.yaml` (or uses defaults), then discovers and loads the files itself — they are not passed in as inputs.
+**Note:** context-builder also obtains `architecture.docs`, `architecture.path_globs`, and `security_path_globs` by running `adversarial-review/scripts/parse_config.py` (which resolves `.adversarial-review.yaml` deterministically, falling back to built-in defaults per-key; context-builder never reads or interprets the YAML itself), then discovers and loads the files itself — they are not passed in as inputs.
 
 ### Output: diff_payload structure
 
@@ -350,7 +350,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - Control the publish attempt (gating all comment publication).
 - Compute `snippet_fingerprint` and `canonical_key` for every curated issue.
 - Assign stable, monotonic `id` values to curated issues.
-- Resolve model per reviewer and round using `resolve_model(reviewer, round)` from `models` config (or built-in defaults) and pass it to each Agent dispatch.
+- Resolve model per reviewer and round using `resolve_model(config["models"], reviewer, round)` from `scripts/parse_config.py` (the `models` block is already deep-merged with built-in defaults per-key) and pass it to each Agent dispatch.
 - After each apply-mode implementer phase, persist the parsed implementer micro-diff to `.adversarial-review/implementer-micro-diff-round-N.json` when non-empty, and pass it to next-round reviewers (generalist, security, architecture — scope-filtered for the latter) as the `implementer_changes_this_round` field.
 
 ### Must NOT do

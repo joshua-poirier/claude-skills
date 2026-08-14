@@ -12,7 +12,52 @@ Orchestrates the full adversarial review loop: context building, parallel review
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
 
 1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), `reviewers` (JSON array of requested reviewer names, or null if not set), `head_sha` (the branch HEAD at init), `strict_head` (boolean, defaults to `false` if absent for backward compatibility), and `post_implementation_review` (boolean; defaults to `true` if absent for backward compatibility with runs started by an older entry-point that does not stamp it). Also initialise `head_drifted = false` — a session-local flag set to `true` if drift is detected at any point during the run.
-2. Load `.adversarial-review.yaml` config (or defaults): `max_rounds=5`, `min_severity=medium`, `reviewers=[generalist,security,architecture,iac,iac_ci]`. Use `max_rounds` from `run.json` if present; otherwise fall back to `review.max_rounds` from `.adversarial-review.yaml`; otherwise default to `5`. `run.json` is the canonical per-run state and takes precedence over config. Also load `force_round_min_new_lines` from `review.force_round_min_new_lines` in `.adversarial-review.yaml`; default to `50` when absent. This is the line threshold for the post-Phase-D new-code gate (Convergence / cap check). A value of `0` disables the gate. If `force_round_min_new_lines` is present but is not a non-negative integer, log a warning — `"Warning: force_round_min_new_lines must be a non-negative integer; defaulting to 50."` — and use the default of `50`.
+2. Resolve the script path the same way as other script calls in this
+   controller: `<skill_base_dir>/../../scripts/parse_config.py`. Use the Read tool
+   to confirm the file exists before calling it — if missing, this is a
+   corrupted install; stop with:
+
+   ```
+   adversarial-review/scripts/parse_config.py not found.
+   This script is required to read .adversarial-review.yaml. See adversarial-review/scripts/README.md for setup.
+   ```
+
+   Then run it — it prints the full resolved config as JSON on stdout.
+   Replace `<skill_base_dir>` with the "Base directory for this skill" path
+   from your runtime context header, the same substitution the other script
+   calls in this document use:
+
+   ```bash
+   repo_root=$(git rev-parse --show-toplevel) || exit 1
+   config=$(python3 "<skill_base_dir>/../../scripts/parse_config.py" "$repo_root")
+   ```
+
+   If this command exits non-zero, prints nothing, **or `repo_root` came back
+   empty**, abort the run and report
+   `Error: parse_config subprocess failed: <error>`. Do NOT fall back to
+   hand-reading the YAML or to assumed defaults — a config the operator did
+   set would then be silently discarded, which is the exact drift this script
+   exists to prevent. An empty `repo_root` needs its own check because the
+   script would then resolve `.adversarial-review.yaml` against the process's
+   cwd, print a full set of defaults, and exit `0`.
+
+   Parse the JSON and keep it in scope for the rest of this skill as `config`.
+   Bind the bare names used throughout the rest of this document from it:
+   `min_severity = config["min_severity"]` (the severity floor) and
+   `force_round_min_new_lines = config["force_round_min_new_lines"]` (the line
+   threshold for the post-Phase-D new-code gate in Convergence / cap check; a
+   value of `0` disables the gate). For `max_rounds`, `run.json`'s value (if
+   present) takes precedence over `config["max_rounds"]` — `run.json` is the
+   canonical per-run state, already resolved once at init time including any
+   CLI `--max-rounds` override — so bind `max_rounds` from `run.json` when
+   present and from `config["max_rounds"]` otherwise.
+
+   If `config["config_warnings"]` is a non-empty list, print each entry before
+   continuing — each names a config key the operator set to an invalid value
+   (or the config file itself as unreadable), which the script has silently
+   replaced with a built-in default. This is the single warning channel: the
+   `force_round_min_new_lines` warning arrives here too, not in a field of its
+   own.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible` (`scope_genuinely_matched=false`), iac=`eligible`, iac_ci=`eligible`. The `scope_genuinely_matched` flag is architecture-only and additive — it lives alongside the architecture reviewer's status label (every existing operation that reads or sets a reviewer's status label is unchanged; "mark architecture `blocked`" still sets the *status*). It is (re)set on each architecture main-round dispatch (see "Architecture diff filtering") and consulted only at Terminal-summary classification. Also initialise `forced_rounds = []` — a session-local list of `{round: N, lines: M}` entries; populated by the new-code gate in Convergence / cap check; reported in the terminal summary.
 
@@ -45,21 +90,24 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    `{round: N, results: [...]}` entries appended each round the gate runs, used
    only to render the terminal summary's per-command no-silent-skip report (not
    written to run-metrics).
-5. Load `models` config from `.adversarial-review.yaml` (key: `models`), or use built-in defaults:
-   - `generalist.round_1` = `haiku`
-   - `generalist.default` = `sonnet`
-   - `security` = `sonnet`
-   - `architecture` = `sonnet`
-   - `iac` = `sonnet`
-   - `iac_ci` = `sonnet`  ← agent file is `reviewer-iac-ci.md`; config key underscore becomes hyphen in the filename (same convention as `meta_critic` → `meta-critic.md`)
-   - `meta_critic` = `sonnet`  ← snake_case config key; the agent file is `meta-critic.md` (hyphen) but config keys follow the project's snake_case convention throughout
+5. Use `config["models"]` (from the Step 2 `parse_config` call — already
+   deep-merged with built-in defaults per-key, so a partially-specified
+   `models` block never replaces the whole thing). The built-in defaults are
+   `generalist.round_1` = `haiku`, `generalist.default` = `sonnet`,
+   `security` = `sonnet`, `architecture` = `sonnet`, `iac` = `sonnet`,
+   `iac_ci` = `sonnet`, and `meta_critic` = `sonnet`.
+   Note: agent-file naming still departs from the config key for two reviewers
+   — `iac_ci` config key maps to `reviewer-iac-ci.md`, and `meta_critic` maps
+   to `meta-critic.md` (hyphen in both filenames; config keys stay snake_case).
 
-   If the `models` key is partially present, missing keys fall back to built-in defaults individually — do not replace the whole block.
-
-   Define a **`resolve_model(reviewer, round)` helper** for use during reviewer and meta-critic dispatch:
-   - If `reviewer == "generalist"` and `round == 1`: return `models.generalist.round_1`
-   - If `reviewer == "generalist"` and `round > 1`: return `models.generalist.default`
-   - Otherwise: return `models[reviewer]`  (covers `security`, `architecture`, `iac`, `iac_ci`, `meta_critic`; `round` is accepted but ignored for non-generalist reviewers)
+   For reviewer and meta-critic dispatch, use `parse_config.py`'s
+   `resolve_model(config["models"], reviewer, round)` — do not reimplement the
+   `generalist.round_1` vs `generalist.default` branching here. It is a plain
+   lookup on the already-parsed JSON, so no subprocess is needed: for
+   `generalist`, `round == 1` selects `models.generalist.round_1` and any later
+   round selects `models.generalist.default`; every other reviewer selects
+   `models[reviewer]` regardless of round (an unrecognised reviewer name falls
+   back to `sonnet` rather than erroring).
 
 ---
 
@@ -199,7 +247,7 @@ where `<count>` is the number of eligible reviewers being dispatched and `<comma
 1. Read the agent file (e.g. `adversarial-review/agents/reviewer-generalist.md`).
 2. Strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body).
 3. Append the structured JSON input (see below) to the stripped prompt text.
-4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
+4. Call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(config["models"], reviewer_name, N)`, the assembled prompt as the prompt argument, and `run_in_background=true`.
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing.
 
@@ -395,7 +443,7 @@ Also mark a reviewer `blocked` (reason: `missing-prior-issue-actions`) if it ret
 
 **Progress (see "## Progress signals"):** Mark `round_tasks['reviewers']` `completed` and `round_tasks['metacritic']` `in_progress`.
 
-**Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("meta_critic", N)` (`N` is passed for call-site consistency; `round` is ignored for `meta_critic`) in the foreground (no `run_in_background`).
+**Dispatch mechanics:** Use the same pattern as reviewer agents — read `adversarial-review/agents/meta-critic.md`, strip YAML frontmatter, append the JSON input below, then call the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(config["models"], "meta_critic", N)` (`N` is passed for call-site consistency; `round` is ignored for `meta_critic`) in the foreground (no `run_in_background`).
 
 Increment `agent_dispatches` by 1 before dispatching the meta-critic.
 
@@ -660,7 +708,7 @@ If `DiffPayload.files` is non-empty:
    via `fixes_applied`; treat it as sensitive debug output and ensure `.adversarial-review/`
    is excluded from CI artifact uploads (it is already gitignored by the entry-point).
 
-4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model("generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`). Increment `agent_dispatches` by 1 before this dispatch.
+4. Read `adversarial-review/agents/post-apply-generalist.md`, strip the initial YAML frontmatter block (only the first two `---` delimiters at the top of the file, inclusive — do not strip `---` section separators in the prompt body), append the JSON input to the stripped prompt text, and dispatch via the Agent tool with `subagent_type="general-purpose"`, `model=resolve_model(config["models"], "generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`). Increment `agent_dispatches` by 1 before this dispatch.
 
 5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, append `{round: N, ran: true, findings: 0}` to `post_impl_review_runs`, and **immediately exit Phase C4** (do not execute steps 6-8; proceed directly to Phase C5). This is the only append for this round — step 8 must NOT execute:
    ```
@@ -894,10 +942,10 @@ This mirrors the main-round condition (Reviewer Dispatch section: `"iac_ci" in p
 
 **Model selection for Phase D:**
 
-- For **non-generalist** reviewers (`security`, `architecture`, `iac`, `iac_ci`): use `resolve_model(reviewer, N)` — same helper used in main-round dispatch. These reviewers have no round-1 split, so this returns the standard reviewer model (sonnet by default).
-- For **generalist**: use `resolve_model("generalist", max(N, 2))` to pin to the round-2+ model tier (sonnet by default) regardless of the actual round number. Phase D is the regression catch-net for the whole loop, and the bug it exists to catch (issue #124) most commonly manifests in round 1. Using `haiku` (the round-1 default for generalist) on Phase D's narrow-but-critical micro-diff would weaken exactly the pass that must hold the line. The micro-diff is bounded, so the sonnet cost is small.
+- For **non-generalist** reviewers (`security`, `architecture`, `iac`, `iac_ci`): use `resolve_model(config["models"], reviewer, N)` — same helper used in main-round dispatch. These reviewers have no round-1 split, so this returns the standard reviewer model (sonnet by default).
+- For **generalist**: use `resolve_model(config["models"], "generalist", max(N, 2))` to pin to the round-2+ model tier (sonnet by default) regardless of the actual round number. Phase D is the regression catch-net for the whole loop, and the bug it exists to catch (issue #124) most commonly manifests in round 1. Using `haiku` (the round-1 default for generalist) on Phase D's narrow-but-critical micro-diff would weaken exactly the pass that must hold the line. The micro-diff is bounded, so the sonnet cost is small.
 
-Note the intentional asymmetry with Phase C4: C4 always pins to `resolve_model("generalist", 1)` (haiku by default) because its scope is narrowed by the `post-apply-generalist` agent prompt itself to cheap correctness triage. Phase D's generalist is the full-scope reviewer doing broader regression hunting, so it warrants the stronger model. If C4 misses regressions that Phase D catches, evaluate upgrading C4's pin in a follow-up.
+Note the intentional asymmetry with Phase C4: C4 always pins to `resolve_model(config["models"], "generalist", 1)` (haiku by default) because its scope is narrowed by the `post-apply-generalist` agent prompt itself to cheap correctness triage. Phase D's generalist is the full-scope reviewer doing broader regression hunting, so it warrants the stronger model. If C4 misses regressions that Phase D catches, evaluate upgrading C4's pin in a follow-up.
 
 **Per-reviewer error handling (FM-6 Phase D exception):** If a Phase D reviewer returns malformed JSON or times out, do NOT mark it `blocked` (Phase D is supplementary; do not affect main-round eligibility). Log a warning, capture the raw output and parse error in the run summary, and exclude that reviewer's output from the meta-critic input. If ALL Phase D reviewers fail this way, skip D5–D6 and proceed to the Convergence / cap check.
 
@@ -935,7 +983,7 @@ Dispatch the meta-critic in the foreground using the same dispatch mechanics. In
 
 `skipped_reviewers` enumerates only reviewers that were **eligible at run start** (i.e., not run-level `skipped` for reasons like `no-iac-files`, `no-architecture-docs`, or `excluded-by-reviewers-flag`) but did NOT contribute to `reviewer_outputs` this Phase D. This includes: reviewers excluded by D3's scope check (the implementer didn't touch their scope), and reviewers whose Phase D dispatch returned malformed output (per the FM-6 Phase D exception above). Run-level skipped reviewers are NOT enumerated here — the Phase D meta-critic is a fresh invocation with no memory of earlier rounds, so the `skipped_reviewers` list is purely a signal of "reviewers that could have produced output this Phase D but did not." Listing run-level skips would be noise (e.g., enumerating `iac`/`iac_ci` every Phase D in a non-IaC repo) without informational value to the curation decision.
 
-Use `resolve_model("meta_critic", N)`. If the meta-critic returns malformed JSON, log a warning and skip D6 (FM-8 Phase D exception). A valid response with zero curated issues is a normal no-op — skip D6 silently.
+Use `resolve_model(config["models"], "meta_critic", N)`. If the meta-critic returns malformed JSON, log a warning and skip D6 (FM-8 Phase D exception). A valid response with zero curated issues is a normal no-op — skip D6 silently.
 
 **D6: Integrate new findings into ledger**
 

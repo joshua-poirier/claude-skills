@@ -12,7 +12,7 @@ Python helper scripts used by the adversarial-review plugin. These are **bundled
 | `changelog_checker.py` | Detects inconsistencies between `CHANGELOG.md` entries and actual repository state. |
 | `check_ruff_format.py` | Detects whether ruff formatting is gated in the repo (CI workflow / Makefile / `[tool.ruff.format]`) and runs `ruff format --check` on changed Python files, reporting any that fail. Used by `context-builder` (Step 9f). |
 | `extract_acceptance_criteria.py` | Parses acceptance criteria from linked GitHub issue bodies. |
-| `resolve_base_ref.py` | Resolves git base refs for diff computation. |
+| `parse_config.py` | Deterministic, type-validated parser for `.adversarial-review.yaml` — covers `review.*`, `architecture.*`, `security.path_globs`, `limits.*`, `models.*`. Fails closed to built-in defaults per-key on a missing file, parse error, or wrong-typed value. Used by `init_run.py`, `check_target_conflict.py`, `context-builder`, and `review-loop-controller`. |
 | `verify_diff_capture.py` | Verifies each new-side file in the parsed diff matches the working tree, catching phantom (stale/truncated) diff captures before reviewers are dispatched (FM-17). Used by `context-builder`. |
 | `verify_architecture_docs.py` | Re-reads architecture docs from the working tree and repairs (or flags `content_integrity: suspect`) any whose assembled content was mangled before they reach the architecture reviewer (FM-18). Used by `context-builder` (Step 6a). |
 | `check_stale_base_overlap.py` | Detects when this branch is behind its base ref and the base branch has concurrently changed a path this PR also changes, so merging could silently revert the base's change with no textual conflict. Used by `context-builder` (Step 9g). |

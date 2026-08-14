@@ -7,9 +7,9 @@ import subprocess  # nosec B404
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any, cast
+from typing import Any
 
-from resolve_base_ref import DEFAULT_BASE_REF, load_config
+from parse_config import parse_config
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -52,19 +52,16 @@ def build_run_config(
     """Resolve the full run.json config from CLI overrides + config file, without
     touching the filesystem beyond reading config_path and invoking run_shell.
 
-    Loads config_path exactly once (no separate resolve_base_ref() call, which
-    would parse the same YAML a second time): base_ref is resolved inline from
-    the already-loaded `review` dict."""
+    Delegates the entire "what does the config file say" question to
+    parse_config() (loads config_path exactly once, via its config_path
+    override — see Task 4); CLI overrides, owned here rather than by
+    parse_config, take precedence per-key."""
     if run_shell is None:
         run_shell = _default_run_shell
 
-    config = load_config(config_path)
-    review_raw = config.get("review", {})
-    review: dict[str, Any] = (
-        cast(dict[str, Any], review_raw) if isinstance(review_raw, dict) else {}
-    )
+    config = parse_config(config_path=config_path)
 
-    base_ref: str = overrides.base or review.get("base_ref") or DEFAULT_BASE_REF
+    base_ref: str = overrides.base or config["base_ref"]
     try:
         # --end-of-options prevents a base_ref starting with "-" (e.g. from a
         # malicious .adversarial-review.yaml) from being parsed as a git flag.
@@ -75,13 +72,15 @@ def build_run_config(
             "then retry, or pass `--base <ref>` to specify a different base."
         ) from exc
 
-    warning = None
+    warnings: list[str] = []
     if overrides.post_implementation_review and overrides.no_post_implementation_review:
-        warning = (
+        warnings.append(
             "Warning: both --post-implementation-review and "
             "--no-post-implementation-review were passed; "
             "--no-post-implementation-review takes precedence."
         )
+    warnings.extend(config["config_warnings"])
+    warning = "\n".join(warnings) if warnings else None
 
     post_implementation_review: bool
     if overrides.no_post_implementation_review:
@@ -89,27 +88,25 @@ def build_run_config(
     elif overrides.post_implementation_review:
         post_implementation_review = True
     else:
-        post_implementation_review = bool(
-            review.get("post_implementation_review", True)
-        )
+        post_implementation_review = config["post_implementation_review"]
 
     reviewers: list[str] | None = None
     if overrides.reviewers:
         reviewers = [r.strip() for r in overrides.reviewers.split(",") if r.strip()]
-    elif isinstance(review.get("reviewers"), list):
-        reviewers = cast(list[str], review["reviewers"])
+    else:
+        reviewers = config["reviewers"]
 
     return {
         "base_ref": base_ref,
-        "mode": "dry-run" if overrides.dry_run else "apply",
+        "mode": "dry-run" if overrides.dry_run else config["mode"],
         "publish_summary": "never"
         if overrides.no_comment
-        else review.get("publish_summary", "auto"),
+        else config["publish_summary"],
         "current_round": 1,
         "max_rounds": (
             overrides.max_rounds
             if overrides.max_rounds is not None
-            else review.get("max_rounds", 5)
+            else config["max_rounds"]
         ),
         "reviewers": reviewers,
         "strict_head": overrides.strict_head,
