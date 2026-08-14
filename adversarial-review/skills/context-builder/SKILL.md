@@ -21,12 +21,24 @@ adversarial-review/scripts/parse_config.py not found.
 This script is required to read .adversarial-review.yaml. See adversarial-review/scripts/README.md for setup.
 ```
 
-Call `parse_config(repo_root=<repo_root>)` from that script (invoke via a
-`python3 -c` subprocess, or the same in-process mechanism this skill already
-uses for other script calls — see Step 3's `check_deletion_integrity` for the
-pattern). Do not read or interpret `.adversarial-review.yaml` directly — this
-function fails closed to the built-in defaults below per-key, on a missing
-file, a parse error, or a wrong-typed value:
+Obtain `<repo_root>` (Step 4a reuses it rather than re-running this) and call
+the script, which prints the full resolved config as JSON on stdout. Replace
+`<base_dir>` with the "Base directory for this skill" path from your runtime
+context header:
+
+```bash
+repo_root=$(git rev-parse --show-toplevel)
+config=$(python3 "<base_dir>/../../scripts/parse_config.py" "$repo_root")
+```
+
+If this command exits non-zero or prints nothing, stop and report
+`Error: parse_config subprocess failed: <error>` — do NOT fall back to
+hand-reading the YAML or to assumed defaults, since a config the operator
+did set would then be silently discarded.
+
+Parse the JSON and do not read or interpret `.adversarial-review.yaml`
+directly — the script fails closed to the built-in defaults below per-key, on
+a missing file, an unreadable file, a parse error, or a wrong-typed value:
 
 | Field on the returned dict | Default when absent/invalid |
 |-----|---------|
@@ -36,9 +48,13 @@ file, a parse error, or a wrong-typed value:
 | `architecture.docs` | `["docs/architecture/**", "docs/adr/**", "docs/solutions-evaluation/**"]` |
 | `architecture.path_globs` | `[]` (scope map is derived purely from architecture doc content when this is empty) |
 
-Keep the returned dict in scope for the rest of this skill — Step 7 uses
+Keep the parsed config in scope for the rest of this skill — Step 7 uses
 `architecture.path_globs` and `architecture.docs`, Step 8 uses
 `security_path_globs`.
+
+If `config_warnings` is a non-empty list, print each entry before continuing —
+each one names a config key the operator set to an invalid value, which the
+script has silently replaced with a built-in default.
 
 ## Step 2 — Run git diff
 
@@ -139,7 +155,7 @@ Use the Read tool to confirm the file exists at that path. If it is **not found*
 
 Do NOT skip silently: a missing script means the FM-17 gate is entirely disabled, which re-opens #214 with no protection and only an easily-missed log line.
 
-Obtain `<repo_root>` by running `git rev-parse --show-toplevel` (the repository being reviewed), and pass it as `repo_root` so the helper resolves repo-relative paths independently of the current working directory. If found, call `verify_diff_capture(diff_payload, repo_root=<repo_root>)` from that script, passing the repository root directory so the helper can resolve repo-relative file paths without CWD-sensitivity. It reads each new-side file from disk and compares it (trailing-whitespace-stripped, preserving leading indentation) against the recorded hunk content, returning a list of divergence records — empty when the capture is faithful. Deleted files (`side: "old"`) and content-less entries (e.g. binary adds) are skipped automatically. Unreadable or binary files are skipped rather than flagged as divergences.
+Reuse `<repo_root>` (the repository being reviewed) from Step 1; if it is not already set for any reason, resolve it now via `git rev-parse --show-toplevel`. Pass it as `repo_root` so the helper resolves repo-relative paths independently of the current working directory. If found, call `verify_diff_capture(diff_payload, repo_root=<repo_root>)` from that script, passing the repository root directory so the helper can resolve repo-relative file paths without CWD-sensitivity. It reads each new-side file from disk and compares it (trailing-whitespace-stripped, preserving leading indentation) against the recorded hunk content, returning a list of divergence records — empty when the capture is faithful. Deleted files (`side: "old"`) and content-less entries (e.g. binary adds) are skipped automatically. Unreadable or binary files are skipped rather than flagged as divergences.
 
 **File-count cross-check (silent trailing-file truncation):** Before calling `verify_diff_capture`, also run:
 
@@ -264,7 +280,7 @@ Use the Read tool to confirm the file exists at that path. If it is **not found*
 [arch-doc-verify] WARNING: script not found at <path> — FM-18 guard INACTIVE for this run, skipping architecture-doc fidelity guard
 ```
 
-If found, reuse `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 4a — context-builder stops at Step 2 on an empty diff, so Step 6a never runs without Step 4a having set `<repo_root>`; but as a defensive guard: if `<repo_root>` is not already set for any reason, resolve it now via `git rev-parse --show-toplevel`; if that fails, log `[arch-doc-verify] cannot resolve repo_root — skipping` and skip Step 6a) and call:
+If found, reuse `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 1, and again in Step 4a — context-builder stops at Step 2 on an empty diff, so Step 6a never runs without `<repo_root>` having been set; but as a defensive guard: if `<repo_root>` is not already set for any reason, resolve it now via `git rev-parse --show-toplevel`; if that fails, log `[arch-doc-verify] cannot resolve repo_root — skipping` and skip Step 6a) and call:
 
 ```
 verify_architecture_docs(architecture_docs, repo_root=<repo_root>)

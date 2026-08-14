@@ -266,7 +266,7 @@ This page summarises the responsibility, constraints, and interface of every age
 }
 ```
 
-**Note:** context-builder also reads `architecture.docs`, `architecture.path_globs`, and `security.path_globs` from `.adversarial-review.yaml` (or uses defaults), then discovers and loads the files itself — they are not passed in as inputs.
+**Note:** context-builder also obtains `architecture.docs`, `architecture.path_globs`, and `security_path_globs` by running `adversarial-review/scripts/parse_config.py` (which resolves `.adversarial-review.yaml` deterministically, falling back to built-in defaults per-key; context-builder never reads or interprets the YAML itself), then discovers and loads the files itself — they are not passed in as inputs.
 
 ### Output: diff_payload structure
 

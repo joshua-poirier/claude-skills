@@ -1,4 +1,7 @@
+import json
 import pathlib
+import subprocess
+import sys
 
 from parse_config import (
     load_config,
@@ -80,6 +83,34 @@ def test_non_mapping_config_falls_back_to_default(tmp_path: pathlib.Path) -> Non
     assert result == "origin/main"
 
 
+def test_load_config_returns_empty_dict_on_yaml_syntax_error(
+    tmp_path: pathlib.Path,
+) -> None:
+    # adversarial-review/SKILL.md promises a syntactically malformed config does
+    # NOT raise — it silently falls back to built-in defaults.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  reviewers: [unclosed\n")
+    assert load_config(str(config_file)) == {}
+
+
+def test_load_config_returns_empty_dict_on_empty_file(tmp_path: pathlib.Path) -> None:
+    # yaml.safe_load("") is None, not a dict.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("")
+    assert load_config(str(config_file)) == {}
+
+
+def test_load_config_returns_empty_dict_on_unreadable_path(
+    tmp_path: pathlib.Path,
+) -> None:
+    # path.exists() is true for a directory; .open()/.read() raises OSError.
+    # context-builder and review-loop-controller call this mid-run, so it must
+    # degrade to defaults instead of aborting the round.
+    unreadable = tmp_path / ".adversarial-review.yaml"
+    unreadable.mkdir()
+    assert load_config(str(unreadable)) == {}
+
+
 def test_resolve_max_rounds_default_when_absent():
     assert resolve_max_rounds({}) == 5
 
@@ -95,6 +126,17 @@ def test_resolve_max_rounds_falls_back_on_wrong_type():
 def test_resolve_max_rounds_falls_back_on_bool():
     # bool is a subclass of int in Python; must not be accepted as a round count
     assert resolve_max_rounds({"review": {"max_rounds": True}}) == 5
+
+
+def test_resolve_max_rounds_accepts_zero():
+    # The --max-rounds CLI path honours 0 (tests/test_init_run.py
+    # test_max_rounds_zero_is_respected); the config path must agree, or the
+    # same value silently means two different things.
+    assert resolve_max_rounds({"review": {"max_rounds": 0}}) == 0
+
+
+def test_resolve_max_rounds_falls_back_on_negative():
+    assert resolve_max_rounds({"review": {"max_rounds": -1}}) == 5
 
 
 def test_resolve_min_severity_default():
@@ -212,6 +254,27 @@ def test_resolve_architecture_falls_back_on_wrong_type():
     ]
 
 
+def test_resolve_architecture_falls_back_on_wrong_type_path_globs():
+    result = resolve_architecture({"architecture": {"path_globs": "packages/**"}})
+    assert result["path_globs"] == []
+
+
+def test_resolve_architecture_does_not_return_the_shared_default_objects():
+    # context-builder Step 7 unions tokens into architecture.path_globs; if the
+    # resolver handed back the module global, an in-process .extend() would
+    # poison every later parse_config() call in the same process.
+    first = resolve_architecture({})
+    first["path_globs"].append("mutated/**")
+    first["docs"].append("mutated/**")
+    assert resolve_architecture({})["path_globs"] == []
+    assert "mutated/**" not in resolve_architecture({})["docs"]
+
+
+def test_resolve_security_path_globs_does_not_return_the_shared_default_object():
+    resolve_security_path_globs({}).append("mutated/**")
+    assert "mutated/**" not in resolve_security_path_globs({})
+
+
 def test_resolve_security_path_globs_default():
     assert resolve_security_path_globs({}) == [
         "**/auth/**",
@@ -242,6 +305,13 @@ def test_resolve_limits_reads_config():
 def test_resolve_limits_falls_back_on_invalid_value():
     result = resolve_limits({"limits": {"max_changed_files": -1}})
     assert result["max_changed_files"] == 100
+
+
+def test_resolve_limits_falls_back_on_invalid_max_diff_lines():
+    # A quoted-string typo in YAML must not silently drive the FM-3 threshold.
+    result = resolve_limits({"limits": {"max_diff_lines": "3000"}})
+    assert result["max_diff_lines"] == 3000
+    assert resolve_limits({"limits": {"max_diff_lines": 0}})["max_diff_lines"] == 3000
 
 
 def test_resolve_models_defaults():
@@ -362,6 +432,76 @@ def test_parse_config_collects_reviewers_and_security_path_globs_warnings(
         "**/crypto/**",
         "**/secrets/**",
     ]
-    assert len(result["config_warnings"]) == 2
-    assert any("reviewers" in w for w in result["config_warnings"])
-    assert any("path_globs" in w for w in result["config_warnings"])
+    assert result["config_warnings"] == [
+        "Warning: review.reviewers is invalid (must be a list of strings; "
+        "falling back to None, which dispatches every reviewer instead of "
+        "the configured subset).",
+        "Warning: security.path_globs is invalid (must be a list of strings; "
+        "falling back to the built-in defaults, which silently narrows the "
+        "security reviewer's scope).",
+    ]
+
+
+def test_parse_config_warns_on_invalid_architecture_limits_and_models_generalist(
+    tmp_path: pathlib.Path,
+):
+    # These keys are stamped nowhere in run.json, so a silent fallback is
+    # otherwise unobservable: bad architecture globs skip the architecture
+    # reviewer entirely (FM-4), bad limits move the FM-3 abort threshold, and a
+    # flat `generalist` discards the whole model override.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text(
+        "architecture:\n"
+        "  docs: docs/adr/**\n"
+        "  path_globs: packages/**\n"
+        "limits:\n"
+        '  max_changed_files: "100"\n'
+        "  max_diff_lines: 0\n"
+        "models:\n"
+        "  generalist: opus\n"
+    )
+    result = parse_full_config(str(tmp_path))
+    warned = [
+        w.split(" is invalid")[0].removeprefix("Warning: ")
+        for w in result["config_warnings"]
+    ]
+    assert warned == [
+        "architecture.docs",
+        "architecture.path_globs",
+        "limits.max_changed_files",
+        "limits.max_diff_lines",
+        "models.generalist",
+    ]
+    assert result["architecture"]["path_globs"] == []
+    assert result["limits"] == {"max_changed_files": 100, "max_diff_lines": 3000}
+    assert result["models"]["generalist"] == {"round_1": "haiku", "default": "sonnet"}
+
+
+def test_parse_config_explicit_null_is_not_a_warning(tmp_path: pathlib.Path):
+    # `reviewers:` with no value is a documented way to say "not set" — it must
+    # resolve to the default silently, not be reported as an invalid value.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  reviewers:\nsecurity:\n  path_globs:\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["reviewers"] is None
+    assert result["security_path_globs"][0] == "**/auth/**"
+    assert result["config_warnings"] == []
+
+
+def test_cli_entry_point_prints_resolved_config_as_json(tmp_path: pathlib.Path):
+    # Both SKILL.md consumers now invoke this as `python3 parse_config.py
+    # <repo_root>` and parse stdout, so the __main__ block is a real contract.
+    script = pathlib.Path(__file__).resolve().parent.parent / "parse_config.py"
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  max_rounds: 3\nmodels:\n  security: opus\n")
+    completed = subprocess.run(  # nosec B603
+        [sys.executable, str(script), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(completed.stdout)
+    assert payload["max_rounds"] == 3
+    assert payload["models"]["security"] == "opus"
+    assert payload["limits"] == {"max_changed_files": 100, "max_diff_lines": 3000}
+    assert payload["config_warnings"] == []

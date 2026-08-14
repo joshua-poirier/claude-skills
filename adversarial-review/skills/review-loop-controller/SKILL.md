@@ -22,15 +22,36 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    This script is required to read .adversarial-review.yaml. See adversarial-review/scripts/README.md for setup.
    ```
 
-   Call `parse_config(repo_root=<repo_root>)` and keep the result in scope for the
-   rest of this skill as `config`. `run.json`'s `max_rounds` (if present)
-   takes precedence over `config["max_rounds"]` — `run.json` is the canonical
-   per-run state, already resolved once at init time including any CLI
-   `--max-rounds` override. Use `config["min_severity"]` for the severity
-   floor. Use `config["force_round_min_new_lines"]` as the line threshold for
-   the post-Phase-D new-code gate (Convergence / cap check); a value of `0`
-   disables the gate. If `config["force_round_min_new_lines_warning"]` is
-   non-null, log it before continuing.
+   Then run it — it prints the full resolved config as JSON on stdout.
+   Replace `<base_dir>` with the "Base directory for this skill" path from
+   your runtime context header:
+
+   ```bash
+   repo_root=$(git rev-parse --show-toplevel)
+   config=$(python3 "<base_dir>/../../scripts/parse_config.py" "$repo_root")
+   ```
+
+   If this command exits non-zero or prints nothing, abort the run and report
+   `Error: parse_config subprocess failed: <error>`. Do NOT fall back to
+   hand-reading the YAML or to assumed defaults — a config the operator did
+   set would then be silently discarded, which is the exact drift this script
+   exists to prevent.
+
+   Parse the JSON and keep it in scope for the rest of this skill as `config`.
+   Bind the bare names used throughout the rest of this document from it:
+   `min_severity = config["min_severity"]` (the severity floor) and
+   `force_round_min_new_lines = config["force_round_min_new_lines"]` (the line
+   threshold for the post-Phase-D new-code gate in Convergence / cap check; a
+   value of `0` disables the gate). For `max_rounds`, `run.json`'s value (if
+   present) takes precedence over `config["max_rounds"]` — `run.json` is the
+   canonical per-run state, already resolved once at init time including any
+   CLI `--max-rounds` override — so bind `max_rounds` from `run.json` when
+   present and from `config["max_rounds"]` otherwise.
+
+   If `config["force_round_min_new_lines_warning"]` is non-null, log it before
+   continuing. Likewise, if `config["config_warnings"]` is a non-empty list,
+   print each entry — each names a config key the operator set to an invalid
+   value, which the script has silently replaced with a built-in default.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible` (`scope_genuinely_matched=false`), iac=`eligible`, iac_ci=`eligible`. The `scope_genuinely_matched` flag is architecture-only and additive — it lives alongside the architecture reviewer's status label (every existing operation that reads or sets a reviewer's status label is unchanged; "mark architecture `blocked`" still sets the *status*). It is (re)set on each architecture main-round dispatch (see "Architecture diff filtering") and consulted only at Terminal-summary classification. Also initialise `forced_rounds = []` — a session-local list of `{round: N, lines: M}` entries; populated by the new-code gate in Convergence / cap check; reported in the terminal summary.
 
@@ -63,9 +84,12 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    `{round: N, results: [...]}` entries appended each round the gate runs, used
    only to render the terminal summary's per-command no-silent-skip report (not
    written to run-metrics).
-5. Use `config["models"]` (from the Step 2 `parse_config()` call — already
-   deep-merged with built-in defaults per-key: `generalist.round_1=haiku`,
-   `generalist.default=sonnet`, `security=architecture=iac=iac_ci=meta_critic=sonnet`).
+5. Use `config["models"]` (from the Step 2 `parse_config` call — already
+   deep-merged with built-in defaults per-key, so a partially-specified
+   `models` block never replaces the whole thing). The built-in defaults are
+   `generalist.round_1` = `haiku`, `generalist.default` = `sonnet`,
+   `security` = `sonnet`, `architecture` = `sonnet`, `iac` = `sonnet`,
+   `iac_ci` = `sonnet`, and `meta_critic` = `sonnet`.
    Note: agent-file naming still departs from the config key for two reviewers
    — `iac_ci` config key maps to `reviewer-iac-ci.md`, and `meta_critic` maps
    to `meta-critic.md` (hyphen in both filenames; config keys stay snake_case).

@@ -1,0 +1,97 @@
+"""Content guard for the deterministic config parser wiring (issue #388).
+
+`.adversarial-review.yaml` used to be read by instructing the model to open and
+interpret the YAML itself, so round 1 and round 5 of the same run could resolve
+`max_rounds` or `models.generalist.default` differently with no error — just
+silent behavioural drift. #388 replaced that with `scripts/parse_config.py`.
+
+Prose is the easiest thing in this repo to regress: a later edit can quietly
+reintroduce "read `.adversarial-review.yaml` and use these defaults" without
+touching a line of Python. These tests pin the wiring so that regression fails
+in CI instead of silently degrading every run.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SKILLS = REPO_ROOT / "adversarial-review" / "skills"
+CONSUMERS = (
+    SKILLS / "context-builder" / "SKILL.md",
+    SKILLS / "review-loop-controller" / "SKILL.md",
+)
+PARSE_CONFIG = REPO_ROOT / "adversarial-review" / "scripts" / "parse_config.py"
+
+
+def _read(path: Path) -> str:
+    assert path.is_file(), f"expected file missing: {path}"
+    return path.read_text(encoding="utf-8")
+
+
+def test_consumers_invoke_the_parser_as_a_runnable_command() -> None:
+    """A named function alone is not actionable — the skill needs a command."""
+    for path in CONSUMERS:
+        text = _read(path)
+        assert re.search(r"python3 .*parse_config\.py", text), (
+            f"{path.name} must give a runnable parse_config.py invocation, not "
+            "just name the function (issue #388)"
+        )
+
+
+def test_parser_is_runnable_as_a_script() -> None:
+    """The invocation above only works if the script has a __main__ block."""
+    text = _read(PARSE_CONFIG)
+    assert '__name__ == "__main__"' in text, (
+        "parse_config.py must be runnable as a script — both SKILL.md consumers "
+        "invoke it via `python3 parse_config.py <repo_root>` (issue #388)"
+    )
+
+
+def test_consumers_do_not_reintroduce_prose_yaml_reading() -> None:
+    """The exact anti-pattern #388 removed: the skill opening the YAML itself
+    and being handed a defaults table to apply by reasoning."""
+    for path in CONSUMERS:
+        text = _read(path)
+        assert not re.search(
+            r"(?i)(read|load)\s+`?\.adversarial-review\.yaml`?\s+"
+            r"(config\s+)?(if it exists|\(or defaults\)|and)",
+            text,
+        ), (
+            f"{path.name} must not instruct reading .adversarial-review.yaml "
+            "directly — that is the LLM-prose config drift #388 removed"
+        )
+
+
+def test_context_builder_forbids_direct_yaml_interpretation() -> None:
+    text = _read(SKILLS / "context-builder" / "SKILL.md")
+    assert re.search(
+        r"(?i)do not read or interpret\s+`\.adversarial-review\.yaml`\s+directly", text
+    ), (
+        "context-builder must keep the explicit prohibition on interpreting the "
+        "config file itself (issue #388)"
+    )
+
+
+def test_consumers_surface_config_warnings() -> None:
+    """A silently-defaulted key the operator did set is the failure #388 exists
+    to remove; the warnings only help if the skill is told to print them."""
+    for path in CONSUMERS:
+        text = _read(path)
+        assert "config_warnings" in text, (
+            f"{path.name} must surface parse_config's config_warnings to the "
+            "operator (issue #388)"
+        )
+
+
+def test_consumers_resolve_repo_root_before_calling_the_parser() -> None:
+    """parse_config never raises on a bad path — it returns the full default
+    surface with no warning — so an unresolved repo_root silently discards the
+    operator's whole config."""
+    for path in CONSUMERS:
+        text = _read(path)
+        assert re.search(r"repo_root=\$\(git rev-parse --show-toplevel\)", text), (
+            f"{path.name} must resolve repo_root via git rev-parse before "
+            "calling parse_config.py (issue #388)"
+        )

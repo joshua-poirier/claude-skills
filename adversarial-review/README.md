@@ -71,7 +71,9 @@ actually configured.
 
 ## Configuration
 
-Place an optional `.adversarial-review.yaml` at the repo root to set project-wide defaults. CLI flags override these values for a single run.
+Place an optional `.adversarial-review.yaml` at the repo root to set project-wide defaults. CLI flags override these values for a single run — except `review.mode`, which has no `--apply` counterpart to `--dry-run`, so a project pinned to `mode: dry-run` cannot be switched back to apply for a single run from the CLI.
+
+The file is parsed deterministically by `scripts/parse_config.py`: it fails closed to the built-in default **per key** (never as an all-or-nothing block) on a missing or unreadable file, a YAML syntax error, or a wrong-typed value. Keys whose invalid value would silently change review behavior with no other signal — `review.reviewers`, `security.path_globs`, `architecture.docs`, `architecture.path_globs`, `limits.*`, `models.generalist` — additionally emit a warning naming the key and the consequence.
 
 ```yaml
 review:

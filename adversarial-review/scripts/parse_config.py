@@ -1,4 +1,5 @@
 import pathlib
+from collections.abc import Callable
 from typing import Any, cast
 
 import yaml
@@ -7,23 +8,30 @@ DEFAULT_BASE_REF = "origin/main"
 
 
 def load_config(config_path: str) -> dict[str, Any]:
-    """Load .adversarial-review.yaml; return {} if missing or malformed."""
+    """Load .adversarial-review.yaml; return {} if missing or malformed.
+
+    Fails closed on every I/O and decode error too, not just YAMLError:
+    `path.exists()` is also true for a directory, a fifo, and a
+    permission-denied file, and `context-builder` / `review-loop-controller`
+    now call this mid-run — an unreadable config must degrade to defaults,
+    not abort a review round in flight."""
     path = pathlib.Path(config_path)
     if not path.exists():
         return {}
-    with path.open() as f:
-        try:
+    try:
+        with path.open(encoding="utf-8") as f:
             raw: Any = yaml.safe_load(f)
-        except yaml.YAMLError:
-            return {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return {}
     if not isinstance(raw, dict):
         return {}
     return dict[str, Any](raw)
 
 
-def _review_section(config: dict[str, Any]) -> dict[str, Any]:
-    review = config.get("review", {})
-    return cast(dict[str, Any], review) if isinstance(review, dict) else {}
+def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
+    """The named top-level block, or {} if absent or not a mapping."""
+    value = config.get(name, {})
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
 
 
 def _base_ref_from_review(review: dict[str, Any]) -> str:
@@ -39,7 +47,7 @@ def resolve_base_ref(
     if cli_base:
         return cli_base
     config = load_config(config_path)
-    return _base_ref_from_review(_review_section(config))
+    return _base_ref_from_review(_section(config, "review"))
 
 
 DEFAULT_MAX_ROUNDS = 5
@@ -58,13 +66,21 @@ def _is_positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def _is_non_negative_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def resolve_max_rounds(config: dict[str, Any]) -> int:
-    value = _review_section(config).get("max_rounds", DEFAULT_MAX_ROUNDS)
-    return value if _is_positive_int(value) else DEFAULT_MAX_ROUNDS
+    """`review.max_rounds`. Accepts 0 (a cap of zero rounds) because the
+    `--max-rounds` CLI path already does — see `test_max_rounds_zero_is_respected`
+    in `tests/test_init_run.py`. Rejecting it here only in the config path would
+    make the same value mean two different things depending on where it was set."""
+    value = _section(config, "review").get("max_rounds", DEFAULT_MAX_ROUNDS)
+    return value if _is_non_negative_int(value) else DEFAULT_MAX_ROUNDS
 
 
 def resolve_min_severity(config: dict[str, Any]) -> str:
-    value = _review_section(config).get("min_severity", DEFAULT_MIN_SEVERITY)
+    value = _section(config, "review").get("min_severity", DEFAULT_MIN_SEVERITY)
     if isinstance(value, str) and value in _VALID_SEVERITIES:
         return value
     return DEFAULT_MIN_SEVERITY
@@ -74,12 +90,12 @@ def resolve_mode(config: dict[str, Any]) -> str:
     """Config-level `review.mode` (apply | dry-run). `init_run.py`'s
     `build_run_config` still lets `--dry-run` override this per-run — this
     resolver only supplies the project-wide default when no CLI flag is passed."""
-    value = _review_section(config).get("mode", DEFAULT_MODE)
+    value = _section(config, "review").get("mode", DEFAULT_MODE)
     return value if isinstance(value, str) and value in _VALID_MODES else DEFAULT_MODE
 
 
 def resolve_force_round_min_new_lines(config: dict[str, Any]) -> tuple[int, str | None]:
-    review = _review_section(config)
+    review = _section(config, "review")
     if "force_round_min_new_lines" not in review:
         return DEFAULT_FORCE_ROUND_MIN_NEW_LINES, None
     value = review["force_round_min_new_lines"]
@@ -92,23 +108,19 @@ def resolve_force_round_min_new_lines(config: dict[str, Any]) -> tuple[int, str 
 
 
 def resolve_reviewers(config: dict[str, Any]) -> list[str] | None:
-    value = _review_section(config).get("reviewers")
-    if isinstance(value, list) and all(
-        isinstance(v, str) for v in cast(list[Any], value)
-    ):
-        return cast(list[str], value)
-    return None
+    value = _section(config, "review").get("reviewers")
+    return cast(list[str], value) if _is_str_list(value) else None
 
 
 def resolve_post_implementation_review(config: dict[str, Any]) -> bool:
-    value = _review_section(config).get(
+    value = _section(config, "review").get(
         "post_implementation_review", DEFAULT_POST_IMPLEMENTATION_REVIEW
     )
     return value if isinstance(value, bool) else DEFAULT_POST_IMPLEMENTATION_REVIEW
 
 
 def resolve_publish_summary(config: dict[str, Any]) -> str:
-    value = _review_section(config).get("publish_summary", DEFAULT_PUBLISH_SUMMARY)
+    value = _section(config, "review").get("publish_summary", DEFAULT_PUBLISH_SUMMARY)
     if isinstance(value, str) and value in _VALID_PUBLISH_SUMMARY:
         return value
     return DEFAULT_PUBLISH_SUMMARY
@@ -147,31 +159,33 @@ def _is_str_list(value: Any) -> bool:
     )
 
 
+def _str_list_or_default(value: Any, default: list[str]) -> list[str]:
+    """Validated str-list, else a *copy* of the module-level default — callers
+    are told to union/extend the returned globs (context-builder Step 7), which
+    would otherwise mutate the shared default for the rest of the process."""
+    return cast(list[str], value) if _is_str_list(value) else list(default)
+
+
 def resolve_architecture(config: dict[str, Any]) -> dict[str, list[str]]:
-    arch_raw = config.get("architecture", {})
-    arch = cast(dict[str, Any], arch_raw) if isinstance(arch_raw, dict) else {}
-    docs = arch.get("docs", DEFAULT_ARCHITECTURE_DOCS)
-    path_globs = arch.get("path_globs", DEFAULT_ARCHITECTURE_PATH_GLOBS)
+    arch = _section(config, "architecture")
+    # `.get(key)` with no default on purpose: passing the module-level default
+    # into `.get` would make it flow through `_str_list_or_default` as a *valid*
+    # value and be returned by reference, defeating the copy.
     return {
-        "docs": docs if _is_str_list(docs) else DEFAULT_ARCHITECTURE_DOCS,
-        "path_globs": path_globs
-        if _is_str_list(path_globs)
-        else DEFAULT_ARCHITECTURE_PATH_GLOBS,
+        "docs": _str_list_or_default(arch.get("docs"), DEFAULT_ARCHITECTURE_DOCS),
+        "path_globs": _str_list_or_default(
+            arch.get("path_globs"), DEFAULT_ARCHITECTURE_PATH_GLOBS
+        ),
     }
 
 
 def resolve_security_path_globs(config: dict[str, Any]) -> list[str]:
-    security_raw = config.get("security", {})
-    security = (
-        cast(dict[str, Any], security_raw) if isinstance(security_raw, dict) else {}
-    )
-    value = security.get("path_globs", DEFAULT_SECURITY_PATH_GLOBS)
-    return value if _is_str_list(value) else DEFAULT_SECURITY_PATH_GLOBS
+    value = _section(config, "security").get("path_globs")
+    return _str_list_or_default(value, DEFAULT_SECURITY_PATH_GLOBS)
 
 
 def resolve_limits(config: dict[str, Any]) -> dict[str, int]:
-    limits_raw = config.get("limits", {})
-    limits = cast(dict[str, Any], limits_raw) if isinstance(limits_raw, dict) else {}
+    limits = _section(config, "limits")
     max_changed_files = limits.get("max_changed_files", DEFAULT_MAX_CHANGED_FILES)
     max_diff_lines = limits.get("max_diff_lines", DEFAULT_MAX_DIFF_LINES)
     return {
@@ -185,14 +199,10 @@ def resolve_limits(config: dict[str, Any]) -> dict[str, int]:
 
 
 def resolve_models(config: dict[str, Any]) -> dict[str, Any]:
-    models_raw = config.get("models", {})
-    models = cast(dict[str, Any], models_raw) if isinstance(models_raw, dict) else {}
+    models = _section(config, "models")
 
     generalist_default = cast(dict[str, str], DEFAULT_MODELS["generalist"])
-    generalist_raw = models.get("generalist", {})
-    generalist = (
-        cast(dict[str, Any], generalist_raw) if isinstance(generalist_raw, dict) else {}
-    )
+    generalist = _section(models, "generalist")
     round_1 = generalist.get("round_1", generalist_default["round_1"])
     default = generalist.get("default", generalist_default["default"])
 
@@ -218,36 +228,86 @@ def resolve_models(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# (section, key, validator, consequence) for every key whose silent fallback
+# has a concrete behavioral — not merely cosmetic — impact and is NOT already
+# visible to the operator in `run.json`.
+#
+# Excluded on purpose: `review.max_rounds`, `min_severity`, `mode`,
+# `post_implementation_review`, `publish_summary` and `base_ref` are all
+# stamped into `run.json`, so a wrong fallback there is directly inspectable
+# each round and a dedicated warning would be redundant. Everything below is
+# not stamped anywhere, so a silent fallback is unobservable.
+_WARNED_KEYS: tuple[tuple[str, str, Callable[[Any], bool], str], ...] = (
+    (
+        "review",
+        "reviewers",
+        _is_str_list,
+        "must be a list of strings; falling back to None, which dispatches "
+        "every reviewer instead of the configured subset",
+    ),
+    (
+        "security",
+        "path_globs",
+        _is_str_list,
+        "must be a list of strings; falling back to the built-in defaults, "
+        "which silently narrows the security reviewer's scope",
+    ),
+    (
+        "architecture",
+        "docs",
+        _is_str_list,
+        "must be a list of strings; falling back to the built-in defaults, "
+        "which in a repo whose docs live elsewhere yields an empty scope map "
+        "and skips the architecture reviewer entirely (FM-4)",
+    ),
+    (
+        "architecture",
+        "path_globs",
+        _is_str_list,
+        "must be a list of strings; falling back to [], which silently "
+        "narrows the architecture reviewer's scope map",
+    ),
+    (
+        "limits",
+        "max_changed_files",
+        _is_positive_int,
+        "must be a positive integer; falling back to 100, which silently "
+        "changes the FM-3 diff-too-large abort threshold",
+    ),
+    (
+        "limits",
+        "max_diff_lines",
+        _is_positive_int,
+        "must be a positive integer; falling back to 3000, which silently "
+        "changes the FM-3 diff-too-large abort threshold",
+    ),
+    (
+        "models",
+        "generalist",
+        lambda v: isinstance(v, dict),
+        "must be a mapping with `round_1`/`default` sub-keys (unlike the "
+        "other model keys, which take a flat model name); the whole "
+        "generalist override is discarded",
+    ),
+)
+
+
 def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
-    """Operator-facing warnings for the subset of silent-fallback keys whose
-    default substitution has a concrete behavioral (not just cosmetic)
-    impact: an invalid `review.reviewers` falls back to `None`, which — per
-    review-loop-controller's exclusion rule — dispatches every reviewer
-    instead of the operator's intended restricted subset (silently
-    increasing cost); an invalid `security.path_globs` silently narrows the
-    security reviewer's scope back to the built-in defaults. Other keys
-    (`max_rounds`, `min_severity`, `mode`, `post_implementation_review`,
-    `publish_summary`) get no warning here — an obviously-wrong fallback
-    value for those is visible directly in `run.json` / reviewer behavior
-    each round, so a dedicated warning is not load-bearing the way it is for
-    these two silently-cost-shifting keys."""
+    """Operator-facing warnings for present-but-invalid values whose default
+    substitution silently changes review behavior with no other signal. See
+    `_WARNED_KEYS` for the covered set and the rationale for the exclusions.
+
+    A key set to an explicit YAML null (`reviewers:` with no value) is treated
+    as *not set* — that is a documented way to request the default — so it
+    resolves to the default without a warning."""
     warnings: list[str] = []
-    review = _review_section(config)
-    if "reviewers" in review and resolve_reviewers(config) is None:
-        warnings.append(
-            "Warning: review.reviewers is invalid (must be a list of "
-            "strings); falling back to None, which dispatches every "
-            "reviewer instead of the configured subset."
-        )
-    security_raw = config.get("security", {})
-    security = (
-        cast(dict[str, Any], security_raw) if isinstance(security_raw, dict) else {}
-    )
-    if "path_globs" in security and not _is_str_list(security.get("path_globs")):
-        warnings.append(
-            "Warning: security.path_globs is invalid (must be a list of "
-            "strings); falling back to the built-in defaults."
-        )
+    for section_name, key, is_valid, consequence in _WARNED_KEYS:
+        section = _section(config, section_name)
+        value = section.get(key)
+        if key in section and value is not None and not is_valid(value):
+            warnings.append(
+                f"Warning: {section_name}.{key} is invalid ({consequence})."
+            )
     return warnings
 
 
@@ -270,7 +330,7 @@ def parse_config(
         config
     )
     return {
-        "base_ref": _base_ref_from_review(_review_section(config)),
+        "base_ref": _base_ref_from_review(_section(config, "review")),
         "max_rounds": resolve_max_rounds(config),
         "min_severity": resolve_min_severity(config),
         "mode": resolve_mode(config),
@@ -297,3 +357,14 @@ def resolve_model(models: dict[str, Any], reviewer: str, round_num: int) -> str:
         key = "round_1" if round_num == 1 else "default"
         return cast(str, models["generalist"][key])
     return cast(str, models.get(reviewer, "sonnet"))
+
+
+if __name__ == "__main__":
+    # `python3 parse_config.py <repo_root>` -> the full resolved config as JSON
+    # on stdout. The SKILL.md consumers (context-builder Step 1,
+    # review-loop-controller Step 2) are LLM instructions, so they need one
+    # copyable command rather than an invocation they must assemble themselves.
+    import json
+    import sys
+
+    print(json.dumps(parse_config(sys.argv[1] if len(sys.argv) > 1 else ".")))
