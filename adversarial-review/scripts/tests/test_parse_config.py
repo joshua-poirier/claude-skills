@@ -308,12 +308,7 @@ def test_resolve_model_unknown_reviewer_falls_back_to_default():
 
 def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
     config_file = tmp_path / ".adversarial-review.yaml"
-    config_file.write_text(
-        "review:\n"
-        "  max_rounds: 3\n"
-        "models:\n"
-        "  security: opus\n"
-    )
+    config_file.write_text("review:\n  max_rounds: 3\nmodels:\n  security: opus\n")
     result = parse_full_config(str(tmp_path))
     assert result["base_ref"] == "origin/main"
     assert result["max_rounds"] == 3
@@ -325,7 +320,9 @@ def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
     assert result["reviewers"] is None
     assert result["publish_summary"] == "auto"
     assert result["architecture"]["docs"] == [
-        "docs/architecture/**", "docs/adr/**", "docs/solutions-evaluation/**",
+        "docs/architecture/**",
+        "docs/adr/**",
+        "docs/solutions-evaluation/**",
     ]
     assert result["security_path_globs"][0] == "**/auth/**"
     assert result["limits"] == {"max_changed_files": 100, "max_diff_lines": 3000}
@@ -354,15 +351,16 @@ def test_parse_config_collects_reviewers_and_security_path_globs_warnings(
 ):
     config_file = tmp_path / ".adversarial-review.yaml"
     config_file.write_text(
-        "review:\n"
-        "  reviewers: [generalist, 5]\n"
-        "security:\n"
-        "  path_globs: not-a-list\n"
+        "review:\n  reviewers: [generalist, 5]\nsecurity:\n  path_globs: not-a-list\n"
     )
     result = parse_full_config(str(tmp_path))
     assert result["reviewers"] is None
     assert result["security_path_globs"] == [
-        "**/auth/**", "**/authn/**", "**/authz/**", "**/crypto/**", "**/secrets/**",
+        "**/auth/**",
+        "**/authn/**",
+        "**/authz/**",
+        "**/crypto/**",
+        "**/secrets/**",
     ]
     assert len(result["config_warnings"]) == 2
     assert any("reviewers" in w for w in result["config_warnings"])
