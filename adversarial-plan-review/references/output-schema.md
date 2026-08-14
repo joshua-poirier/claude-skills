@@ -196,7 +196,18 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
   "current_round": "integer",
   "max_rounds": "integer — round cap for this run",
   "reviewers": "array of strings — reviewer names active for this run (e.g. [\"completeness\", \"risk\"])",
-  "allow_large": "boolean — true if --allow-large was passed"
+  "allow_large": "boolean — true if --allow-large was passed",
+  "models_resolved": {
+    "estimator": "haiku",
+    "triage": "haiku",
+    "completeness": "sonnet",
+    "feasibility": "sonnet",
+    "alternatives": "sonnet",
+    "scope": "sonnet",
+    "risk": "sonnet",
+    "plan_reviser": "sonnet",
+    "meta_critic": "opus"
+  }
 }
 ```
 
@@ -248,7 +259,20 @@ plugin.
       "total": 5,
       "by_severity": {"critical": 1, "high": 2, "medium": 1, "low": 1, "info": 0}
     },
-    "verdicts": {"accepted": 3, "modified": 1, "rejected": 1, "deferred": 0}
+    "verdicts": {"accepted": 3, "modified": 1, "rejected": 1, "deferred": 0},
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
   }
 }
 ```
@@ -278,6 +302,11 @@ plugin.
   Phases 1-4 never ran), `reviewers_configured` is still the configured list
   from `run.json`, `skipped_reviewers` = `[]`, `triage_findings` = `0`,
   `issue_counts.total` = `0` (all severities `0`), `verdicts` = `null`.
+- `models_resolution_source` distinguishes a successful config-driven
+  resolution (which may still carry per-key fallback warnings in
+  `config_warnings`) from a total `resolve_model.py` failure — both otherwise
+  look identical (`config_warnings: []`, `models_resolved` equal to
+  `DEFAULT_MODELS`).
 
 ---
 

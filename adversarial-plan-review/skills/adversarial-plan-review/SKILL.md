@@ -89,6 +89,61 @@ rm -rf .adversarial-plan-review && mkdir .adversarial-plan-review
 
 Generate `run_id` as a UTC timestamp: `YYYYMMDDTHHmmss` (e.g. `20260510T143022`).
 
+### Resolve models
+
+Resolve the model to use for each agent this run. Reads `.adversarial-plan-review.yaml`
+(optional; repo root) `models.*` overrides, deep-merged per-key with the built-in
+defaults in `adversarial-plan-review/scripts/resolve_model.py`.
+
+Substitute `<skill_base_dir>` with the "Base directory for this skill" absolute
+path from your runtime context header. Invoke `resolve_model.py` directly as a
+runnable script with the repo root as its one argument — mirroring
+`adversarial-review`'s `parse_config.py` invocation in
+`review-loop-controller/SKILL.md` Step 2 — rather than an inline `python3 -c`
+heredoc: this avoids splicing `<repo_root>` into a Python string literal, and
+the wiring is pinned by `tests/test_resolve_model_wiring.py` (Task 2, added
+below):
+
+```bash
+repo_root=$(git rev-parse --show-toplevel) || exit 1
+result=$(python3 "<skill_base_dir>/../../scripts/resolve_model.py" "$repo_root")
+```
+
+Best-effort, fail-open: if this command exits non-zero or `result` is
+unparseable JSON, warn — `Warning: resolve_model failed; using built-in
+default models.` — and set `models_resolved` to the built-in defaults
+(`estimator: haiku`, `triage: haiku`, `completeness: sonnet`,
+`feasibility: sonnet`, `alternatives: sonnet`, `scope: sonnet`, `risk: sonnet`,
+`plan_reviser: sonnet`, `meta_critic: opus`) and `config_warnings = []`. A
+models-resolution hiccup should not block the review the way an unreadable
+multi-key config would elsewhere (see `adversarial-review`'s `parse_config`
+abort behavior) — this script resolves only the `models` block. Note this
+fallback is not a no-op for every agent: today's frontmatter pins dated
+snapshots for `estimator` and `triage` (`claude-haiku-4-5-20251001`) and
+`meta-critic` (`claude-opus-4-7`), not the generic tier aliases
+(`haiku`/`opus`) `DEFAULT_MODELS` uses. Moving those three agents from a
+fixed, reproducible snapshot to a floating tier alias that can drift as
+Anthropic ships new default snapshots behind it is a deliberate, accepted
+behavior change for this ticket, made in exchange for having the resolved
+model recorded in `run.json` on every run. Widening
+`DEFAULT_MODELS`/`_VALID_MODEL_NAMES` to also accept dated snapshot strings
+(preserving today's exact pins) was considered and rejected as unnecessary
+weight the ticket does not require.
+
+Otherwise, parse `result` as JSON. If `config_warnings` is a non-empty list,
+print each entry before continuing — each names a `models.*` key the operator
+set to an invalid value, which the script silently replaced with its built-in
+default.
+
+Record whether this step succeeded or fell back: set
+`models_resolution_source` to `"config"` if the command above exited zero
+with parseable JSON, or `"default-fallback"` if it did not. Keep
+`models_resolved`, `config_warnings`, and `models_resolution_source` in scope
+for the rest of this run — the first is included verbatim as the
+`models_resolved` field in `run.json` below, and all three are folded into
+the durable run-metrics `detail` object (see the new step added to "## Emit
+run metrics" below).
+
 Write `.adversarial-plan-review/run.json`:
 
 ```json
@@ -100,7 +155,18 @@ Write `.adversarial-plan-review/run.json`:
   "current_round": 1,
   "max_rounds": 1,
   "reviewers": ["completeness", "feasibility", "alternatives", "scope", "risk"],
-  "allow_large": false
+  "allow_large": false,
+  "models_resolved": {
+    "estimator": "haiku",
+    "triage": "haiku",
+    "completeness": "sonnet",
+    "feasibility": "sonnet",
+    "alternatives": "sonnet",
+    "scope": "sonnet",
+    "risk": "sonnet",
+    "plan_reviser": "sonnet",
+    "meta_critic": "opus"
+  }
 }
 ```
 
@@ -113,6 +179,7 @@ Set field values from parsed arguments:
 - `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
 - `current_round` and `max_rounds`: always `1`
 - `allow_large`: `true` if `--allow-large` was passed, else `false`
+- `models_resolved`: the object computed in "### Resolve models" above
 
 Also initialise `agent_dispatches = 0` — a session-local integer incremented by
 1 immediately before each Agent dispatch this orchestrator makes (the estimator,
@@ -138,12 +205,12 @@ Step 6 runs unconditionally, regardless of `--dry-run` — the gate is evaluated
 **Progress signal.** Before dispatching the estimator, emit:
 
 ```
-Estimating change size (Haiku)…
+Estimating change size (<models_resolved.estimator, title-cased>)…
 ```
 
 Increment `agent_dispatches` by 1 before dispatching the estimator.
 
-Dispatch `adversarial-plan-review:estimator` as a **foreground** agent using model **Haiku** (declared in the agent's frontmatter).
+Dispatch `adversarial-plan-review:estimator` as a **foreground** agent using model `models_resolved.estimator` (pass explicitly as the Agent tool's `model` parameter, resolved in Step 4 — the agent's frontmatter no longer declares a model).
 
 Payload:
 
@@ -237,12 +304,12 @@ Continue to Phase 1.
 **Progress signal — phase start.** Before dispatching the triage agent, emit this line to the terminal:
 
 ```
-Phase 1 / 4 — triage (Haiku)…
+Phase 1 / 4 — triage (<models_resolved.triage, title-cased>)…
 ```
 
 Increment agent_dispatches by 1 before dispatching triage.
 
-Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model **Haiku** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model `models_resolved.triage` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
 Pass to the agent exactly this input shape (per `reviewer-triage.md`):
 
@@ -295,7 +362,7 @@ Always print the literal word `findings` regardless of `<N>` (do not pluralize o
 
 ## Phase 2 — Specialist reviewers
 
-Dispatch all configured specialist reviewers **in parallel** using model **Sonnet** (the model is declared in each agent's frontmatter; the orchestrator does not need to pass it explicitly).
+Dispatch all configured specialist reviewers **in parallel**; each dispatch passes `model=models_resolved.<reviewer>` explicitly as the Agent tool's `model` parameter (e.g. `models_resolved.completeness` for the `completeness` dispatch) — resolved in Step 4; the agent's frontmatter no longer declares a model. All five default to `sonnet`; override individually via `.adversarial-plan-review.yaml`.
 
 Increment agent_dispatches by 1 per specialist reviewer dispatched.
 
@@ -390,12 +457,12 @@ Specialist review complete.
 **Progress signal — phase start.** Before dispatching the meta-critic (and therefore before the `## Adversarial Plan Review — Findings` report is printed), emit this line to the terminal:
 
 ```
-Phase 3 / 4 — meta-critic curation (Opus)…
+Phase 3 / 4 — meta-critic curation (<models_resolved.meta_critic, title-cased>)…
 ```
 
 Increment agent_dispatches by 1 before dispatching the meta-critic.
 
-Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model **Opus** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model `models_resolved.meta_critic` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
 Pass to the agent exactly this input shape (per `meta-critic.md`):
 
@@ -572,7 +639,7 @@ This signal is reached only when Phase 4 runs — it is naturally skipped on the
 
 Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
-Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model **Sonnet** (the model is declared in the agent's frontmatter; the orchestrator does not need to pass it explicitly).
+Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model `models_resolved.plan_reviser` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
 Pass to the agent exactly this input shape (per `plan-reviser.md`):
 
@@ -673,6 +740,14 @@ Assemble the `detail` object from values already computed this run:
 - `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
   plan-reviser verdict counts when Phase 4 ran; otherwise `null`
 - `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`)
+- `models_resolved` = the `models_resolved` object from `run.json`
+- `config_warnings` = the `config_warnings` list computed in Step 4's
+  "### Resolve models" (`[]` if none)
+- `models_resolution_source` = the `models_resolution_source` value computed
+  in the same step (`"config"` or `"default-fallback"`) — needed because a
+  total `resolve_model.py` failure also sets `config_warnings = []`, which
+  would otherwise be indistinguishable from a successful run with no invalid
+  overrides
 
 Pick `outcome`:
 
