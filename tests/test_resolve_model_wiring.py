@@ -76,3 +76,39 @@ def test_specialist_reviewers_pass_model_explicitly() -> None:
         "Phase 2 must pass model=models_resolved.<reviewer> explicitly for "
         "each specialist reviewer dispatch (issue #389)"
     )
+
+
+def test_skill_surfaces_config_warnings() -> None:
+    """A silently-defaulted `models.*` key the operator did set is the
+    failure this wiring exists to surface; the warnings only help if the
+    skill is told to PRINT them — merely naming the field would satisfy a
+    bare substring check. Mirrors
+    test_config_parser_wiring.test_controller_surfaces_config_warnings."""
+    text = _read(SKILL_MD)
+    assert re.search(r"(?i)`?config_warnings`?[^.]*\bprint\b", text), (
+        "SKILL.md must instruct printing resolve_model's config_warnings to "
+        "the operator, not just mention the field (issue #389)"
+    )
+
+
+def test_skill_resolves_repo_root_before_calling_resolve_model() -> None:
+    """resolve_model.py never raises on a bad path — an unresolved repo_root
+    would silently discard the operator's `models.*` config. The binding
+    must also come before the invocation it feeds, and must abort rather
+    than pass an empty string through. Mirrors
+    test_config_parser_wiring.test_consumers_resolve_repo_root_before_calling_the_parser."""
+    text = _read(SKILL_MD)
+    binding = re.search(
+        r"repo_root=\$\(git rev-parse --show-toplevel\)\s*\|\|\s*exit 1", text
+    )
+    assert binding, (
+        "SKILL.md must resolve repo_root via `git rev-parse "
+        "--show-toplevel || exit 1` — an empty repo_root makes "
+        "resolve_model.py silently resolve against cwd instead of the repo "
+        "root (issue #389)"
+    )
+    invocation = re.search(r"python3 .*resolve_model\.py", text)
+    assert invocation and binding.start() < invocation.start(), (
+        "SKILL.md must bind repo_root BEFORE the resolve_model.py "
+        "invocation that consumes it (issue #389)"
+    )

@@ -272,7 +272,7 @@ plugin.
       "meta_critic": "opus"
     },
     "config_warnings": [],
-    "models_resolution_source": "config"
+    "models_resolution_source": "config | default-fallback"
   }
 }
 ```

@@ -101,8 +101,7 @@ runnable script with the repo root as its one argument — mirroring
 `adversarial-review`'s `parse_config.py` invocation in
 `review-loop-controller/SKILL.md` Step 2 — rather than an inline `python3 -c`
 heredoc: this avoids splicing `<repo_root>` into a Python string literal, and
-the wiring is pinned by `tests/test_resolve_model_wiring.py` (Task 2, added
-below):
+the wiring is pinned by `tests/test_resolve_model_wiring.py` (Task 2):
 
 ```bash
 repo_root=$(git rev-parse --show-toplevel) || exit 1
@@ -110,8 +109,8 @@ result=$(python3 "<skill_base_dir>/../../scripts/resolve_model.py" "$repo_root")
 ```
 
 Best-effort, fail-open: if this command exits non-zero or `result` is
-unparseable JSON, warn — `Warning: resolve_model failed; using built-in
-default models.` — and set `models_resolved` to the built-in defaults
+unparseable JSON, warn — `Warning: resolve_model failed: <error>; using
+built-in default models.` — and set `models_resolved` to the built-in defaults
 (`estimator: haiku`, `triage: haiku`, `completeness: sonnet`,
 `feasibility: sonnet`, `alternatives: sonnet`, `scope: sonnet`, `risk: sonnet`,
 `plan_reviser: sonnet`, `meta_critic: opus`) and `config_warnings = []`. A
