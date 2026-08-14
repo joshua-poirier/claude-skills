@@ -1,7 +1,6 @@
 ---
 name: adversarial-plan-review:reviewer-alternatives
 description: Alternatives reviewer — identifies better approaches not considered, unjustified trade-offs, and missing options comparisons in implementation plans. Dispatched by review-loop-controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
-model: sonnet
 ---
 
 ## Dispatched By / Role
