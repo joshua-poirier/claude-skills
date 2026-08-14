@@ -240,7 +240,9 @@ def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
             "reviewer instead of the configured subset."
         )
     security_raw = config.get("security", {})
-    security = cast(dict[str, Any], security_raw) if isinstance(security_raw, dict) else {}
+    security = (
+        cast(dict[str, Any], security_raw) if isinstance(security_raw, dict) else {}
+    )
     if "path_globs" in security and not _is_str_list(security.get("path_globs")):
         warnings.append(
             "Warning: security.path_globs is invalid (must be a list of "
@@ -249,7 +251,9 @@ def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
     return warnings
 
 
-def parse_config(repo_root: str = ".", config_path: str | None = None) -> dict[str, Any]:
+def parse_config(
+    repo_root: str = ".", config_path: str | None = None
+) -> dict[str, Any]:
     """Load and fully resolve .adversarial-review.yaml: every documented key,
     type-validated and defaulted per-key (never as an all-or-nothing block).
     One call gets the whole surface; callers needing a single key may use the
@@ -262,7 +266,9 @@ def parse_config(repo_root: str = ".", config_path: str | None = None) -> dict[s
     if config_path is None:
         config_path = str(pathlib.Path(repo_root) / ".adversarial-review.yaml")
     config = load_config(config_path)
-    force_round_min_new_lines, force_round_warning = resolve_force_round_min_new_lines(config)
+    force_round_min_new_lines, force_round_warning = resolve_force_round_min_new_lines(
+        config
+    )
     return {
         "base_ref": _base_ref_from_review(_review_section(config)),
         "max_rounds": resolve_max_rounds(config),

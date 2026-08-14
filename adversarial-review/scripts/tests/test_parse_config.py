@@ -16,6 +16,7 @@ from parse_config import (
     resolve_reviewers,
     resolve_security_path_globs,
 )
+from parse_config import parse_config as parse_full_config
 
 
 def test_cli_flag_wins_over_config(tmp_path: pathlib.Path) -> None:
@@ -303,9 +304,6 @@ def test_resolve_model_unknown_reviewer_falls_back_to_default():
     # mid-dispatch on a typo'd or custom reviewer name.
     models = resolve_models({})
     assert resolve_model(models, "my-custom-reviewer", 1) == "sonnet"
-
-
-from parse_config import parse_config as parse_full_config
 
 
 def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
