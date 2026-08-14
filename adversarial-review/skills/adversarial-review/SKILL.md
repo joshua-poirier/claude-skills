@@ -128,9 +128,12 @@ or non-dict `.adversarial-review.yaml` does *not* raise: `load_config()`
 swallows YAML parse errors and non-dict top-level values, silently falling
 back to built-in defaults for every setting.
 
-If the returned config has a non-null `warning`, print it before continuing
-(this only occurs when both `--post-implementation-review` and
-`--no-post-implementation-review` were passed in the same invocation).
+If the returned config has a non-null `warning`, print it before continuing.
+This occurs when both `--post-implementation-review` and
+`--no-post-implementation-review` were passed in the same invocation, and/or
+when `.adversarial-review.yaml` has an invalid `review.reviewers` or
+`security.path_globs` value (multiple causes are joined with newlines into a
+single `warning` string).
 
 ---
 

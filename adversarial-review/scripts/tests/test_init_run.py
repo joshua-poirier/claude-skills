@@ -311,6 +311,35 @@ def test_reviewers_list_with_non_str_element_falls_back_to_none(tmp_path: pathli
     assert config["reviewers"] is None
 
 
+def test_invalid_reviewers_in_config_surfaces_warning(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  reviewers: [generalist, 5]\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["warning"] is not None
+    assert "reviewers" in config["warning"]
+
+
+def test_config_warning_combines_with_cli_conflict_warning(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("security:\n  path_globs: 'not-a-list'\n")
+    overrides = parse_overrides(
+        "--post-implementation-review --no-post-implementation-review"
+    )
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["warning"] is not None
+    assert (
+        "Warning: both --post-implementation-review and "
+        "--no-post-implementation-review were passed; "
+        "--no-post-implementation-review takes precedence." in config["warning"]
+    )
+    assert "security.path_globs" in config["warning"]
+
+
 def test_main_prints_clean_message_on_bad_base_ref_no_traceback() -> None:
     script = pathlib.Path(__file__).parent.parent / "init_run.py"
     result = subprocess.run(

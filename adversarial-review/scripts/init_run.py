@@ -72,13 +72,15 @@ def build_run_config(
             "then retry, or pass `--base <ref>` to specify a different base."
         ) from exc
 
-    warning = None
+    warnings: list[str] = []
     if overrides.post_implementation_review and overrides.no_post_implementation_review:
-        warning = (
+        warnings.append(
             "Warning: both --post-implementation-review and "
             "--no-post-implementation-review were passed; "
             "--no-post-implementation-review takes precedence."
         )
+    warnings.extend(config["config_warnings"])
+    warning = "\n".join(warnings) if warnings else None
 
     post_implementation_review: bool
     if overrides.no_post_implementation_review:
