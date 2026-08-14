@@ -28,11 +28,11 @@ def _default_run_shell(cmd: list[str], cwd: str = ".") -> str:
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s"
+            f"Command {_redact(str(cmd))} timed out after {_SHELL_TIMEOUT_SECONDS}s"
         ) from exc
     if result.returncode != 0:
         raise RuntimeError(
-            f"Command {cmd} failed (exit {result.returncode}): "
+            f"Command {_redact(str(cmd))} failed (exit {result.returncode}): "
             f"{_redact(result.stderr.strip())}"
         )
     return result.stdout.rstrip("\n")
@@ -60,7 +60,15 @@ def commit_with_retry(
     non-hook failures (re-staging already-staged paths changes nothing), and
     the real underlying error is always surfaced in `error` if the second
     attempt also fails."""
-    staged_output = run_shell(["git", "diff", "--cached", "--name-only"]).strip()
+    try:
+        staged_output = run_shell(["git", "diff", "--cached", "--name-only"]).strip()
+    except RuntimeError as exc:
+        return {
+            "status": "failed",
+            "stage": "staged_check",
+            "retried": False,
+            "error": str(exc),
+        }
     if not staged_output:
         return {"status": "noop", "reason": "nothing staged to commit"}
     staged_files = staged_output.splitlines()
@@ -73,7 +81,15 @@ def commit_with_retry(
         # holds exactly the files originally staged for this commit — safe
         # to re-stage those same paths (now containing the hook's in-place
         # fixes) without sweeping in unrelated working-tree changes.
-        run_shell(["git", "add", "--", *staged_files])
+        try:
+            run_shell(["git", "add", "--", *staged_files])
+        except RuntimeError as exc:
+            return {
+                "status": "failed",
+                "stage": "restage",
+                "retried": False,
+                "error": str(exc),
+            }
         try:
             run_shell(["git", "commit", "-F", message_file])
             retried = True
@@ -85,7 +101,15 @@ def commit_with_retry(
                 "error": str(second_error),
             }
 
-    sha = run_shell(["git", "rev-parse", "HEAD"]).strip()
+    try:
+        sha = run_shell(["git", "rev-parse", "HEAD"]).strip()
+    except RuntimeError as exc:
+        return {
+            "status": "failed",
+            "stage": "sha_fetch",
+            "retried": retried,
+            "error": str(exc),
+        }
     return {"status": "committed", "sha": sha, "retried": retried}
 
 

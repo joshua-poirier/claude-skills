@@ -3,7 +3,28 @@ import pathlib
 import subprocess
 import sys
 
-from auto_commit import auto_commit, commit_with_retry, has_staged_changes, push
+from auto_commit import (
+    _redact,
+    auto_commit,
+    commit_with_retry,
+    has_staged_changes,
+    push,
+)
+
+
+def test_redact_strips_userinfo_from_url():
+    assert (
+        _redact(
+            "fatal: unable to access 'https://x-access-token:ghp_abc123@github.com/org/repo.git/'"
+        )
+        == "fatal: unable to access 'https://github.com/org/repo.git/'"
+    )
+
+
+def test_redact_leaves_url_without_userinfo_untouched():
+    assert _redact(
+        "fatal: repository 'https://github.com/org/repo.git/' not found"
+    ) == ("fatal: repository 'https://github.com/org/repo.git/' not found")
 
 
 class FakeShell:
