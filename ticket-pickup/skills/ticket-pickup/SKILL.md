@@ -261,6 +261,21 @@ Adversarial review complete.
 Phase 5 / 6 — loop review…
 ```
 
+Before dispatching, resolve the commit script's absolute path: the runtime
+provides a "Base directory for this skill" line in context; the script is at
+`<base_dir>/../../scripts/auto_commit.py`. Use the Read tool to confirm the
+file exists — if missing, this is a corrupted install; stop with:
+
+```
+ticket-pickup/scripts/auto_commit.py not found.
+This script is required for Phase 5 commits. See ticket-pickup/scripts/README.md for setup.
+```
+
+Substitute the resolved absolute path for every `<auto_commit_path>`
+placeholder in the prompt below — the sub-agent has no skill base-directory
+context of its own, and a path relative to the target repo only resolves when
+the target repo is claude-skills itself.
+
 Dispatch a foreground sub-agent using model **fable** (fall back to **opus** if Fable is unavailable):
 
 ```
@@ -280,7 +295,7 @@ Run the following loop until the exit condition is met:
    b. Write the commit message to a file under .context/ (e.g.
       .context/commit-message.txt) — never pass it inline as a `git commit -m`
       argument (it may contain backticks, `$(...)`, or quotes describing the
-      fix). Run `python3 ticket-pickup/scripts/auto_commit.py -F .context/commit-message.txt`
+      fix). Run `python3 <auto_commit_path> -F .context/commit-message.txt`
       to commit and push. It retries once past a rejected pre-commit hook by
       re-staging the hook's own fixes, and fails soft: it always prints a
       JSON report on stdout — `status: "noop"` with `reason` if nothing was

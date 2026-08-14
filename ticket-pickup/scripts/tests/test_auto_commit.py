@@ -342,6 +342,25 @@ def test_main_retry_commits_hook_fix_for_non_ascii_filename(
     assert committed.stdout == "fixed\n"
 
 
+def test_main_catchall_reports_internal_failure(monkeypatch, capsys) -> None:
+    """Regression: an exception not converted by the fail-soft layers (e.g.
+    UnicodeDecodeError from non-UTF-8 git output) used to escape __main__ as a
+    raw traceback instead of a JSON report."""
+    import auto_commit as mod
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(mod, "auto_commit", boom)
+    rc = mod.main(["-F", "msg.txt", "--no-push"])
+    assert rc == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "failed",
+        "stage": "internal",
+        "error": "ValueError: boom",
+    }
+
+
 def test_auto_commit_fails_soft_when_repo_root_missing(tmp_path: pathlib.Path) -> None:
     """Regression: an OSError from subprocess (bad cwd, git not on PATH) used
     to escape as a raw traceback instead of a JSON fail-soft report."""

@@ -5,7 +5,11 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-_SHELL_TIMEOUT_SECONDS = 30
+# Generous because this wraps `git commit`, which runs the repo's pre-commit
+# hooks — hook suites (linters, type checkers, cold-cache env installs)
+# routinely take minutes, and a mid-hook kill surfaces as a spurious `failed`
+# that halts the unattended Phase 5 loop.
+_SHELL_TIMEOUT_SECONDS = 300
 # Strips userinfo (e.g. https://user:token@host/...) that git may echo back in
 # stderr for a failing remote operation, before it lands in the JSON `error`
 # field a caller may post to a PR comment.
@@ -163,10 +167,9 @@ def auto_commit(
     return {**result, "pushed": True}
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
     import argparse
     import json
-    import sys
 
     parser = argparse.ArgumentParser(prog="auto_commit")
     parser.add_argument(
@@ -178,8 +181,25 @@ if __name__ == "__main__":
     parser.add_argument(
         "--no-push", action="store_true", help="commit only; skip git push"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    outcome = auto_commit(args.file, push_after=not args.no_push)
+    try:
+        outcome = auto_commit(args.file, push_after=not args.no_push)
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop
+        # Anything the fail-soft layers didn't convert (e.g. a
+        # UnicodeDecodeError from non-UTF-8 git output) still becomes a JSON
+        # report — the consumer is an unattended loop parsing stdout, so a
+        # raw traceback is the worst failure mode.
+        outcome = {
+            "status": "failed",
+            "stage": "internal",
+            "error": _redact(f"{type(exc).__name__}: {exc}"),
+        }
     print(json.dumps(outcome, indent=2))
-    sys.exit(1 if outcome["status"] == "failed" else 0)
+    return 1 if outcome["status"] == "failed" else 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())
