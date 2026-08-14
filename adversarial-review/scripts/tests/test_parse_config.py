@@ -2,14 +2,19 @@ import pathlib
 
 from parse_config import (
     load_config,
+    resolve_architecture,
     resolve_base_ref,
     resolve_force_round_min_new_lines,
+    resolve_limits,
     resolve_max_rounds,
     resolve_min_severity,
     resolve_mode,
+    resolve_model,
+    resolve_models,
     resolve_post_implementation_review,
     resolve_publish_summary,
     resolve_reviewers,
+    resolve_security_path_globs,
 )
 
 
@@ -177,3 +182,124 @@ def test_resolve_publish_summary_falls_back_on_invalid_value():
     assert (
         resolve_publish_summary({"review": {"publish_summary": "sometimes"}}) == "auto"
     )
+
+
+def test_resolve_architecture_defaults():
+    result = resolve_architecture({})
+    assert result["docs"] == [
+        "docs/architecture/**",
+        "docs/adr/**",
+        "docs/solutions-evaluation/**",
+    ]
+    assert result["path_globs"] == []
+
+
+def test_resolve_architecture_reads_config():
+    result = resolve_architecture(
+        {"architecture": {"docs": ["docs/x/**"], "path_globs": ["packages/**"]}}
+    )
+    assert result["docs"] == ["docs/x/**"]
+    assert result["path_globs"] == ["packages/**"]
+
+
+def test_resolve_architecture_falls_back_on_wrong_type():
+    result = resolve_architecture({"architecture": {"docs": "not-a-list"}})
+    assert result["docs"] == [
+        "docs/architecture/**",
+        "docs/adr/**",
+        "docs/solutions-evaluation/**",
+    ]
+
+
+def test_resolve_security_path_globs_default():
+    assert resolve_security_path_globs({}) == [
+        "**/auth/**",
+        "**/authn/**",
+        "**/authz/**",
+        "**/crypto/**",
+        "**/secrets/**",
+    ]
+
+
+def test_resolve_security_path_globs_reads_config():
+    assert resolve_security_path_globs({"security": {"path_globs": ["**/pii/**"]}}) == [
+        "**/pii/**"
+    ]
+
+
+def test_resolve_limits_defaults():
+    assert resolve_limits({}) == {"max_changed_files": 100, "max_diff_lines": 3000}
+
+
+def test_resolve_limits_reads_config():
+    result = resolve_limits(
+        {"limits": {"max_changed_files": 50, "max_diff_lines": 1000}}
+    )
+    assert result == {"max_changed_files": 50, "max_diff_lines": 1000}
+
+
+def test_resolve_limits_falls_back_on_invalid_value():
+    result = resolve_limits({"limits": {"max_changed_files": -1}})
+    assert result["max_changed_files"] == 100
+
+
+def test_resolve_models_defaults():
+    result = resolve_models({})
+    assert result["generalist"] == {"round_1": "haiku", "default": "sonnet"}
+    assert result["security"] == "sonnet"
+    assert result["architecture"] == "sonnet"
+    assert result["iac"] == "sonnet"
+    assert result["iac_ci"] == "sonnet"
+    assert result["meta_critic"] == "sonnet"
+
+
+def test_resolve_models_partial_override_falls_back_per_key():
+    result = resolve_models({"models": {"security": "opus"}})
+    assert result["security"] == "opus"
+    assert result["generalist"] == {"round_1": "haiku", "default": "sonnet"}
+
+
+def test_resolve_models_generalist_partial_override():
+    result = resolve_models({"models": {"generalist": {"default": "opus"}}})
+    assert result["generalist"] == {"round_1": "haiku", "default": "opus"}
+
+
+def test_resolve_models_falls_back_on_invalid_model_name():
+    result = resolve_models({"models": {"security": "gpt4"}})
+    assert result["security"] == "sonnet"
+
+
+def test_resolve_models_falls_back_on_non_string_value():
+    # Regression: a list/dict value must not reach the `in _VALID_MODEL_NAMES`
+    # membership test unguarded — sets raise TypeError on unhashable operands.
+    result = resolve_models({"models": {"security": ["opus"]}})
+    assert result["security"] == "sonnet"
+
+
+def test_resolve_models_falls_back_on_non_string_generalist_subkey():
+    result = resolve_models({"models": {"generalist": {"default": ["opus"]}}})
+    assert result["generalist"]["default"] == "sonnet"
+
+
+def test_resolve_model_generalist_round_1():
+    models = resolve_models({})
+    assert resolve_model(models, "generalist", 1) == "haiku"
+
+
+def test_resolve_model_generalist_later_round():
+    models = resolve_models({})
+    assert resolve_model(models, "generalist", 2) == "sonnet"
+
+
+def test_resolve_model_non_generalist_ignores_round():
+    models = resolve_models({})
+    assert resolve_model(models, "security", 1) == "sonnet"
+    assert resolve_model(models, "security", 4) == "sonnet"
+
+
+def test_resolve_model_unknown_reviewer_falls_back_to_default():
+    # Regression: resolve_reviewers only validates list[str], not that each
+    # entry is a known reviewer key — resolve_model must not raise KeyError
+    # mid-dispatch on a typo'd or custom reviewer name.
+    models = resolve_models({})
+    assert resolve_model(models, "my-custom-reviewer", 1) == "sonnet"

@@ -112,3 +112,119 @@ def resolve_publish_summary(config: dict[str, Any]) -> str:
     if isinstance(value, str) and value in _VALID_PUBLISH_SUMMARY:
         return value
     return DEFAULT_PUBLISH_SUMMARY
+
+
+DEFAULT_ARCHITECTURE_DOCS = [
+    "docs/architecture/**",
+    "docs/adr/**",
+    "docs/solutions-evaluation/**",
+]
+DEFAULT_ARCHITECTURE_PATH_GLOBS: list[str] = []
+DEFAULT_SECURITY_PATH_GLOBS = [
+    "**/auth/**",
+    "**/authn/**",
+    "**/authz/**",
+    "**/crypto/**",
+    "**/secrets/**",
+]
+DEFAULT_MAX_CHANGED_FILES = 100
+DEFAULT_MAX_DIFF_LINES = 3000
+DEFAULT_MODELS: dict[str, Any] = {
+    "generalist": {"round_1": "haiku", "default": "sonnet"},
+    "security": "sonnet",
+    "architecture": "sonnet",
+    "iac": "sonnet",
+    "iac_ci": "sonnet",
+    "meta_critic": "sonnet",
+}
+_VALID_MODEL_NAMES = {"haiku", "sonnet", "opus"}
+_FLAT_MODEL_KEYS = ("security", "architecture", "iac", "iac_ci", "meta_critic")
+
+
+def _is_str_list(value: Any) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(v, str) for v in cast(list[Any], value)
+    )
+
+
+def resolve_architecture(config: dict[str, Any]) -> dict[str, list[str]]:
+    arch_raw = config.get("architecture", {})
+    arch = cast(dict[str, Any], arch_raw) if isinstance(arch_raw, dict) else {}
+    docs = arch.get("docs", DEFAULT_ARCHITECTURE_DOCS)
+    path_globs = arch.get("path_globs", DEFAULT_ARCHITECTURE_PATH_GLOBS)
+    return {
+        "docs": docs if _is_str_list(docs) else DEFAULT_ARCHITECTURE_DOCS,
+        "path_globs": path_globs
+        if _is_str_list(path_globs)
+        else DEFAULT_ARCHITECTURE_PATH_GLOBS,
+    }
+
+
+def resolve_security_path_globs(config: dict[str, Any]) -> list[str]:
+    security_raw = config.get("security", {})
+    security = (
+        cast(dict[str, Any], security_raw) if isinstance(security_raw, dict) else {}
+    )
+    value = security.get("path_globs", DEFAULT_SECURITY_PATH_GLOBS)
+    return value if _is_str_list(value) else DEFAULT_SECURITY_PATH_GLOBS
+
+
+def resolve_limits(config: dict[str, Any]) -> dict[str, int]:
+    limits_raw = config.get("limits", {})
+    limits = cast(dict[str, Any], limits_raw) if isinstance(limits_raw, dict) else {}
+    max_changed_files = limits.get("max_changed_files", DEFAULT_MAX_CHANGED_FILES)
+    max_diff_lines = limits.get("max_diff_lines", DEFAULT_MAX_DIFF_LINES)
+    return {
+        "max_changed_files": max_changed_files
+        if _is_positive_int(max_changed_files)
+        else DEFAULT_MAX_CHANGED_FILES,
+        "max_diff_lines": max_diff_lines
+        if _is_positive_int(max_diff_lines)
+        else DEFAULT_MAX_DIFF_LINES,
+    }
+
+
+def resolve_models(config: dict[str, Any]) -> dict[str, Any]:
+    models_raw = config.get("models", {})
+    models = cast(dict[str, Any], models_raw) if isinstance(models_raw, dict) else {}
+
+    generalist_default = cast(dict[str, str], DEFAULT_MODELS["generalist"])
+    generalist_raw = models.get("generalist", {})
+    generalist = (
+        cast(dict[str, Any], generalist_raw) if isinstance(generalist_raw, dict) else {}
+    )
+    round_1 = generalist.get("round_1", generalist_default["round_1"])
+    default = generalist.get("default", generalist_default["default"])
+
+    def _valid_model(value: Any) -> bool:
+        # isinstance guard first: `value in a_set` raises TypeError on an
+        # unhashable value (e.g. a YAML list/dict), which must fall back to
+        # the default instead of crashing the whole resolve.
+        return isinstance(value, str) and value in _VALID_MODEL_NAMES
+
+    result: dict[str, Any] = {
+        "generalist": {
+            "round_1": round_1
+            if _valid_model(round_1)
+            else generalist_default["round_1"],
+            "default": default
+            if _valid_model(default)
+            else generalist_default["default"],
+        }
+    }
+    for key in _FLAT_MODEL_KEYS:
+        value = models.get(key, DEFAULT_MODELS[key])
+        result[key] = value if _valid_model(value) else DEFAULT_MODELS[key]
+    return result
+
+
+def resolve_model(models: dict[str, Any], reviewer: str, round_num: int) -> str:
+    """Pure lookup over an already-resolved models dict (see resolve_models).
+    Unknown reviewer keys fall back to "sonnet" rather than raising KeyError —
+    `resolve_reviewers` only validates that `review.reviewers` is a list[str],
+    not that each entry names a known reviewer, so a typo'd or custom
+    reviewer name must not crash dispatch."""
+    if reviewer == "generalist":
+        key = "round_1" if round_num == 1 else "default"
+        return cast(str, models["generalist"][key])
+    return cast(str, models.get(reviewer, "sonnet"))
