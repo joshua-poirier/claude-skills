@@ -102,9 +102,12 @@ For each fixture directory to check:
       config=$(python3 "<base_dir>/../../scripts/parse_config.py" "$repo_root")
       ```
 
-      If that command exits non-zero, prints nothing, or `repo_root` came back
-      empty, report `FAIL (parse_config subprocess failed)` for this fixture
-      rather than guessing a model tier.
+      Parse the returned JSON as `config` — the bash block above binds a JSON
+      *string*, and step d subscripts it as `config["models"]`. If that command
+      exits non-zero, prints nothing, or `repo_root` came back empty, report
+      `FAIL (parse_config subprocess failed)` for this fixture rather than
+      guessing a model tier. Resolving it once before the per-fixture loop and
+      reusing it avoids re-running the subprocess for every fixture.
       **Cost/robustness trade-off:** this pins the cheapest tier for a dispatch
       that (per the untrusted-content note below) also carries the highest
       injection exposure of anything this skill does — full tool access on

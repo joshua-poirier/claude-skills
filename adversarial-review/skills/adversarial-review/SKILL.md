@@ -121,12 +121,12 @@ Base ref '<ref>' not found locally. Run `git fetch origin` then retry, or pass `
 The plugin never auto-fetches. Do not make any network calls to recover from a missing ref.
 
 For any other exception `init_run()` raises (a missing `git` executable, a
-permission error reading `.adversarial-review.yaml` or writing
-`.adversarial-review/`, etc.), print the exception's message and stop — do
-not attempt automatic recovery or retry. Note that a syntactically malformed
-or non-dict `.adversarial-review.yaml` does *not* raise: `load_config()`
-swallows YAML parse errors and non-dict top-level values, silently falling
-back to built-in defaults for every setting.
+permission error writing `.adversarial-review/`, etc.), print the exception's
+message and stop — do not attempt automatic recovery or retry. Note that
+nothing about `.adversarial-review.yaml` raises: `parse_config()` swallows
+YAML parse errors, non-dict top-level values, and read/permission errors
+alike, falling back to built-in defaults for every setting and reporting the
+cause through `warning` (see below) rather than the exception path.
 
 If the returned config has a non-null `warning`, print it before continuing.
 This occurs when both `--post-implementation-review` and
