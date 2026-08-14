@@ -30,6 +30,12 @@ def _default_run_shell(cmd: list[str], cwd: str = ".") -> str:
         raise RuntimeError(
             f"Command {_redact(str(cmd))} timed out after {_SHELL_TIMEOUT_SECONDS}s"
         ) from exc
+    except OSError as exc:
+        # e.g. git missing from PATH, or cwd not a directory — keep the
+        # fail-soft contract (JSON report, never a raw traceback).
+        raise RuntimeError(
+            f"Command {_redact(str(cmd))} could not be run: {_redact(str(exc))}"
+        ) from exc
     if result.returncode != 0:
         raise RuntimeError(
             f"Command {_redact(str(cmd))} failed (exit {result.returncode}): "
@@ -61,7 +67,10 @@ def commit_with_retry(
     the real underlying error is always surfaced in `error` if the second
     attempt also fails."""
     try:
-        staged_output = run_shell(["git", "diff", "--cached", "--name-only"]).strip()
+        # -z: NUL-separated, unquoted paths. Without it git quote-escapes
+        # non-ASCII/special filenames (core.quotepath), and re-staging the
+        # escaped string fails with "pathspec did not match".
+        staged_output = run_shell(["git", "diff", "--cached", "--name-only", "-z"])
     except RuntimeError as exc:
         return {
             "status": "failed",
@@ -69,9 +78,9 @@ def commit_with_retry(
             "retried": False,
             "error": str(exc),
         }
-    if not staged_output:
+    staged_files = [path for path in staged_output.split("\0") if path]
+    if not staged_files:
         return {"status": "noop", "reason": "nothing staged to commit"}
-    staged_files = staged_output.splitlines()
 
     try:
         run_shell(["git", "commit", "-F", message_file])

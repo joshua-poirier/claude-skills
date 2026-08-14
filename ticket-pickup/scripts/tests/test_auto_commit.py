@@ -57,7 +57,7 @@ def test_has_staged_changes_false_when_diff_empty():
 
 
 def test_noop_when_nothing_staged():
-    shell = FakeShell([(["git", "diff", "--cached", "--name-only"], "")])
+    shell = FakeShell([(["git", "diff", "--cached", "--name-only", "-z"], "")])
     result = commit_with_retry("msg-file.txt", shell)
     assert result == {"status": "noop", "reason": "nothing staged to commit"}
 
@@ -65,7 +65,7 @@ def test_noop_when_nothing_staged():
 def test_commit_succeeds_first_try():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], ""),
             (["git", "rev-parse", "HEAD"], "abc123\n"),
         ]
@@ -77,7 +77,7 @@ def test_commit_succeeds_first_try():
 def test_hook_rejection_retries_once_and_succeeds():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], RuntimeError("pre-commit hook failed")),
             (["git", "add", "--", "foo.py"], ""),
             (["git", "commit", "-F"], ""),
@@ -91,7 +91,7 @@ def test_hook_rejection_retries_once_and_succeeds():
 def test_still_failing_after_retry_reports_fail_soft():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], RuntimeError("hook failed: lint error")),
             (["git", "add", "--", "foo.py"], ""),
             (["git", "commit", "-F"], RuntimeError("hook failed again: lint error")),
@@ -108,7 +108,12 @@ def test_still_failing_after_retry_reports_fail_soft():
 
 def test_staged_check_failure_reports_fail_soft():
     shell = FakeShell(
-        [(["git", "diff", "--cached", "--name-only"], RuntimeError("git diff failed"))]
+        [
+            (
+                ["git", "diff", "--cached", "--name-only", "-z"],
+                RuntimeError("git diff failed"),
+            )
+        ]
     )
     result = commit_with_retry("msg-file.txt", shell)
     assert result == {
@@ -122,7 +127,7 @@ def test_staged_check_failure_reports_fail_soft():
 def test_restage_failure_reports_fail_soft():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], RuntimeError("hook failed")),
             (["git", "add", "--", "foo.py"], RuntimeError("permission denied")),
         ]
@@ -139,7 +144,7 @@ def test_restage_failure_reports_fail_soft():
 def test_sha_fetch_failure_still_reports_committed():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], ""),
             (["git", "rev-parse", "HEAD"], RuntimeError("detached HEAD")),
         ]
@@ -163,16 +168,16 @@ def test_push_failure_reports_fail_soft():
 
 
 def test_auto_commit_noop_skips_push():
-    shell = FakeShell([(["git", "diff", "--cached", "--name-only"], "")])
+    shell = FakeShell([(["git", "diff", "--cached", "--name-only", "-z"], "")])
     result = auto_commit("msg-file.txt", shell)
     assert result == {"status": "noop", "reason": "nothing staged to commit"}
-    assert shell.calls == [["git", "diff", "--cached", "--name-only"]]
+    assert shell.calls == [["git", "diff", "--cached", "--name-only", "-z"]]
 
 
 def test_auto_commit_failed_commit_skips_push():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], RuntimeError("hook failed")),
             (["git", "add", "--", "foo.py"], ""),
             (["git", "commit", "-F"], RuntimeError("hook failed again")),
@@ -187,7 +192,7 @@ def test_auto_commit_failed_commit_skips_push():
 def test_auto_commit_committed_and_pushed():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], ""),
             (["git", "rev-parse", "HEAD"], "abc123\n"),
             (["git", "push"], ""),
@@ -205,7 +210,7 @@ def test_auto_commit_committed_and_pushed():
 def test_auto_commit_committed_but_push_fails():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], ""),
             (["git", "rev-parse", "HEAD"], "abc123\n"),
             (["git", "push"], RuntimeError("rejected: non-fast-forward")),
@@ -224,7 +229,7 @@ def test_auto_commit_committed_but_push_fails():
 def test_auto_commit_no_push_flag_skips_push():
     shell = FakeShell(
         [
-            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "diff", "--cached", "--name-only", "-z"], "foo.py\0"),
             (["git", "commit", "-F"], ""),
             (["git", "rev-parse", "HEAD"], "abc123\n"),
         ]
@@ -288,3 +293,59 @@ def test_main_exits_1_and_prints_failed_status_on_rejected_commit(
     outcome = json.loads(result.stdout)
     assert outcome["status"] == "failed"
     assert outcome["stage"] == "commit"
+
+
+def test_main_retry_commits_hook_fix_for_non_ascii_filename(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Regression: quote-escaped paths from `--name-only` (core.quotepath)
+    used to break the re-stage of non-ASCII filenames after a hook rejection."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=tmp_path, check=True
+    )
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    # First run: rewrite the staged file in place and reject; second run: pass.
+    hook.write_text(
+        "#!/bin/sh\n"
+        "if [ ! -f .hook-ran ]; then\n"
+        "  touch .hook-ran\n"
+        "  printf 'fixed\\n' > 'café.txt'\n"
+        "  exit 1\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    hook.chmod(0o755)
+    (tmp_path / "café.txt").write_text("hello\n")
+    subprocess.run(["git", "add", "café.txt"], cwd=tmp_path, check=True)
+    (tmp_path / "msg.txt").write_text("test: retry\n")
+    script = pathlib.Path(__file__).parent.parent / "auto_commit.py"
+
+    result = subprocess.run(
+        [sys.executable, str(script), "-F", "msg.txt", "--no-push"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    outcome = json.loads(result.stdout)
+    assert outcome["status"] == "committed"
+    assert outcome["retried"] is True
+    committed = subprocess.run(
+        ["git", "show", "HEAD:café.txt"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert committed.stdout == "fixed\n"
+
+
+def test_auto_commit_fails_soft_when_repo_root_missing(tmp_path: pathlib.Path) -> None:
+    """Regression: an OSError from subprocess (bad cwd, git not on PATH) used
+    to escape as a raw traceback instead of a JSON fail-soft report."""
+    result = auto_commit("msg.txt", repo_root=str(tmp_path / "missing"))
+    assert result["status"] == "failed"
+    assert result["stage"] == "staged_check"
+    assert "could not be run" in result["error"]
