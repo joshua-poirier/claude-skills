@@ -218,6 +218,69 @@ def resolve_models(config: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
+    """Operator-facing warnings for the subset of silent-fallback keys whose
+    default substitution has a concrete behavioral (not just cosmetic)
+    impact: an invalid `review.reviewers` falls back to `None`, which — per
+    review-loop-controller's exclusion rule — dispatches every reviewer
+    instead of the operator's intended restricted subset (silently
+    increasing cost); an invalid `security.path_globs` silently narrows the
+    security reviewer's scope back to the built-in defaults. Other keys
+    (`max_rounds`, `min_severity`, `mode`, `post_implementation_review`,
+    `publish_summary`) get no warning here — an obviously-wrong fallback
+    value for those is visible directly in `run.json` / reviewer behavior
+    each round, so a dedicated warning is not load-bearing the way it is for
+    these two silently-cost-shifting keys."""
+    warnings: list[str] = []
+    review = _review_section(config)
+    if "reviewers" in review and resolve_reviewers(config) is None:
+        warnings.append(
+            "Warning: review.reviewers is invalid (must be a list of "
+            "strings); falling back to None, which dispatches every "
+            "reviewer instead of the configured subset."
+        )
+    security_raw = config.get("security", {})
+    security = cast(dict[str, Any], security_raw) if isinstance(security_raw, dict) else {}
+    if "path_globs" in security and not _is_str_list(security.get("path_globs")):
+        warnings.append(
+            "Warning: security.path_globs is invalid (must be a list of "
+            "strings); falling back to the built-in defaults."
+        )
+    return warnings
+
+
+def parse_config(repo_root: str = ".", config_path: str | None = None) -> dict[str, Any]:
+    """Load and fully resolve .adversarial-review.yaml: every documented key,
+    type-validated and defaulted per-key (never as an all-or-nothing block).
+    One call gets the whole surface; callers needing a single key may use the
+    individual resolve_* functions directly instead.
+
+    `config_path`, if given, is used as-is (a full file path) instead of
+    being derived from `repo_root` — `init_run.py`'s `build_run_config`
+    already receives a full config file path from its caller/tests, not a
+    repo_root directory."""
+    if config_path is None:
+        config_path = str(pathlib.Path(repo_root) / ".adversarial-review.yaml")
+    config = load_config(config_path)
+    force_round_min_new_lines, force_round_warning = resolve_force_round_min_new_lines(config)
+    return {
+        "base_ref": _base_ref_from_review(_review_section(config)),
+        "max_rounds": resolve_max_rounds(config),
+        "min_severity": resolve_min_severity(config),
+        "mode": resolve_mode(config),
+        "force_round_min_new_lines": force_round_min_new_lines,
+        "force_round_min_new_lines_warning": force_round_warning,
+        "post_implementation_review": resolve_post_implementation_review(config),
+        "reviewers": resolve_reviewers(config),
+        "publish_summary": resolve_publish_summary(config),
+        "architecture": resolve_architecture(config),
+        "security_path_globs": resolve_security_path_globs(config),
+        "limits": resolve_limits(config),
+        "models": resolve_models(config),
+        "config_warnings": _collect_config_warnings(config),
+    }
+
+
 def resolve_model(models: dict[str, Any], reviewer: str, round_num: int) -> str:
     """Pure lookup over an already-resolved models dict (see resolve_models).
     Unknown reviewer keys fall back to "sonnet" rather than raising KeyError —

@@ -303,3 +303,69 @@ def test_resolve_model_unknown_reviewer_falls_back_to_default():
     # mid-dispatch on a typo'd or custom reviewer name.
     models = resolve_models({})
     assert resolve_model(models, "my-custom-reviewer", 1) == "sonnet"
+
+
+from parse_config import parse_config as parse_full_config
+
+
+def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text(
+        "review:\n"
+        "  max_rounds: 3\n"
+        "models:\n"
+        "  security: opus\n"
+    )
+    result = parse_full_config(str(tmp_path))
+    assert result["base_ref"] == "origin/main"
+    assert result["max_rounds"] == 3
+    assert result["min_severity"] == "medium"
+    assert result["mode"] == "apply"
+    assert result["force_round_min_new_lines"] == 50
+    assert result["force_round_min_new_lines_warning"] is None
+    assert result["post_implementation_review"] is True
+    assert result["reviewers"] is None
+    assert result["publish_summary"] == "auto"
+    assert result["architecture"]["docs"] == [
+        "docs/architecture/**", "docs/adr/**", "docs/solutions-evaluation/**",
+    ]
+    assert result["security_path_globs"][0] == "**/auth/**"
+    assert result["limits"] == {"max_changed_files": 100, "max_diff_lines": 3000}
+    assert result["models"]["security"] == "opus"
+    assert result["models"]["generalist"] == {"round_1": "haiku", "default": "sonnet"}
+    assert result["config_warnings"] == []
+
+
+def test_parse_config_missing_file_returns_all_defaults(tmp_path: pathlib.Path):
+    result = parse_full_config(str(tmp_path / "nonexistent-dir"))
+    assert result["max_rounds"] == 5
+    assert result["limits"]["max_changed_files"] == 100
+
+
+def test_parse_config_accepts_explicit_config_path(tmp_path: pathlib.Path):
+    # build_run_config (Task 5) already receives a full config file path, not
+    # a repo_root directory — parse_config must accept either.
+    config_file = tmp_path / "custom-name.yaml"
+    config_file.write_text("review:\n  max_rounds: 7\n")
+    result = parse_full_config(config_path=str(config_file))
+    assert result["max_rounds"] == 7
+
+
+def test_parse_config_collects_reviewers_and_security_path_globs_warnings(
+    tmp_path: pathlib.Path,
+):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text(
+        "review:\n"
+        "  reviewers: [generalist, 5]\n"
+        "security:\n"
+        "  path_globs: not-a-list\n"
+    )
+    result = parse_full_config(str(tmp_path))
+    assert result["reviewers"] is None
+    assert result["security_path_globs"] == [
+        "**/auth/**", "**/authn/**", "**/authz/**", "**/crypto/**", "**/secrets/**",
+    ]
+    assert len(result["config_warnings"]) == 2
+    assert any("reviewers" in w for w in result["config_warnings"])
+    assert any("path_globs" in w for w in result["config_warnings"])
