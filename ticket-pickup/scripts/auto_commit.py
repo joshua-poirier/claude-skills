@@ -101,15 +101,14 @@ def commit_with_retry(
                 "error": str(second_error),
             }
 
+    # The commit itself already succeeded above — a failure here only means we
+    # couldn't look up its SHA, not that the commit didn't happen. Report
+    # "committed" regardless (sha=None on lookup failure) so the caller still
+    # proceeds to push instead of treating a real commit as a failure/noop.
     try:
         sha = run_shell(["git", "rev-parse", "HEAD"]).strip()
-    except RuntimeError as exc:
-        return {
-            "status": "failed",
-            "stage": "sha_fetch",
-            "retried": retried,
-            "error": str(exc),
-        }
+    except RuntimeError:
+        sha = None
     return {"status": "committed", "sha": sha, "retried": retried}
 
 

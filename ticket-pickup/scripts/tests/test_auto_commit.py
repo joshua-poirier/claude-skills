@@ -106,6 +106,48 @@ def test_still_failing_after_retry_reports_fail_soft():
     }
 
 
+def test_staged_check_failure_reports_fail_soft():
+    shell = FakeShell(
+        [(["git", "diff", "--cached", "--name-only"], RuntimeError("git diff failed"))]
+    )
+    result = commit_with_retry("msg-file.txt", shell)
+    assert result == {
+        "status": "failed",
+        "stage": "staged_check",
+        "retried": False,
+        "error": "git diff failed",
+    }
+
+
+def test_restage_failure_reports_fail_soft():
+    shell = FakeShell(
+        [
+            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "commit", "-F"], RuntimeError("hook failed")),
+            (["git", "add", "--", "foo.py"], RuntimeError("permission denied")),
+        ]
+    )
+    result = commit_with_retry("msg-file.txt", shell)
+    assert result == {
+        "status": "failed",
+        "stage": "restage",
+        "retried": False,
+        "error": "permission denied",
+    }
+
+
+def test_sha_fetch_failure_still_reports_committed():
+    shell = FakeShell(
+        [
+            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "commit", "-F"], ""),
+            (["git", "rev-parse", "HEAD"], RuntimeError("detached HEAD")),
+        ]
+    )
+    result = commit_with_retry("msg-file.txt", shell)
+    assert result == {"status": "committed", "sha": None, "retried": False}
+
+
 def test_push_success():
     shell = FakeShell([(["git", "push"], "")])
     assert push(shell) == {"status": "pushed"}
