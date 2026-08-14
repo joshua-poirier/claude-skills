@@ -2,6 +2,7 @@ import os
 import re
 import subprocess  # nosec B404
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 _SHELL_TIMEOUT_SECONDS = 30
@@ -86,3 +87,45 @@ def commit_with_retry(
 
     sha = run_shell(["git", "rev-parse", "HEAD"]).strip()
     return {"status": "committed", "sha": sha, "retried": retried}
+
+
+def push(run_shell: Callable[[list[str]], str]) -> dict[str, Any]:
+    try:
+        run_shell(["git", "push"])
+        return {"status": "pushed"}
+    except RuntimeError as exc:
+        return {"status": "failed", "stage": "push", "error": str(exc)}
+
+
+def auto_commit(
+    message_file: str,
+    run_shell: Callable[[list[str]], str] | None = None,
+    push_after: bool = True,
+    repo_root: str = ".",
+) -> dict[str, Any]:
+    """Full commit+push sequence: commit_with_retry, then push if requested.
+
+    Fails soft throughout: a failure at any stage returns a dict describing
+    what failed rather than raising, so the caller (an unattended sub-agent
+    loop) can decide whether to treat it as fatal instead of silently
+    proceeding as though the commit landed.
+
+    `repo_root` only takes effect when `run_shell` is left `None` — it's used
+    to bind CWD for the default shell (mirrors `init_run.py`'s `repo_root`
+    handling). If you pass your own `run_shell`, `repo_root` is ignored; the
+    callable is responsible for its own CWD. `repo_root` defaults to `"."`,
+    so the caller (SKILL.md Phase 5) must invoke this with CWD already at the
+    repo root, or pass `repo_root` explicitly."""
+    if run_shell is None:
+        run_shell = partial(_default_run_shell, cwd=repo_root)
+
+    result = commit_with_retry(message_file, run_shell)
+    if result["status"] != "committed":
+        return result
+    if not push_after:
+        return {**result, "pushed": False}
+
+    push_result = push(run_shell)
+    if push_result["status"] == "failed":
+        return {**result, **push_result}
+    return {**result, "pushed": True}

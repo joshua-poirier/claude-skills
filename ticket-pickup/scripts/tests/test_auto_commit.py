@@ -1,4 +1,4 @@
-from auto_commit import commit_with_retry, has_staged_changes
+from auto_commit import auto_commit, commit_with_retry, has_staged_changes, push
 
 
 class FakeShell:
@@ -77,4 +77,94 @@ def test_still_failing_after_retry_reports_fail_soft():
         "stage": "commit",
         "retried": True,
         "error": "hook failed again: lint error",
+    }
+
+
+def test_push_success():
+    shell = FakeShell([(["git", "push"], "")])
+    assert push(shell) == {"status": "pushed"}
+
+
+def test_push_failure_reports_fail_soft():
+    shell = FakeShell([(["git", "push"], RuntimeError("rejected: non-fast-forward"))])
+    assert push(shell) == {
+        "status": "failed",
+        "stage": "push",
+        "error": "rejected: non-fast-forward",
+    }
+
+
+def test_auto_commit_noop_skips_push():
+    shell = FakeShell([(["git", "diff", "--cached", "--name-only"], "")])
+    result = auto_commit("msg-file.txt", shell)
+    assert result == {"status": "noop", "reason": "nothing staged to commit"}
+    assert shell.calls == [["git", "diff", "--cached", "--name-only"]]
+
+
+def test_auto_commit_failed_commit_skips_push():
+    shell = FakeShell(
+        [
+            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "commit", "-F"], RuntimeError("hook failed")),
+            (["git", "add", "--", "foo.py"], ""),
+            (["git", "commit", "-F"], RuntimeError("hook failed again")),
+        ]
+    )
+    result = auto_commit("msg-file.txt", shell)
+    assert result["status"] == "failed"
+    assert result["stage"] == "commit"
+    assert ["git", "push"] not in shell.calls
+
+
+def test_auto_commit_committed_and_pushed():
+    shell = FakeShell(
+        [
+            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "commit", "-F"], ""),
+            (["git", "rev-parse", "HEAD"], "abc123\n"),
+            (["git", "push"], ""),
+        ]
+    )
+    result = auto_commit("msg-file.txt", shell)
+    assert result == {
+        "status": "committed",
+        "sha": "abc123",
+        "retried": False,
+        "pushed": True,
+    }
+
+
+def test_auto_commit_committed_but_push_fails():
+    shell = FakeShell(
+        [
+            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "commit", "-F"], ""),
+            (["git", "rev-parse", "HEAD"], "abc123\n"),
+            (["git", "push"], RuntimeError("rejected: non-fast-forward")),
+        ]
+    )
+    result = auto_commit("msg-file.txt", shell)
+    assert result == {
+        "status": "failed",
+        "stage": "push",
+        "sha": "abc123",
+        "retried": False,
+        "error": "rejected: non-fast-forward",
+    }
+
+
+def test_auto_commit_no_push_flag_skips_push():
+    shell = FakeShell(
+        [
+            (["git", "diff", "--cached", "--name-only"], "foo.py\n"),
+            (["git", "commit", "-F"], ""),
+            (["git", "rev-parse", "HEAD"], "abc123\n"),
+        ]
+    )
+    result = auto_commit("msg-file.txt", shell, push_after=False)
+    assert result == {
+        "status": "committed",
+        "sha": "abc123",
+        "retried": False,
+        "pushed": False,
     }
