@@ -3,6 +3,7 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
 from auto_commit import (
     _redact,
     auto_commit,
@@ -342,7 +343,9 @@ def test_main_retry_commits_hook_fix_for_non_ascii_filename(
     assert committed.stdout == "fixed\n"
 
 
-def test_main_catchall_reports_internal_failure(monkeypatch, capsys) -> None:
+def test_main_catchall_reports_internal_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Regression: an exception not converted by the fail-soft layers (e.g.
     UnicodeDecodeError from non-UTF-8 git output) used to escape __main__ as a
     raw traceback instead of a JSON report."""
