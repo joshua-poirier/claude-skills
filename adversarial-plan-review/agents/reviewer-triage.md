@@ -1,7 +1,6 @@
 ---
 name: adversarial-plan-review:reviewer-triage
 description: Triage plan reviewer — fast Phase 1 scan for missing sections, contradictions, undefined terms, and structural ambiguity. Dispatched by the controller before Phase 2 specialist reviewers each round. Returns one JSON payload conforming to §1 of output-schema.md.
-model: claude-haiku-4-5-20251001
 ---
 
 ## Dispatched By / Role
