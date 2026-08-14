@@ -72,7 +72,11 @@ def resolve_models(config: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
         cast(dict[str, Any], raw_models) if isinstance(raw_models, dict) else {}
     )
     warnings: list[str] = []
-    if "models" in config and not isinstance(raw_models, dict):
+    # `raw_models is not None`: an explicit YAML null (`models:` with no
+    # value) means "not set," same as the key being absent, and must not
+    # warn — mirrors parse_config.py's `value is not None` guards.
+    models_is_bad_type = raw_models is not None and not isinstance(raw_models, dict)
+    if "models" in config and models_is_bad_type:
         warnings.append(
             "Warning: `models` must be a mapping; the whole block is "
             "ignored and every key falls back to its built-in default."
@@ -86,7 +90,9 @@ def resolve_models(config: dict[str, Any]) -> tuple[dict[str, str], list[str]]:
             result[key] = cast(str, value)
         else:
             result[key] = default
-            if key in models:
+            # Same null-is-unset rule per-key: `models:\n  triage:` (blank
+            # scalar) must fall back silently, not warn.
+            if key in models and value is not None:
                 warnings.append(
                     f"Warning: models.{key} is invalid (must be one of "
                     f"{valid_names}; falling back to {default}, which "

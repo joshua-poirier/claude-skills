@@ -1,4 +1,7 @@
+import json
 import pathlib
+import subprocess
+import sys
 
 from resolve_model import DEFAULT_MODELS, load_config, resolve_models
 
@@ -38,6 +41,21 @@ def test_models_key_absent_is_not_a_warning() -> None:
     assert warnings == []
 
 
+def test_explicit_null_models_section_is_not_a_warning() -> None:
+    """`models:` with no value parses as {"models": None} — same as unset."""
+    resolved, warnings = resolve_models({"models": None})
+    assert resolved == DEFAULT_MODELS
+    assert warnings == []
+
+
+def test_explicit_null_model_value_is_not_a_warning() -> None:
+    """`models:\\n  triage:` (blank scalar) parses as {"triage": None} —
+    same as the key being left out."""
+    resolved, warnings = resolve_models({"models": {"triage": None}})
+    assert resolved == DEFAULT_MODELS
+    assert warnings == []
+
+
 def test_unknown_reviewer_key_in_config_is_ignored() -> None:
     resolved, warnings = resolve_models({"models": {"totally_unknown": "opus"}})
     assert "totally_unknown" not in resolved
@@ -52,12 +70,7 @@ def test_main_prints_resolved_json_for_repo_with_no_config(
     print `{"models_resolved": ..., "config_warnings": ...}` on stdout, since
     Task 2 wires SKILL.md to invoke this script directly (issue #389, mirrors
     adversarial-review's parse_config.py `__main__` convention)."""
-    import json
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    script = Path(__file__).resolve().parent.parent / "resolve_model.py"
+    script = pathlib.Path(__file__).resolve().parent.parent / "resolve_model.py"
     proc = subprocess.run(
         [sys.executable, str(script), str(tmp_path)],
         capture_output=True,
