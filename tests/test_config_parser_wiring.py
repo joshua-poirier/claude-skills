@@ -76,22 +76,33 @@ def test_context_builder_forbids_direct_yaml_interpretation() -> None:
 
 def test_consumers_surface_config_warnings() -> None:
     """A silently-defaulted key the operator did set is the failure #388 exists
-    to remove; the warnings only help if the skill is told to print them."""
+    to remove; the warnings only help if the skill is told to PRINT them —
+    merely naming the field would satisfy a bare substring check."""
     for path in CONSUMERS:
         text = _read(path)
-        assert "config_warnings" in text, (
-            f"{path.name} must surface parse_config's config_warnings to the "
-            "operator (issue #388)"
+        assert re.search(r"(?i)`?config_warnings`?[^.]*\bprint\b", text), (
+            f"{path.name} must instruct printing parse_config's config_warnings "
+            "to the operator, not just mention the field (issue #388)"
         )
 
 
 def test_consumers_resolve_repo_root_before_calling_the_parser() -> None:
     """parse_config never raises on a bad path — it returns the full default
     surface with no warning — so an unresolved repo_root silently discards the
-    operator's whole config."""
+    operator's whole config. The binding must also come before the invocation
+    it feeds, and must abort rather than pass an empty string through."""
     for path in CONSUMERS:
         text = _read(path)
-        assert re.search(r"repo_root=\$\(git rev-parse --show-toplevel\)", text), (
-            f"{path.name} must resolve repo_root via git rev-parse before "
-            "calling parse_config.py (issue #388)"
+        binding = re.search(
+            r"repo_root=\$\(git rev-parse --show-toplevel\)\s*\|\|\s*exit 1", text
+        )
+        assert binding, (
+            f"{path.name} must resolve repo_root via `git rev-parse "
+            "--show-toplevel || exit 1` — an empty repo_root makes "
+            "parse_config.py silently emit all-defaults and exit 0 (issue #388)"
+        )
+        invocation = re.search(r"python3 .*parse_config\.py", text)
+        assert invocation and binding.start() < invocation.start(), (
+            f"{path.name} must bind repo_root BEFORE the parse_config.py "
+            "invocation that consumes it (issue #388)"
         )

@@ -129,7 +129,7 @@ def test_resolve_max_rounds_falls_back_on_bool():
 
 
 def test_resolve_max_rounds_accepts_zero():
-    # The --max-rounds CLI path honours 0 (tests/test_init_run.py
+    # The --max-rounds CLI path honours 0 (test_init_run.py's
     # test_max_rounds_zero_is_respected); the config path must agree, or the
     # same value silently means two different things.
     assert resolve_max_rounds({"review": {"max_rounds": 0}}) == 0
@@ -505,3 +505,42 @@ def test_cli_entry_point_prints_resolved_config_as_json(tmp_path: pathlib.Path):
     assert payload["models"]["security"] == "opus"
     assert payload["limits"] == {"max_changed_files": 100, "max_diff_lines": 3000}
     assert payload["config_warnings"] == []
+
+
+def test_parse_config_warns_on_non_mapping_sections(tmp_path: pathlib.Path):
+    # A list/scalar where a mapping belongs is the most likely YAML shape typo,
+    # and _section() swallows it into {} — so without this sweep none of the
+    # per-key checks would ever see it.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("limits: nope\nsecurity:\n  - a\nmodels: sonnet\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["config_warnings"] == [
+        "Warning: `security` must be a mapping; the whole block is ignored and "
+        "every key under it falls back to its built-in default.",
+        "Warning: `limits` must be a mapping; the whole block is ignored and "
+        "every key under it falls back to its built-in default.",
+        "Warning: `models` must be a mapping; the whole block is ignored and "
+        "every key under it falls back to its built-in default.",
+    ]
+    assert result["limits"] == {"max_changed_files": 100, "max_diff_lines": 3000}
+    assert result["models"]["security"] == "sonnet"
+
+
+def test_parse_config_warns_on_unrecognised_model_names(tmp_path: pathlib.Path):
+    # An unknown model name silently changes which model reviews the code, and
+    # `models` is not stamped in run.json either.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text(
+        "models:\n  security: gpt4\n  generalist:\n    default: gpt4\n"
+    )
+    result = parse_full_config(str(tmp_path))
+    assert result["config_warnings"] == [
+        "Warning: models.security is invalid (must be one of haiku, opus, "
+        "sonnet; falling back to the built-in default, which silently changes "
+        "which model reviews the code).",
+        "Warning: models.generalist.default is invalid (must be one of haiku, "
+        "opus, sonnet; falling back to the built-in default, which silently "
+        "changes which model reviews the code).",
+    ]
+    assert result["models"]["security"] == "sonnet"
+    assert result["models"]["generalist"]["default"] == "sonnet"

@@ -21,20 +21,23 @@ adversarial-review/scripts/parse_config.py not found.
 This script is required to read .adversarial-review.yaml. See adversarial-review/scripts/README.md for setup.
 ```
 
-Obtain `<repo_root>` (Step 4a reuses it rather than re-running this) and call
-the script, which prints the full resolved config as JSON on stdout. Replace
-`<base_dir>` with the "Base directory for this skill" path from your runtime
-context header:
+Obtain `<repo_root>` here — every later step that needs it (4a, 6a, 9f, 9h)
+reuses this value rather than re-running the command — and call the script,
+which prints the full resolved config as JSON on stdout. Replace `<base_dir>`
+with the "Base directory for this skill" path from your runtime context header:
 
 ```bash
-repo_root=$(git rev-parse --show-toplevel)
+repo_root=$(git rev-parse --show-toplevel) || exit 1
 config=$(python3 "<base_dir>/../../scripts/parse_config.py" "$repo_root")
 ```
 
-If this command exits non-zero or prints nothing, stop and report
-`Error: parse_config subprocess failed: <error>` — do NOT fall back to
-hand-reading the YAML or to assumed defaults, since a config the operator
-did set would then be silently discarded.
+If this command exits non-zero, prints nothing, **or `repo_root` came back
+empty**, stop and report `Error: parse_config subprocess failed: <error>` — do
+NOT fall back to hand-reading the YAML or to assumed defaults, since a config
+the operator did set would then be silently discarded. An empty `repo_root`
+matters specifically because the script would resolve `.adversarial-review.yaml`
+against the process's cwd instead, print a full set of defaults, and exit `0` —
+a silent discard that the non-zero-exit check alone would not catch.
 
 Parse the JSON and do not read or interpret `.adversarial-review.yaml`
 directly — the script fails closed to the built-in defaults below per-key, on
@@ -52,9 +55,11 @@ Keep the parsed config in scope for the rest of this skill — Step 7 uses
 `architecture.path_globs` and `architecture.docs`, Step 8 uses
 `security_path_globs`.
 
-If `config_warnings` is a non-empty list, print each entry before continuing —
-each one names a config key the operator set to an invalid value, which the
-script has silently replaced with a built-in default.
+If `config_warnings` is a non-empty list **and this is round 1**, print each
+entry before continuing — each one names a config key the operator set to an
+invalid value, which the script has silently replaced with a built-in default.
+Suppress them from round 2 onward: the config cannot change mid-run, so
+reprinting the same lines every round is pure noise.
 
 ## Step 2 — Run git diff
 
@@ -280,7 +285,7 @@ Use the Read tool to confirm the file exists at that path. If it is **not found*
 [arch-doc-verify] WARNING: script not found at <path> — FM-18 guard INACTIVE for this run, skipping architecture-doc fidelity guard
 ```
 
-If found, reuse `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 1, and again in Step 4a — context-builder stops at Step 2 on an empty diff, so Step 6a never runs without `<repo_root>` having been set; but as a defensive guard: if `<repo_root>` is not already set for any reason, resolve it now via `git rev-parse --show-toplevel`; if that fails, log `[arch-doc-verify] cannot resolve repo_root — skipping` and skip Step 6a) and call:
+If found, reuse `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 1, which runs before every other step, so Step 6a never runs without `<repo_root>` having been set; but as a defensive guard: if `<repo_root>` is not already set for any reason, resolve it now via `git rev-parse --show-toplevel`; if that fails, log `[arch-doc-verify] cannot resolve repo_root — skipping` and skip Step 6a) and call:
 
 ```
 verify_architecture_docs(architecture_docs, repo_root=<repo_root>)
@@ -333,7 +338,7 @@ When a changed `SKILL.md` names another skill in its prose (e.g. "the `implement
 4. Wrap the call in try/except per the enrichment convention used in Steps 9d/9f/9g: on any unexpected exception, log `[skill-reference-detect] error: <exc> — skipping enrichment` and continue with no result.
 5. For each referenced name, drop it if `skill_map[name]` is already present as a path in `diff_payload["files"]` — that file is already visible to reviewers directly, so no separate reference context is needed. If the remaining list is empty, omit `referenced_skill_docs` entirely and skip the rest of this step.
 6. For each remaining referenced name, wrap the Read in try/except: use the Read tool to read `skill_map[name]`; on failure (file missing, unreadable), log `[skill-reference-detect] could not read <path> — skipping this entry` and skip only that entry, continuing with the rest. Collect `{"path": skill_map[name], "content": "..."}` (full, untruncated content — item 7 below compares this against disk and needs the exact text to do so) into a `referenced_skill_docs` list.
-7. Reuse the Step 6a repair-or-flag helper — it is generic over any `{path, content}` list, not architecture-specific. Reuse `<repo_root>` from Step 4a and call `verify_architecture_docs(referenced_skill_docs, repo_root=<repo_root>)`. Wrap this call in try/except: on any unexpected exception, log `[skill-reference-detect] error: <exc> — skipping repair/flag, using unrepaired list` and continue with the unrepaired `referenced_skill_docs` list from item 6. Note the return dict's key is always literally `architecture_docs`, regardless of what was passed in. Before replacing your variable, apply the same defensive length check as Step 6a: if `len(result["architecture_docs"]) != len(referenced_skill_docs)`, log `[skill-reference-detect] length mismatch — using original unverified list` and keep the original list unrepaired. Otherwise, replace `referenced_skill_docs` with `result["architecture_docs"]`.
+7. Reuse the Step 6a repair-or-flag helper — it is generic over any `{path, content}` list, not architecture-specific. Reuse `<repo_root>` from Step 1 and call `verify_architecture_docs(referenced_skill_docs, repo_root=<repo_root>)`. Wrap this call in try/except: on any unexpected exception, log `[skill-reference-detect] error: <exc> — skipping repair/flag, using unrepaired list` and continue with the unrepaired `referenced_skill_docs` list from item 6. Note the return dict's key is always literally `architecture_docs`, regardless of what was passed in. Before replacing your variable, apply the same defensive length check as Step 6a: if `len(result["architecture_docs"]) != len(referenced_skill_docs)`, log `[skill-reference-detect] length mismatch — using original unverified list` and keep the original list unrepaired. Otherwise, replace `referenced_skill_docs` with `result["architecture_docs"]`.
 8. **After** repair-or-flag, cap each entry's `content` at 500 lines: if longer, keep the first 500 lines and append a trailing line `...(truncated, <N> lines total)`. Do this last, after item 7's disk-comparison call above — truncating earlier would make item 7 treat the cap itself as mangling and "repair" it back to the full file, silently defeating the cap. SKILL.md files are structural, not operator-curated like `architecture_docs`, so an unbounded referenced file (e.g. a >1000-line SKILL.md) must not balloon the generalist's prompt.
 9. Include the (possibly repaired and capped) `referenced_skill_docs` in the returned payload (see Step 10). `referenced_skill_docs` is a top-level field, a sibling of `diff_payload` — like `architecture_docs` and `pr_context`, not nested inside `diff_payload`. When the list is non-empty, emit a debug trace line naming the count and names, mirroring the success-path logging Steps 9e/9f/9g already do for their own enrichment: `[skill-reference-detect] referenced_skill_docs fetched <N> skill(s): <name1>, <name2>, ...`. **After this step, embed its content verbatim in Step 10 — do not re-read the referenced files.**
 
@@ -486,7 +491,7 @@ This step is enrichment only. If any step fails, omit the field silently and con
    <base_dir>/../../scripts/check_ruff_format.py
    ```
    Use the Read tool to confirm the file exists at that path. If not found, silently skip this step.
-2. Obtain `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 4a; reuse it).
+2. Obtain `<repo_root>` from `git rev-parse --show-toplevel` (already resolved in Step 1; reuse it).
 3. Call `check_ruff_format(diff_payload, repo_root=<repo_root>)` from that script. The function:
    - First detects whether ruff formatting is configured as a CI gate, using a 3-tier heuristic (in order): a `.github/workflows/*.yml|*.yaml` file references `ruff format`; the `Makefile` invokes `ruff format`; or `pyproject.toml` declares a `[tool.ruff.format]` table. If none match, it returns `[]` (avoids false positives on repos using black/autopep8/isort).
    - Collects every new-side `.py` path in `diff_payload.files` (de-duplicated) and runs `ruff format --check --force-exclude -- <files>` in `<repo_root>`. `--force-exclude` honours `[tool.ruff] exclude`/`extend-exclude` even when files are named explicitly, mirroring the CI gate. `--` prevents hyphen-prefixed file names from being parsed as flags. If `ruff` is not on PATH or times out (`OSError`/`TimeoutExpired` caught by `_invoke_ruff`), it returns `[]` — no fallback to `uv run ruff` is attempted, consistent with the sibling enrichment scripts.
@@ -543,7 +548,7 @@ This step is enrichment only. If any step fails, omit the field silently and con
    ```
    [target-conflict] script not found at <path> — skipping enrichment
    ```
-2. Call `check_target_conflict(diff_payload, config_path=f"{repo_root}/.adversarial-review.yaml", repo_root=<repo_root>)` from that script, passing the `diff_payload` already parsed in Step 4 (never re-diff or re-parse) and `<repo_root>` from Step 4a. Pass `config_path` explicitly (repo-root-relative) rather than relying on the function's bare-relative default — that default resolves against the executing process's cwd, not `<repo_root>`, so an explicit path avoids a silent config-load failure (falling back to the `origin/main` default) if the two ever differ. The function:
+2. Call `check_target_conflict(diff_payload, config_path=f"{repo_root}/.adversarial-review.yaml", repo_root=<repo_root>)` from that script, passing the `diff_payload` already parsed in Step 4 (never re-diff or re-parse) and `<repo_root>` from Step 1. Pass `config_path` explicitly (repo-root-relative) rather than relying on the function's bare-relative default — that default resolves against the executing process's cwd, not `<repo_root>`, so an explicit path avoids a silent config-load failure (falling back to the `origin/main` default) if the two ever differ. The function:
    - Independently re-resolves the target branch via `resolve_base_ref(None, config_path)` — deliberately ignoring any per-run `--base` override, since `base_ref` (used for the diff) may be deliberately pinned to a frozen SHA (e.g. the merge-base, to avoid drift-polluted diff noise). This is what lets the check detect merge risk `check_stale_base_overlap` (Step 9g) cannot: that step's "behind base_ref" comparison is always false when `base_ref` already *is* the merge-base SHA.
    - Verifies the re-resolved target ref exists locally (`git rev-parse --verify`); if not, the call raises and this step's try/except (below) skips the enrichment, consistent with the plugin's "never auto-fetch" policy (FM-1).
    - Runs `git merge-tree --write-tree <target_ref> HEAD` and parses conflicted paths from both the free-text `CONFLICT (...): ... in <path>` messages and the structured tab-delimited "Conflicted file info" stage lines, so rename/delete conflicts are detected too.

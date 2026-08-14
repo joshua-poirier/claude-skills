@@ -13,7 +13,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
 1. Read `.adversarial-review/run.json` — extract `base_ref`, `mode`, `run_id`, `publish_summary`, `current_round`, `max_rounds` (if present), `reviewers` (JSON array of requested reviewer names, or null if not set), `head_sha` (the branch HEAD at init), `strict_head` (boolean, defaults to `false` if absent for backward compatibility), and `post_implementation_review` (boolean; defaults to `true` if absent for backward compatibility with runs started by an older entry-point that does not stamp it). Also initialise `head_drifted = false` — a session-local flag set to `true` if drift is detected at any point during the run.
 2. Resolve the script path the same way as other script calls in this
-   controller: `<base_dir>/../../scripts/parse_config.py`. Use the Read tool
+   controller: `<skill_base_dir>/../../scripts/parse_config.py`. Use the Read tool
    to confirm the file exists before calling it — if missing, this is a
    corrupted install; stop with:
 
@@ -23,19 +23,23 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    ```
 
    Then run it — it prints the full resolved config as JSON on stdout.
-   Replace `<base_dir>` with the "Base directory for this skill" path from
-   your runtime context header:
+   Replace `<skill_base_dir>` with the "Base directory for this skill" path
+   from your runtime context header, the same substitution the other script
+   calls in this document use:
 
    ```bash
-   repo_root=$(git rev-parse --show-toplevel)
-   config=$(python3 "<base_dir>/../../scripts/parse_config.py" "$repo_root")
+   repo_root=$(git rev-parse --show-toplevel) || exit 1
+   config=$(python3 "<skill_base_dir>/../../scripts/parse_config.py" "$repo_root")
    ```
 
-   If this command exits non-zero or prints nothing, abort the run and report
+   If this command exits non-zero, prints nothing, **or `repo_root` came back
+   empty**, abort the run and report
    `Error: parse_config subprocess failed: <error>`. Do NOT fall back to
    hand-reading the YAML or to assumed defaults — a config the operator did
    set would then be silently discarded, which is the exact drift this script
-   exists to prevent.
+   exists to prevent. An empty `repo_root` needs its own check because the
+   script would then resolve `.adversarial-review.yaml` against the process's
+   cwd, print a full set of defaults, and exit `0`.
 
    Parse the JSON and keep it in scope for the rest of this skill as `config`.
    Bind the bare names used throughout the rest of this document from it:
@@ -94,9 +98,14 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    — `iac_ci` config key maps to `reviewer-iac-ci.md`, and `meta_critic` maps
    to `meta-critic.md` (hyphen in both filenames; config keys stay snake_case).
 
-   For reviewer and meta-critic dispatch, call `parse_config.py`'s
+   For reviewer and meta-critic dispatch, use `parse_config.py`'s
    `resolve_model(config["models"], reviewer, round)` — do not reimplement the
-   `generalist.round_1` vs `generalist.default` branching here.
+   `generalist.round_1` vs `generalist.default` branching here. It is a plain
+   lookup on the already-parsed JSON, so no subprocess is needed: for
+   `generalist`, `round == 1` selects `models.generalist.round_1` and any later
+   round selects `models.generalist.default`; every other reviewer selects
+   `models[reviewer]` regardless of round (an unrecognised reviewer name falls
+   back to `sonnet` rather than erroring).
 
 ---
 

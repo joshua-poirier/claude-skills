@@ -73,8 +73,9 @@ def _is_non_negative_int(value: Any) -> bool:
 def resolve_max_rounds(config: dict[str, Any]) -> int:
     """`review.max_rounds`. Accepts 0 (a cap of zero rounds) because the
     `--max-rounds` CLI path already does — see `test_max_rounds_zero_is_respected`
-    in `tests/test_init_run.py`. Rejecting it here only in the config path would
-    make the same value mean two different things depending on where it was set."""
+    in `adversarial-review/scripts/tests/test_init_run.py`. Rejecting it here only
+    in the config path would make the same value mean two different things
+    depending on where it was set."""
     value = _section(config, "review").get("max_rounds", DEFAULT_MAX_ROUNDS)
     return value if _is_non_negative_int(value) else DEFAULT_MAX_ROUNDS
 
@@ -159,6 +160,13 @@ def _is_str_list(value: Any) -> bool:
     )
 
 
+def _is_valid_model_name(value: Any) -> bool:
+    # isinstance guard first: `value in a_set` raises TypeError on an
+    # unhashable value (e.g. a YAML list/dict), which must fall back to the
+    # default instead of crashing the whole resolve.
+    return isinstance(value, str) and value in _VALID_MODEL_NAMES
+
+
 def _str_list_or_default(value: Any, default: list[str]) -> list[str]:
     """Validated str-list, else a *copy* of the module-level default — callers
     are told to union/extend the returned globs (context-builder Step 7), which
@@ -206,31 +214,27 @@ def resolve_models(config: dict[str, Any]) -> dict[str, Any]:
     round_1 = generalist.get("round_1", generalist_default["round_1"])
     default = generalist.get("default", generalist_default["default"])
 
-    def _valid_model(value: Any) -> bool:
-        # isinstance guard first: `value in a_set` raises TypeError on an
-        # unhashable value (e.g. a YAML list/dict), which must fall back to
-        # the default instead of crashing the whole resolve.
-        return isinstance(value, str) and value in _VALID_MODEL_NAMES
-
     result: dict[str, Any] = {
         "generalist": {
             "round_1": round_1
-            if _valid_model(round_1)
+            if _is_valid_model_name(round_1)
             else generalist_default["round_1"],
             "default": default
-            if _valid_model(default)
+            if _is_valid_model_name(default)
             else generalist_default["default"],
         }
     }
     for key in _FLAT_MODEL_KEYS:
         value = models.get(key, DEFAULT_MODELS[key])
-        result[key] = value if _valid_model(value) else DEFAULT_MODELS[key]
+        result[key] = value if _is_valid_model_name(value) else DEFAULT_MODELS[key]
     return result
 
 
 # (section, key, validator, consequence) for every key whose silent fallback
 # has a concrete behavioral — not merely cosmetic — impact and is NOT already
-# visible to the operator in `run.json`.
+# visible to the operator in `run.json`. Invalid `models.*` *values* are warned
+# separately in `_collect_config_warnings` (they share one message shape), as
+# are whole sections that are not mappings at all.
 #
 # Excluded on purpose: `review.max_rounds`, `min_severity`, `mode`,
 # `post_implementation_review`, `publish_summary` and `base_ref` are all
@@ -301,12 +305,43 @@ def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
     as *not set* — that is a documented way to request the default — so it
     resolves to the default without a warning."""
     warnings: list[str] = []
+
+    # A whole section that is not a mapping (`limits: nope`, `security: [a]`)
+    # is the most likely YAML shape typo, and `_section()` swallows it into {},
+    # so none of the per-key checks below would ever see it.
+    for section_name in dict.fromkeys(name for name, *_ in _WARNED_KEYS):
+        raw = config.get(section_name)
+        if raw is not None and not isinstance(raw, dict):
+            warnings.append(
+                f"Warning: `{section_name}` must be a mapping; the whole block "
+                "is ignored and every key under it falls back to its built-in "
+                "default."
+            )
+
     for section_name, key, is_valid, consequence in _WARNED_KEYS:
         section = _section(config, section_name)
         value = section.get(key)
         if key in section and value is not None and not is_valid(value):
             warnings.append(
                 f"Warning: {section_name}.{key} is invalid ({consequence})."
+            )
+
+    # Model *values*: an unrecognised name silently changes which model reviews
+    # the code, and `models` is not stamped in run.json either.
+    models = _section(config, "models")
+    generalist = _section(models, "generalist")
+    model_values = [(f"models.{key}", models.get(key)) for key in _FLAT_MODEL_KEYS]
+    model_values += [
+        ("models.generalist.round_1", generalist.get("round_1")),
+        ("models.generalist.default", generalist.get("default")),
+    ]
+    valid_names = ", ".join(sorted(_VALID_MODEL_NAMES))
+    for path, value in model_values:
+        if value is not None and not _is_valid_model_name(value):
+            warnings.append(
+                f"Warning: {path} is invalid (must be one of {valid_names}; "
+                "falling back to the built-in default, which silently changes "
+                "which model reviews the code)."
             )
     return warnings
 
