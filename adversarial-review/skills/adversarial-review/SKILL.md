@@ -131,12 +131,13 @@ back to built-in defaults for every setting.
 If the returned config has a non-null `warning`, print it before continuing.
 This occurs when both `--post-implementation-review` and
 `--no-post-implementation-review` were passed in the same invocation, and/or
-when `.adversarial-review.yaml` sets any of `review.reviewers`,
-`security.path_globs`, `architecture.docs`, `architecture.path_globs`,
-`limits.max_changed_files`, `limits.max_diff_lines`, or any `models.*` value to
-an invalid value — or sets one of those sections to something that is not a
-mapping at all. Multiple causes are joined with newlines into a single
-`warning` string.
+when `.adversarial-review.yaml` sets any of `review.min_severity`,
+`review.reviewers`, `review.force_round_min_new_lines`, `security.path_globs`,
+`architecture.docs`, `architecture.path_globs`, `limits.max_changed_files`,
+`limits.max_diff_lines`, or any `models.*` value to an invalid value — or sets
+one of those sections to something that is not a mapping, or leaves the file
+itself unreadable or not valid YAML. Multiple causes are joined with newlines
+into a single `warning` string.
 
 ---
 

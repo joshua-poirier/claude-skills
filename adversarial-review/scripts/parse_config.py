@@ -236,12 +236,23 @@ def resolve_models(config: dict[str, Any]) -> dict[str, Any]:
 # separately in `_collect_config_warnings` (they share one message shape), as
 # are whole sections that are not mappings at all.
 #
-# Excluded on purpose: `review.max_rounds`, `min_severity`, `mode`,
-# `post_implementation_review`, `publish_summary` and `base_ref` are all
-# stamped into `run.json`, so a wrong fallback there is directly inspectable
-# each round and a dedicated warning would be redundant. Everything below is
-# not stamped anywhere, so a silent fallback is unobservable.
+# Excluded on purpose: `review.max_rounds`, `mode`, `post_implementation_review`,
+# `publish_summary` and `base_ref` are all stamped into `run.json` (see
+# `init_run.py`'s `run_json` dict — that list is the authority for this
+# exclusion, so check it before adding a key here), which makes a wrong
+# fallback directly inspectable each round and a dedicated warning redundant.
+# Everything below is not stamped anywhere, so a silent fallback is
+# unobservable. `min_severity` looks like it belongs in the exclusion list but
+# does NOT: it is resolved per-run and never written to `run.json`.
 _WARNED_KEYS: tuple[tuple[str, str, Callable[[Any], bool], str], ...] = (
+    (
+        "review",
+        "min_severity",
+        lambda v: isinstance(v, str) and v in _VALID_SEVERITIES,
+        "must be one of critical, high, medium, low, info (lowercase); falling "
+        "back to medium, which silently changes the convergence floor deciding "
+        "which issues block the loop",
+    ),
     (
         "review",
         "reviewers",
@@ -296,7 +307,47 @@ _WARNED_KEYS: tuple[tuple[str, str, Callable[[Any], bool], str], ...] = (
 )
 
 
-def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
+def config_file_error(config_path: str) -> str | None:
+    """Warning text when the config file exists but yields no usable mapping.
+
+    `load_config` deliberately returns `{}` for "absent", "unparseable", and
+    "not a mapping" alike, so on its own the loudest possible mistake — one bad
+    indent making the whole file unparseable — reverts every setting with less
+    signal than a narrow typo like `limits: nope` produces. A file that parses
+    to `None` (empty, or comments only) is not an error: that is a valid way to
+    say "all defaults"."""
+    path = pathlib.Path(config_path)
+    if not path.exists():
+        return None
+    # Split by cause rather than reporting the exception class: "is not valid
+    # YAML" and "could not be read" are the two things an operator can act on,
+    # whereas ScannerError vs ParserError is noise (and unstable across PyYAML
+    # versions, which would make the message untestable).
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return (
+            f"Warning: {path.name} could not be read; every setting falls "
+            "back to its built-in default."
+        )
+    try:
+        raw: Any = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return (
+            f"Warning: {path.name} is not valid YAML; every setting falls "
+            "back to its built-in default."
+        )
+    if raw is not None and not isinstance(raw, dict):
+        return (
+            f"Warning: {path.name} must have a mapping at its top level; "
+            "every setting falls back to its built-in default."
+        )
+    return None
+
+
+def _collect_config_warnings(
+    config: dict[str, Any], file_error: str | None = None
+) -> list[str]:
     """Operator-facing warnings for present-but-invalid values whose default
     substitution silently changes review behavior with no other signal. See
     `_WARNED_KEYS` for the covered set and the rationale for the exclusions.
@@ -305,6 +356,8 @@ def _collect_config_warnings(config: dict[str, Any]) -> list[str]:
     as *not set* — that is a documented way to request the default — so it
     resolves to the default without a warning."""
     warnings: list[str] = []
+    if file_error is not None:
+        warnings.append(file_error)
 
     # A whole section that is not a mapping (`limits: nope`, `security: [a]`)
     # is the most likely YAML shape typo, and `_section()` swallows it into {},
@@ -364,13 +417,19 @@ def parse_config(
     force_round_min_new_lines, force_round_warning = resolve_force_round_min_new_lines(
         config
     )
+    warnings = _collect_config_warnings(config, config_file_error(config_path))
+    if force_round_warning is not None:
+        # One warning channel, not two: this used to ride in its own
+        # `force_round_min_new_lines_warning` field, which `init_run.py` never
+        # folded into the entry-point `warning`, so only the controller ever
+        # printed it.
+        warnings.append(force_round_warning)
     return {
         "base_ref": _base_ref_from_review(_section(config, "review")),
         "max_rounds": resolve_max_rounds(config),
         "min_severity": resolve_min_severity(config),
         "mode": resolve_mode(config),
         "force_round_min_new_lines": force_round_min_new_lines,
-        "force_round_min_new_lines_warning": force_round_warning,
         "post_implementation_review": resolve_post_implementation_review(config),
         "reviewers": resolve_reviewers(config),
         "publish_summary": resolve_publish_summary(config),
@@ -378,7 +437,7 @@ def parse_config(
         "security_path_globs": resolve_security_path_globs(config),
         "limits": resolve_limits(config),
         "models": resolve_models(config),
-        "config_warnings": _collect_config_warnings(config),
+        "config_warnings": warnings,
     }
 
 

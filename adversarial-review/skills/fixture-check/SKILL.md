@@ -83,7 +83,7 @@ For each fixture directory to check:
       note after this step explain *why* it's required, but do not substitute
       for actually confirming it.
    d. Dispatch via the Agent tool: `subagent_type="general-purpose"`,
-      `model=resolve_model(reviewer.removeprefix("reviewer-").replace("-", "_"), 1)`
+      `model=resolve_model(config["models"], reviewer.removeprefix("reviewer-").replace("-", "_"), 1)`
       (always the round-1 tier — `haiku` by default — mirroring how Phase C4
       dispatches `post-apply-generalist`, for a cheap and reproducible check;
       strip the `reviewer-` prefix and normalize remaining hyphens to
@@ -92,6 +92,19 @@ For each fixture directory to check:
       agent filename for the last one, `reviewer-iac-ci.md`, uses a hyphen
       where the config key uses an underscore, per review-loop-controller's
       pre-flight step 5 note on that filename/config-key convention).
+
+      `config` is not otherwise in scope in this skill, so obtain it first —
+      the same call the other skills make, with `<base_dir>` replaced by the
+      "Base directory for this skill" path from your runtime context header:
+
+      ```bash
+      repo_root=$(git rev-parse --show-toplevel) || exit 1
+      config=$(python3 "<base_dir>/../../scripts/parse_config.py" "$repo_root")
+      ```
+
+      If that command exits non-zero, prints nothing, or `repo_root` came back
+      empty, report `FAIL (parse_config subprocess failed)` for this fixture
+      rather than guessing a model tier.
       **Cost/robustness trade-off:** this pins the cheapest tier for a dispatch
       that (per the untrusted-content note below) also carries the highest
       injection exposure of anything this skill does — full tool access on

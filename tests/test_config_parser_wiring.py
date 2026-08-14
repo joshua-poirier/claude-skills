@@ -74,16 +74,28 @@ def test_context_builder_forbids_direct_yaml_interpretation() -> None:
     )
 
 
-def test_consumers_surface_config_warnings() -> None:
+def test_controller_surfaces_config_warnings() -> None:
     """A silently-defaulted key the operator did set is the failure #388 exists
     to remove; the warnings only help if the skill is told to PRINT them —
-    merely naming the field would satisfy a bare substring check."""
-    for path in CONSUMERS:
-        text = _read(path)
-        assert re.search(r"(?i)`?config_warnings`?[^.]*\bprint\b", text), (
-            f"{path.name} must instruct printing parse_config's config_warnings "
-            "to the operator, not just mention the field (issue #388)"
-        )
+    merely naming the field would satisfy a bare substring check.
+
+    Only the controller prints them. context-builder runs once per round and
+    deliberately does not (see the companion test), so requiring it of every
+    consumer would pin noise instead of coverage."""
+    text = _read(SKILLS / "review-loop-controller" / "SKILL.md")
+    assert re.search(r"(?i)`?config_warnings`?[^.]*\bprint\b", text), (
+        "review-loop-controller/SKILL.md must instruct printing parse_config's "
+        "config_warnings to the operator, not just mention the field (#388)"
+    )
+
+
+def test_context_builder_does_not_reprint_config_warnings_each_round() -> None:
+    """It runs once per round, and the config cannot change mid-run."""
+    text = _read(SKILLS / "context-builder" / "SKILL.md")
+    assert re.search(r"(?i)do not print\s+`?config_warnings`?", text), (
+        "context-builder/SKILL.md must keep the explicit instruction NOT to "
+        "reprint config_warnings every round (issue #388)"
+    )
 
 
 def test_consumers_resolve_repo_root_before_calling_the_parser() -> None:
@@ -106,3 +118,19 @@ def test_consumers_resolve_repo_root_before_calling_the_parser() -> None:
             f"{path.name} must bind repo_root BEFORE the parse_config.py "
             "invocation that consumes it (issue #388)"
         )
+
+
+def test_no_skill_calls_resolve_model_with_the_old_two_arg_signature() -> None:
+    """Root-cause guard, not a per-file one: #388 changed `resolve_model` from
+    `(reviewer, round)` to `(models, reviewer, round)`, and the first two review
+    passes each missed a different file still on the old form. Check every
+    SKILL.md in the plugin so the next signature change cannot drift again."""
+    for path in sorted(SKILLS.glob("*/SKILL.md")):
+        text = _read(path)
+        for call in re.finditer(r"resolve_model\(([^,)]*)", text):
+            first_arg = call.group(1).strip()
+            assert first_arg == 'config["models"]', (
+                f"{path.name} calls resolve_model with first argument "
+                f"{first_arg!r}; it must be the resolved models dict, "
+                'config["models"] (issue #388)'
+            )

@@ -52,10 +52,12 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    CLI `--max-rounds` override — so bind `max_rounds` from `run.json` when
    present and from `config["max_rounds"]` otherwise.
 
-   If `config["force_round_min_new_lines_warning"]` is non-null, log it before
-   continuing. Likewise, if `config["config_warnings"]` is a non-empty list,
-   print each entry — each names a config key the operator set to an invalid
-   value, which the script has silently replaced with a built-in default.
+   If `config["config_warnings"]` is a non-empty list, print each entry before
+   continuing — each names a config key the operator set to an invalid value
+   (or the config file itself as unreadable), which the script has silently
+   replaced with a built-in default. This is the single warning channel: the
+   `force_round_min_new_lines` warning arrives here too, not in a field of its
+   own.
 3. Severity ordering: `critical > high > medium > low > info`.
 4. Initialise `ledger = []` and reviewer states: generalist=`eligible`, security=`eligible`, architecture=`eligible` (`scope_genuinely_matched=false`), iac=`eligible`, iac_ci=`eligible`. The `scope_genuinely_matched` flag is architecture-only and additive — it lives alongside the architecture reviewer's status label (every existing operation that reads or sets a reviewer's status label is unchanged; "mark architecture `blocked`" still sets the *status*). It is (re)set on each architecture main-round dispatch (see "Architecture diff filtering") and consulted only at Terminal-summary classification. Also initialise `forced_rounds = []` — a session-local list of `{round: N, lines: M}` entries; populated by the new-code gate in Convergence / cap check; reported in the terminal summary.
 

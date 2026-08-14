@@ -21,8 +21,8 @@ adversarial-review/scripts/parse_config.py not found.
 This script is required to read .adversarial-review.yaml. See adversarial-review/scripts/README.md for setup.
 ```
 
-Obtain `<repo_root>` here — every later step that needs it (4a, 6a, 9f, 9h)
-reuses this value rather than re-running the command — and call the script,
+Obtain `<repo_root>` here — every later step that needs it (4a, 6a, 6c, 9f,
+9h) reuses this value rather than re-running the command — and call the script,
 which prints the full resolved config as JSON on stdout. Replace `<base_dir>`
 with the "Base directory for this skill" path from your runtime context header:
 
@@ -55,11 +55,9 @@ Keep the parsed config in scope for the rest of this skill — Step 7 uses
 `architecture.path_globs` and `architecture.docs`, Step 8 uses
 `security_path_globs`.
 
-If `config_warnings` is a non-empty list **and this is round 1**, print each
-entry before continuing — each one names a config key the operator set to an
-invalid value, which the script has silently replaced with a built-in default.
-Suppress them from round 2 onward: the config cannot change mid-run, so
-reprinting the same lines every round is pure noise.
+Do not print `config_warnings` here. The entry-point and `review-loop-controller`
+pre-flight both already print them before this skill runs on round 1, and the
+config cannot change mid-run, so a third copy every round is pure noise.
 
 ## Step 2 — Run git diff
 

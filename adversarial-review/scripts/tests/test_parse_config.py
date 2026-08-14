@@ -385,7 +385,6 @@ def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
     assert result["min_severity"] == "medium"
     assert result["mode"] == "apply"
     assert result["force_round_min_new_lines"] == 50
-    assert result["force_round_min_new_lines_warning"] is None
     assert result["post_implementation_review"] is True
     assert result["reviewers"] is None
     assert result["publish_summary"] == "auto"
@@ -544,3 +543,65 @@ def test_parse_config_warns_on_unrecognised_model_names(tmp_path: pathlib.Path):
     ]
     assert result["models"]["security"] == "sonnet"
     assert result["models"]["generalist"]["default"] == "sonnet"
+
+
+def test_parse_config_folds_force_round_warning_into_config_warnings(
+    tmp_path: pathlib.Path,
+):
+    # One warning channel: this used to ride in its own field, which
+    # init_run.py never folded into the entry-point `warning`.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  force_round_min_new_lines: -1\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["force_round_min_new_lines"] == 50
+    assert "force_round_min_new_lines_warning" not in result
+    assert result["config_warnings"] == [
+        "Warning: force_round_min_new_lines must be a non-negative integer; "
+        "defaulting to 50."
+    ]
+
+
+def test_parse_config_warns_on_unparseable_config_file(tmp_path: pathlib.Path):
+    # load_config returns {} for absent, unparseable and non-mapping alike, so
+    # without this the loudest possible mistake is the quietest one.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  reviewers: [unclosed\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["max_rounds"] == 5
+    assert result["config_warnings"] == [
+        "Warning: .adversarial-review.yaml is not valid YAML; every setting "
+        "falls back to its built-in default."
+    ]
+
+
+def test_parse_config_warns_on_non_mapping_top_level(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("- one\n- two\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["config_warnings"] == [
+        "Warning: .adversarial-review.yaml must have a mapping at its top "
+        "level; every setting falls back to its built-in default."
+    ]
+
+
+def test_parse_config_empty_file_is_not_an_error(tmp_path: pathlib.Path):
+    # An empty (or comments-only) config is a valid way to say "all defaults".
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("# all defaults\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["config_warnings"] == []
+
+
+def test_parse_config_warns_on_invalid_min_severity(tmp_path: pathlib.Path):
+    # min_severity is NOT written to run.json (see init_run.py's run_json), so
+    # a silent fallback here changes the convergence floor with no trace.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  min_severity: High\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["min_severity"] == "medium"
+    assert result["config_warnings"] == [
+        "Warning: review.min_severity is invalid (must be one of critical, "
+        "high, medium, low, info (lowercase); falling back to medium, which "
+        "silently changes the convergence floor deciding which issues block "
+        "the loop)."
+    ]
