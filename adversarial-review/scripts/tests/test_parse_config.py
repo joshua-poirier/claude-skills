@@ -1,6 +1,6 @@
 import pathlib
 
-from resolve_base_ref import load_config, resolve_base_ref
+from parse_config import load_config, resolve_base_ref
 
 
 def test_cli_flag_wins_over_config(tmp_path: pathlib.Path) -> None:

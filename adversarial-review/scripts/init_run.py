@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any, cast
 
-from resolve_base_ref import DEFAULT_BASE_REF, load_config
+from parse_config import DEFAULT_BASE_REF, load_config
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:

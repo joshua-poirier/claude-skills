@@ -27,7 +27,7 @@ from collections.abc import Callable
 from functools import partial
 
 from check_stale_base_overlap import _anchor_by_path
-from resolve_base_ref import resolve_base_ref
+from parse_config import resolve_base_ref
 
 _CONFLICT_RE = re.compile(r"^CONFLICT \([^)]*\): .*\bMerge conflict in (.+)$")
 # Structured "Conflicted file info" stage line, e.g.:

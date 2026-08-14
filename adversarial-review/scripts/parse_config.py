@@ -21,6 +21,16 @@ def load_config(config_path: str) -> dict[str, Any]:
     return dict[str, Any](raw)
 
 
+def _review_section(config: dict[str, Any]) -> dict[str, Any]:
+    review = config.get("review", {})
+    return cast(dict[str, Any], review) if isinstance(review, dict) else {}
+
+
+def _base_ref_from_review(review: dict[str, Any]) -> str:
+    result = review.get("base_ref", DEFAULT_BASE_REF)
+    return result if isinstance(result, str) and result else DEFAULT_BASE_REF
+
+
 def resolve_base_ref(
     cli_base: str | None,
     config_path: str = ".adversarial-review.yaml",
@@ -29,9 +39,4 @@ def resolve_base_ref(
     if cli_base:
         return cli_base
     config = load_config(config_path)
-    review = config.get("review", {})
-    if not isinstance(review, dict):
-        return DEFAULT_BASE_REF
-    typed_review = cast(dict[str, object], review)
-    result = typed_review.get("base_ref", DEFAULT_BASE_REF)
-    return result if isinstance(result, str) and result else DEFAULT_BASE_REF
+    return _base_ref_from_review(_review_section(config))
