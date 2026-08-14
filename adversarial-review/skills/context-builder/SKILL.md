@@ -11,15 +11,34 @@ Builds the structured diff payload for a single review round: parses the git dif
 
 Read `.adversarial-review/run.json` to get `base_ref` and `current_round` (which becomes the `round` field in the returned `diff_payload`).
 
-Read `.adversarial-review.yaml` if it exists; use these defaults for any missing keys:
+Resolve the script path the same way as other steps in this skill:
+`<base_dir>/../../scripts/parse_config.py`. Use the Read tool to confirm the
+file exists before calling it — if missing, this is a corrupted install; stop
+with:
 
-| Key | Default |
+```
+adversarial-review/scripts/parse_config.py not found.
+This script is required to read .adversarial-review.yaml. See adversarial-review/scripts/README.md for setup.
+```
+
+Call `parse_config(repo_root=<repo_root>)` from that script (invoke via a
+`python3 -c` subprocess, or the same in-process mechanism this skill already
+uses for other script calls — see Step 3's `check_deletion_integrity` for the
+pattern). Do not read or interpret `.adversarial-review.yaml` directly — this
+function fails closed to the built-in defaults below per-key, on a missing
+file, a parse error, or a wrong-typed value:
+
+| Field on the returned dict | Default when absent/invalid |
 |-----|---------|
 | `limits.max_changed_files` | `100` |
 | `limits.max_diff_lines` | `3000` |
-| `security.path_globs` | `["**/auth/**", "**/authn/**", "**/authz/**", "**/crypto/**", "**/secrets/**"]` |
+| `security_path_globs` | `["**/auth/**", "**/authn/**", "**/authz/**", "**/crypto/**", "**/secrets/**"]` |
 | `architecture.docs` | `["docs/architecture/**", "docs/adr/**", "docs/solutions-evaluation/**"]` |
 | `architecture.path_globs` | `[]` (scope map is derived purely from architecture doc content when this is empty) |
+
+Keep the returned dict in scope for the rest of this skill — Step 7 uses
+`architecture.path_globs` and `architecture.docs`, Step 8 uses
+`security_path_globs`.
 
 ## Step 2 — Run git diff
 
@@ -324,13 +343,13 @@ Apply the following token extraction grammar to the full text of all architectur
 
 **Normalize:** for each accepted token, if it ends in `/` and contains no `*`, append `**` (e.g. `packages/observability/` becomes `packages/observability/**`). A bare directory reference is what doc authors mean by "look at code under this package," but the controller's `fnmatch.fnmatch(file_path, pattern)` filter (see "Architecture diff filtering" in `review-loop-controller/SKILL.md`) does literal matching — without this normalization, `packages/observability/` never matches `packages/observability/src/foo.py`, so the architecture reviewer falls back to a full-diff best-effort review with `architecture.scope_genuinely_matched = false` instead of receiving a properly scoped diff. Glob tokens (already containing `*`) and file-path tokens (not ending in `/`) pass through unchanged.
 
-Take the union of all normalized tokens with any `architecture.path_globs` entries from config — config entries are operator-authored `fnmatch` patterns and always pass through unchanged, whether or not they end in `/`.
+Take the union of all normalized tokens with any `architecture.path_globs` entries from the Step 1 `parse_config()` result — config entries are operator-authored `fnmatch` patterns (Unix shell-style wildcards like `*`, `?`, and `[seq]`) and always pass through unchanged, whether or not they end in `/`.
 
 Store the result as `architecture_scope_map: list[str]`. An empty list means `architecture` will be skipped this round (see `adversarial-review/references/failure-modes.md` FM-4).
 
 ## Step 8 — Resolve security path globs
 
-Use `security.path_globs` from config if set, else use the defaults from Step 1.
+Use `security_path_globs` from the Step 1 `parse_config()` result.
 
 ## Step 9 — Extract linked issue acceptance criteria (optional)
 
