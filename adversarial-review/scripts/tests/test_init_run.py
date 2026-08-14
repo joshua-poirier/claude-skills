@@ -340,6 +340,26 @@ def test_config_warning_combines_with_cli_conflict_warning(tmp_path: pathlib.Pat
     assert "security.path_globs" in config["warning"]
 
 
+def test_mode_from_config_file_alone(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  mode: dry-run\n")
+    overrides = parse_overrides("")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["mode"] == "dry-run"
+
+
+def test_cli_dry_run_overrides_config_mode_apply(tmp_path: pathlib.Path):
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  mode: apply\n")
+    overrides = parse_overrides("--dry-run")
+    config = build_run_config(
+        overrides, config_path=str(config_file), run_shell=lambda cmd: ""
+    )
+    assert config["mode"] == "dry-run"
+
+
 def test_main_prints_clean_message_on_bad_base_ref_no_traceback() -> None:
     script = pathlib.Path(__file__).parent.parent / "init_run.py"
     result = subprocess.run(
