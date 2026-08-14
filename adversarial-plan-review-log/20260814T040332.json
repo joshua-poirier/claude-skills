@@ -1,0 +1,38 @@
+{
+  "schema_version": "1",
+  "run_id": "20260814T040332",
+  "ts": "2026-08-14T04:27:10Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/adelaide-v3/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 1,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 12,
+      "by_severity": {
+        "critical": 0,
+        "high": 4,
+        "medium": 5,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 7,
+      "modified": 2,
+      "rejected": 3,
+      "deferred": 0
+    }
+  }
+}
