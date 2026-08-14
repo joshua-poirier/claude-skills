@@ -273,21 +273,51 @@ Run the following loop until the exit condition is met:
    `--body "..."` argument (it contains code snippets, backticks, and quotes that
    would break shell quoting or execute substitutions).
 3. If any medium or higher severity issues are found:
-   a. Fix them in the working tree.
-   b. Commit and push.
-   c. Post a follow-up PR comment describing what was resolved, again via
-      `gh pr comment --body-file <file>`.
+   a. Fix them in the working tree, then `git add` the changed files —
+      `auto_commit.py` only commits what is staged. `auto_commit.py` assumes
+      CWD is already the repo root; if the session's CWD is not, `cd` there
+      first.
+   b. Write the commit message to a file under .context/ (e.g.
+      .context/commit-message.txt) — never pass it inline as a `git commit -m`
+      argument (it may contain backticks, `$(...)`, or quotes describing the
+      fix). Run `python3 ticket-pickup/scripts/auto_commit.py -F .context/commit-message.txt`
+      to commit and push. It retries once past a rejected pre-commit hook by
+      re-staging the hook's own fixes, and fails soft: it always prints a
+      JSON report on stdout — `status: "noop"` with `reason` if nothing was
+      staged (exit 0), or `status: "failed"` with `stage` (`"commit"` if the
+      commit still doesn't land after retrying, or `"push"` if the commit
+      landed locally but the push failed) and `error` (exit 1) — instead of
+      silently continuing as though it succeeded. Check the JSON `status`
+      field, not just the exit code: a `noop` exits 0 but is not a successful
+      commit.
+   c. If the script's `status` was anything other than `"committed"` (i.e.
+      `"failed"` or `"noop"`), stop the loop and report the failure by
+      writing the script's JSON output to a file under .context/ and posting
+      it to the PR via `gh pr comment --body-file <file>` — do not proceed to
+      step (d) as though the fix had landed. Otherwise (status
+      `"committed"`), post a follow-up PR comment describing what was
+      resolved, again via `gh pr comment --body-file <file>`.
    d. Return to step 1.
 4. Exit when /requesting-code-review finds no medium or higher severity issues.
 
-Report: how many iterations ran and how many issues were fixed in total.
+Report: how the loop ended — either "converged" (step 4: no medium+ issues
+remain, with the iteration count and total issues fixed) or "aborted" (step
+3c: auto_commit.py did not report `status: "committed"`, with the run's
+iteration count so far and the script's JSON failure report).
 ```
 
 Wait for the sub-agent to return.
 
 **Progress signal:**
+
+If the sub-agent's report says the loop converged:
 ```
 Loop review complete. No medium+ severity issues remaining.
+```
+
+If the sub-agent's report says the loop aborted on a commit failure (step 3c):
+```
+Loop review aborted — auto_commit.py did not report a successful commit. See the PR comment for the failure report.
 ```
 
 ---
