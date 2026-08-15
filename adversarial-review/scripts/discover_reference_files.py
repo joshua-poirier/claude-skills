@@ -25,12 +25,19 @@ def discover_reference_files(diff_payload: DiffPayload, repo_root: str) -> list[
     (alphabetical), excluding files also present in this diff and dotfiles.
     Directories with no qualifying siblings are omitted entirely — not
     review-worthy. Returns [] on any error (never raises).
+
+    `path` values come from the diff under review and are therefore untrusted:
+    an absolute path or one containing `..`/backslash traversal is rejected
+    outright, and the resolved sibling directory is additionally verified to
+    stay within `repo_root` before it is ever listed — mirrors the path-safety
+    check in `verify_architecture_docs.py`.
     """
     try:
         changed_paths = {
             f["path"] for f in diff_payload.get("files", []) if f.get("path")
         }
         repo_path = Path(repo_root)
+        resolved_repo = repo_path.resolve()
         results: list[dict] = []
 
         for file_entry in diff_payload.get("files", []):
@@ -40,9 +47,15 @@ def discover_reference_files(diff_payload: DiffPayload, repo_root: str) -> list[
             if not new_path:
                 continue
 
-            rel_dir = Path(new_path).parent
+            _p = Path(new_path)
+            if _p.is_absolute() or ".." in _p.parts or "\\" in new_path:
+                continue
+
+            rel_dir = _p.parent
             directory = repo_path / rel_dir
             if not directory.is_dir():
+                continue
+            if not directory.resolve().is_relative_to(resolved_repo):
                 continue
 
             siblings = sorted(

@@ -134,3 +134,55 @@ class TestDiscoverReferenceFiles:
             ]
         )
         assert discover_reference_files(payload, str(tmp_path)) == []
+
+    def test_absolute_path_rejected(self, tmp_path):
+        outside = tmp_path.parent / "outside_repo"
+        outside.mkdir(exist_ok=True)
+        (outside / "secret.txt").write_text("")
+        payload = _payload(
+            [
+                {
+                    "path": str(outside / "new_thing.py"),
+                    "side": "new",
+                    "hunks": [],
+                    "renamed_from": None,
+                    "new_file": True,
+                },
+            ]
+        )
+        assert discover_reference_files(payload, str(tmp_path)) == []
+
+    def test_dot_dot_traversal_rejected(self, tmp_path):
+        outside = tmp_path.parent / "outside_repo"
+        outside.mkdir(exist_ok=True)
+        (outside / "secret.txt").write_text("")
+        payload = _payload(
+            [
+                {
+                    "path": f"../{outside.name}/new_thing.py",
+                    "side": "new",
+                    "hunks": [],
+                    "renamed_from": None,
+                    "new_file": True,
+                },
+            ]
+        )
+        assert discover_reference_files(payload, str(tmp_path)) == []
+
+    def test_symlink_escape_rejected(self, tmp_path):
+        outside = tmp_path.parent / "outside_repo"
+        outside.mkdir(exist_ok=True)
+        (outside / "secret.txt").write_text("")
+        (tmp_path / "pkg").symlink_to(outside)
+        payload = _payload(
+            [
+                {
+                    "path": "pkg/new_thing.py",
+                    "side": "new",
+                    "hunks": [],
+                    "renamed_from": None,
+                    "new_file": True,
+                },
+            ]
+        )
+        assert discover_reference_files(payload, str(tmp_path)) == []
