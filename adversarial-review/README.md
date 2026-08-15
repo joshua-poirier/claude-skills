@@ -73,7 +73,7 @@ actually configured.
 
 Place an optional `.adversarial-review.yaml` at the repo root to set project-wide defaults. CLI flags override these values for a single run — except `review.mode`, which has no `--apply` counterpart to `--dry-run`, so a project pinned to `mode: dry-run` cannot be switched back to apply for a single run from the CLI.
 
-The file is parsed deterministically by `scripts/parse_config.py`: it fails closed to the built-in default **per key** (never as an all-or-nothing block) on a missing or unreadable file, a YAML syntax error, or a wrong-typed value. Keys whose invalid value would silently change review behavior with no other signal — `review.min_severity`, `review.reviewers`, `review.force_round_min_new_lines`, `security.path_globs`, `architecture.docs`, `architecture.path_globs`, `limits.*`, and every `models.*` value — additionally emit a warning naming the key and the consequence. So does a whole section that is not a mapping (`limits: nope`), and a config file that is unreadable or not valid YAML. Keys that *are* stamped into `run.json` (`review.base_ref`, `max_rounds`, `mode`, `post_implementation_review`, `publish_summary`) get no warning: a wrong fallback there is already visible in the run state.
+The file is parsed deterministically by `scripts/parse_config.py`: it fails closed to the built-in default **per key** (never as an all-or-nothing block) on a missing or unreadable file, a YAML syntax error, or a wrong-typed value. Keys whose invalid value would silently change review behavior with no other signal — `review.min_severity`, `review.reviewers`, `review.force_round_min_new_lines`, `review.ruff_format_autofix`, `security.path_globs`, `architecture.docs`, `architecture.path_globs`, `limits.*`, and every `models.*` value — additionally emit a warning naming the key and the consequence. So does a whole section that is not a mapping (`limits: nope`), and a config file that is unreadable or not valid YAML. Keys that *are* stamped into `run.json` (`review.base_ref`, `max_rounds`, `mode`, `post_implementation_review`, `publish_summary`) get no warning: a wrong fallback there is already visible in the run state.
 
 ```yaml
 review:
@@ -82,6 +82,7 @@ review:
   min_severity: medium         # minimum severity for convergence
   force_round_min_new_lines: 50  # force +1 round when implementer adds >= N new lines (0 disables)
   post_implementation_review: true  # post-fix staleness pass (--no-post-implementation-review disables)
+  ruff_format_autofix: false   # auto-run `ruff format` on flagged files instead of reporting only; fixed files are not auto-committed
   reviewers: [generalist, security, architecture]
   mode: apply                  # apply | dry-run
   publish_summary: auto        # auto | always | never

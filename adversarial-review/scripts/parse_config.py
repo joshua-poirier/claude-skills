@@ -55,6 +55,7 @@ DEFAULT_MIN_SEVERITY = "medium"
 DEFAULT_MODE = "apply"
 DEFAULT_FORCE_ROUND_MIN_NEW_LINES = 50
 DEFAULT_POST_IMPLEMENTATION_REVIEW = True
+DEFAULT_RUFF_FORMAT_AUTOFIX = False
 DEFAULT_PUBLISH_SUMMARY = "auto"
 
 _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
@@ -118,6 +119,13 @@ def resolve_post_implementation_review(config: dict[str, Any]) -> bool:
         "post_implementation_review", DEFAULT_POST_IMPLEMENTATION_REVIEW
     )
     return value if isinstance(value, bool) else DEFAULT_POST_IMPLEMENTATION_REVIEW
+
+
+def resolve_ruff_format_autofix(config: dict[str, Any]) -> bool:
+    value = _section(config, "review").get(
+        "ruff_format_autofix", DEFAULT_RUFF_FORMAT_AUTOFIX
+    )
+    return value if isinstance(value, bool) else DEFAULT_RUFF_FORMAT_AUTOFIX
 
 
 def resolve_publish_summary(config: dict[str, Any]) -> str:
@@ -304,6 +312,13 @@ _WARNED_KEYS: tuple[tuple[str, str, Callable[[Any], bool], str], ...] = (
         "other model keys, which take a flat model name); the whole "
         "generalist override is discarded",
     ),
+    (
+        "review",
+        "ruff_format_autofix",
+        lambda v: isinstance(v, bool),
+        "must be true or false; falling back to false, which silently keeps "
+        "ruff-format violations report-only instead of auto-fixing them",
+    ),
 )
 
 
@@ -431,6 +446,7 @@ def parse_config(
         "mode": resolve_mode(config),
         "force_round_min_new_lines": force_round_min_new_lines,
         "post_implementation_review": resolve_post_implementation_review(config),
+        "ruff_format_autofix": resolve_ruff_format_autofix(config),
         "reviewers": resolve_reviewers(config),
         "publish_summary": resolve_publish_summary(config),
         "architecture": resolve_architecture(config),

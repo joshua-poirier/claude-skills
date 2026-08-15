@@ -17,6 +17,7 @@ from parse_config import (
     resolve_post_implementation_review,
     resolve_publish_summary,
     resolve_reviewers,
+    resolve_ruff_format_autofix,
     resolve_security_path_globs,
 )
 from parse_config import parse_config as parse_full_config
@@ -217,6 +218,24 @@ def test_resolve_post_implementation_review_falls_back_on_wrong_type():
     )
 
 
+def test_resolve_ruff_format_autofix_default_false():
+    assert resolve_ruff_format_autofix({}) is False
+
+
+def test_resolve_ruff_format_autofix_reads_true():
+    assert (
+        resolve_ruff_format_autofix({"review": {"ruff_format_autofix": True}}) is True
+    )
+
+
+def test_resolve_ruff_format_autofix_falls_back_on_wrong_type():
+    # Regression: bool("false") == True must not silently enable autofix.
+    assert (
+        resolve_ruff_format_autofix({"review": {"ruff_format_autofix": "false"}})
+        is False
+    )
+
+
 def test_resolve_publish_summary_default_auto():
     assert resolve_publish_summary({}) == "auto"
 
@@ -386,6 +405,7 @@ def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
     assert result["mode"] == "apply"
     assert result["force_round_min_new_lines"] == 50
     assert result["post_implementation_review"] is True
+    assert result["ruff_format_autofix"] is False
     assert result["reviewers"] is None
     assert result["publish_summary"] == "auto"
     assert result["architecture"]["docs"] == [
@@ -604,4 +624,19 @@ def test_parse_config_warns_on_invalid_min_severity(tmp_path: pathlib.Path):
         "high, medium, low, info (lowercase); falling back to medium, which "
         "silently changes the convergence floor deciding which issues block "
         "the loop)."
+    ]
+
+
+def test_parse_config_warns_on_invalid_ruff_format_autofix(tmp_path: pathlib.Path):
+    # `maybe` (not `yes`/`no`) deliberately avoids PyYAML's YAML-1.1 boolean
+    # coercion (yes/no/on/off parse as bool), so this exercises the
+    # non-bool-value warning path rather than silently parsing to `True`.
+    config_file = tmp_path / ".adversarial-review.yaml"
+    config_file.write_text("review:\n  ruff_format_autofix: maybe\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["ruff_format_autofix"] is False
+    assert result["config_warnings"] == [
+        "Warning: review.ruff_format_autofix is invalid (must be true or false; "
+        "falling back to false, which silently keeps ruff-format violations "
+        "report-only instead of auto-fixing them)."
     ]
