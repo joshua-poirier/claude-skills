@@ -1,3 +1,4 @@
+import logging
 import re
 import subprocess  # nosec B404
 from pathlib import Path
@@ -5,6 +6,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from normalize_diff import DiffPayload
+
+logger = logging.getLogger(__name__)
 
 # Ruff prints "Would reformat: <path>" (one per file) in `format --check` mode.
 _WOULD_REFORMAT_RE = re.compile(r"^Would reformat:\s*(.+)$")
@@ -157,6 +160,26 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
     return reformatted
 
 
+def _run_ruff_format_fix(files: list[str], repo_root: Path) -> bool:
+    """Run `ruff format` (no `--check`) on files, rewriting them in place.
+
+    Returns True iff the command completed with exit code 0 — ruff format's
+    normal outcome whether or not it actually changed any file. Returns False
+    when the binary is unavailable, times out, or exits non-zero (e.g. one
+    file in the batch has a syntax error ruff cannot format).
+
+    The caller (`check_ruff_format`) does NOT branch on this return value:
+    `ruff format` on a batch can partially succeed (rewrite several files)
+    even while the invocation as a whole exits non-zero, so the caller always
+    re-runs `_run_ruff_format_check` afterward and rebuilds its result from
+    that, rather than trusting this function's own exit code as a proxy for
+    which files were actually fixed.
+    """
+    base = ["format", "--force-exclude", "--", *files]
+    result = _invoke_ruff(["ruff", *base], repo_root)
+    return result is not None and result.returncode == 0
+
+
 def _match_flagged(
     anchors: dict[str, int], reformatted: list[str], repo_root: Path
 ) -> list[str]:
@@ -182,7 +205,9 @@ def _match_flagged(
     return matched
 
 
-def check_ruff_format(diff_payload: "DiffPayload", repo_root: str) -> list[dict]:
+def check_ruff_format(
+    diff_payload: "DiffPayload", repo_root: str, autofix: bool = False
+) -> list[dict]:
     """Detect a ruff-format CI gate and, if present, report changed Python files
     that fail `ruff format --check`.
 
@@ -194,16 +219,30 @@ def check_ruff_format(diff_payload: "DiffPayload", repo_root: str) -> list[dict]
     causing legitimate files in sibling directories to be dropped. Forcing
     callers to be explicit prevents this correctness trap.
 
-    Returns a list of gap dicts (one per failing file) mirroring the shape the
-    generalist reviewer consumes for ``dependency_gaps``. Returns [] when no gate
-    is detected, no Python files changed, every file is formatted, or ruff could
-    not be run — this is enrichment, never a hard gate.
+    ``autofix``, when True, runs `ruff format` (no `--check`) on the flagged
+    files after detection, rewriting them in place, then re-verifies with
+    `--check`. A file that comes back clean is dropped from the returned list
+    entirely — the finding never exists to report, so it never reaches the
+    reviewer/meta-critic/ledger pipeline. A file ruff cannot fix (fix
+    invocation fails, the post-fix re-check is inconclusive, or the file is
+    still flagged after the fix attempt) falls back to being reported exactly
+    as in the default (autofix=False) path. Fixed files are left as on-disk
+    working-tree changes; this function does not stage or commit them. Every
+    file dropped by autofix is logged at INFO level (see the implementation
+    below) — this log line is the only record that the working tree was
+    mutated.
+
+    Returns a list of gap dicts (one per still-failing file) mirroring the shape
+    the generalist reviewer consumes for ``dependency_gaps``. Returns [] when no
+    gate is detected, no Python files changed, every file is formatted (or was
+    successfully autofixed), or ruff could not be run — this is enrichment,
+    never a hard gate.
 
     **Enrichment-only exception contract:** this function does not swallow
     exceptions internally — any exception propagates to the caller. Callers
     must wrap the call in ``try/except`` and treat an exception identically to
     a ``[]`` return (i.e., omit ``ruff_format_failures`` from the payload).
-    See ``context-builder/SKILL.md`` Step 9e for the canonical caller pattern.
+    See ``context-builder/SKILL.md`` Step 9f for the canonical caller pattern.
     """
     root = Path(repo_root)
     if not detect_ruff_format_gate(root):
@@ -225,8 +264,32 @@ def check_ruff_format(diff_payload: "DiffPayload", repo_root: str) -> list[dict]
     reformatted = _run_ruff_format_check(list(anchors.keys()), root)
     if not reformatted:  # [] (all formatted) or None (could not run)
         return []
+    matched = _match_flagged(anchors, reformatted, root)
+    if not matched:
+        return []
+    if autofix:
+        # Ignore _run_ruff_format_fix's own return value: `ruff format` on a
+        # batch can partially succeed (rewrite several files) even while it
+        # exits non-zero overall, so always re-check afterward and rebuild
+        # `matched` from that result rather than gating on the fix's exit code.
+        _run_ruff_format_fix(matched, root)
+        still_bad = _run_ruff_format_check(matched, root)
+        if still_bad is None:
+            # Inconclusive re-check (e.g. nonzero exit with no parseable
+            # 'Would reformat' lines) must NOT be treated as "clean" — fall
+            # back to reporting the original matched set unchanged.
+            still_bad = matched
+        new_matched = _match_flagged(anchors, still_bad, root)
+        fixed = sorted(set(matched) - set(new_matched))
+        if fixed:
+            logger.info(
+                "ruff format autofixed %d file(s): %s", len(fixed), ", ".join(fixed)
+            )
+        matched = new_matched
+        if not matched:
+            return []
     gaps: list[dict] = []
-    for path in _match_flagged(anchors, reformatted, root):
+    for path in matched:
         anchor_line = anchors[path]
         gaps.append(
             {

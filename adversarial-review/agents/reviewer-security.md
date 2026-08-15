@@ -40,6 +40,26 @@ Inspect the **full diff** for the following classes of security issue:
   **Wildcard Deny actions:** A Deny statement using a service-level or prefix wildcard (`s3:*`, `s3:Get*`) is treated as covering all actions that match the wildcard — do not raise a finding for any action subsumed by the wildcard. Apply the family-walk only to discrete (non-wildcard) action strings.
 
   **Multi-resource and `Resource: "*"` Deny statements:** When a single Deny statement covers multiple ARNs or `Resource: "*"`, apply the family-walk independently per service prefix in the `Action` list. The resource binding does not limit which sibling actions must appear — a missing sibling is still a missing sibling regardless of resource scope.
+
+- **SQL comment-based template truncation / projection reshaping** — when the diff builds a SQL string by interpolating user-controlled input into a fixed template (f-string, `.format`, `%`, or concatenation), a single-statement guard (e.g. counting `;`-delimited statements) bounds statement *count* but not projection *shape*. A payload containing a SQL comment token (`--` or `/* ... */`) can close a wrapping function or `CAST(...)` early and inject its own projection list, commenting out the template's fixed trailing clause (an output alias, `FROM`, `WHERE`, `LIMIT`) — all while remaining exactly one statement, so statement-count and external-access guards (checks for file reads, HTTP calls, `ATTACH`, extension loads, or `enable_external_access` use) both pass. Probe every string-templated SQL site in the diff for this:
+  - Can the interpolated value contain `--` or `/* */` and, if so, does anything downstream reject or strip it before the string reaches the SQL engine?
+  - If the value closes an enclosing wrapper (a cast, a function call, a parenthesis) early, does the remainder of the payload get free rein to declare an arbitrary projection?
+  - Does the code validate only a single output column name/alias post-execution, when the payload could have renamed, reordered, added, or removed columns entirely?
+
+  **Fix to recommend:** a result-shape assertion — after executing the query, assert the result schema's column names (and order) exactly equal the set the template was supposed to produce, rejecting any reshaped, renamed, extra, or duplicated columns. Validating one expected column's presence is not sufficient; the assertion must cover the full expected column set.
+
+  **Root cause category.** `injection-sql`.
+
+  **Worked example (from issue #289, PR Lubricate-AI/substra#761).** Template:
+  ```python
+  f'SELECT *, (CAST(({expression}) AS DOUBLE)) AS "{quoted}" FROM dataset'
+  ```
+  A single-statement guard and an external-access gate both pass. But
+  `expression = 'B_x) AS DOUBLE)) AS injected_a, (99.0) AS injected_b FROM dataset --'`
+  closes the `CAST` wrapper, injects `injected_a`/`injected_b` as new columns, and comments out the template's trailing `AS "out" FROM dataset` — the validated output column is never produced, and a non-numeric variant of the same payload escapes as an unwrapped driver exception instead of the contracted `ValueError`.
+
+  **Do NOT flag:** parameterized queries (bind parameters, prepared statements) where user input never enters the SQL string directly — comment injection cannot reshape a query where the value is passed out-of-band from the SQL text.
+
 - **Tainted-input flow tracing** — for any tainted input the diff consumes (an external API field, request body, environment variable, file content, or any value sourced from an external system via the catalog/database), trace the value to its origin and enumerate **every** site in the diff where it crosses a sensitive boundary: a filesystem path, a shell argument, a SQL fragment, an HTTP request URL, a deserialization input, or a log line if the value may contain secrets. Tracing the value back to its source and then forward to *every* sink is the explicit ask — do not stop at the first sink you recognise. Report each unsanitised site as a separate finding, even when you have already raised another site for the same value. A value can be untrusted even when the obvious dataflow (an S3 key visible in the diff) is not the one in front of you — e.g. an `id` field fetched from an upstream API and threaded through the catalog is equally tainted at the point it lands in a path, prefix, or filename.
 - **Untested security-critical branches** — a security-critical conditional branch introduced or modified in the diff (allowlist/path rejection, fail-closed security error handler, file mode/type guard, containment boundary check) that no test exercises. See "Security-Critical Branch Test Coverage" below.
 

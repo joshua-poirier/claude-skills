@@ -439,6 +439,314 @@ def test_symlink_escaping_root_is_dropped(tmp_path: Path, monkeypatch):
     assert any("safe.py" in a for a in seen_args["args"])
 
 
+# ---------------------------------------------------------------------------
+# _run_ruff_format_fix
+# ---------------------------------------------------------------------------
+
+
+def test_run_ruff_format_fix_returns_true_on_success(tmp_path: Path, monkeypatch):
+    def _fake_invoke(args, repo_root):
+        assert "--check" not in args
+
+        class R:
+            returncode = 0
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    assert crf._run_ruff_format_fix(["a.py"], tmp_path) is True
+
+
+def test_run_ruff_format_fix_returns_false_when_unavailable(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(crf, "_invoke_ruff", lambda args, repo_root: None)
+    assert crf._run_ruff_format_fix(["a.py"], tmp_path) is False
+
+
+def test_run_ruff_format_fix_returns_false_on_nonzero_exit(tmp_path: Path, monkeypatch):
+    def _fake_invoke(args, repo_root):
+        class R:
+            returncode = 1
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    assert crf._run_ruff_format_fix(["a.py"], tmp_path) is False
+
+
+# ---------------------------------------------------------------------------
+# check_ruff_format(..., autofix=True)
+# ---------------------------------------------------------------------------
+
+
+def test_autofix_false_never_invokes_fix_command(tmp_path: Path, monkeypatch):
+    _enable_gate(tmp_path)
+    calls = []
+
+    def _fake_invoke(args, repo_root):
+        calls.append(args)
+
+        class R:
+            returncode = 1
+            stdout = "Would reformat: bad.py\n1 file would be reformatted\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "bad.py")]), repo_root=str(tmp_path), autofix=False
+    )
+    assert len(gaps) == 1
+    assert len(calls) == 1  # only the --check call; no fix invocation
+
+
+def test_autofix_fixes_file_and_returns_no_gap(tmp_path: Path, monkeypatch):
+    _enable_gate(tmp_path)
+    check_calls = {"n": 0}
+
+    def _fake_invoke(args, repo_root):
+        if "--check" in args:
+            check_calls["n"] += 1
+            if check_calls["n"] == 1:
+
+                class R:
+                    returncode = 1
+                    stdout = "Would reformat: bad.py\n1 file would be reformatted\n"
+                    stderr = ""
+
+                return R()
+
+            class R:  # re-check after fix: clean
+                returncode = 0
+                stdout = ""
+                stderr = ""
+
+            return R()
+
+        class R:  # fix invocation (no --check)
+            returncode = 0
+            stdout = "1 file reformatted\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "bad.py", start_line=42)]),
+        repo_root=str(tmp_path),
+        autofix=True,
+    )
+    assert gaps == []
+    assert check_calls["n"] == 2
+
+
+def test_autofix_reports_gap_when_fix_command_unavailable(tmp_path: Path, monkeypatch):
+    _enable_gate(tmp_path)
+
+    def _fake_invoke(args, repo_root):
+        if "--check" in args:
+
+            class R:
+                returncode = 1
+                stdout = "Would reformat: bad.py\n1 file would be reformatted\n"
+                stderr = ""
+
+            return R()
+        return None  # fix invocation unavailable/errors
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "bad.py", start_line=42)]),
+        repo_root=str(tmp_path),
+        autofix=True,
+    )
+    assert len(gaps) == 1
+    assert gaps[0]["file"] == "bad.py"
+
+
+def test_autofix_reports_gap_when_still_flagged_after_fix(tmp_path: Path, monkeypatch):
+    _enable_gate(tmp_path)
+    check_calls = {"n": 0}
+
+    def _fake_invoke(args, repo_root):
+        if "--check" in args:
+            check_calls["n"] += 1
+
+            class R:
+                returncode = 1
+                stdout = "Would reformat: bad.py\n1 file would be reformatted\n"
+                stderr = ""
+
+            return R()
+
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "bad.py", start_line=42)]),
+        repo_root=str(tmp_path),
+        autofix=True,
+    )
+    assert len(gaps) == 1
+    assert check_calls["n"] == 2
+
+
+def test_autofix_mixed_batch_drops_fixed_files_despite_fix_nonzero_exit(
+    tmp_path: Path, monkeypatch
+):
+    """Regression: `ruff format` on a batch of files can partially succeed
+    (some files rewritten on disk) while the invocation as a whole still
+    exits non-zero (e.g. one file in the batch has a syntax error ruff can't
+    format). The post-fix re-check must always run and its result must win —
+    gating the re-check on `_run_ruff_format_fix`'s own boolean return would
+    incorrectly re-report every originally-flagged file, including ones ruff
+    already fixed."""
+    _enable_gate(tmp_path)
+    check_calls = {"n": 0}
+
+    def _fake_invoke(args, repo_root):
+        if "--check" in args:
+            check_calls["n"] += 1
+            if check_calls["n"] == 1:
+
+                class R:
+                    returncode = 1
+                    stdout = (
+                        "Would reformat: bad.py\n"
+                        "Would reformat: worse.py\n"
+                        "2 files would be reformatted\n"
+                    )
+                    stderr = ""
+
+                return R()
+
+            class R:  # re-check after fix: bad.py is now clean, worse.py is not
+                returncode = 1
+                stdout = "Would reformat: worse.py\n1 file would be reformatted\n"
+                stderr = ""
+
+            return R()
+
+        class R:  # fix invocation: exits non-zero (mixed-batch outcome)
+            returncode = 1
+            stdout = ""
+            stderr = "error: failed to parse worse.py\n"
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload(
+            [
+                _mk_py(tmp_path, "bad.py", start_line=1),
+                _mk_py(tmp_path, "worse.py", start_line=1),
+            ]
+        ),
+        repo_root=str(tmp_path),
+        autofix=True,
+    )
+    assert [g["file"] for g in gaps] == ["worse.py"]
+
+
+def test_autofix_inconclusive_recheck_falls_back_to_reporting(
+    tmp_path: Path, monkeypatch
+):
+    """Regression: if the post-fix re-check is inconclusive (None — e.g. a
+    nonzero exit with no parseable 'Would reformat' lines), it must NOT be
+    coerced to 'clean'. The originally-flagged file must still be reported,
+    matching the autofix docstring's promise that a file ruff cannot fix
+    falls back to the default report-only behavior."""
+    _enable_gate(tmp_path)
+    check_calls = {"n": 0}
+
+    def _fake_invoke(args, repo_root):
+        if "--check" in args:
+            check_calls["n"] += 1
+            if check_calls["n"] == 1:
+
+                class R:
+                    returncode = 1
+                    stdout = "Would reformat: bad.py\n1 file would be reformatted\n"
+                    stderr = ""
+
+                return R()
+
+            class R:  # re-check after fix: inconclusive (nonzero, unparseable)
+                returncode = 2
+                stdout = ""
+                stderr = "ruff: internal error\n"
+
+            return R()
+
+        class R:  # fix invocation succeeds
+            returncode = 0
+            stdout = "1 file reformatted\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "bad.py", start_line=42)]),
+        repo_root=str(tmp_path),
+        autofix=True,
+    )
+    assert len(gaps) == 1
+    assert gaps[0]["file"] == "bad.py"
+
+
+def test_autofix_logs_fixed_files(tmp_path: Path, monkeypatch, caplog):
+    """Files successfully dropped by autofix must be logged at INFO level —
+    the only record that the working tree was mutated, since a dropped file
+    never reaches `ruff_format_failures` and this step does not stage or
+    commit the change."""
+    _enable_gate(tmp_path)
+    check_calls = {"n": 0}
+
+    def _fake_invoke(args, repo_root):
+        if "--check" in args:
+            check_calls["n"] += 1
+            if check_calls["n"] == 1:
+
+                class R:
+                    returncode = 1
+                    stdout = "Would reformat: bad.py\n1 file would be reformatted\n"
+                    stderr = ""
+
+                return R()
+
+            class R:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+
+            return R()
+
+        class R:
+            returncode = 0
+            stdout = "1 file reformatted\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    with caplog.at_level("INFO", logger="check_ruff_format"):
+        gaps = check_ruff_format(
+            _payload([_mk_py(tmp_path, "bad.py", start_line=42)]),
+            repo_root=str(tmp_path),
+            autofix=True,
+        )
+    assert gaps == []
+    assert any("bad.py" in r.message for r in caplog.records)
+
+
 # NOTE: No @pytest.mark.integration real-binary test is included. This is consistent
 # with the precedent set by all other enrichment scripts (check_python_dependencies.py,
 # check_lifecycle_protection_removal.py), which mock subprocess entirely. The real-ruff
