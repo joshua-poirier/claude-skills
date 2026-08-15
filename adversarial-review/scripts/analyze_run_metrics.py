@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
 import statistics
@@ -95,9 +96,13 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
     for record in recs:
         detail = record["detail"]
         outcomes[record["outcome"]] = outcomes.get(record["outcome"], 0) + 1
-        if "rounds_run" in detail:
+        # `is not None` (not just key presence) because at least one real
+        # SI-0 record has agent_dispatches explicitly null (the schema says
+        # it's normally an int, but validate_record doesn't enforce detail's
+        # internal field types) — statistics.median() can't compare None.
+        if detail.get("rounds_run") is not None:
             rounds_run.append(detail["rounds_run"])
-        if "agent_dispatches" in detail:
+        if detail.get("agent_dispatches") is not None:
             agent_dispatches.append(detail["agent_dispatches"])
         forced_round_samples.extend(detail.get("forced_rounds", []))
         if "post_implementation_review" in detail:
@@ -326,3 +331,49 @@ def render_report(
         lines.append("")
 
     return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Aggregate SI-0 run-metrics logs into a baseline report."
+    )
+    parser.add_argument(
+        "roots",
+        nargs="*",
+        default=["."],
+        help="Repo/worktree root(s) containing <plugin>-log/ dirs (deduped by run_id).",
+    )
+    parser.add_argument(
+        "--note",
+        dest="notes",
+        action="append",
+        default=[],
+        help="Extra data-quality note to append to the report (repeatable).",
+    )
+    args = parser.parse_args()
+
+    by_plugin, warnings = discover_records(args.roots)
+    ar_records = by_plugin["adversarial-review"]
+    pr_records = by_plugin["adversarial-plan-review"]
+    ar_stats = compute_ar_stats(ar_records)
+    pr_stats = compute_pr_stats(pr_records)
+    tokens_non_null, tokens_total = token_null_rate(
+        list(ar_records.values()) + list(pr_records.values())
+    )
+
+    # discover_records' own skip/divergence warnings ride along in the report
+    # (not just stderr) so a regenerated report always self-documents its own
+    # corpus gaps; --note lets the operator append further caveats (e.g. the
+    # substra data-quality note in Task 7) without hand-editing the output.
+    report = render_report(
+        ar_stats,
+        pr_stats,
+        tokens_non_null,
+        tokens_total,
+        data_quality_notes=warnings + args.notes,
+    )
+    print(report)
+
+
+if __name__ == "__main__":
+    main()

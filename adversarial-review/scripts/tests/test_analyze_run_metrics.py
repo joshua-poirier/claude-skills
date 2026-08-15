@@ -246,7 +246,7 @@ def _pr_record(
     verdicts = {"accepted": 0, "modified": 0, "rejected": 0, "deferred": 0}
     verdicts.update(verdict_overrides)
     detail = {
-        "plan_path": "/tmp/plan.md",
+        "plan_path": "plan.md",
         "reviewers_configured": ["completeness"],
         "skipped_reviewers": [],
         "triage_findings": 0,
