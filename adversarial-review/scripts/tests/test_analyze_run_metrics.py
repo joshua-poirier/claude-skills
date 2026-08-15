@@ -219,7 +219,8 @@ def test_compute_ar_stats_phase_d_field_present_with_no_runs() -> None:
 def test_compute_ar_stats_forced_round_frequency_zero_case() -> None:
     records = {"r1": _ar_record("r1"), "r2": _ar_record("r2")}
     stats = compute_ar_stats(records)
-    assert stats["forced_round_samples"] == []
+    assert stats["forced_round_runs"] == []
+    assert stats["forced_rounds_total"] == 0
     assert stats["forced_round_frequency"] == 0.0
 
 
@@ -229,14 +230,75 @@ def test_compute_ar_stats_forced_round_frequency_with_samples() -> None:
         "r2": _ar_record("r2"),
     }
     stats = compute_ar_stats(records)
-    assert stats["forced_round_samples"] == [{"round": 1, "lines": 220}]
+    assert stats["forced_round_runs"] == [
+        {"run_id": "r1", "rounds_run": 1, "forced_count": 1, "max_lines": 220}
+    ]
     assert stats["forced_round_frequency"] == 0.5
+
+
+def test_compute_ar_stats_forced_round_frequency_counts_runs_not_rounds() -> None:
+    # r1 forces three rounds by itself. Frequency must stay 1 run / 2 runs = 50%,
+    # not 3 forced rounds / 2 runs = 150% — the latter isn't even a frequency.
+    records = {
+        "r1": _ar_record(
+            "r1",
+            rounds_run=5,
+            forced_rounds=[
+                {"round": 2, "lines": 130},
+                {"round": 3, "lines": 142},
+                {"round": 4, "lines": 154},
+            ],
+        ),
+        "r2": _ar_record("r2"),
+    }
+    stats = compute_ar_stats(records)
+    assert stats["forced_round_frequency"] == 0.5
+    assert stats["forced_rounds_total"] == 3
+    # run_id/rounds_run association survives aggregation (the LOC-vs-rounds join)
+    assert stats["forced_round_runs"] == [
+        {"run_id": "r1", "rounds_run": 5, "forced_count": 3, "max_lines": 154}
+    ]
+
+
+def test_compute_ar_stats_rounds_distribution() -> None:
+    records = {
+        "r1": _ar_record("r1", rounds_run=1),
+        "r2": _ar_record("r2", rounds_run=1),
+        "r3": _ar_record("r3", outcome="cap-hit", rounds_run=5),
+    }
+    stats = compute_ar_stats(records)
+    # The median (1) hides the cap-hit tail; the distribution must not.
+    assert stats["rounds_run_median"] == 1
+    assert stats["rounds_distribution"] == {1: 2, 5: 1}
+
+
+def test_compute_ar_stats_tolerates_explicitly_null_detail_fields() -> None:
+    # At least one real SI-0 record has agent_dispatches: null; forced_rounds and
+    # post_implementation_review can be null the same way. None must be skipped,
+    # not fed to statistics.median() or iterated.
+    records = {
+        "r1": _ar_record(
+            "r1",
+            rounds_run=2,
+            agent_dispatches=None,
+            forced_rounds=None,
+            post_implementation_review=None,
+        ),
+        "r2": _ar_record("r2", rounds_run=None, agent_dispatches=4),
+    }
+    stats = compute_ar_stats(records)
+    assert stats["n"] == 2
+    assert stats["rounds_run_median"] == 2
+    assert stats["agent_dispatches_median"] == 4
+    assert stats["forced_round_runs"] == []
+    assert stats["phase_d_eligible"] == 0
 
 
 def test_compute_ar_stats_empty_corpus() -> None:
     stats = compute_ar_stats({})
     assert stats["n"] == 0
     assert stats["rounds_run_median"] is None
+    assert stats["rounds_distribution"] == {}
     assert stats["phase_d_hit_rate"] is None
     assert stats["forced_round_frequency"] is None
 
@@ -386,6 +448,51 @@ def test_render_report_notes_missing_forced_round_data() -> None:
         ar_stats, pr_stats, tokens_non_null=0, tokens_total=1, data_quality_notes=[]
     )
     assert "no run in this corpus has ever forced a round" in report
+    assert "zero forced-round samples" in report
+
+
+def test_render_report_forced_round_table_and_consistent_closing_note() -> None:
+    # Regression: the closing note used to hardcode "zero forced-round samples"
+    # unconditionally, so a corpus WITH forced rounds produced a report that
+    # contradicted its own table two sections earlier.
+    ar_stats = compute_ar_stats(
+        {
+            "r1": _ar_record(
+                "r1",
+                rounds_run=5,
+                forced_rounds=[{"round": 3, "lines": 121}, {"round": 4, "lines": 177}],
+            ),
+            "r2": _ar_record("r2", rounds_run=1),
+        }
+    )
+    pr_stats = compute_pr_stats({})
+    report = render_report(
+        ar_stats, pr_stats, tokens_non_null=0, tokens_total=2, data_quality_notes=[]
+    )
+    assert "Forced-round frequency: **50%**" in report
+    assert "1 of 2 runs forced at least one round; 2 forced rounds in total" in report
+    assert "| r1 | 2 | 177 | 5 |" in report
+    assert "zero forced-round samples" not in report
+    assert "drawn from the 1/2 runs in the forced-round table above" in report
+
+
+def test_render_report_includes_rounds_distribution_table() -> None:
+    ar_stats = compute_ar_stats(
+        {
+            "r1": _ar_record("r1", rounds_run=1),
+            "r2": _ar_record("r2", outcome="cap-hit", rounds_run=5),
+        }
+    )
+    report = render_report(
+        ar_stats,
+        compute_pr_stats({}),
+        tokens_non_null=0,
+        tokens_total=2,
+        data_quality_notes=[],
+    )
+    assert "| Rounds run | Runs |" in report
+    assert "| 1 | 1 |" in report
+    assert "| 5 | 1 |" in report
 
 
 def test_render_report_includes_data_quality_notes() -> None:

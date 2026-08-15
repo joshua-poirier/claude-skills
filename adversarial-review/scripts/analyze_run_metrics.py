@@ -7,6 +7,7 @@ import json
 import pathlib
 import statistics
 import sys
+from collections import Counter
 from typing import Any
 
 from run_metrics import validate_record
@@ -87,7 +88,7 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
     outcomes: dict[str, int] = {}
     rounds_run: list[int] = []
     agent_dispatches: list[int] = []
-    forced_round_samples: list[dict[str, int]] = []
+    forced_round_runs: list[dict[str, Any]] = []
     phase_d_records_with_field = 0
     phase_d_eligible = 0
     phase_d_ran = 0
@@ -104,7 +105,19 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
             rounds_run.append(detail["rounds_run"])
         if detail.get("agent_dispatches") is not None:
             agent_dispatches.append(detail["agent_dispatches"])
-        forced_round_samples.extend(detail.get("forced_rounds") or [])
+        # Kept per-run (not flattened) so the run_id / rounds_run association
+        # survives aggregation — that pairing IS the LOC-vs-rounds-to-converge
+        # curve the ticket asks for, and flattening discards it irrecoverably.
+        forced = detail.get("forced_rounds") or []
+        if forced:
+            forced_round_runs.append(
+                {
+                    "run_id": record["run_id"],
+                    "rounds_run": detail.get("rounds_run"),
+                    "forced_count": len(forced),
+                    "max_lines": max((sample.get("lines") or 0) for sample in forced),
+                }
+            )
         if "post_implementation_review" in detail:
             phase_d_records_with_field += 1
         phase_d: dict[str, Any] = detail.get("post_implementation_review") or {}
@@ -120,6 +133,10 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "n": n,
         "outcomes": outcomes,
         "rounds_run_median": _median(rounds_run),
+        # The median alone hides a strongly bimodal shape (most runs converge in
+        # one round, a tail runs to the cap), which is exactly the evidence a
+        # max_rounds decision needs — so report the distribution too.
+        "rounds_distribution": dict(sorted(Counter(rounds_run).items())),
         "agent_dispatches_median": _median(agent_dispatches),
         # Records with the post_implementation_review field at all, vs. how many
         # of those actually logged an eligible run — keeps "field absent" (older
@@ -131,8 +148,12 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "phase_d_hit_rate": (
             (phase_d_with_findings / phase_d_ran) if phase_d_ran else None
         ),
-        "forced_round_samples": forced_round_samples,
-        "forced_round_frequency": (len(forced_round_samples) / n) if n else None,
+        "forced_round_runs": forced_round_runs,
+        "forced_rounds_total": sum(run["forced_count"] for run in forced_round_runs),
+        # Frequency is runs-with-a-forced-round / runs, NOT forced-rounds / runs:
+        # one run can force several rounds, so the latter overstates the share of
+        # affected runs and isn't even bounded by 1.
+        "forced_round_frequency": (len(forced_round_runs) / n) if n else None,
     }
 
 
@@ -233,6 +254,14 @@ def render_report(
         lines.append(
             f"Median agent dispatches/run: **{ar_stats['agent_dispatches_median']}**"
         )
+    if ar_stats["rounds_distribution"]:
+        lines += [
+            "",
+            "| Rounds run | Runs |",
+            "|---|---|",
+        ]
+        for rounds, count in ar_stats["rounds_distribution"].items():
+            lines.append(f"| {rounds} | {count} |")
     lines.append("")
 
     lines += ["## adversarial-review: Phase D hit rate", ""]
@@ -255,14 +284,29 @@ def render_report(
         "## adversarial-review: forced-round frequency & diff-size correlation",
         "",
     ]
-    if ar_stats["forced_round_samples"]:
+    if ar_stats["forced_round_runs"]:
         lines.append(
             f"Forced-round frequency: **{ar_stats['forced_round_frequency']:.0%}** "
-            f"({len(ar_stats['forced_round_samples'])} forced rounds / "
-            f"{ar_stats['n']} runs)."
+            f"({len(ar_stats['forced_round_runs'])} of {ar_stats['n']} runs forced "
+            f"at least one round; {ar_stats['forced_rounds_total']} forced rounds "
+            "in total)."
         )
-        for sample in ar_stats["forced_round_samples"]:
-            lines.append(f"- round {sample.get('round')}: {sample.get('lines')} lines")
+        lines += [
+            "",
+            "Diff size vs. rounds run, per run with a forced round. Diff size is "
+            "only recorded when a round is forced, so this subset is the whole "
+            "LOC-vs-rounds-to-converge signal adversarial-review's records "
+            "currently support:",
+            "",
+            "| Run | Forced rounds | Max forced-round diff (lines) | Rounds run |",
+            "|---|---|---|---|",
+        ]
+        for run in ar_stats["forced_round_runs"]:
+            rounds_run = run["rounds_run"] if run["rounds_run"] is not None else "n/a"
+            lines.append(
+                f"| {run['run_id']} | {run['forced_count']} | "
+                f"{run['max_lines']} | {rounds_run} |"
+            )
     else:
         lines.append(
             "Forced-round frequency: **0%** — no run in this corpus has ever "
@@ -307,14 +351,28 @@ def render_report(
                 f"| {bucket} | {counts['total']} | {counts['decompose_required']} |"
             )
     lines.append("")
+    # Must stay conditional on the same data the forced-round section renders:
+    # hardcoding "zero forced-round samples" made the report contradict its own
+    # table the moment the corpus grew a forced round.
+    if ar_stats["forced_round_runs"]:
+        ar_curve_note = (
+            "adversarial-review records a diff size only on forced rounds, so "
+            f"its own LOC-vs-rounds curve is drawn from the "
+            f"{len(ar_stats['forced_round_runs'])}/{ar_stats['n']} runs in the "
+            "forced-round table above rather than the full corpus."
+        )
+    else:
+        ar_curve_note = (
+            "adversarial-review has no per-run diff-size field and (per the "
+            "section above) zero forced-round samples to correlate against its "
+            "own `rounds_run`, so a true LOC-vs-rounds curve for "
+            "adversarial-review is not yet possible from this data."
+        )
     lines.append(
         "Note: adversarial-plan-review is single-round by design "
         "(`max_rounds=1`), so there is no rounds-to-converge axis for this "
         "plugin — the table above substitutes estimated LOC vs. whether the "
-        "decompose gate fired. adversarial-review has no per-run diff-size "
-        "field and (per the section above) zero forced-round samples to "
-        "correlate against its own `rounds_run`, so a true LOC-vs-rounds "
-        "curve for adversarial-review is not yet possible from this data."
+        f"decompose gate fired. {ar_curve_note}"
     )
     lines.append("")
 
