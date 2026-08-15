@@ -104,10 +104,12 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
             rounds_run.append(detail["rounds_run"])
         if detail.get("agent_dispatches") is not None:
             agent_dispatches.append(detail["agent_dispatches"])
-        forced_round_samples.extend(detail.get("forced_rounds", []))
+        forced_round_samples.extend(detail.get("forced_rounds") or [])
         if "post_implementation_review" in detail:
             phase_d_records_with_field += 1
-        for run in detail.get("post_implementation_review", {}).get("runs", []):
+        phase_d: dict[str, Any] = detail.get("post_implementation_review") or {}
+        runs: list[dict[str, Any]] = phase_d.get("runs") or []
+        for run in runs:
             phase_d_eligible += 1
             if run.get("ran"):
                 phase_d_ran += 1

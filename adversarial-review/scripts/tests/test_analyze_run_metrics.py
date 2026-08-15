@@ -203,6 +203,19 @@ def test_compute_ar_stats_phase_d_field_absent_is_tracked_separately() -> None:
     assert stats["phase_d_eligible"] == 0
 
 
+def test_compute_ar_stats_phase_d_field_present_with_no_runs() -> None:
+    # r1 has the field but an empty runs list — counts toward with_field but
+    # contributes nothing to phase_d_eligible.
+    records = {
+        "r1": _ar_record(
+            "r1", post_implementation_review={"enabled": True, "runs": []}
+        ),
+    }
+    stats = compute_ar_stats(records)
+    assert stats["phase_d_records_with_field"] == 1
+    assert stats["phase_d_eligible"] == 0
+
+
 def test_compute_ar_stats_forced_round_frequency_zero_case() -> None:
     records = {"r1": _ar_record("r1"), "r2": _ar_record("r2")}
     stats = compute_ar_stats(records)
