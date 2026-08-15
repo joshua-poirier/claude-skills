@@ -937,7 +937,7 @@ the other when the catch is broad and hides a real failure.
 2. The block contains a call into a recognisable subsystem whose well-known
    exception surface includes a type that is **not** a subclass of the caught
    type(s) — restricted to this enumeration: ORM / database drivers
-   (`sqlalchemy.exc.OperationalError`), HTTP clients (`requests`/`httpx`
+   (`sqlalchemy.exc.*`, `psycopg2.*`), HTTP clients (`requests`/`httpx`
    `ConnectionError`/`Timeout`), `subprocess` (`CalledProcessError`), or
    config/serialization loaders. **Do not extend this list from training data —
    if the called subsystem is not in the enumeration above, omit the finding.**
