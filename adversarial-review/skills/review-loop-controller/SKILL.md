@@ -303,7 +303,7 @@ When including `referenced_skill_docs`, apply these hard controls to each entry'
 
 `diff.stale_base_overlaps` is optional; it is present only when context-builder's Step 9g detected that this branch is behind `base_ref` and found at least one path changed by both branches since they diverged. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps` and `diff.ruff_format_failures` — all three are optional deterministic enrichments nested inside the `diff` object.
 
-`diff.target_conflicts` is optional; it is present only when context-builder's Step 9h detected a `git merge-tree` content conflict between this branch and the current tip of the target branch. It is consumed by `reviewer-generalist`. Mirror the placement of `diff.dependency_gaps`, `diff.ruff_format_failures`, and `diff.stale_base_overlaps` — all four are optional deterministic enrichments nested inside the `diff` object.
+`diff.target_conflicts` is optional; it is present only when context-builder's Step 9h detected a `git merge-tree` content conflict between this branch and the current tip of the target branch. It is consumed by `reviewer-generalist`. Same placement as the three fields above (nested inside `diff`).
 
 No `review_mode` field is added to the generalist input: generalist self-triggers its prompt-content self-check unconditionally every round with no controller-side flag needed (see Task 5's "Note on trigger mechanism").
 
@@ -351,9 +351,9 @@ When `iac_prompt_modified` is `true` (reviewer-iac.md itself changed), include a
 
 `diff.lifecycle_protection_removals` is optional; it is present only when context-builder's Step 9d found removed lifecycle-protection lines (`prevent_destroy`/`deletion_protection`/`termination_protection` set to `true` and deleted in the diff). It is consumed by `reviewer-iac`. Mirror the placement of the generalist's `diff.dependency_gaps` — both are optional deterministic enrichments nested inside the `diff` object.
 
-**Known limitation (Phase D):** Phase D (post-implementer fix-commit dispatch) builds its micro-diff from `git diff <prior_round_baseline>` and dispatches reviewers directly (see Phase D below), without re-running `context-builder` or its enrichment scripts. So `check_lifecycle_protection_removal` is never executed on implementer micro-diffs — an implementer that strips `prevent_destroy` while applying a fix in Phase D will not be caught. This is an accepted limitation of the enrichment-only architecture (also recorded in the CHANGELOG).
+**Known limitation (Phase D):** same mechanism as `pr_context` above — Phase D doesn't re-run `context-builder`, so `check_lifecycle_protection_removal` never runs on implementer micro-diffs; an implementer that strips `prevent_destroy` while applying a fix in Phase D will not be caught (accepted limitation, recorded in the CHANGELOG).
 
-The same Phase D limitation applies to `ruff_format_failures`: Phase D dispatches reviewers on a micro-diff without re-running context-builder, so `check_ruff_format` is not executed on implementer micro-diffs. A formatting regression introduced by an implementer fix in Phase D is not caught by this enrichment (it would still be caught by the repo's own CI gate before merge). This is an accepted limitation of the enrichment-only architecture.
+Same limitation for `ruff_format_failures`: `check_ruff_format` does not run on implementer micro-diffs, so a Phase D formatting regression is only caught by the repo's own CI gate before merge.
 
 **iac_ci input:**
 ```json
@@ -639,8 +639,7 @@ If `DiffPayload.files` is non-empty:
    an inline log line `[Phase C4] post-implementation review skipped
    (post_implementation_review=false)`, append
    `{round: N, ran: false, findings: 0, skip_reason: "gated-off"}` to
-   `post_impl_review_runs`, and proceed to Phase C5. Do NOT skip the untracked-file
-   staging or the micro-diff persistence.
+   `post_impl_review_runs`, and proceed to Phase C5.
 
 2. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
 
@@ -1002,18 +1001,14 @@ Recompute convergence using the B5 formula: a reviewer is `converged` when no `o
 ## Convergence / cap check
 
 **Precondition — Phase D (re-engagement) MUST have run for this round before this
-check is evaluated.** The convergence boolean below is valid only *after* the
-post-implementer re-engagement pass (Phase D) has had
-its chance to fold fix-induced regressions into the ledger and recompute each
-reviewer's converged status. Never evaluate convergence directly from the
-post-implementer ledger state while skipping re-engagement — doing so re-introduces
-issue #124 / issue #137 §3: a reviewer that gained re-engagement rights because the
-implementer touched a file in its scope never inspects the implementer's fix, and the
-loop terminates after a single round even though that fix introduced a regression.
-Phase D's D1 skip conditions are the **only** permitted way to bypass Phase D, and
-they fire only when the implementer made no changes, or when the run is in dry-run mode
-(unreachable in practice — the dry-run exit fires before the implementer phase) — i.e.
-when there is nothing for a re-engaged reviewer to look at, so there is nothing to skip.
+check is evaluated.** The convergence boolean is valid only after Phase D has folded
+fix-induced regressions into the ledger and recomputed each reviewer's converged
+status — evaluating it from the post-implementer ledger state without re-engagement
+re-introduces issue #124 / issue #137 §3 (a reviewer re-engaged by the implementer's
+own change never inspects that change, so the loop can terminate after one round
+despite an introduced regression). Phase D's D1 skip conditions (no implementer
+changes, or dry-run mode — unreachable in practice) are the only permitted bypass,
+since in both cases there is nothing for a re-engaged reviewer to look at.
 
 **Step 1: Compute the new-code metric (apply mode only).** If `mode == 'dry-run'`, skip this step and set `implementer_added_lines_this_round = 0`.
 
@@ -1228,7 +1223,16 @@ Determine outcome per `references/iteration-policy.md` §Run Outcomes by evaluat
 5. `converged-with-unresolved-issues` — converged, but >= 1 issue is `deferred` or `rejected`.
 6. `converged-clean` — every reviewer converged/skipped; no open issue >= min_severity.
 
-This ordered evaluation is the **authoritative** outcome classification, and it runs here at the Terminal summary regardless of which `→ STOP` branch in the Convergence / cap check led here. The `→ STOP (cap-hit)` and `→ STOP` labels in the Convergence / cap-check pseudocode are indicative control-flow markers, **not** the final outcome string — a run that STOPs on the cap-hit branch with a blocked primary reviewer is still classified `incomplete` here (condition 1 wins over condition 3). When both `incomplete` and `cap-hit` conditions hold, the outcome is `incomplete`; likewise when both `degraded` and `cap-hit` hold, the outcome is `degraded` (condition 2 wins over condition 3) — a coverage-honesty signal outranks the round-count signal. In every such case the open-issue IDs are still printed below and the durable run-metrics record still carries the open-issue count and `rounds_run` in its `detail` block, so the cap-hit signal is recoverable from the log even though the headline outcome string is `incomplete`/`degraded`. When both `incomplete` and `degraded` would hold (a primary AND a scope-matched non-primary both blocked), `incomplete` wins because it is evaluated first.
+This ordered evaluation is the **authoritative** outcome classification, applied
+here regardless of which `→ STOP` branch fired in the Convergence / cap check —
+those labels are control-flow markers, not final outcome strings. Earlier
+conditions always win: a cap-hit run with a blocked primary is still `incomplete`
+(condition 1 over 3); a cap-hit run with a blocked scope-matched non-primary is
+still `degraded` (condition 2 over 3); a run with both a blocked primary and a
+blocked scope-matched non-primary is `incomplete` (condition 1 over 2). The
+underlying signal is never lost: open-issue IDs are printed below and the
+run-metrics record still carries `rounds_run` and the open-issue count in
+`detail`, even when the headline outcome differs.
 
 Print the terminal summary in this shape:
 
