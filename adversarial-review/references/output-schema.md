@@ -186,7 +186,7 @@ Two files under `.adversarial-review/` track mutable run state. Both are managed
   "mode": "apply | dry-run",
   "publish_summary": "auto | always | never  — resolved value for this run (never when --no-comment passed)",
   "current_round": "integer",
-  "max_rounds": "integer — round cap for this run; resolved from --max-rounds flag, .adversarial-review.yaml review.max_rounds, or default 5",
+  "max_rounds": "integer — round cap for this run; resolved from --max-rounds flag, .adversarial-review.yaml review.max_rounds, or default 3",
   "reviewers": "array of strings | null — reviewer subset from --reviewers flag (e.g. [\"generalist\",\"security\"]), or null if flag was not passed"
 }
 ```
@@ -223,7 +223,7 @@ plugin.
     "head_sha": "abc123",
     "head_drifted": false,
     "rounds_run": 2,
-    "max_rounds": 5,
+    "max_rounds": 3,
     "reviewers_configured": ["generalist", "security", "architecture", "iac", "iac_ci"],
     "skipped_reviewers": ["iac", "iac_ci"],
     "per_reviewer_rounds": {"generalist": 2, "security": 1, "architecture": 1, "iac": 0, "iac_ci": 0},

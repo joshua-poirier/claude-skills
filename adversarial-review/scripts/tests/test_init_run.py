@@ -110,7 +110,7 @@ def test_defaults_from_missing_config():
     assert config["base_ref"] == "origin/main"
     assert config["mode"] == "apply"
     assert config["publish_summary"] == "auto"
-    assert config["max_rounds"] == 5
+    assert config["max_rounds"] == 3
     assert config["reviewers"] is None
     assert config["strict_head"] is False
     assert config["post_implementation_review"] is True
@@ -275,7 +275,7 @@ def test_max_rounds_wrong_type_in_config_falls_back_to_default(tmp_path: pathlib
     config = build_run_config(
         overrides, config_path=str(config_file), run_shell=lambda cmd: ""
     )
-    assert config["max_rounds"] == 5
+    assert config["max_rounds"] == 3
 
 
 def test_post_implementation_review_string_false_falls_back_to_default(

@@ -50,7 +50,7 @@ def resolve_base_ref(
     return _base_ref_from_review(_section(config, "review"))
 
 
-DEFAULT_MAX_ROUNDS = 5
+DEFAULT_MAX_ROUNDS = 3
 DEFAULT_MIN_SEVERITY = "medium"
 DEFAULT_MODE = "apply"
 DEFAULT_FORCE_ROUND_MIN_NEW_LINES = 50
