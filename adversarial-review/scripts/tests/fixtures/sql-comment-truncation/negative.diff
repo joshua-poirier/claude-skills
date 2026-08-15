@@ -1,0 +1,13 @@
+diff --git a/engine/expr.py b/engine/expr.py
+index 1111111..2222222 100644
+--- a/engine/expr.py
++++ b/engine/expr.py
+@@ -10,2 +10,8 @@ def build_query(expression, output_column):
+     pass
+ 
++def evaluate_expression(con, expression, output_column):
++    sql = 'SELECT *, (CAST(($1) AS DOUBLE)) AS output_value FROM dataset'
++    result = con.execute(sql, [expression]).arrow()
++    if "output_value" not in result.schema.names:
++        raise ValueError("invalid expression: missing output column")
++    return result

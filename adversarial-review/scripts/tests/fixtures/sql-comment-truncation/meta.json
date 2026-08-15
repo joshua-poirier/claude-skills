@@ -1,0 +1,8 @@
+{
+  "issue": 289,
+  "reviewer": "reviewer-security",
+  "root_cause_category": "injection-sql",
+  "pattern": "SQL Comment-Based Template Truncation",
+  "positive": {"expect_finding": true, "finding_contains": ["--", "projection"]},
+  "negative": {"expect_finding": false}
+}
