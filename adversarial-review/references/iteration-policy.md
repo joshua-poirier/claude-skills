@@ -24,7 +24,7 @@ A `blocked` reviewer is excluded from the eligible set for the rest of the run. 
 
 ## Round Cap
 
-Default: `max_rounds: 5` (overridable in config or via `--max-rounds`).
+Default: `max_rounds: 3` (overridable in config or via `--max-rounds`).
 
 A round is one full cycle of reviewer fan-out + meta-critic curation + optional implementer handling.
 

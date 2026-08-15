@@ -113,20 +113,20 @@ def test_load_config_returns_empty_dict_on_unreadable_path(
 
 
 def test_resolve_max_rounds_default_when_absent():
-    assert resolve_max_rounds({}) == 5
+    assert resolve_max_rounds({}) == 3
 
 
 def test_resolve_max_rounds_reads_config():
-    assert resolve_max_rounds({"review": {"max_rounds": 3}}) == 3
+    assert resolve_max_rounds({"review": {"max_rounds": 4}}) == 4
 
 
 def test_resolve_max_rounds_falls_back_on_wrong_type():
-    assert resolve_max_rounds({"review": {"max_rounds": "three"}}) == 5
+    assert resolve_max_rounds({"review": {"max_rounds": "three"}}) == 3
 
 
 def test_resolve_max_rounds_falls_back_on_bool():
     # bool is a subclass of int in Python; must not be accepted as a round count
-    assert resolve_max_rounds({"review": {"max_rounds": True}}) == 5
+    assert resolve_max_rounds({"review": {"max_rounds": True}}) == 3
 
 
 def test_resolve_max_rounds_accepts_zero():
@@ -137,7 +137,7 @@ def test_resolve_max_rounds_accepts_zero():
 
 
 def test_resolve_max_rounds_falls_back_on_negative():
-    assert resolve_max_rounds({"review": {"max_rounds": -1}}) == 5
+    assert resolve_max_rounds({"review": {"max_rounds": -1}}) == 3
 
 
 def test_resolve_min_severity_default():
@@ -397,10 +397,10 @@ def test_resolve_model_unknown_reviewer_falls_back_to_default():
 
 def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
     config_file = tmp_path / ".adversarial-review.yaml"
-    config_file.write_text("review:\n  max_rounds: 3\nmodels:\n  security: opus\n")
+    config_file.write_text("review:\n  max_rounds: 4\nmodels:\n  security: opus\n")
     result = parse_full_config(str(tmp_path))
     assert result["base_ref"] == "origin/main"
-    assert result["max_rounds"] == 3
+    assert result["max_rounds"] == 4
     assert result["min_severity"] == "medium"
     assert result["mode"] == "apply"
     assert result["force_round_min_new_lines"] == 50
@@ -422,7 +422,7 @@ def test_parse_config_bundles_full_surface(tmp_path: pathlib.Path):
 
 def test_parse_config_missing_file_returns_all_defaults(tmp_path: pathlib.Path):
     result = parse_full_config(str(tmp_path / "nonexistent-dir"))
-    assert result["max_rounds"] == 5
+    assert result["max_rounds"] == 3
     assert result["limits"]["max_changed_files"] == 100
 
 
@@ -587,7 +587,7 @@ def test_parse_config_warns_on_unparseable_config_file(tmp_path: pathlib.Path):
     config_file = tmp_path / ".adversarial-review.yaml"
     config_file.write_text("review:\n  reviewers: [unclosed\n")
     result = parse_full_config(str(tmp_path))
-    assert result["max_rounds"] == 5
+    assert result["max_rounds"] == 3
     assert result["config_warnings"] == [
         "Warning: .adversarial-review.yaml is not valid YAML; every setting "
         "falls back to its built-in default."
