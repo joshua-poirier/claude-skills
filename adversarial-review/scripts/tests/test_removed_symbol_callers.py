@@ -148,6 +148,19 @@ class TestFindRemovedSymbolCallers:
         ]
 
     @patch("removed_symbol_callers.subprocess.run")
+    def test_non_set_changed_paths_fails_open(self, mock_run):
+        # changed_paths as a list (not a set) breaks `changed_files | {removed_from}`
+        # with TypeError inside the try block; the outer handler must still fail
+        # open to [] per the "never raises" contract, not propagate the error.
+        mock_run.return_value = MagicMock(
+            returncode=0, stdout="other/caller.py:10:    result = public_thing()\n"
+        )
+        result = find_removed_symbol_callers(
+            _DIFF_MODIFIED, "/repo", changed_paths=["pkg/lib.py"]
+        )
+        assert result == []
+
+    @patch("removed_symbol_callers.subprocess.run")
     def test_caps_number_of_symbols_processed(self, mock_run):
         mock_run.return_value = MagicMock(
             returncode=0, stdout="other/caller.py:1:    x()\n"

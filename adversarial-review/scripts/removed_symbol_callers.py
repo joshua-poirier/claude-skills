@@ -21,8 +21,11 @@ Enrichment only: fails open to [] on any error — never raises.
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess  # nosec B404
+
+_log = logging.getLogger(__name__)
 
 _DEF_RE = re.compile(r"^-(?:def|class)\s+([A-Za-z_]\w*)")
 _MAX_CALLERS = 10
@@ -80,7 +83,8 @@ def find_removed_symbol_callers(
                     }
                 )
         return results
-    except OSError:
+    except Exception as e:
+        _log.warning("find_removed_symbol_callers: error: %s", e)
         return []
 
 
