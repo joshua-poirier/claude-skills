@@ -169,6 +169,11 @@ class TestDiscoverReferenceFiles:
         )
         assert discover_reference_files(payload, str(tmp_path)) == []
 
+    def test_malformed_payload_entry_fails_open(self, tmp_path):
+        # A non-dict entry in files raises TypeError inside the try block; the
+        # handler must fail open to [] per the "never raises" contract.
+        assert discover_reference_files({"files": ["not-a-dict"]}, str(tmp_path)) == []
+
     def test_symlink_escape_rejected(self, tmp_path):
         outside = tmp_path.parent / "outside_repo"
         outside.mkdir(exist_ok=True)

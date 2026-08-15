@@ -27,7 +27,8 @@ import subprocess  # nosec B404
 
 _log = logging.getLogger(__name__)
 
-_DEF_RE = re.compile(r"^-(?:def|class)\s+([A-Za-z_]\w*)")
+_DEF_RE = re.compile(r"^-(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
+_ADDED_DEF_RE = re.compile(r"^\+(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
 _MAX_CALLERS = 10
 _MAX_SYMBOLS = 20
 
@@ -90,8 +91,15 @@ def find_removed_symbol_callers(
 
 def _find_removed_symbols(diff_text: str) -> list[tuple[str, str]]:
     """Parse (symbol_name, file_path) for removed top-level def/class lines in
-    .py files."""
+    .py files.
+
+    A symbol whose `-def`/`-class` line is matched by a `+def`/`+class` line
+    for the same name in the same file is a signature/decorator edit, not a
+    removal, and is excluded — otherwise every `def foo(a):` → `def foo(a, b):`
+    change would flood reviewers with false "removed symbol" findings.
+    """
     removed: list[tuple[str, str]] = []
+    readded: set[tuple[str, str]] = set()
     old_path: str | None = None
     current_path: str | None = None
     is_python = False
@@ -118,8 +126,12 @@ def _find_removed_symbols(diff_text: str) -> list[tuple[str, str]]:
                 name = m.group(1)
                 if not name.startswith("_"):
                     removed.append((name, current_path))
+        elif is_python and current_path and line.startswith("+"):
+            m = _ADDED_DEF_RE.match(line)
+            if m:
+                readded.add((m.group(1), current_path))
 
-    return removed
+    return [entry for entry in removed if entry not in readded]
 
 
 def _changed_files(diff_text: str) -> set[str]:

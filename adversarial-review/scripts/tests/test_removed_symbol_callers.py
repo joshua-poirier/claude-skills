@@ -33,6 +33,18 @@ index abc..def 100644
 -    pass
 """
 
+_DIFF_SIGNATURE_CHANGE = """diff --git a/pkg/lib.py b/pkg/lib.py
+index abc..def 100644
+--- a/pkg/lib.py
++++ b/pkg/lib.py
+@@ -1,4 +1,4 @@
+-def public_thing(a):
++def public_thing(a, b):
+     return 1
+-async def fetch_thing():
++    pass
+"""
+
 _DIFF_NON_PYTHON = """diff --git a/pkg/lib.rs b/pkg/lib.rs
 index abc..def 100644
 --- a/pkg/lib.rs
@@ -106,6 +118,17 @@ class TestFindRemovedSymbolCallers:
                 "truncated": False,
             }
         ]
+
+    @patch("removed_symbol_callers.subprocess.run")
+    def test_signature_change_not_reported_as_removal(self, mock_run):
+        # `-def public_thing(a):` + `+def public_thing(a, b):` in the same file
+        # is a signature edit, not a removal; `async def fetch_thing` IS removed
+        # (no matching + line) and must be detected despite the async prefix.
+        mock_run.return_value = MagicMock(
+            returncode=0, stdout="other/caller.py:3:    await fetch_thing()\n"
+        )
+        result = find_removed_symbol_callers(_DIFF_SIGNATURE_CHANGE, "/repo")
+        assert [r["symbol"] for r in result] == ["fetch_thing"]
 
     def test_private_symbol_ignored(self):
         assert find_removed_symbol_callers(_DIFF_PRIVATE_ONLY, "/repo") == []

@@ -8,11 +8,14 @@ Enrichment only: any error fails open to [] — never raises.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from normalize_diff import DiffPayload
+
+_log = logging.getLogger(__name__)
 
 _MAX_SIBLINGS = 5
 
@@ -76,5 +79,6 @@ def discover_reference_files(diff_payload: DiffPayload, repo_root: str) -> list[
                 }
             )
         return results
-    except OSError:
+    except Exception as e:  # malformed payload entries included — never raise
+        _log.warning("discover_reference_files: error: %s", e)
         return []
