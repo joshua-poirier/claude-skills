@@ -1,6 +1,6 @@
 [project]
 name = "cognition"
-version = "1.75.0"
+version = "1.75.1"
 requires-python = ">=3.12"
 dependencies = ["pyyaml>=6.0"]
 
