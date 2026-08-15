@@ -1,6 +1,7 @@
 ---
 name: adversarial-plan-review:estimator
 description: Change-size estimator — Step 6 pre-review gate. Produces a LOC/file signal vector from the plan content so the controller can halt oversized plans before Phase 1 triage runs. Dispatched by the controller once per run, before Phase 1.
+tools: Read
 ---
 
 ## Dispatched By / Role

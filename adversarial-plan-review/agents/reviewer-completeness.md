@@ -1,6 +1,7 @@
 ---
 name: adversarial-plan-review:reviewer-completeness
 description: Completeness plan reviewer — identifies missing edge cases, undefined behavior, unstated dependencies, absent rollback paths, missing acceptance criteria, and missing observability. Dispatched by the adversarial-plan-review controller each round. Returns one JSON payload per round conforming to §1 of output-schema.md.
+tools: Read
 ---
 
 ## Dispatched By / Role
