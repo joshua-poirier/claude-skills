@@ -557,13 +557,91 @@ This step is enrichment only. If any step fails, omit the field silently and con
 
 **Limitations:** Requires git >= 2.38 for the two-argument `--write-tree` form of `git merge-tree`; on older git the call errors with no parseable `CONFLICT` line, and this step silently skips (conservative — no invented findings), indistinguishable in the returned payload from a genuinely clean merge. Conflicted paths are parsed from both the free-text `CONFLICT (<type>): ... Merge conflict in <path>` messages and the structured tab-delimited "Conflicted file info" stage lines, so rename/delete conflicts are detected via the stage lines even when their free-text message does not end in `in <path>`. The target branch is re-derived from `review.base_ref` in `.adversarial-review.yaml` (or the `origin/main` default) — if that config value is itself pinned to a non-branch SHA, this check is blind, the same class of limitation Step 9g already documents. A shallow or partial local clone can make `git merge-tree`'s ancestor computation silently incorrect, mirroring Step 9g's `git merge-base` shallow-clone limitation. Each invocation writes an unreferenced merge-result tree into `.git/objects`; this relies on the environment's normal `git gc` housekeeping rather than doing its own cleanup. Consistent with the "the plugin never auto-fetches" policy (FM-1), this step operates only on the already-resolved local target ref — it makes no network calls and never fetches to "catch up" a stale local ref.
 
+## Step 9i — Fetch CI check status (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/ci_status.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, emit a single-line note and skip this step:
+   ```
+   [ci-status] script not found at <path> — skipping enrichment
+   ```
+2. Obtain `<repo_root>` from Step 1 (already resolved).
+3. Call `get_ci_status(repo_root=<repo_root>)` from that script, wrapped in try/except:
+   ```python
+   try:
+       result = get_ci_status(repo_root=repo_root)
+   except Exception as exc:  # noqa: BLE001
+       logger.warning("get_ci_status failed; skipping enrichment: %s", exc)
+       result = None
+   ```
+4. If `result` is `None`, omit `ci_status` entirely — do not set it to `[]`. `None` means "could not be determined" (no PR, `gh` unavailable/unauthenticated, timeout, or unparseable output), which is distinct from "checked, nothing failing."
+5. If `result` is a list (including empty), set the top-level `ci_status` field to it (a sibling of `diff_payload` and `pr_context`, **not** nested inside `diff_payload` — mirrors `pr_context`'s placement since both come from `gh`, not diff analysis).
+
+**Limitations:** Requires `gh` >= 2.32 for `--json` support on `gh pr checks`; on older `gh` the call exits non-zero and the field is silently omitted (indistinguishable from "no PR"). Requires an open PR for the current branch — this step will typically be a no-op during the first `context-builder` run of a `/adversarial-review` invocation before a PR exists, and populated only on later rounds or when `ticket-pickup`'s loop review runs after a PR is opened.
+
+## Step 9j — Read repo conventions (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/read_repo_conventions.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, silently skip this step.
+2. Obtain `<repo_root>` from Step 1 (already resolved).
+3. Call `read_repo_conventions(repo_root=<repo_root>)` from that script, wrapped in try/except (same pattern as Step 9i). On exception, treat as `None`.
+4. If the result is `None`, omit `repo_conventions` entirely — do not set it to `{}` or `null`.
+5. If the result is a dict, set the top-level `repo_conventions` field to it: `{ "path": "CLAUDE.md", "content": "...", "truncated": false }`.
+
+**Limitations:** Only the repo-root `CLAUDE.md` is read — nested or parent-directory `CLAUDE.md` files (e.g. per-package convention docs) are not discovered. Content is capped at 20,000 characters; `truncated: true` signals the cap was hit.
+
+## Step 9k — Discover reference files for new files (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/discover_reference_files.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, emit a single-line note and skip this step:
+   ```
+   [reference-files] script not found at <path> — skipping enrichment
+   ```
+2. Call `discover_reference_files(diff_payload, repo_root=<repo_root>)` from that script, passing the `diff_payload` already parsed in Step 4 (never re-diff or re-parse) and `<repo_root>` from Step 1. Wrap in try/except per the Step 9d/9f convention; on exception log `[reference-files] error: <exc> — skipping enrichment` and continue with no result.
+3. If the result list is non-empty, set `reference_files = result` and include it in the returned `diff_payload` (see Step 10) — mirrors the placement of `dependency_gaps`, `lifecycle_protection_removals`, etc.
+4. If the result is empty, omit `reference_files` entirely — do not set it to `[]`.
+
+**Limitations:** Only considers files flagged `new_file: True` (a file whose `old` side is `/dev/null`) — modified or renamed files are not covered, since the "here's the local pattern" framing only applies to genuinely new files. Sibling lists are capped at 5 entries (alphabetical); `truncated: true` on an entry signals more siblings exist.
+
+## Step 9l — Find removed-symbol callers (optional enrichment)
+
+This step is enrichment only. If any step fails, omit the field silently and continue.
+
+1. Resolve the script path the same way as Step 4:
+   ```
+   <base_dir>/../../scripts/removed_symbol_callers.py
+   ```
+   Use the Read tool to confirm the file exists at that path. If not found, emit a single-line note and skip this step:
+   ```
+   [removed-symbol-callers] script not found at <path> — skipping enrichment
+   ```
+2. Call `find_removed_symbol_callers(raw_diff_text, repo_root=<repo_root>, changed_paths=changed_paths)` from that script, where `changed_paths = {f["path"] for f in diff_payload.get("files", []) if f.get("path")}` (the same one-line derivation `discover_reference_files.py` in Step 9k already uses). Pass the RAW `git diff <base_ref>` text captured in Step 2 for symbol detection — **not** `diff_payload`, for the same reason Step 9d passes raw text: `parse_diff()` drops removed lines for modified files — but pass `changed_paths` from the already-parsed `diff_payload` so the script reuses the canonical file list for its exclusion set instead of re-deriving it from raw diff headers. Wrap in try/except per the Step 9d/9f convention; on exception log `[removed-symbol-callers] error: <exc> — skipping enrichment` and continue with no result.
+3. If the result list is non-empty, set `removed_symbol_callers = result` and include it in the returned `diff_payload` (see Step 10) — mirrors the placement of `dependency_gaps`, `lifecycle_protection_removals`, etc.
+4. If the result is empty, omit `removed_symbol_callers` entirely — do not set it to `[]`.
+
+**Limitations:** Python-only, and only detects module-level (unindented) `def`/`class` lines via regex — class methods, decorated/nested definitions, and non-Python languages are not covered. A symbol name is treated as "public" only by the `_`-prefix convention. Caller lists are capped at 10 entries per symbol; `truncated: true` on an entry signals more callers exist. Caller matches come from a literal word-boundary text search (`git grep -w`), not scope/import-aware analysis — a match may be an unrelated same-named method or variable rather than an actual call to the removed symbol; treat entries as candidates to verify, not confirmed callers (surfaced to the generalist reviewer via `reviewer-generalist.md`'s Removed Symbol Caller Reporting section). At most 20 removed symbols are checked per diff (`_MAX_SYMBOLS`), in diff order, to bound worst-case wall-clock — a diff removing more than 20 top-level symbols will silently skip the rest.
+
 ## Step 10 — Return payload to controller
 
 Return the following structure to the controller. The `acceptance_criteria` field is optional and may be omitted if not found:
 
 ```json
 {
-  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }], "stale_base_overlaps": [{ "file": "Makefile", "side": "new", "start_line": 5, "end_line": 9, "severity": "medium", "title": "Branch is behind `origin/main`; `Makefile` was changed on both the base and this PR", "explanation": "...", "suggestion": "Rebase onto current `origin/main` and reconcile `Makefile` before merge." }], "target_conflicts": [{ "file": "store.py", "side": "new", "start_line": 40, "end_line": 55, "severity": "high", "title": "Merge conflict with current `origin/main` tip in `store.py`", "explanation": "...", "suggestion": "Merge or rebase onto current `origin/main` and resolve `store.py` manually before merge — do not blindly take either side. Run the full test suite against the merged/combined state before merging, since it was not exercised together before now." }] },
+  "diff_payload": { "base_ref": "...", "round": 1, "files": [...], "acceptance_criteria": ["Item 1"], "shared_symbols": [{ "value": "data/bronze.db", "kind": "path_literal", "files": ["run.py", "sync.py"], "note": "..." }], "dependency_gaps": [{ "importer_file": "packages/cli/sync.py", "importer_line": 5, "import_name": "duckdb", "normalized": "duckdb", "pyproject_toml": "packages/cli/pyproject.toml", "severity": "high", "title": "Import 'duckdb' not declared in packages/cli/pyproject.toml", "explanation": "...", "suggestion": "..." }], "lifecycle_protection_removals": [{ "file": "...", "anchor_side": "new", "anchor_line": 41, "removed_line": "...", "protection_attr": "prevent_destroy", "severity": "high", "title": "...", "explanation": "...", "suggestion": "..." }], "ruff_format_failures": [{ "file": "src/foo.py", "side": "new", "start_line": 12, "end_line": 12, "severity": "medium", "title": "File not formatted per `ruff format --check`: src/foo.py", "explanation": "...", "suggestion": "..." }], "stale_base_overlaps": [{ "file": "Makefile", "side": "new", "start_line": 5, "end_line": 9, "severity": "medium", "title": "Branch is behind `origin/main`; `Makefile` was changed on both the base and this PR", "explanation": "...", "suggestion": "Rebase onto current `origin/main` and reconcile `Makefile` before merge." }], "target_conflicts": [{ "file": "store.py", "side": "new", "start_line": 40, "end_line": 55, "severity": "high", "title": "Merge conflict with current `origin/main` tip in `store.py`", "explanation": "...", "suggestion": "Merge or rebase onto current `origin/main` and resolve `store.py` manually before merge — do not blindly take either side. Run the full test suite against the merged/combined state before merging, since it was not exercised together before now." }], "reference_files": [{ "new_file": "pkg/new_thing.py", "siblings": ["existing_a.py"], "truncated": false }], "removed_symbol_callers": [{ "symbol": "public_thing", "removed_from": "pkg/lib.py", "callers": [{ "file": "other/caller.py", "line": 10, "text": "..." }], "truncated": false }] },
   "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "...", "content_integrity": "suspect" }],
   "referenced_skill_docs": [{ "path": "adversarial-review/skills/implement-review/SKILL.md", "content": "..." }],
   "architecture_scope_map": [...],
@@ -574,7 +652,9 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "prompt_defense_missing": [],
   "iac_ci_detected": true,
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"],
-  "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." }
+  "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." },
+  "ci_status": [{ "name": "test", "state": "FAILURE", "link": "...", "description": "2 failed" }],
+  "repo_conventions": { "path": "CLAUDE.md", "content": "...", "truncated": false }
 }
 ```
 
@@ -605,6 +685,14 @@ The `ruff_format_failures` field is optional. Omit it entirely (do not set to `[
 The `stale_base_overlaps` field is optional. Omit it entirely (do not set to `[]`) when this branch is not behind `base_ref`, no overlapping path was found, no overlapping path had a resolvable anchor, or the step was skipped.
 
 The `target_conflicts` field is optional. Omit it entirely (do not set to `[]`) when `git merge-tree` reports no conflict against the target branch's current tip, no conflicted path had a resolvable anchor, or the step was skipped.
+
+The `ci_status` field is optional. Omit it entirely (do not set to `[]` or `null`) when no open PR exists for the current branch, `gh` is unavailable/unauthenticated, or the step was skipped.
+
+The `repo_conventions` field is optional. Omit it entirely (do not set to `{}` or `null`) when no repo-root `CLAUDE.md` was found or the step was skipped.
+
+The `reference_files` field is optional. Omit it entirely (do not set to `[]`) when no newly added file had sibling files discovered, or the step was skipped.
+
+The `removed_symbol_callers` field is optional. Omit it entirely (do not set to `[]`) when no removed public symbol had remaining callers found, or the step was skipped. Caller matches come from a literal word-boundary text search, not scope/import-aware analysis — an entry may be an unrelated same-named symbol rather than an actual caller of the removed definition.
 
 ## Important constraints
 
