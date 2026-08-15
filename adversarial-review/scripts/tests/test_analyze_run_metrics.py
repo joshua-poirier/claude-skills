@@ -241,7 +241,15 @@ def test_compute_ar_stats_forced_round_frequency_with_samples() -> None:
     }
     stats = compute_ar_stats(records)
     assert stats["forced_round_runs"] == [
-        {"run_id": "r1", "rounds_run": 1, "forced_count": 1, "max_lines": 220}
+        {
+            "run_id": "r1",
+            "rounds_run": 1,
+            "forced_count": 1,
+            "max_lines": 220,
+            # forcing round 1 must produce a round 2, so rounds_run=1 is
+            # impossible — the same emit-side defect a real record exhibits
+            "inconsistent": True,
+        }
     ]
     assert stats["forced_round_frequency"] == 0.5
 
@@ -264,9 +272,16 @@ def test_compute_ar_stats_forced_round_frequency_counts_runs_not_rounds() -> Non
     stats = compute_ar_stats(records)
     assert stats["forced_round_frequency"] == 0.5
     assert stats["forced_rounds_total"] == 3
-    # run_id/rounds_run association survives aggregation (the LOC-vs-rounds join)
+    # run_id/rounds_run association survives aggregation (not a LOC-vs-rounds
+    # curve — see render_report's caveats — but the join must not be lost)
     assert stats["forced_round_runs"] == [
-        {"run_id": "r1", "rounds_run": 5, "forced_count": 3, "max_lines": 154}
+        {
+            "run_id": "r1",
+            "rounds_run": 5,
+            "forced_count": 3,
+            "max_lines": 154,
+            "inconsistent": False,
+        }
     ]
 
 
@@ -489,6 +504,48 @@ def test_render_report_forced_round_table_and_consistent_closing_note() -> None:
     assert "1/2 runs in the forced-round table above" in report
     assert "not yet possible from this data" in report
     assert "Max implementer lines added" in report
+
+
+def test_render_report_flags_inconsistent_forced_round_records() -> None:
+    # r1 forces round 1 but reports rounds_run=1 — impossible, and it's the shape
+    # a real record on disk has. The table must mark it rather than presenting it
+    # as a clean data point (the prose must not claim it away either).
+    ar_stats = compute_ar_stats(
+        {
+            "r1": _ar_record("r1", rounds_run=1, forced_rounds=[{"round": 1, "l": 0}]),
+            "r2": _ar_record(
+                "r2", rounds_run=5, forced_rounds=[{"round": 3, "lines": 121}]
+            ),
+        }
+    )
+    report = render_report(
+        ar_stats,
+        compute_pr_stats({}),
+        tokens_non_null=0,
+        tokens_total=2,
+        data_quality_notes=[],
+    )
+    assert "| r1 | 1 | 0 | 1 ⚠️ |" in report
+    assert "| r2 | 1 | 121 | 5 |" in report
+    assert "treat their `rounds_run` as unreliable" in report
+
+
+def test_render_report_omits_inconsistency_legend_when_all_records_are_sane() -> None:
+    ar_stats = compute_ar_stats(
+        {
+            "r1": _ar_record(
+                "r1", rounds_run=5, forced_rounds=[{"round": 3, "lines": 99}]
+            )
+        }
+    )
+    report = render_report(
+        ar_stats,
+        compute_pr_stats({}),
+        tokens_non_null=0,
+        tokens_total=1,
+        data_quality_notes=[],
+    )
+    assert "⚠️" not in report
 
 
 def test_render_report_includes_rounds_distribution_table() -> None:

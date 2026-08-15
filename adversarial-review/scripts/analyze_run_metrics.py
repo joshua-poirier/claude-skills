@@ -114,8 +114,9 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
         if detail.get("agent_dispatches") is not None:
             agent_dispatches.append(detail["agent_dispatches"])
         # Kept per-run (not flattened) so the run_id / rounds_run association
-        # survives aggregation — that pairing IS the LOC-vs-rounds-to-converge
-        # curve the ticket asks for, and flattening discards it irrecoverably.
+        # survives aggregation; flattening discards it irrecoverably. Note this
+        # pairing is NOT a LOC-vs-rounds-to-converge curve — see the caveats in
+        # render_report for why `lines` can't serve as diff size.
         forced = detail.get("forced_rounds") or []
         if forced:
             forced_round_runs.append(
@@ -124,6 +125,13 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
                     "rounds_run": detail.get("rounds_run"),
                     "forced_count": len(forced),
                     "max_lines": max((sample.get("lines") or 0) for sample in forced),
+                    # A round forced at N means round N+1 ran, so rounds_run must
+                    # exceed N. Records that violate this are inconsistent on the
+                    # emit side (out of scope to fix here, SI-0) — flag them
+                    # rather than letting them quietly distort the table.
+                    "inconsistent": detail.get("rounds_run") is not None
+                    and max((sample.get("round") or 0) for sample in forced)
+                    >= detail["rounds_run"],
                 }
             )
         if "post_implementation_review" in detail:
@@ -303,22 +311,32 @@ def render_report(
             "",
             "Per run with a forced round. Read this as implementer-output size, "
             "**not** as a LOC-vs-rounds-to-converge curve: `forced_rounds[].lines` "
-            "is `implementer_added_lines_this_round` — the size of the "
-            "implementer's own fix output in that round, not the size of the "
-            "change under review. It is also censored (only recorded when it "
-            "exceeds `force_round_min_new_lines`, default 50) and a forced round "
-            "mechanically adds +1 to `rounds_run`, so the two columns are partly "
-            "tautological and cannot locate a knee:",
+            "is `implementer_added_lines_this_round` — the implementer's own fix "
+            "output, counted as all uncommitted additions since the prior round's "
+            "baseline (so it accumulates across forced follow-up rounds), not the "
+            "size of the change under review. It is also censored (recorded only "
+            "at or above `force_round_min_new_lines`, default 50), and a forced "
+            "round normally adds +1 to `rounds_run`. The two columns are "
+            "therefore partly tautological and cannot locate a knee:",
             "",
             "| Run | Forced rounds | Max implementer lines added | Rounds run |",
             "|---|---|---|---|",
         ]
         for run in ar_stats["forced_round_runs"]:
             rounds_run = run["rounds_run"] if run["rounds_run"] is not None else "n/a"
+            flag = " ⚠️" if run["inconsistent"] else ""
             lines.append(
                 f"| {run['run_id']} | {run['forced_count']} | "
-                f"{run['max_lines']} | {rounds_run} |"
+                f"{run['max_lines']} | {rounds_run}{flag} |"
             )
+        if any(run["inconsistent"] for run in ar_stats["forced_round_runs"]):
+            lines += [
+                "",
+                "⚠️ = `rounds_run` is not greater than the round that was forced, "
+                "which is impossible (forcing round N runs round N+1). These "
+                "records are inconsistent on the emit side; treat their "
+                "`rounds_run` as unreliable.",
+            ]
     else:
         lines.append(
             "Forced-round frequency: **0%** — no run in this corpus has ever "
