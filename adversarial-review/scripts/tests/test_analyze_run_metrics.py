@@ -2,7 +2,7 @@ import json
 import pathlib
 from typing import Any
 
-from analyze_run_metrics import discover_records
+from analyze_run_metrics import compute_ar_stats, discover_records
 from run_metrics import build_record
 
 
@@ -122,3 +122,101 @@ def test_discover_records_ignores_missing_log_dirs(tmp_path: pathlib.Path) -> No
     by_plugin, warnings = discover_records([str(tmp_path)])
     assert by_plugin == {"adversarial-review": {}, "adversarial-plan-review": {}}
     assert warnings == []
+
+
+def _ar_record(
+    run_id: str, outcome: str = "converged-clean", **detail_overrides: Any
+) -> dict[str, Any]:
+    return build_record(
+        run_id=run_id,
+        plugin="adversarial-review",
+        mode="apply",
+        outcome=outcome,
+        detail=_ar_detail(**detail_overrides),
+    )
+
+
+def test_compute_ar_stats_outcome_counts_and_median_rounds() -> None:
+    records = {
+        "r1": _ar_record("r1", rounds_run=1),
+        "r2": _ar_record("r2", rounds_run=3),
+        "r3": _ar_record("r3", outcome="cap-hit", rounds_run=5),
+    }
+    stats = compute_ar_stats(records)
+    assert stats["n"] == 3
+    assert stats["outcomes"] == {"converged-clean": 2, "cap-hit": 1}
+    assert stats["rounds_run_median"] == 3
+
+
+def test_compute_ar_stats_phase_d_hit_rate() -> None:
+    records = {
+        "r1": _ar_record(
+            "r1",
+            post_implementation_review={
+                "enabled": True,
+                "runs": [{"round": 1, "ran": True, "findings": 2}],
+            },
+        ),
+        "r2": _ar_record(
+            "r2",
+            post_implementation_review={
+                "enabled": True,
+                "runs": [{"round": 1, "ran": True, "findings": 0}],
+            },
+        ),
+        "r3": _ar_record(
+            "r3",
+            post_implementation_review={
+                "enabled": True,
+                "runs": [
+                    {
+                        "round": 1,
+                        "ran": False,
+                        "findings": 0,
+                        "skip_reason": "no-implementer-changes",
+                    }
+                ],
+            },
+        ),
+    }
+    stats = compute_ar_stats(records)
+    assert stats["phase_d_eligible"] == 3
+    assert stats["phase_d_ran"] == 2
+    assert stats["phase_d_hit_rate"] == 0.5
+    assert stats["phase_d_records_with_field"] == 3
+
+
+def test_compute_ar_stats_phase_d_field_absent_is_tracked_separately() -> None:
+    # r1 has no post_implementation_review key at all (older record, or the
+    # feature disabled entirely) — it must not silently vanish from view; it
+    # should count toward `n` but not toward phase_d_records_with_field.
+    records = {"r1": _ar_record("r1")}
+    stats = compute_ar_stats(records)
+    assert stats["n"] == 1
+    assert stats["phase_d_records_with_field"] == 0
+    assert stats["phase_d_eligible"] == 0
+
+
+def test_compute_ar_stats_forced_round_frequency_zero_case() -> None:
+    records = {"r1": _ar_record("r1"), "r2": _ar_record("r2")}
+    stats = compute_ar_stats(records)
+    assert stats["forced_round_samples"] == []
+    assert stats["forced_round_frequency"] == 0.0
+
+
+def test_compute_ar_stats_forced_round_frequency_with_samples() -> None:
+    records = {
+        "r1": _ar_record("r1", forced_rounds=[{"round": 1, "lines": 220}]),
+        "r2": _ar_record("r2"),
+    }
+    stats = compute_ar_stats(records)
+    assert stats["forced_round_samples"] == [{"round": 1, "lines": 220}]
+    assert stats["forced_round_frequency"] == 0.5
+
+
+def test_compute_ar_stats_empty_corpus() -> None:
+    stats = compute_ar_stats({})
+    assert stats["n"] == 0
+    assert stats["rounds_run_median"] is None
+    assert stats["phase_d_hit_rate"] is None
+    assert stats["forced_round_frequency"] is None

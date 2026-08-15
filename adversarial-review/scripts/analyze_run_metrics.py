@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import statistics
 import sys
 from typing import Any
 
@@ -73,3 +74,56 @@ def discover_records(
                         f"found and ignoring {path}"
                     )
     return by_plugin, warnings
+
+
+def _median(values: list[int]) -> float | None:
+    return statistics.median(values) if values else None
+
+
+def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    recs = list(records.values())
+    n = len(recs)
+    outcomes: dict[str, int] = {}
+    rounds_run: list[int] = []
+    agent_dispatches: list[int] = []
+    forced_round_samples: list[dict[str, int]] = []
+    phase_d_records_with_field = 0
+    phase_d_eligible = 0
+    phase_d_ran = 0
+    phase_d_with_findings = 0
+
+    for record in recs:
+        detail = record["detail"]
+        outcomes[record["outcome"]] = outcomes.get(record["outcome"], 0) + 1
+        if "rounds_run" in detail:
+            rounds_run.append(detail["rounds_run"])
+        if "agent_dispatches" in detail:
+            agent_dispatches.append(detail["agent_dispatches"])
+        forced_round_samples.extend(detail.get("forced_rounds", []))
+        if "post_implementation_review" in detail:
+            phase_d_records_with_field += 1
+        for run in detail.get("post_implementation_review", {}).get("runs", []):
+            phase_d_eligible += 1
+            if run.get("ran"):
+                phase_d_ran += 1
+                if run.get("findings", 0) > 0:
+                    phase_d_with_findings += 1
+
+    return {
+        "n": n,
+        "outcomes": outcomes,
+        "rounds_run_median": _median(rounds_run),
+        "agent_dispatches_median": _median(agent_dispatches),
+        # Records with the post_implementation_review field at all, vs. how many
+        # of those actually logged an eligible run — keeps "field absent" (older
+        # records, or the feature never firing) visibly distinct from "present
+        # but not yet run" instead of both collapsing into phase_d_eligible.
+        "phase_d_records_with_field": phase_d_records_with_field,
+        "phase_d_eligible": phase_d_eligible,
+        "phase_d_ran": phase_d_ran,
+        "phase_d_hit_rate": (
+            (phase_d_with_findings / phase_d_ran) if phase_d_ran else None
+        ),
+        "forced_round_samples": forced_round_samples,
+        "forced_round_frequency": (len(forced_round_samples) / n) if n else None,
+    }
