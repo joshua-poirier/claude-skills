@@ -2,12 +2,19 @@ diff --git a/engine/expr.py b/engine/expr.py
 index 1111111..2222222 100644
 --- a/engine/expr.py
 +++ b/engine/expr.py
-@@ -10,2 +10,8 @@ def build_query(expression, output_column):
+@@ -10,2 +10,15 @@ def build_query(expression, output_column):
      pass
  
 +def evaluate_expression(con, expression, output_column):
-+    sql = 'SELECT *, (CAST(($1) AS DOUBLE)) AS output_value FROM dataset'
++    quoted = output_column.replace('"', '""')
++    sql = (
++        f'SELECT *, (CAST(($1) AS DOUBLE)) '
++        f'AS "{quoted}" FROM dataset'
++    )
++    statements = con.extract_statements(sql)
++    if len(statements) != 1:
++        raise ValueError("invalid expression: must be a single statement")
 +    result = con.execute(sql, [expression]).arrow()
-+    if "output_value" not in result.schema.names:
-+        raise ValueError("invalid expression: missing output column")
++    if output_column not in result.schema.names:
++        raise ValueError(f"invalid expression: missing output column {output_column}")
 +    return result
