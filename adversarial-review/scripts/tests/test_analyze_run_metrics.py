@@ -512,7 +512,9 @@ def test_render_report_flags_inconsistent_forced_round_records() -> None:
     # as a clean data point (the prose must not claim it away either).
     ar_stats = compute_ar_stats(
         {
-            "r1": _ar_record("r1", rounds_run=1, forced_rounds=[{"round": 1, "l": 0}]),
+            "r1": _ar_record(
+                "r1", rounds_run=1, forced_rounds=[{"round": 1, "lines": 127}]
+            ),
             "r2": _ar_record(
                 "r2", rounds_run=5, forced_rounds=[{"round": 3, "lines": 121}]
             ),
@@ -525,7 +527,7 @@ def test_render_report_flags_inconsistent_forced_round_records() -> None:
         tokens_total=2,
         data_quality_notes=[],
     )
-    assert "| r1 | 1 | 0 | 1 ⚠️ |" in report
+    assert "| r1 | 1 | 127 | 1 ⚠️ |" in report
     assert "| r2 | 1 | 121 | 5 |" in report
     assert "treat their `rounds_run` as unreliable" in report
 

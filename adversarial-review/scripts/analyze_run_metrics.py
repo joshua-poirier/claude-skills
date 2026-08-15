@@ -117,7 +117,7 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
         # survives aggregation; flattening discards it irrecoverably. Note this
         # pairing is NOT a LOC-vs-rounds-to-converge curve — see the caveats in
         # render_report for why `lines` can't serve as diff size.
-        forced = detail.get("forced_rounds") or []
+        forced: list[dict[str, Any]] = detail.get("forced_rounds") or []
         if forced:
             forced_round_runs.append(
                 {
