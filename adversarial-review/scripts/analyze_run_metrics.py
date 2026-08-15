@@ -127,3 +127,54 @@ def compute_ar_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "forced_round_samples": forced_round_samples,
         "forced_round_frequency": (len(forced_round_samples) / n) if n else None,
     }
+
+
+_LOC_BUCKET_EDGES = [50, 100, 150, 200, 300]
+
+
+def _loc_bucket(loc: int) -> str:
+    for edge in _LOC_BUCKET_EDGES:
+        if loc < edge:
+            return f"<{edge}"
+    return f">={_LOC_BUCKET_EDGES[-1]}"
+
+
+def compute_pr_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    recs = list(records.values())
+    n = len(recs)
+    outcomes: dict[str, int] = {}
+    verdicts_total = {"accepted": 0, "modified": 0, "rejected": 0, "deferred": 0}
+    loc_by_bucket: dict[str, dict[str, int]] = {}
+    gate_present = 0
+
+    for record in recs:
+        detail = record["detail"]
+        outcome = record["outcome"]
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        verdicts_field: dict[str, int] = detail.get("verdicts") or {}
+        for key, count in verdicts_field.items():
+            if key in verdicts_total:
+                verdicts_total[key] += count
+        gate = detail.get("gate")
+        if gate and gate.get("estimated_loc_total") is not None:
+            gate_present += 1
+            bucket = _loc_bucket(gate["estimated_loc_total"])
+            counts = loc_by_bucket.setdefault(
+                bucket, {"total": 0, "decompose_required": 0}
+            )
+            counts["total"] += 1
+            if outcome == "decompose-required":
+                counts["decompose_required"] += 1
+
+    return {
+        "n": n,
+        "outcomes": outcomes,
+        "decompose_rate": (outcomes.get("decompose-required", 0) / n) if n else None,
+        "verdicts_total": verdicts_total,
+        "loc_by_bucket": loc_by_bucket,
+        # How many of the n records actually carry gate data — the LOC-vs-outcome
+        # curve below is only ever drawn from this subset, which can be a small
+        # fraction of n (the gate feature was added recently). Surfaced so the
+        # report states its own sample size instead of implying full coverage.
+        "gate_present": gate_present,
+    }

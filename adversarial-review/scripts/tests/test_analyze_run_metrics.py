@@ -2,7 +2,7 @@ import json
 import pathlib
 from typing import Any
 
-from analyze_run_metrics import compute_ar_stats, discover_records
+from analyze_run_metrics import compute_ar_stats, compute_pr_stats, discover_records
 from run_metrics import build_record
 
 
@@ -220,3 +220,104 @@ def test_compute_ar_stats_empty_corpus() -> None:
     assert stats["rounds_run_median"] is None
     assert stats["phase_d_hit_rate"] is None
     assert stats["forced_round_frequency"] is None
+
+
+def _pr_record(
+    run_id: str, outcome: str, loc_total: int | None, **verdict_overrides: int
+) -> dict[str, Any]:
+    gate = (
+        None
+        if loc_total is None
+        else {
+            "estimated_loc_total": loc_total,
+            "threshold": 200,
+            "allow_large": False,
+            "gated": outcome == "decompose-required",
+            "overridden": False,
+            "estimator_failed": False,
+        }
+    )
+    verdicts = {"accepted": 0, "modified": 0, "rejected": 0, "deferred": 0}
+    verdicts.update(verdict_overrides)
+    detail = {
+        "plan_path": "/tmp/plan.md",
+        "reviewers_configured": ["completeness"],
+        "skipped_reviewers": [],
+        "triage_findings": 0,
+        "agent_dispatches": 3,
+        "issue_counts": {
+            "total": 0,
+            "by_severity": {
+                "critical": 0,
+                "high": 0,
+                "medium": 0,
+                "low": 0,
+                "info": 0,
+            },
+        },
+        "verdicts": verdicts if outcome != "decompose-required" else None,
+        "gate": gate,
+    }
+    return build_record(
+        run_id=run_id,
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome=outcome,
+        detail=detail,
+    )
+
+
+def test_compute_pr_stats_outcome_counts_and_decompose_rate() -> None:
+    records = {
+        "p1": _pr_record("p1", "revised", loc_total=60),
+        "p2": _pr_record("p2", "decompose-required", loc_total=350),
+    }
+    stats = compute_pr_stats(records)
+    assert stats["n"] == 2
+    assert stats["outcomes"] == {"revised": 1, "decompose-required": 1}
+    assert stats["decompose_rate"] == 0.5
+    assert stats["gate_present"] == 2
+
+
+def test_compute_pr_stats_gate_present_excludes_null_gate_records() -> None:
+    records = {
+        "p1": _pr_record("p1", "revised", loc_total=60),
+        "p2": _pr_record("p2", "revised", loc_total=None),
+    }
+    stats = compute_pr_stats(records)
+    assert stats["n"] == 2
+    assert stats["gate_present"] == 1
+
+
+def test_compute_pr_stats_loc_bucketing() -> None:
+    records = {
+        "p1": _pr_record("p1", "revised", loc_total=60),
+        "p2": _pr_record("p2", "revised", loc_total=180),
+        "p3": _pr_record("p3", "decompose-required", loc_total=350),
+    }
+    stats = compute_pr_stats(records)
+    assert stats["loc_by_bucket"]["<100"] == {"total": 1, "decompose_required": 0}
+    assert stats["loc_by_bucket"]["<200"] == {"total": 1, "decompose_required": 0}
+    assert stats["loc_by_bucket"][">=300"] == {"total": 1, "decompose_required": 1}
+
+
+def test_compute_pr_stats_verdict_totals() -> None:
+    records = {
+        "p1": _pr_record(
+            "p1", "revised", loc_total=60, accepted=4, modified=1, rejected=1
+        ),
+    }
+    stats = compute_pr_stats(records)
+    assert stats["verdicts_total"] == {
+        "accepted": 4,
+        "modified": 1,
+        "rejected": 1,
+        "deferred": 0,
+    }
+
+
+def test_compute_pr_stats_empty_corpus() -> None:
+    stats = compute_pr_stats({})
+    assert stats["n"] == 0
+    assert stats["decompose_rate"] is None
+    assert stats["loc_by_bucket"] == {}
