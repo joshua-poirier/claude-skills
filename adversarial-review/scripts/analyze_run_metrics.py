@@ -24,7 +24,8 @@ def discover_records(
     """Load run-metrics records from every <root>/<plugin>-log/*.json.
 
     Dedupes by run_id within each plugin across all roots, keeping the first
-    occurrence (roots are scanned in the order given). Malformed files
+    occurrence (roots are scanned in the order given). Roots that don't exist,
+    malformed files
     (including valid-JSON-but-non-object files), files whose plugin field
     doesn't match the directory they were found in, and same-run_id records
     whose content diverges across roots (ignoring `ts`, since two otherwise-
@@ -43,6 +44,13 @@ def discover_records(
         warnings.append(message)
 
     for root in roots:
+        # A missing root (stale or mistyped sibling-worktree path) would
+        # otherwise contribute zero records indistinguishably from a root that
+        # legitimately has no logs, silently shrinking a corpus that gets
+        # published to a shared epic ticket.
+        if not pathlib.Path(root).is_dir():
+            _warn(f"root {root!r} is not a directory — skipped, contributed no records")
+            continue
         for plugin, dir_name in _LOG_DIR_NAMES.items():
             log_dir = pathlib.Path(root) / dir_name
             if not log_dir.is_dir():
@@ -281,7 +289,7 @@ def render_report(
     lines.append("")
 
     lines += [
-        "## adversarial-review: forced-round frequency & diff-size correlation",
+        "## adversarial-review: forced-round frequency & implementer output size",
         "",
     ]
     if ar_stats["forced_round_runs"]:
@@ -293,12 +301,16 @@ def render_report(
         )
         lines += [
             "",
-            "Diff size vs. rounds run, per run with a forced round. Diff size is "
-            "only recorded when a round is forced, so this subset is the whole "
-            "LOC-vs-rounds-to-converge signal adversarial-review's records "
-            "currently support:",
+            "Per run with a forced round. Read this as implementer-output size, "
+            "**not** as a LOC-vs-rounds-to-converge curve: `forced_rounds[].lines` "
+            "is `implementer_added_lines_this_round` — the size of the "
+            "implementer's own fix output in that round, not the size of the "
+            "change under review. It is also censored (only recorded when it "
+            "exceeds `force_round_min_new_lines`, default 50) and a forced round "
+            "mechanically adds +1 to `rounds_run`, so the two columns are partly "
+            "tautological and cannot locate a knee:",
             "",
-            "| Run | Forced rounds | Max forced-round diff (lines) | Rounds run |",
+            "| Run | Forced rounds | Max implementer lines added | Rounds run |",
             "|---|---|---|---|",
         ]
         for run in ar_stats["forced_round_runs"]:
@@ -356,10 +368,14 @@ def render_report(
     # table the moment the corpus grew a forced round.
     if ar_stats["forced_round_runs"]:
         ar_curve_note = (
-            "adversarial-review records a diff size only on forced rounds, so "
-            f"its own LOC-vs-rounds curve is drawn from the "
+            "adversarial-review still has no per-run diff-size field: the only "
+            f"line counts it records are the implementer-output sizes from the "
             f"{len(ar_stats['forced_round_runs'])}/{ar_stats['n']} runs in the "
-            "forced-round table above rather than the full corpus."
+            "forced-round table above, which measure the fix rather than the "
+            "change under review and are censored at `force_round_min_new_lines`. "
+            "A true LOC-vs-rounds curve for adversarial-review is therefore not "
+            "yet possible from this data; the LOC-gate table above is the "
+            "substitute."
         )
     else:
         ar_curve_note = (

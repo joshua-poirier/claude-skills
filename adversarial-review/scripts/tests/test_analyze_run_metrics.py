@@ -124,6 +124,16 @@ def test_discover_records_skips_malformed_or_non_dict_records(
     assert any("scalar.json" in warning for warning in warnings)
 
 
+def test_discover_records_warns_on_missing_root(tmp_path: pathlib.Path) -> None:
+    # A stale/mistyped sibling-worktree path must not silently shrink the corpus:
+    # it contributes nothing, so it has to say so in the data-quality notes.
+    _write(tmp_path, "adversarial-review", "20260604T143022")
+    missing = tmp_path / "not-a-worktree"
+    by_plugin, warnings = discover_records([str(tmp_path), str(missing)])
+    assert list(by_plugin["adversarial-review"].keys()) == ["20260604T143022"]
+    assert any("is not a directory" in warning for warning in warnings)
+
+
 def test_discover_records_ignores_missing_log_dirs(tmp_path: pathlib.Path) -> None:
     by_plugin, warnings = discover_records([str(tmp_path)])
     assert by_plugin == {"adversarial-review": {}, "adversarial-plan-review": {}}
@@ -473,7 +483,12 @@ def test_render_report_forced_round_table_and_consistent_closing_note() -> None:
     assert "1 of 2 runs forced at least one round; 2 forced rounds in total" in report
     assert "| r1 | 2 | 177 | 5 |" in report
     assert "zero forced-round samples" not in report
-    assert "drawn from the 1/2 runs in the forced-round table above" in report
+    # ...but having forced-round data must NOT be over-claimed as a LOC curve:
+    # forced_rounds[].lines is implementer_added_lines_this_round (the fix's own
+    # size, censored at force_round_min_new_lines), not the diff under review.
+    assert "1/2 runs in the forced-round table above" in report
+    assert "not yet possible from this data" in report
+    assert "Max implementer lines added" in report
 
 
 def test_render_report_includes_rounds_distribution_table() -> None:
