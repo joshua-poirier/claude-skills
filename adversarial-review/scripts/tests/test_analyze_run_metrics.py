@@ -2,7 +2,13 @@ import json
 import pathlib
 from typing import Any
 
-from analyze_run_metrics import compute_ar_stats, compute_pr_stats, discover_records
+from analyze_run_metrics import (
+    compute_ar_stats,
+    compute_pr_stats,
+    discover_records,
+    render_report,
+    token_null_rate,
+)
 from run_metrics import build_record
 
 
@@ -321,3 +327,59 @@ def test_compute_pr_stats_empty_corpus() -> None:
     assert stats["n"] == 0
     assert stats["decompose_rate"] is None
     assert stats["loc_by_bucket"] == {}
+
+
+def test_token_null_rate_all_null() -> None:
+    records = [_ar_record("r1"), _pr_record("p1", "revised", loc_total=60)]
+    non_null, total = token_null_rate(records)
+    assert (non_null, total) == (0, 2)
+
+
+def test_token_null_rate_counts_non_null() -> None:
+    r1 = _ar_record("r1")
+    r1["tokens"] = {
+        "input": 100,
+        "output": 50,
+        "cache_read": 0,
+        "cache_creation": 0,
+        "total": 150,
+    }
+    non_null, total = token_null_rate([r1, _ar_record("r2")])
+    assert (non_null, total) == (1, 2)
+
+
+def test_render_report_includes_key_sections() -> None:
+    ar_stats = compute_ar_stats({"r1": _ar_record("r1", rounds_run=2)})
+    pr_stats = compute_pr_stats({"p1": _pr_record("p1", "revised", loc_total=60)})
+    report = render_report(
+        ar_stats, pr_stats, tokens_non_null=0, tokens_total=2, data_quality_notes=[]
+    )
+    assert "# Run-Metrics Baseline Analysis (SI-1)" in report
+    assert "## adversarial-review: outcomes & rounds" in report
+    assert "## adversarial-review: Phase D hit rate" in report
+    assert "## adversarial-plan-review: outcomes & LOC gate" in report
+    assert "## Token accounting" in report
+    assert "0/2 runs have non-null `tokens`" in report
+    # Sample-size caveats (findings APR-006 / APR-011): Phase D field coverage
+    # and gate-data coverage must both be visible, not just the derived rates.
+    assert "0/1 corpus records carry Phase D data" in report
+    assert "gate data present for 1/1" in report
+
+
+def test_render_report_notes_missing_forced_round_data() -> None:
+    ar_stats = compute_ar_stats({"r1": _ar_record("r1")})
+    pr_stats = compute_pr_stats({})
+    report = render_report(
+        ar_stats, pr_stats, tokens_non_null=0, tokens_total=1, data_quality_notes=[]
+    )
+    assert "no run in this corpus has ever forced a round" in report
+
+
+def test_render_report_includes_data_quality_notes() -> None:
+    ar_stats = compute_ar_stats({})
+    pr_stats = compute_pr_stats({})
+    report = render_report(
+        ar_stats, pr_stats, 0, 0, data_quality_notes=["example caveat"]
+    )
+    assert "## Data-quality notes" in report
+    assert "- example caveat" in report

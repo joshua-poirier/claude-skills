@@ -178,3 +178,151 @@ def compute_pr_stats(records: dict[str, dict[str, Any]]) -> dict[str, Any]:
         # report states its own sample size instead of implying full coverage.
         "gate_present": gate_present,
     }
+
+
+def token_null_rate(records: list[dict[str, Any]]) -> tuple[int, int]:
+    total = len(records)
+    non_null = sum(1 for record in records if record.get("tokens") is not None)
+    return non_null, total
+
+
+def render_report(
+    ar_stats: dict[str, Any],
+    pr_stats: dict[str, Any],
+    tokens_non_null: int,
+    tokens_total: int,
+    data_quality_notes: list[str],
+) -> str:
+    lines = ["# Run-Metrics Baseline Analysis (SI-1)", ""]
+
+    lines += [
+        "## Corpus",
+        "",
+        f"- adversarial-review: {ar_stats['n']} unique runs",
+        f"- adversarial-plan-review: {pr_stats['n']} unique runs",
+        "",
+    ]
+
+    lines += [
+        "## adversarial-review: outcomes & rounds",
+        "",
+        "| Outcome | Count |",
+        "|---|---|",
+    ]
+    for outcome, count in sorted(ar_stats["outcomes"].items()):
+        lines.append(f"| {outcome} | {count} |")
+    lines.append("")
+    if ar_stats["rounds_run_median"] is not None:
+        lines.append(
+            f"Median rounds-to-converge: **{ar_stats['rounds_run_median']}** "
+            f"(n={ar_stats['n']})"
+        )
+    else:
+        lines.append(
+            "Median rounds-to-converge: no data "
+            "(`rounds_run` absent from every record)."
+        )
+    if ar_stats["agent_dispatches_median"] is not None:
+        lines.append(
+            f"Median agent dispatches/run: **{ar_stats['agent_dispatches_median']}**"
+        )
+    lines.append("")
+
+    lines += ["## adversarial-review: Phase D hit rate", ""]
+    lines.append(
+        f"{ar_stats['phase_d_records_with_field']}/{ar_stats['n']} corpus records "
+        "carry Phase D data at all (the rest predate the feature or have it "
+        "disabled)."
+    )
+    if ar_stats["phase_d_ran"]:
+        lines.append(
+            f"Phase D ran {ar_stats['phase_d_ran']}/{ar_stats['phase_d_eligible']} "
+            f"eligible times; of those, **{ar_stats['phase_d_hit_rate']:.0%}** "
+            "added new findings."
+        )
+    else:
+        lines.append("Phase D never ran in this corpus — no hit-rate data yet.")
+    lines.append("")
+
+    lines += [
+        "## adversarial-review: forced-round frequency & diff-size correlation",
+        "",
+    ]
+    if ar_stats["forced_round_samples"]:
+        lines.append(
+            f"Forced-round frequency: **{ar_stats['forced_round_frequency']:.0%}** "
+            f"({len(ar_stats['forced_round_samples'])} forced rounds / "
+            f"{ar_stats['n']} runs)."
+        )
+        for sample in ar_stats["forced_round_samples"]:
+            lines.append(f"- round {sample.get('round')}: {sample.get('lines')} lines")
+    else:
+        lines.append(
+            "Forced-round frequency: **0%** — no run in this corpus has ever "
+            "forced a round. No diff-size-vs-rounds data points exist yet; "
+            "the LOC knee cannot be validated from this field until at least "
+            "one forced round is logged."
+        )
+    lines.append("")
+
+    lines += [
+        "## adversarial-plan-review: outcomes & LOC gate",
+        "",
+        "| Outcome | Count |",
+        "|---|---|",
+    ]
+    for outcome, count in sorted(pr_stats["outcomes"].items()):
+        lines.append(f"| {outcome} | {count} |")
+    lines.append("")
+    if pr_stats["decompose_rate"] is not None:
+        lines.append(f"Decompose-required rate: **{pr_stats['decompose_rate']:.0%}**")
+    lines.append("")
+
+    lines += [
+        '### Estimated LOC vs. decompose-required (substitutes for "LOC vs. '
+        'rounds-to-converge")',
+        "",
+        f"Caveat: gate data present for {pr_stats['gate_present']}/{pr_stats['n']} "
+        "adversarial-plan-review records (the LOC-estimator/gate feature was "
+        "added recently) — the table below is drawn only from that subset, "
+        "not the full corpus.",
+        "",
+        "| LOC bucket | Runs | Decompose-required |",
+        "|---|---|---|",
+    ]
+    bucket_order = [f"<{edge}" for edge in _LOC_BUCKET_EDGES] + [
+        f">={_LOC_BUCKET_EDGES[-1]}"
+    ]
+    for bucket in bucket_order:
+        counts = pr_stats["loc_by_bucket"].get(bucket)
+        if counts:
+            lines.append(
+                f"| {bucket} | {counts['total']} | {counts['decompose_required']} |"
+            )
+    lines.append("")
+    lines.append(
+        "Note: adversarial-plan-review is single-round by design "
+        "(`max_rounds=1`), so there is no rounds-to-converge axis for this "
+        "plugin — the table above substitutes estimated LOC vs. whether the "
+        "decompose gate fired. adversarial-review has no per-run diff-size "
+        "field and (per the section above) zero forced-round samples to "
+        "correlate against its own `rounds_run`, so a true LOC-vs-rounds "
+        "curve for adversarial-review is not yet possible from this data."
+    )
+    lines.append("")
+
+    lines += [
+        "## Token accounting",
+        "",
+        f"{tokens_non_null}/{tokens_total} runs have non-null `tokens` — "
+        "per-agent token accounting is not yet backfilled (reserved field, "
+        "schema_version 1).",
+        "",
+    ]
+
+    if data_quality_notes:
+        lines += ["## Data-quality notes", ""]
+        lines += [f"- {note}" for note in data_quality_notes]
+        lines.append("")
+
+    return "\n".join(lines)
