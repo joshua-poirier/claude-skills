@@ -88,7 +88,7 @@ After the implementer makes changes and verdicts are applied (Stage 2), a target
 - `mode == "apply"`
 - The implementer made working-tree changes: `git diff <prior_round_baseline>` is non-empty, or `git ls-files --others --exclude-standard` is non-empty. (New untracked files are staged via a guarded loop before diffing — see SKILL.md Phase D D2.)
 
-**Scope:** Phase D dispatches every reviewer whose scope was touched by the implementer this round, on only the implementer diff (`git diff <prior_round_baseline>`). Scope is based on the §Re-Engagement Rules table above, with one refinement for `generalist` (issue #179 / SI-4 — see below; every other reviewer's rule below is identical to its table row):
+**Scope:** Phase D dispatches every reviewer whose scope was touched by the implementer this round, on only the implementer diff (`git diff <prior_round_baseline>`). Scope is based on the §Re-Engagement Rules table above, with one refinement for `generalist` (issue #179 / SI-4 — see below):
 
 - `generalist` runs when any file changed AND the round's change is material — the implementer's added-line count meets `review.force_round_min_new_lines` (default 50, `0` disables this gate) — OR the implementer touched `generalist`'s own prompt file (`adversarial-review/agents/reviewer-generalist.md`), which always re-triggers Phase D regardless of size (issue #179 / SI-4). Before SI-4, this bullet ran unconditionally on any changed file, like the others below still do for their own scope; see `SKILL.md` D3 for the authoritative gating logic.
 - `security` runs when the implementer touched a file matching `security_path_globs`.
