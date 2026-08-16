@@ -31,7 +31,6 @@ win or reopens the prompt-self-edit coverage gap; this test catches it in CI.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
