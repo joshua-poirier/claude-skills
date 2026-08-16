@@ -342,7 +342,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - **Phase A** — Determine eligible reviewers for the round.
 - **Phase B** — Receive reviewer and meta-critic outputs; compute fingerprints and canonical keys; assign stable IDs; reconcile the ledger; recompute convergence.
 - **Phase C** — Read verdicts from implement-review; apply verdict-driven transitions; recompute reviewer eligibility and convergence.
-- **Phase D** — Dispatch every reviewer whose scope was touched by the implementer this round on the implementer diff (parallel fan-out; generalist + any of security/architecture/iac/iac_ci whose scope matches), curate via the meta-critic, and integrate any new findings into the ledger as open issues — all before convergence is evaluated. See `skills/review-loop-controller/SKILL.md` Phase D D3 for the dispatch-set rule.
+- **Phase D** — Dispatch every reviewer whose scope was touched by the implementer this round on the implementer diff (parallel fan-out; any of generalist/security/architecture/iac/iac_ci whose scope matches — generalist gates on a materiality threshold with an own-prompt-path escape hatch, issue #179 / SI-4), curate via the meta-critic, and integrate any new findings into the ledger as open issues — all before convergence is evaluated. See `skills/review-loop-controller/SKILL.md` Phase D D3 for the dispatch-set rule.
 
 ### Must do
 - Own the convergence decision exclusively.
