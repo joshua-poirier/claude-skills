@@ -80,7 +80,7 @@ review:
   base_ref: origin/main        # default base ref
   max_rounds: 3                # maximum review rounds
   min_severity: medium         # minimum severity for convergence
-  force_round_min_new_lines: 50  # force +1 round when implementer adds >= N new lines (0 disables)
+  force_round_min_new_lines: 50  # force +1 round when implementer adds >= N new lines (0 disables); also gates Phase D's generalist re-dispatch on the same bar (issue #179 / SI-4)
   post_implementation_review: true  # post-fix staleness pass (--no-post-implementation-review disables)
   ruff_format_autofix: false   # auto-run `ruff format` on flagged files instead of reporting only; fixed files are not auto-committed
   reviewers: [generalist, security, architecture]
