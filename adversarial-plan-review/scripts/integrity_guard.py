@@ -46,7 +46,9 @@ def capture_git_state() -> GitState:
     head = _git("rev-parse", "HEAD")
     branch = _git("branch", "--show-current")
     worktree_lines = _git("worktree", "list", "--porcelain").splitlines()
-    worktrees = [line.split(" ", 1)[1] for line in worktree_lines if line.startswith("worktree ")]
+    worktrees = [
+        line.split(" ", 1)[1] for line in worktree_lines if line.startswith("worktree ")
+    ]
     return {"head": head, "branch": branch, "worktrees": worktrees}
 
 
@@ -105,7 +107,8 @@ if __name__ == "__main__":
         print(json.dumps(diff_git_state(before_state, after_state)))
     else:
         print(
-            "usage: integrity_guard.py snapshot | integrity_guard.py diff <before.json> <after.json>",
+            "usage: integrity_guard.py snapshot | "
+            "integrity_guard.py diff <before.json> <after.json>",
             file=sys.stderr,
         )
         sys.exit(1)
