@@ -787,7 +787,7 @@ Then emit run metrics per "## Emit run metrics" (outcome = revised).
 
 ## Emit run metrics (durable log)
 
-This is a shared step invoked from all four terminal exits (see "Emit routing"
+This is a shared step invoked from all five terminal exits (see "Emit routing"
 below). It writes exactly one durable record per run to
 `adversarial-plan-review-log/<run_id>.json` (committed by default; opt out by
 gitignoring). Metrics-only; no plan content; never auto-committed.
@@ -819,6 +819,7 @@ Pick `outcome`:
 - `"dry-run"` — `--dry-run` exit after Phase 3
 - `"revised"` — Phase 4 completed
 - `"decompose-required"` — Step 6 gate halted the run before Phase 1
+- `"integrity-violation"` — a Working-tree integrity guard trip at any of the five dispatch sites (see "## Working-tree integrity guard")
 
 Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
 directory for this skill" absolute path from your runtime context header.

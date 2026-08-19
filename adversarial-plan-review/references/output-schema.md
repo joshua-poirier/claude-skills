@@ -293,8 +293,8 @@ plugin.
   `decompose-required` = Step 6 gate halted the run before Phase 1;
   `integrity-violation` = a Working-tree integrity guard trip at any of the
   five dispatch sites (claude-skills#422).
-- Emitted at all four terminal exits (empty-findings, dry-run, post-Phase-4,
-  gate-halted), exactly once per run.
+- Emitted at all five terminal exits (empty-findings, dry-run, post-Phase-4,
+  gate-halted, integrity-violation), exactly once per run.
 - `detail.gate` is present on **every** outcome (including
   `decompose-required`), not only when gated — it always records what Step 6
   decided.
