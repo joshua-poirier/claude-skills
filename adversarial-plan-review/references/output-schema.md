@@ -239,7 +239,7 @@ plugin.
   "ts": "2026-06-04T14:35:10Z",
   "plugin": "adversarial-plan-review",
   "mode": "apply | dry-run",
-  "outcome": "revised | no-findings | dry-run | decompose-required",
+  "outcome": "revised | no-findings | dry-run | decompose-required | integrity-violation",
   "tokens": null,
   "detail": {
     "gate": {
@@ -290,7 +290,9 @@ plugin.
   plan-reviser never ran); it is an object only for `revised`.
 - `outcome` mapping: `revised` = Phase 4 completed; `no-findings` =
   empty-findings guard; `dry-run` = `--dry-run` exit after Phase 3;
-  `decompose-required` = Step 6 gate halted the run before Phase 1.
+  `decompose-required` = Step 6 gate halted the run before Phase 1;
+  `integrity-violation` = a Working-tree integrity guard trip at any of the
+  five dispatch sites (claude-skills#422).
 - Emitted at all four terminal exits (empty-findings, dry-run, post-Phase-4,
   gate-halted), exactly once per run.
 - `detail.gate` is present on **every** outcome (including

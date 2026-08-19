@@ -41,6 +41,7 @@ _VALID_OUTCOMES = {
         "no-findings",
         "dry-run",
         "decompose-required",
+        "integrity-violation",
     },
 }
 
