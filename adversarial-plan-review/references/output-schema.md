@@ -297,7 +297,13 @@ plugin.
   gate-halted, integrity-violation), exactly once per run.
 - `detail.gate` is present on **every** outcome (including
   `decompose-required`), not only when gated — it always records what Step 6
-  decided.
+  decided. Exception: `integrity-violation` fired at the Step 6 estimator
+  dispatch site (either the before-dispatch or the after-return guard check
+  bracketing the estimator) has no `detail.gate` — the field is absent/`null`
+  there, since the gate hasn't been computed yet at that point in the run.
+  `integrity-violation` fired at any of the other four guard sites (Phase
+  1-4) is unaffected — Step 6 always completes before those run, so
+  `detail.gate` is present as normal.
 - `detail.gate.estimated_loc_total` is `null` when `estimator_failed` is
   `true` (no estimate was produced).
 - On `decompose-required`, `agent_dispatches` = 1 (the estimator only —

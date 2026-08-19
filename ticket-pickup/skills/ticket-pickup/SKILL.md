@@ -156,6 +156,19 @@ This phase runs in the current session.
    `--allow-large` reviews the oversized plan as-is, but that is the user's
    call — do not add the flag yourself.
 
+   If it instead printed an `Error: working-tree integrity violation after
+   dispatching <agent-name>.` block, **stop here** too, for a different
+   reason: `/adversarial-plan-review`'s working-tree integrity guard detected
+   that a dispatched agent mutated git state it had no legitimate access to
+   (claude-skills#422) and aborted the run mid-flight. The plan is entirely
+   unreviewed, and — unlike the change-size gate — the working tree itself may
+   still hold whatever the rogue agent did, so this is not simply "re-run
+   later." Do NOT continue to Phase 3. Report this to the user rather than
+   falling through to "the plan file exists so continue"; the error block
+   already tells the operator what to do next — inspect `git log`, `git
+   worktree list`, and `git branch` before deciding how to proceed. Do not
+   attempt any cleanup yourself.
+
    **Secondary confirmation.** Otherwise, read the durable record:
 
    ```bash
@@ -163,6 +176,7 @@ This phase runs in the current session.
    ```
 
    - `decompose-required` — as above: stop, do not continue to Phase 3.
+   - `integrity-violation` — as above: stop, do not continue to Phase 3.
    - `revised` — the plan-reviser updated `.context/implementation-plan.md` in
      place. `no-findings` / `dry-run` — the plan was reviewed but left
      unchanged (the plan-reviser does not run on those outcomes). Any of the
@@ -170,10 +184,11 @@ This phase runs in the current session.
    - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
      record write is best-effort and the log path is repo-root-relative, so a
      missing record does not by itself mean the gate did not fire; the primary
-     signal above is authoritative. Having already confirmed no gate banner was
-     printed, continue to Phase 3 only if `.context/implementation-plan.md`
-     exists, and note in the terminal summary that the plan-review outcome
-     could not be confirmed from the record.
+     signal above is authoritative. Having already confirmed neither the gate
+     banner nor the integrity-violation error block was printed, continue to
+     Phase 3 only if `.context/implementation-plan.md` exists, and note in the
+     terminal summary that the plan-review outcome could not be confirmed from
+     the record.
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 

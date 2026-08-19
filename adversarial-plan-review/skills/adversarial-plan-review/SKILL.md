@@ -803,7 +803,7 @@ Assemble the `detail` object from values already computed this run:
   `critical/high/medium/low/info` across curated issues (all `0` when none)
 - `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
   plan-reviser verdict counts when Phase 4 ran; otherwise `null`
-- `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`)
+- `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`; the one exception is `integrity-violation` fired at either of the two Step 6 estimator guard checks above (before-dispatch or after-return), where the gate hasn't been computed yet — absent/`null` there. `integrity-violation` fired at any of the other four guard sites is unaffected, since Step 6 always completes before those run)
 - `models_resolved` = the `models_resolved` object from `run.json`
 - `config_warnings` = the `config_warnings` list computed in Step 4's
   "### Resolve models" (`[]` if none)

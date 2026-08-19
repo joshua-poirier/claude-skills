@@ -12,11 +12,16 @@ SKILL_MD = (
 INTEGRITY_GUARD = REPO_ROOT / "adversarial-plan-review" / "scripts" / "integrity_guard.py"
 
 GUARD_SECTION_HEADING = "## Working-tree integrity guard"
+GUARD_BACK_REFERENCE = "Apply the Working-tree integrity guard"
 # One back-reference per dispatch site: Step 6 (estimator), Phase 1 (triage),
 # Phase 2 (five specialist reviewers, guarded as one parallel batch), Phase 3
 # (meta-critic), Phase 4 (plan-reviser) = 5 sites, each referencing the guard
-# twice (before dispatch, after return) = 10, plus the heading itself = 11.
-MIN_GUARD_REFERENCES = 11
+# twice (before dispatch, after return) = 10. This must be an exact count,
+# not a floor: a floor would silently tolerate two dropped dispatch-site
+# guards. The phrase is distinct from the bare heading, which also appears
+# in the "Pick outcome" list entry and the "Emit routing" bullet — neither
+# of those is a dispatch-site bracket, so they must NOT be counted here.
+EXPECTED_GUARD_REFERENCES = 10
 
 
 def _read(path: Path) -> str:
@@ -46,11 +51,13 @@ def test_skill_defines_the_guard_before_first_use() -> None:
 
 def test_skill_references_the_guard_at_every_dispatch_site() -> None:
     text = _read(SKILL_MD)
-    count = len(re.findall(re.escape(GUARD_SECTION_HEADING), text))
-    assert count >= MIN_GUARD_REFERENCES, (
-        f"expected at least {MIN_GUARD_REFERENCES} references to "
-        f"{GUARD_SECTION_HEADING!r} in SKILL.md (heading + before/after at "
-        f"each of 5 dispatch sites), found {count} (issue #422)"
+    count = len(re.findall(re.escape(GUARD_BACK_REFERENCE), text))
+    assert count == EXPECTED_GUARD_REFERENCES, (
+        f"expected exactly {EXPECTED_GUARD_REFERENCES} occurrences of "
+        f"{GUARD_BACK_REFERENCE!r} in SKILL.md (before/after bracket at each "
+        f"of 5 dispatch sites), found {count} — a mismatch means a "
+        f"dispatch-site guard was added or dropped without updating this "
+        f"pin (issue #422)"
     )
 
 
