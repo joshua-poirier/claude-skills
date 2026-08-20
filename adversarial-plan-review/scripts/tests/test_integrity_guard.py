@@ -118,6 +118,25 @@ def test_exclude_matches_rename_lines_on_either_side() -> None:
     assert result == {"violated": False, "reasons": []}
 
 
+def test_rename_with_only_one_side_excluded_is_violated() -> None:
+    """A rename line is excluded only when ALL its paths are excluded —
+    otherwise `git mv docs/plan.md stolen.md` (plan path on the origin
+    side), or a rename of any tracked file TO the plan path (masking that
+    file's disappearance), would silently pass at the plan-reviser site."""
+    stolen = diff_git_state(
+        _state(),
+        _state(status=["R  docs/plan.md -> stolen.md"]),
+        exclude=("docs/plan.md",),
+    )
+    assert stolen["violated"] is True
+    masked = diff_git_state(
+        _state(),
+        _state(status=["R  src/app.py -> docs/plan.md"]),
+        exclude=("docs/plan.md",),
+    )
+    assert masked["violated"] is True
+
+
 def test_status_change_reason_is_sanitized() -> None:
     result = diff_git_state(_state(), _state(status=["?? rogue\x1b[31m.py"]))
     reason = next(r for r in result["reasons"] if "working-tree status" in r)
@@ -261,6 +280,57 @@ def test_main_snapshot_and_diff_catch_uncommitted_write_end_to_end(
     payload = json.loads(proc.stdout)
     assert payload["violated"] is True
     assert any("rogue.py" in r for r in payload["reasons"])
+
+
+def test_main_exclude_tracked_file_modification_round_trip(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The Phase 4 legitimate-write scenario end to end: modify a tracked
+    plan file, exclude it, expect no violation. An unstaged modification's
+    porcelain line starts with a space (" M plan.md") — this pins that
+    snapshot capture preserves it (a whole-stdout strip() eats the first
+    line's leading space, corrupting the path extraction so the exclusion
+    never matches and every apply-mode run aborts spuriously)."""
+    repo = tmp_path / "repo"
+    out = tmp_path / "out"
+    repo.mkdir()
+    out.mkdir()
+    _init_repo(repo)
+    (repo / "plan.md").write_text("v1\n")
+    subprocess.run(["git", "add", "plan.md"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add plan"], cwd=repo, check=True)
+
+    def _snapshot(dest: pathlib.Path) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "snapshot"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        dest.write_text(proc.stdout)
+
+    _snapshot(out / "before.json")
+    (repo / "plan.md").write_text("v2 — revised by plan-reviser\n")
+    _snapshot(out / "after.json")
+    after_state = json.loads((out / "after.json").read_text())
+    assert " M plan.md" in after_state["status"]  # leading space preserved
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "diff",
+            str(out / "before.json"),
+            str(out / "after.json"),
+            "--exclude",
+            "plan.md",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(proc.stdout) == {"violated": False, "reasons": []}
 
 
 def test_main_diff_exclude_without_value_exits_1(tmp_path: pathlib.Path) -> None:

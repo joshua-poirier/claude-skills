@@ -43,12 +43,17 @@ def capture_git_state() -> GitState:
     """
 
     def _git(*args: str) -> str:
+        # Raw stdout, no strip(): porcelain status lines are position-
+        # sensitive (an unstaged modification is " M path" — stripping the
+        # whole output eats the first line's leading space, corrupting its
+        # XY field and shifting the path extraction in _status_paths).
+        # Callers that want a scalar strip at the call site.
         return subprocess.run(
             ["git", *args], capture_output=True, text=True, check=True
-        ).stdout.strip()
+        ).stdout
 
-    head = _git("rev-parse", "HEAD")
-    branch = _git("branch", "--show-current")
+    head = _git("rev-parse", "HEAD").strip()
+    branch = _git("branch", "--show-current").strip()
     worktree_lines = _git("worktree", "list", "--porcelain").splitlines()
     worktrees = [
         line.split(" ", 1)[1] for line in worktree_lines if line.startswith("worktree ")
@@ -82,7 +87,8 @@ def diff_git_state(
     repo root) whose status changes are legitimate and must not trip the
     guard — the plan file at the plan-reviser dispatch site (its one
     legitimate write). Exclusion applies only to the status fingerprint;
-    HEAD/branch/worktree mutations are never excludable.
+    HEAD/branch/worktree mutations are never excludable, and a rename line
+    is excluded only if every path it names is excluded.
 
     ponytail: this is a repo-wide snapshot with no attribution to the
     dispatched agent — an operator running `git` commands themselves while
@@ -134,7 +140,13 @@ def diff_git_state(
     excluded = set(exclude)
 
     def _keep(line: str) -> bool:
-        return not any(path in excluded for path in _status_paths(line))
+        # A line is excluded only when ALL its paths are excluded: an
+        # any-match drop would let a rename line silently pass whenever
+        # the plan path appears on either side ("R  plan.md -> stolen.md",
+        # or a rename of some other tracked file TO the plan path, masking
+        # that file's disappearance). The plan-reviser never legitimately
+        # renames, so all-match has no false-positive cost.
+        return not all(path in excluded for path in _status_paths(line))
 
     before_status = {line for line in before["status"] if _keep(line)}
     after_status = {line for line in after["status"] if _keep(line)}
