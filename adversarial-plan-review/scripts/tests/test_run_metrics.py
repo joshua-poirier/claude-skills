@@ -290,3 +290,17 @@ def test_validate_record_accepts_decompose_required_outcome() -> None:
         detail={"gate": {"gated": True}},
     )
     validate_record(record)  # must not raise
+
+
+def test_validate_record_accepts_integrity_violation_outcome() -> None:
+    record = build_record(
+        run_id="20260819T213056",
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome="integrity-violation",
+        detail={
+            "violated_agent": "meta-critic",
+            "integrity_reasons": ["HEAD moved: abc123 -> def456"],
+        },
+    )
+    validate_record(record)  # must not raise

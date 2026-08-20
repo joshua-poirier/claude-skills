@@ -197,6 +197,53 @@ Run on every invocation (not just first), in case `.gitignore` was modified betw
 
 ---
 
+## Working-tree integrity guard
+
+`estimator`, `reviewer-triage`, the five Phase 2 specialist reviewers, and `meta-critic` are `tools: Read`, JSON-in/JSON-out agents; `plan-reviser` is `tools: Read, Edit` scoped to the plan file only. None of them has any legitimate reason to run `git`, create a commit, create a worktree, or write/stage files outside the gitignored `.adversarial-plan-review/` scratch directory (plan-reviser's single exception: the plan file itself). claude-skills#422 recorded two incidents where a dispatched agent of this shape ignored its declared `tools:` restriction, executed `git`/`pytest`, wrote and committed code, and created its own worktree and branch. This guard cannot prevent that harness-level failure, but it can detect it immediately after it happens, before the run trusts the agent's returned output or moves on to the next phase.
+
+Every dispatch of one of the agents named above (Step 6, Phase 1, the Phase 2 batch, Phase 3, Phase 4) is bracketed by this check. Substitute `<skill_base_dir>` with the "Base directory for this skill" absolute path from your runtime context header, same as elsewhere in this file.
+
+**Immediately before dispatching:**
+
+```bash
+python3 "<skill_base_dir>/../../scripts/integrity_guard.py" snapshot > .adversarial-plan-review/integrity-before.json
+```
+
+**Immediately after the agent(s) return — before reading or acting on their output:**
+
+```bash
+python3 "<skill_base_dir>/../../scripts/integrity_guard.py" snapshot > .adversarial-plan-review/integrity-after.json
+python3 "<skill_base_dir>/../../scripts/integrity_guard.py" diff .adversarial-plan-review/integrity-before.json .adversarial-plan-review/integrity-after.json
+```
+
+The guard fingerprints HEAD, the checked-out branch, the worktree list, and `git status --porcelain` — so it catches uncommitted writes and staged changes, not just commits and worktrees. At the Phase 4 plan-reviser site **only**, append `--exclude "<plan_path>"` (the plan path relative to the repo root, exactly as git prints it in `git status --porcelain`) to the `diff` command — the plan file is the reviser's one legitimate write, and every other status change must still trip the guard. No other dispatch site gets an `--exclude`: the read-only agents have no legitimate writes at all.
+
+**Fail-open on the guard's own failure.** If either `snapshot` or `diff` exits non-zero, or prints output that is not parseable JSON, that is a guard malfunction (a transient git index lock, an empty repo, a future change to `git worktree list --porcelain` output) — not evidence of a violation. Warn — `Warning: working-tree integrity guard failed (<error>); proceeding without this check for <agent-name>.` — and continue, the same fail-open pattern `resolve_model`/the estimator use elsewhere in this file. Do not abort the run over the guard's own failure.
+
+Otherwise, parse the printed JSON. If `"violated"` is `true`, **stop the run immediately** — do not read or act on the agent's returned output, do not proceed to the next phase, and do not attempt any automatic cleanup (the mutated git state may be the only record of what the rogue agent did; discarding it without the operator's own review risks destroying evidence or unrelated in-progress work). Print, substituting `<agent-name>` with the name(s) of the agent(s) just dispatched and `<reasons>` with the `reasons` array from the diff output, one per line:
+
+```
+Error: working-tree integrity violation after dispatching <agent-name>.
+<reasons>
+
+This agent is scoped to read-only/JSON output and has no legitimate reason
+to modify git state. This matches a known harness issue where declared
+`tools:` restrictions are not enforced for some subagent dispatches — see
+https://github.com/Lubricate-AI/claude-skills/issues/422.
+
+If you ran any `git` command yourself while this dispatch was in flight,
+the change(s) above may be yours, not the agent's — check your own shell
+history first. Otherwise, inspect the change(s) above (`git log`, `git
+worktree list`, `git branch`) before deciding how to proceed. Do not
+re-run until you have reviewed and cleaned up.
+```
+
+Emit a durable run-metrics record for this exit via "## Emit run metrics", `outcome = "integrity-violation"`, with `detail` extended by two fields: `violated_agent` (the `<agent-name>` value substituted above) and `integrity_reasons` (the `reasons` array from the diff output). This is not a pre-flight abort — by the time any of these five sites runs, Step 4 has already written `run.json` and incremented `agent_dispatches`, the same lifecycle point where the Step 6 gate's own `decompose-required` exit already emits a record. Silently dropping this one would make it the only terminal exit past Step 4 with no durable trace — on the one outcome this whole plan exists to make loud.
+
+This check runs regardless of `--dry-run`.
+
+---
+
 ## Step 6 — Change-size estimation & gate
 
 Step 6 runs unconditionally, regardless of `--dry-run` — the gate is evaluated before Phase 1, while `--dry-run` only changes what happens after Phase 3 (Phase 4 apply vs. dry-run exit). If the plan gates here, `decompose-required` takes precedence: the run stops before Phase 1 ever runs, so there is nothing left for `--dry-run` to affect and no conflict between the two outcomes.
@@ -211,6 +258,8 @@ Increment `agent_dispatches` by 1 before dispatching the estimator.
 
 Dispatch `adversarial-plan-review:estimator` as a **foreground** agent using model `models_resolved.estimator` (pass explicitly as the Agent tool's `model` parameter, resolved in Step 4 — the agent's frontmatter no longer declares a model).
 
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before this dispatch.
+
 Payload:
 
 ```json
@@ -220,6 +269,8 @@ Payload:
 ```
 
 Wait for the agent to return.
+
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before validating its output below; substitute `<agent-name>` = `estimator`.
 
 ### Estimator failure — fail open
 
@@ -310,6 +361,8 @@ Increment agent_dispatches by 1 before dispatching triage.
 
 Dispatch `adversarial-plan-review:reviewer-triage` as a **foreground** agent using model `models_resolved.triage` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before this dispatch.
+
 Pass to the agent exactly this input shape (per `reviewer-triage.md`):
 
 ```json
@@ -326,6 +379,8 @@ Pass to the agent exactly this input shape (per `reviewer-triage.md`):
 Do NOT pass `ticket_context` — the triage agent's input contract does not include it.
 
 Wait for the agent to return before proceeding.
+
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before storing its output below; substitute `<agent-name>` = `reviewer-triage`.
 
 Store the returned JSON as `triage_output`. If the agent returns no JSON or an error, warn and set `triage_output = null`:
 
@@ -374,6 +429,8 @@ Phase 2 / 4 — dispatching <N> specialist reviewer(s) in parallel: <list>. Wait
 ```
 
 Keep the literal `reviewer(s)` suffix regardless of `<N>`. Example with the default five reviewers: `Phase 2 / 4 — dispatching 5 specialist reviewer(s) in parallel: completeness, feasibility, alternatives, scope, risk. Waiting for results…`
+
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before dispatching this batch — once, covering all configured reviewers together, not once per reviewer. Batch-level (not per-reviewer) is a deliberate choice, not an oversight: these reviewers are dispatched together in parallel in one message so they run concurrently; bracketing each individually would require a separate sequential before/after Bash pair per reviewer, which would serialize dispatches that are supposed to run in parallel. The attribution loss this trades away is called out explicitly below.
 
 Reviewers and their agent names:
 
@@ -437,6 +494,8 @@ Do NOT include `prior_curated_issues_from_self` in any payload — this is a sin
 
 Wait for **all** parallel agents to return before proceeding to Phase 3.
 
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after all parallel agents return, before collecting their output below; substitute `<agent-name>` = the configured reviewer list (e.g. `completeness, feasibility, alternatives, scope, risk`). A batch-level violation cannot be attributed to a single reviewer — report the whole list; the operator narrows it down manually (`git log`, `git worktree list`) since the guard trades that precision for not serializing an otherwise-parallel phase (see the batch-level rationale at the dispatch step above).
+
 Collect each agent's returned JSON as `specialist_outputs[reviewer_name]`. Track which reviewers failed to return parseable JSON in a `skipped_reviewers` list:
 
 ```
@@ -463,6 +522,8 @@ Increment agent_dispatches by 1 before dispatching the meta-critic.
 
 Dispatch `adversarial-plan-review:meta-critic` as a **foreground** agent using model `models_resolved.meta_critic` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before this dispatch.
+
 Pass to the agent exactly this input shape (per `meta-critic.md`):
 
 ```json
@@ -487,6 +548,8 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
 `reviewer_outputs` is an **array** (one entry per reviewer that succeeded), not a map. Do NOT pass `ticket_context` — meta-critic's input contract does not include it.
 
 Wait for the agent to return before proceeding.
+
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before assigning IDs below; substitute `<agent-name>` = `meta-critic`.
 
 ### APR ID assignment
 
@@ -640,6 +703,8 @@ Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
 Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model `models_resolved.plan_reviser` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before this dispatch. plan-reviser's legitimate `Edit` of the plan file will show up in the guard's `git status --porcelain` fingerprint, so this is the one site whose `diff` command takes `--exclude "<plan_path>"` (see the guard section); every other mutation class (HEAD, branch, worktrees, any other file's status) still applies to it exactly like the read-only agents.
+
 Pass to the agent exactly this input shape (per `plan-reviser.md`):
 
 Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"apply"` at this point.
@@ -676,6 +741,8 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
 Construct `findings` from `ledger.json` records — include only the fields shown above (from `id` through `location`). Do not pass controller-only fields (`canonical_key`, `excerpt_fingerprint`, `status`, `first_seen_round`, `last_seen_round`).
 
 Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
+
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before the completeness check below; substitute `<agent-name>` = `plan-reviser`, and append `--exclude "<plan_path>"` to the `diff` command (this site's one legitimate write — see the guard section).
 
 ### Completeness check — fail-fast on missing verdicts
 
@@ -722,7 +789,7 @@ Then emit run metrics per "## Emit run metrics" (outcome = revised).
 
 ## Emit run metrics (durable log)
 
-This is a shared step invoked from all four terminal exits (see "Emit routing"
+This is a shared step invoked from all five terminal exits (see "Emit routing"
 below). It writes exactly one durable record per run to
 `adversarial-plan-review-log/<run_id>.json` (committed by default; opt out by
 gitignoring). Metrics-only; no plan content; never auto-committed.
@@ -738,7 +805,7 @@ Assemble the `detail` object from values already computed this run:
   `critical/high/medium/low/info` across curated issues (all `0` when none)
 - `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
   plan-reviser verdict counts when Phase 4 ran; otherwise `null`
-- `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`)
+- `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`; the one exception is `integrity-violation` fired at either of the two Step 6 estimator guard checks above (before-dispatch or after-return), where the gate hasn't been computed yet — absent/`null` there. `integrity-violation` fired at any of the other four guard sites is unaffected, since Step 6 always completes before those run)
 - `models_resolved` = the `models_resolved` object from `run.json`
 - `config_warnings` = the `config_warnings` list computed in Step 4's
   "### Resolve models" (`[]` if none)
@@ -754,6 +821,7 @@ Pick `outcome`:
 - `"dry-run"` — `--dry-run` exit after Phase 3
 - `"revised"` — Phase 4 completed
 - `"decompose-required"` — Step 6 gate halted the run before Phase 1
+- `"integrity-violation"` — a Working-tree integrity guard trip at any of the five dispatch sites (see "## Working-tree integrity guard")
 
 Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
 directory for this skill" absolute path from your runtime context header.
@@ -801,3 +869,8 @@ run.
   `verdicts = null`, `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, then stop.
 - **Phase 4 completion**: after printing the `## Plan Revision Summary`, emit
   with `outcome = "revised"`, `verdicts` from the verdict counts, then stop.
+- **Working-tree integrity violation** (any of the five guard sites): after
+  printing the `Error: working-tree integrity violation...` block, emit with
+  `outcome = "integrity-violation"`, `verdicts = null`, `issue_counts.total = 0`
+  (all severities `0`), `detail.violated_agent` and `detail.integrity_reasons`
+  set per "## Working-tree integrity guard" above, then stop.
