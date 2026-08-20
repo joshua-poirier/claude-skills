@@ -199,7 +199,7 @@ Run on every invocation (not just first), in case `.gitignore` was modified betw
 
 ## Working-tree integrity guard
 
-`estimator`, `reviewer-triage`, the five Phase 2 specialist reviewers, and `meta-critic` are `tools: Read`, JSON-in/JSON-out agents; `plan-reviser` is `tools: Read, Edit` scoped to the plan file only. None of them has any legitimate reason to run `git`, create a commit, or create a worktree. claude-skills#422 recorded two incidents where a dispatched agent of this shape ignored its declared `tools:` restriction, executed `git`/`pytest`, wrote and committed code, and created its own worktree and branch. This guard cannot prevent that harness-level failure, but it can detect it immediately after it happens, before the run trusts the agent's returned output or moves on to the next phase.
+`estimator`, `reviewer-triage`, the five Phase 2 specialist reviewers, and `meta-critic` are `tools: Read`, JSON-in/JSON-out agents; `plan-reviser` is `tools: Read, Edit` scoped to the plan file only. None of them has any legitimate reason to run `git`, create a commit, create a worktree, or write/stage files outside the gitignored `.adversarial-plan-review/` scratch directory (plan-reviser's single exception: the plan file itself). claude-skills#422 recorded two incidents where a dispatched agent of this shape ignored its declared `tools:` restriction, executed `git`/`pytest`, wrote and committed code, and created its own worktree and branch. This guard cannot prevent that harness-level failure, but it can detect it immediately after it happens, before the run trusts the agent's returned output or moves on to the next phase.
 
 Every dispatch of one of the agents named above (Step 6, Phase 1, the Phase 2 batch, Phase 3, Phase 4) is bracketed by this check. Substitute `<skill_base_dir>` with the "Base directory for this skill" absolute path from your runtime context header, same as elsewhere in this file.
 
@@ -215,6 +215,8 @@ python3 "<skill_base_dir>/../../scripts/integrity_guard.py" snapshot > .adversar
 python3 "<skill_base_dir>/../../scripts/integrity_guard.py" snapshot > .adversarial-plan-review/integrity-after.json
 python3 "<skill_base_dir>/../../scripts/integrity_guard.py" diff .adversarial-plan-review/integrity-before.json .adversarial-plan-review/integrity-after.json
 ```
+
+The guard fingerprints HEAD, the checked-out branch, the worktree list, and `git status --porcelain` — so it catches uncommitted writes and staged changes, not just commits and worktrees. At the Phase 4 plan-reviser site **only**, append `--exclude "<plan_path>"` (the plan path relative to the repo root, exactly as git prints it in `git status --porcelain`) to the `diff` command — the plan file is the reviser's one legitimate write, and every other status change must still trip the guard. No other dispatch site gets an `--exclude`: the read-only agents have no legitimate writes at all.
 
 **Fail-open on the guard's own failure.** If either `snapshot` or `diff` exits non-zero, or prints output that is not parseable JSON, that is a guard malfunction (a transient git index lock, an empty repo, a future change to `git worktree list --porcelain` output) — not evidence of a violation. Warn — `Warning: working-tree integrity guard failed (<error>); proceeding without this check for <agent-name>.` — and continue, the same fail-open pattern `resolve_model`/the estimator use elsewhere in this file. Do not abort the run over the guard's own failure.
 
@@ -701,7 +703,7 @@ Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
 Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model `models_resolved.plan_reviser` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
 
-Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before this dispatch. plan-reviser's legitimate `Edit` of the plan file does not touch git state, so this check applies to it exactly like the read-only agents.
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately before this dispatch. plan-reviser's legitimate `Edit` of the plan file will show up in the guard's `git status --porcelain` fingerprint, so this is the one site whose `diff` command takes `--exclude "<plan_path>"` (see the guard section); every other mutation class (HEAD, branch, worktrees, any other file's status) still applies to it exactly like the read-only agents.
 
 Pass to the agent exactly this input shape (per `plan-reviser.md`):
 
@@ -740,7 +742,7 @@ Construct `findings` from `ledger.json` records — include only the fields show
 
 Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
 
-Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before the completeness check below; substitute `<agent-name>` = `plan-reviser`.
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before the completeness check below; substitute `<agent-name>` = `plan-reviser`, and append `--exclude "<plan_path>"` to the `diff` command (this site's one legitimate write — see the guard section).
 
 ### Completeness check — fail-fast on missing verdicts
 

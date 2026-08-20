@@ -9,8 +9,13 @@ from integrity_guard import _sanitize, diff_git_state
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "integrity_guard.py"
 
 
-def _state(head="abc123", branch="main", worktrees=None):
-    return {"head": head, "branch": branch, "worktrees": worktrees or []}
+def _state(head="abc123", branch="main", worktrees=None, status=None):
+    return {
+        "head": head,
+        "branch": branch,
+        "worktrees": worktrees or [],
+        "status": status or [],
+    }
 
 
 def test_unchanged_state_is_not_violated() -> None:
@@ -49,11 +54,83 @@ def test_removed_worktree_alone_is_not_violated() -> None:
 def test_multiple_violations_all_reported() -> None:
     before = _state(head="abc123", branch="main", worktrees=["/repo"])
     after = _state(
-        head="def456", branch="rogue", worktrees=["/repo", "/repo/.worktrees/x"]
+        head="def456",
+        branch="rogue",
+        worktrees=["/repo", "/repo/.worktrees/x"],
+        status=["?? rogue.py"],
     )
     result = diff_git_state(before, after)
     assert result["violated"] is True
-    assert len(result["reasons"]) == 3
+    assert len(result["reasons"]) == 4
+
+
+def test_new_untracked_file_is_violated() -> None:
+    """A rogue agent writing files without committing (half of the mutation
+    classes #422's requirement names) must be caught by the status
+    fingerprint, not just commit/worktree-shaped mutations."""
+    result = diff_git_state(_state(), _state(status=["?? rogue.py"]))
+    assert result["violated"] is True
+    assert any("working-tree status changed" in r for r in result["reasons"])
+
+
+def test_staged_change_is_violated() -> None:
+    result = diff_git_state(
+        _state(status=[" M src/app.py"]), _state(status=["M  src/app.py"])
+    )
+    assert result["violated"] is True
+    assert any("working-tree status changed" in r for r in result["reasons"])
+
+
+def test_disappearing_status_line_is_violated() -> None:
+    """A rogue `git checkout -- <file>` / `git stash` destroying the
+    operator's uncommitted work removes status lines without adding any —
+    that must trip the guard too."""
+    result = diff_git_state(_state(status=[" M src/app.py"]), _state(status=[]))
+    assert result["violated"] is True
+    assert any("working-tree status changed" in r for r in result["reasons"])
+
+
+def test_excluded_path_status_change_is_not_violated() -> None:
+    """The plan file is the plan-reviser's one legitimate write — its status
+    change must not trip the guard when excluded at that dispatch site."""
+    result = diff_git_state(
+        _state(), _state(status=[" M docs/plan.md"]), exclude=("docs/plan.md",)
+    )
+    assert result == {"violated": False, "reasons": []}
+
+
+def test_exclude_does_not_mask_other_paths() -> None:
+    result = diff_git_state(
+        _state(),
+        _state(status=[" M docs/plan.md", "?? rogue.py"]),
+        exclude=("docs/plan.md",),
+    )
+    assert result["violated"] is True
+    assert any("rogue.py" in r for r in result["reasons"])
+
+
+def test_exclude_matches_rename_lines_on_either_side() -> None:
+    result = diff_git_state(
+        _state(),
+        _state(status=["R  docs/plan.md -> docs/plan-v2.md"]),
+        exclude=("docs/plan.md", "docs/plan-v2.md"),
+    )
+    assert result == {"violated": False, "reasons": []}
+
+
+def test_status_change_reason_is_sanitized() -> None:
+    result = diff_git_state(_state(), _state(status=["?? rogue\x1b[31m.py"]))
+    reason = next(r for r in result["reasons"] if "working-tree status" in r)
+    assert "\x1b" not in reason
+
+
+def test_head_move_reason_is_sanitized() -> None:
+    """In `diff` mode the snapshots are read from on-disk JSON a rogue agent
+    can forge — a forged `head` with control characters must not land
+    unsanitized in the terminal or the committed run-metrics log."""
+    result = diff_git_state(_state(head="abc123"), _state(head="def\x1b[31m456"))
+    reason = next(r for r in result["reasons"] if "HEAD moved" in r)
+    assert "\x1b" not in reason
 
 
 def test_branch_change_reason_strips_control_characters() -> None:
@@ -134,9 +211,98 @@ def test_main_snapshot_prints_valid_git_state_json(tmp_path: pathlib.Path) -> No
         check=True,
     )
     payload = json.loads(proc.stdout)
-    assert set(payload) == {"head", "branch", "worktrees"}
+    assert set(payload) == {"head", "branch", "worktrees", "status"}
     assert isinstance(payload["head"], str) and payload["head"]
     assert isinstance(payload["worktrees"], list)
+    assert isinstance(payload["status"], list)
+
+
+def test_main_snapshot_and_diff_catch_uncommitted_write_end_to_end(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Full CLI round-trip against a real repo: snapshot, write an untracked
+    file (the uncommitted-mutation class the status fingerprint exists to
+    catch), snapshot again, diff -> violated."""
+    _init_repo(tmp_path)
+    before = subprocess.run(
+        [sys.executable, str(SCRIPT), "snapshot"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    (tmp_path / "before.json").write_text(before)
+    (tmp_path / "rogue.py").write_text("print('rogue')\n")
+    after = subprocess.run(
+        [sys.executable, str(SCRIPT), "snapshot"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    (tmp_path / "after.json").write_text(after)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "diff",
+            str(tmp_path / "before.json"),
+            str(tmp_path / "after.json"),
+            "--exclude",
+            "before.json",
+            "--exclude",
+            "after.json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["violated"] is True
+    assert any("rogue.py" in r for r in payload["reasons"])
+
+
+def test_main_diff_exclude_without_value_exits_1(tmp_path: pathlib.Path) -> None:
+    before_path = tmp_path / "before.json"
+    after_path = tmp_path / "after.json"
+    before_path.write_text(json.dumps(_state()))
+    after_path.write_text(json.dumps(_state()))
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "diff",
+            str(before_path),
+            str(after_path),
+            "--exclude",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 1
+    assert "usage: integrity_guard.py" in proc.stderr
+
+
+def test_main_diff_with_snapshot_missing_status_key_fails_open(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A pre-status-fingerprint snapshot (no "status" key) raises KeyError
+    inside diff_git_state — the CLI must treat it as a guard malfunction
+    (fail open, exit 1), not a violation and not a crash."""
+    before_path = tmp_path / "before.json"
+    after_path = tmp_path / "after.json"
+    old_shape = {"head": "abc123", "branch": "main", "worktrees": []}
+    before_path.write_text(json.dumps(old_shape))
+    after_path.write_text(json.dumps(old_shape))
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "diff", str(before_path), str(after_path)],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 1
+    assert "integrity_guard diff failed" in proc.stderr
+    assert proc.stdout == ""
 
 
 def test_main_diff_prints_expected_json_for_real_snapshot_files(

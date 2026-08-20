@@ -25,10 +25,12 @@ class GitState(TypedDict):
     head: str
     branch: str
     worktrees: list[str]
+    status: list[str]
 
 
 def capture_git_state() -> GitState:
-    """Snapshot the repo's HEAD commit, checked-out branch, and worktree list.
+    """Snapshot the repo's HEAD commit, checked-out branch, worktree list,
+    and `git status --porcelain` output (staged/unstaged/untracked entries).
 
     Raises subprocess.CalledProcessError / FileNotFoundError / OSError on any
     git failure (empty repo, no git binary, transient index lock), and
@@ -51,17 +53,36 @@ def capture_git_state() -> GitState:
     worktrees = [
         line.split(" ", 1)[1] for line in worktree_lines if line.startswith("worktree ")
     ]
-    return {"head": head, "branch": branch, "worktrees": worktrees}
+    status = _git("status", "--porcelain").splitlines()
+    return {"head": head, "branch": branch, "worktrees": worktrees, "status": status}
 
 
-def diff_git_state(before: GitState, after: GitState) -> dict[str, object]:
+def _status_paths(line: str) -> list[str]:
+    """Extract the path component(s) of one `git status --porcelain` line
+    for exclusion matching: `XY PATH`, or `XY ORIG -> PATH` for renames.
+
+    ponytail: strips surrounding quotes but does not decode git's C-style
+    escape sequences (paths with quotes/backslashes/non-ASCII bytes), so an
+    `--exclude` for such a path may not match — that failure mode is
+    fail-closed (a spurious, operator-visible violation), never a bypass.
+    Upgrade path: full C-quote decoding if anyone ever names a plan file
+    that way.
+    """
+    body = line[3:]
+    parts = body.split(" -> ") if " -> " in body else [body]
+    return [p.strip('"') for p in parts]
+
+
+def diff_git_state(
+    before: GitState, after: GitState, exclude: tuple[str, ...] = ()
+) -> dict[str, object]:
     """Compare two capture_git_state() snapshots taken around one dispatch.
 
-    ponytail: catches history/structure mutations only (new commit, a
-    branch switch, a new worktree) — a rogue agent that writes or stages
-    files without committing is not caught. Upgrade path: also diff `git
-    status --porcelain`, excluding the plan file path at the plan-reviser
-    dispatch site (its one legitimate write).
+    `exclude` names working-tree paths (as git prints them, relative to the
+    repo root) whose status changes are legitimate and must not trip the
+    guard — the plan file at the plan-reviser dispatch site (its one
+    legitimate write). Exclusion applies only to the status fingerprint;
+    HEAD/branch/worktree mutations are never excludable.
 
     ponytail: this is a repo-wide snapshot with no attribution to the
     dispatched agent — an operator running `git` commands themselves while
@@ -93,7 +114,13 @@ def diff_git_state(before: GitState, after: GitState) -> dict[str, object]:
     """
     reasons: list[str] = []
     if before["head"] != after["head"]:
-        reasons.append(f"HEAD moved: {before['head']} -> {after['head']}")
+        # head is a hex SHA in the honest path, but in `diff` mode the
+        # snapshots are read from on-disk JSON the dispatched agent could
+        # forge (see the escape documented above) — sanitize like every
+        # other agent-influenced value embedded in `reasons`.
+        reasons.append(
+            f"HEAD moved: {_sanitize(before['head'])} -> {_sanitize(after['head'])}"
+        )
     if before["branch"] != after["branch"]:
         reasons.append(
             f"checked-out branch changed: {_sanitize(before['branch'])!r} -> "
@@ -103,6 +130,25 @@ def diff_git_state(before: GitState, after: GitState) -> dict[str, object]:
     if new_worktrees:
         reasons.append(
             f"new git worktree(s) created: {[_sanitize(w) for w in new_worktrees]}"
+        )
+    excluded = set(exclude)
+
+    def _keep(line: str) -> bool:
+        return not any(path in excluded for path in _status_paths(line))
+
+    before_status = {line for line in before["status"] if _keep(line)}
+    after_status = {line for line in after["status"] if _keep(line)}
+    appeared = sorted(after_status - before_status)
+    disappeared = sorted(before_status - after_status)
+    if appeared or disappeared:
+        # Disappearance matters too: a rogue `git checkout -- <file>` or
+        # `git stash` destroying the operator's uncommitted work removes
+        # status lines without adding any.
+        changes = [f"+{_sanitize(line)}" for line in appeared] + [
+            f"-{_sanitize(line)}" for line in disappeared
+        ]
+        reasons.append(
+            f"working-tree status changed (git status --porcelain): {changes}"
         )
     return {"violated": bool(reasons), "reasons": reasons}
 
@@ -136,10 +182,15 @@ def _sanitize(value: str, max_len: int = 200) -> str:
 
 if __name__ == "__main__":
     # `python3 integrity_guard.py snapshot` -> GitState JSON on stdout.
-    # `python3 integrity_guard.py diff <before.json> <after.json>` ->
-    # {"violated": bool, "reasons": [...]} JSON on stdout. Mirrors
-    # resolve_model.py's `__main__` convention so SKILL.md gets one copyable
-    # runnable command instead of an inline `python3 -c` heredoc.
+    # `python3 integrity_guard.py diff <before.json> <after.json>
+    #  [--exclude <path>]...` -> {"violated": bool, "reasons": [...]} JSON on
+    # stdout. Mirrors resolve_model.py's `__main__` convention so SKILL.md
+    # gets one copyable runnable command instead of an inline `python3 -c`
+    # heredoc.
+    USAGE = (
+        "usage: integrity_guard.py snapshot | "
+        "integrity_guard.py diff <before.json> <after.json> [--exclude <path>]..."
+    )
     if len(sys.argv) == 2 and sys.argv[1] == "snapshot":
         try:
             print(json.dumps(capture_git_state()))
@@ -153,13 +204,31 @@ if __name__ == "__main__":
             # text-mode decoding.
             print(f"integrity_guard snapshot failed: {exc}", file=sys.stderr)
             sys.exit(1)
-    elif len(sys.argv) == 4 and sys.argv[1] == "diff":
+    elif len(sys.argv) >= 4 and sys.argv[1] == "diff":
+        rest = sys.argv[2:]
+        positional: list[str] = []
+        excludes: list[str] = []
+        i = 0
+        while i < len(rest):
+            if rest[i] == "--exclude":
+                if i + 1 >= len(rest):
+                    print(USAGE, file=sys.stderr)
+                    sys.exit(1)
+                excludes.append(rest[i + 1])
+                i += 2
+            else:
+                positional.append(rest[i])
+                i += 1
+        if len(positional) != 2:
+            print(USAGE, file=sys.stderr)
+            sys.exit(1)
         try:
-            with open(sys.argv[2], encoding="utf-8") as f:
+            with open(positional[0], encoding="utf-8") as f:
                 before_state = json.load(f)
-            with open(sys.argv[3], encoding="utf-8") as f:
+            with open(positional[1], encoding="utf-8") as f:
                 after_state = json.load(f)
-            print(json.dumps(diff_git_state(before_state, after_state)))
+            result = diff_git_state(before_state, after_state, tuple(excludes))
+            print(json.dumps(result))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             # Same fail-open boundary as the snapshot branch above: a missing
             # or malformed snapshot file is a guard malfunction, not evidence
@@ -172,9 +241,5 @@ if __name__ == "__main__":
             print(f"integrity_guard diff failed: {exc}", file=sys.stderr)
             sys.exit(1)
     else:
-        print(
-            "usage: integrity_guard.py snapshot | "
-            "integrity_guard.py diff <before.json> <after.json>",
-            file=sys.stderr,
-        )
+        print(USAGE, file=sys.stderr)
         sys.exit(1)
