@@ -7,9 +7,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_MD = (
-    REPO_ROOT / "adversarial-plan-review" / "skills" / "adversarial-plan-review" / "SKILL.md"
+    REPO_ROOT
+    / "adversarial-plan-review"
+    / "skills"
+    / "adversarial-plan-review"
+    / "SKILL.md"
 )
-INTEGRITY_GUARD = REPO_ROOT / "adversarial-plan-review" / "scripts" / "integrity_guard.py"
+INTEGRITY_GUARD = (
+    REPO_ROOT / "adversarial-plan-review" / "scripts" / "integrity_guard.py"
+)
 
 GUARD_SECTION_HEADING = "## Working-tree integrity guard"
 GUARD_BACK_REFERENCE = "Apply the Working-tree integrity guard"
@@ -81,14 +87,35 @@ def test_skill_emits_run_metrics_on_integrity_violation() -> None:
     text = _read(SKILL_MD)
     guard_start = text.find(GUARD_SECTION_HEADING)
     next_heading = text.find("\n## ", guard_start + len(GUARD_SECTION_HEADING))
-    guard_body = text[guard_start:next_heading if next_heading != -1 else len(text)]
-    assert "integrity-violation" in guard_body, (
-        "the guard section must state its violation exit emits a run-metrics "
-        "record with outcome = 'integrity-violation' (issue #422)"
+    guard_body = text[guard_start : next_heading if next_heading != -1 else len(text)]
+    # A combined pattern, not two independent substring checks: a decoy
+    # sentence could keep both phrases present in guard_body without the
+    # guard actually emitting the record (e.g. "TODO: still need to route
+    # this through Emit run metrics for outcome integrity-violation, not
+    # wired yet"). Require the two phrases to co-occur within one sentence
+    # naming the causal relationship. Split on sentence boundaries (rather
+    # than a `[^.]*` gap, which matches across newlines/paragraphs and admits
+    # unrelated bullet points with no intervening period) and reject a
+    # sentence containing a negation between the two phrases, so a sentence
+    # that *denies* the wiring (e.g. "does NOT Emit run metrics with
+    # outcome = ...") cannot satisfy the assertion.
+    sentences = re.split(r"(?<=[.!?])\s+", guard_body)
+    negation = re.compile(
+        r"\b(not|never|doesn't|does not|won't|isn't)\b", re.IGNORECASE
     )
-    assert "Emit run metrics" in guard_body, (
-        "the guard section must route its violation exit through the "
-        "existing '## Emit run metrics' shared step (issue #422)"
+    phrase_pattern = re.compile(
+        r'Emit run metrics.*?outcome\s*=\s*"integrity-violation"'
+        r'|outcome\s*=\s*"integrity-violation".*?Emit run metrics'
+    )
+    matched = any(
+        phrase_pattern.search(sentence) and not negation.search(sentence)
+        for sentence in sentences
+    )
+    assert matched, (
+        "the guard section must state, in one sentence with no negation, "
+        "that its violation exit emits a run-metrics record with "
+        "outcome = 'integrity-violation' via the existing "
+        "'## Emit run metrics' shared step (issue #422)"
     )
 
 
