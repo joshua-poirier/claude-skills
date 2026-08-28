@@ -88,7 +88,12 @@ For each covered dispatch:
    Use a sub-second timestamp, not `date +%s` — `elapsed_s` is a float and
    whole-second resolution makes short dispatches (e.g. Phase 4's shim)
    read as 0s or 1s regardless of actual cost:
-   `START=$(python3 -c 'import time; print(time.time())')`. Measure the
+   `START=$(python3 -c 'import time; print(time.monotonic())')` — use
+   `time.monotonic()`, not `time.time()`: the wall clock is not guaranteed
+   monotonic (an NTP correction or manual clock change between the start
+   and end reads would otherwise yield a negative `elapsed_s`), while
+   `time.monotonic()` never runs backward and stays comparable across the
+   separate `python3` invocations used here on the same machine. Measure the
    prompt's byte length without ever writing it to disk — pipe it directly
    into `wc -c`, e.g. `PROMPT_BYTES=$(printf '%s' "$PROMPT" | wc -c)` —
    never a scratch file, since the prompt text can contain ticket/PR

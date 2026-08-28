@@ -70,11 +70,12 @@ def summarize(run_dir: str, context_dir: str = ".context") -> dict[str, Any]:
             if record.get("status") == "failure":
                 failure_count += 1
     context_path = pathlib.Path(context_dir)
-    working_set_bytes = sum(
-        (context_path / name).stat().st_size
-        for name in _ARTIFACT_FILENAMES
-        if (context_path / name).exists()
-    )
+    working_set_bytes = 0
+    for name in _ARTIFACT_FILENAMES:
+        try:
+            working_set_bytes += (context_path / name).stat().st_size
+        except FileNotFoundError:
+            continue
     return {
         "call_count": call_count,
         "failure_count": failure_count,
