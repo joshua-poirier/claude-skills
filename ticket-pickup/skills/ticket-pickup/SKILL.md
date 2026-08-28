@@ -60,7 +60,80 @@ Ensure origin is set to a GitHub remote, then retry.
 ```bash
 mkdir -p .context
 grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
+TICKET_ID_SAFE="<ticket>"
+case "$TICKET_ID_SAFE" in
+  *[!A-Za-z0-9_-]*) TICKET_ID_SAFE="unknown" ;;
+esac
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-ticket-${TICKET_ID_SAFE}-$$"
+mkdir -p ".context/runs/$RUN_ID"
 ```
+
+`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every telemetry call in Step 4 and the phases below. `.context/` is already gitignored, so `.context/runs/` needs no separate gitignore entry. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide; if `.context/runs/$RUN_ID` still somehow already exists, treat it as accumulation from a retried run rather than an error. `.context/runs/` grows by one directory per run with no pruning — accepted as a known limitation of this Wave-0 instrumentation ticket, not addressed here.
+
+---
+
+## Step 4 — Telemetry pattern
+
+Every sub-agent dispatch in Phases 1, 3 (archive only), 4, 5, and 6 is
+recorded the same way. Resolve the script's absolute path the same way
+Phase 5 resolves `auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`.
+Use the Read tool to confirm it exists before Phase 1's dispatch; if
+missing, this is a corrupted install — warn once and skip telemetry for the
+rest of the run rather than failing it (telemetry is instrumentation, never
+a gate).
+
+For each covered dispatch:
+
+1. Before dispatching, note the start time and the prompt's byte length.
+   Use a sub-second timestamp, not `date +%s` — `elapsed_s` is a float and
+   whole-second resolution makes short dispatches (e.g. Phase 4's shim)
+   read as 0s or 1s regardless of actual cost:
+   `START=$(python3 -c 'import time; print(time.time())')`. Measure the
+   prompt's byte length without ever writing it to disk — pipe it directly
+   into `wc -c`, e.g. `PROMPT_BYTES=$(printf '%s' "$PROMPT" | wc -c)` —
+   never a scratch file, since the prompt text can contain ticket/PR
+   content that must not persist on disk (or use the length of the fixed
+   instruction text for a phase, like Phase 4, that invokes a skill rather
+   than sending a novel prompt).
+2. After the dispatch returns, note the end time the same sub-second way.
+   For a dispatch that is backgrounded relative to the orchestrator (Phase
+   3's archive sub-agent; Phase 6's context builder and siblings 2a/2b),
+   capture the end timestamp when the background wait/completion
+   notification is observed, not when the initial dispatch call returns —
+   the latter is near-instantaneous and would record a meaningless
+   `elapsed_s` for exactly the long-running dispatches telemetry is meant
+   to characterise. Measure the output's byte length the same
+   pipe-to-`wc -c` way as the prompt — never a scratch file.
+3. Record the call — never pass the prompt or output text itself as an
+   argument, only their byte counts — and wrap it so a non-zero exit warns
+   and continues instead of failing the phase:
+
+```bash
+python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
+  --phase <phase-name> --purpose <purpose> --model <model-tier> \
+  --elapsed-s <end_time - start_time> \
+  --prompt-bytes <n> --output-bytes <n> \
+  --status success|failure \
+  || echo "Warning: telemetry record-call failed (continuing)"
+```
+
+Every `record-call` invocation elsewhere in this plan (Tasks 7, 9, 10, 11,
+12) follows this same `... || echo "Warning: ... (continuing)"` wrapped
+form even where a task's own snippet doesn't repeat it verbatim — telemetry
+is best-effort, mirroring the archive sub-agent's failure handling, and
+must never block or fail a phase.
+
+`--status` accepts `timeout` per `telemetry.py`'s schema (Task 1), but no
+dispatch point instrumented by this ticket produces it — every call site in
+Tasks 7, 9, 10, 11, and 12 emits only `success` or `failure`. `timeout` is
+reserved for a future ticket that adds dispatch-level timeout detection and
+is not detected or produced here.
+
+The working-set byte total (`ticket.md` + `implementation-plan.md` +
+`self-improvement.md`) is computed on demand, directly from their current
+on-disk sizes, when `summarize` runs for the terminal summary — there is no
+separate per-phase artifact-size recording step and no persisted artifacts
+file.
 
 ---
 
