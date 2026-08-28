@@ -450,8 +450,10 @@ iteration count so far and the script's JSON failure report).
 Wait for the sub-agent to return.
 
 Record telemetry per Step 4: `--phase phase5 --purpose loop-review --model
-fable` (or `opus` if Fable fell back). Status `success` if the sub-agent
-reported "converged", `failure` if it reported "aborted".
+fable` (or `opus` if the fable dispatch call above errored or was unavailable
+and opus was used instead). Status `success` if the sub-agent reported
+"converged", `failure` if it reported "aborted" or returned without a
+parseable "converged"/"aborted" report at all (error, timeout, or no report).
 
 **Progress signal:**
 
