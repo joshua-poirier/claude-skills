@@ -1,7 +1,9 @@
 import json
 import pathlib
 
-from telemetry import record_call
+from telemetry import record_call, summarize
+
+_ARTIFACT_FILENAMES = ("ticket.md", "implementation-plan.md", "self-improvement.md")
 
 
 def test_record_call_writes_one_jsonl_line(tmp_path: pathlib.Path) -> None:
@@ -68,3 +70,46 @@ def test_record_call_schema_has_no_content_fields(tmp_path: pathlib.Path) -> Non
         "output_bytes",
         "status",
     }
+
+
+def test_summarize_counts_calls_and_sums_artifact_sizes_on_disk(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    context_dir = tmp_path / "context"
+    context_dir.mkdir()
+    record_call(str(run_dir), "phase1", "ticket-read", "haiku", 1.0, 10, 10, "success")
+    record_call(str(run_dir), "phase3", "archive", "haiku", 2.0, 20, 20, "failure")
+    (context_dir / "ticket.md").write_text("x" * 100)
+    assert summarize(str(run_dir), str(context_dir)) == {
+        "call_count": 2,
+        "failure_count": 1,
+        "working_set_bytes": 100,
+    }
+
+
+def test_summarize_missing_run_dir_and_context_dir_returns_zeroes(tmp_path: pathlib.Path) -> None:
+    """The missing/failed-call case: a run that never recorded anything (e.g.
+    telemetry was unavailable for the whole run) must not raise — the
+    terminal summary always has a number to print."""
+    assert summarize(str(tmp_path / "never-created"), str(tmp_path / "never-created-ctx")) == {
+        "call_count": 0,
+        "failure_count": 0,
+        "working_set_bytes": 0,
+    }
+
+
+def test_summarize_ignores_blank_lines_in_metrics_file(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"status": "success"}) + "\n\n" + json.dumps({"status": "failure"}) + "\n"
+    )
+    result = summarize(str(run_dir), str(tmp_path / "no-context"))
+    assert result["call_count"] == 2
+    assert result["failure_count"] == 1
+
+
+def test_summarize_ignores_artifact_files_that_do_not_exist(tmp_path: pathlib.Path) -> None:
+    context_dir = tmp_path / "context"
+    context_dir.mkdir()
+    (context_dir / "ticket.md").write_text("abc")
+    assert summarize(str(tmp_path / "never-created"), str(context_dir))["working_set_bytes"] == 3
