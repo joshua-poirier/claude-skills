@@ -126,6 +126,11 @@ form even where a task's own snippet doesn't repeat it verbatim — telemetry
 is best-effort, mirroring the archive sub-agent's failure handling, and
 must never block or fail a phase.
 
+On any abort/failure path, recording the `failure` call is itself a step in
+that failure sequence and happens before the phase halts and surfaces its
+error to the user — never after, since nothing runs once the phase has
+stopped.
+
 `--status` accepts `timeout` per `telemetry.py`'s schema (Task 1), but no
 dispatch point instrumented by this ticket produces it — every call site in
 Tasks 7, 9, 10, 11, and 12 emits only `success` or `failure`. `timeout` is
