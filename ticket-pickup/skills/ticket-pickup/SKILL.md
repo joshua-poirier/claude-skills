@@ -131,7 +131,7 @@ that failure sequence and happens before the phase halts and surfaces its
 error to the user — never after, since nothing runs once the phase has
 stopped.
 
-`--status` accepts `timeout` per `telemetry.py`'s schema (Task 1), but no
+`--status` accepts `timeout` per `telemetry.py`'s schema, but no
 dispatch point instrumented by this ticket produces it — every call site in
 Tasks 7, 9, 10, 11, and 12 emits only `success` or `failure`. `timeout` is
 reserved for a future ticket that adds dispatch-level timeout detection and
@@ -198,7 +198,7 @@ Error: Phase 1 failed — .context/ticket.md was not written.
 
 Record telemetry per Step 4: `--phase phase1 --purpose ticket-read --model haiku`,
 status `success` (ticket.md was written) or `failure` (the abort above fired).
-`.context/ticket.md`'s size needs no separate recording — `summarize` (Task 3)
+`.context/ticket.md`'s size needs no separate recording — `summarize`
 reads it directly from disk at terminal-summary time.
 
 **Progress signal:**
@@ -1135,7 +1135,7 @@ checking 2b's outcome):
   own background wait errored, was cancelled, or otherwise failed to return.
 
 `.context/self-improvement.md`'s size needs no separate recording — like
-`ticket.md` and `implementation-plan.md`, `summarize` (Task 3) reads it
+`ticket.md` and `implementation-plan.md`, `summarize` reads it
 directly from disk, when present, at terminal-summary time.
 
 ---
@@ -1175,7 +1175,7 @@ python3 <telemetry_path> summarize --run-dir ".context/runs/$RUN_ID" --context-d
 ```
 
 `call_count`, `failure_count`, and `working_set_bytes` all come from this one
-JSON result (Task 3's `summarize`). If this call fails (telemetry unavailable
+JSON result (`summarize`). If this call fails (telemetry unavailable
 for the whole run), print `Telemetry: unavailable this run` instead of the
 two-line block above — never block or fail the run because the summary call
 failed.
