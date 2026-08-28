@@ -191,6 +191,11 @@ Wait for the sub-agent to return. Verify `.context/ticket.md` exists. If not, ab
 Error: Phase 1 failed — .context/ticket.md was not written.
 ```
 
+Record telemetry per Step 4: `--phase phase1 --purpose ticket-read --model haiku`,
+status `success` (ticket.md was written) or `failure` (the abort above fired).
+`.context/ticket.md`'s size needs no separate recording — `summarize` (Task 3)
+reads it directly from disk at terminal-summary time.
+
 **Progress signal:**
 ```
 Tickets saved to .context/ticket.md.
