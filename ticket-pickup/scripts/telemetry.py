@@ -63,7 +63,11 @@ def summarize(run_dir: str, context_dir: str = ".context") -> dict[str, Any]:
             if not line.strip():
                 continue
             call_count += 1
-            if json.loads(line).get("status") == "failure":
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if record.get("status") == "failure":
                 failure_count += 1
     context_path = pathlib.Path(context_dir)
     working_set_bytes = sum(

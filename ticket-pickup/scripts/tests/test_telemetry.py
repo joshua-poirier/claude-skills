@@ -72,7 +72,9 @@ def test_record_call_schema_has_no_content_fields(tmp_path: pathlib.Path) -> Non
     }
 
 
-def test_summarize_counts_calls_and_sums_artifact_sizes_on_disk(tmp_path: pathlib.Path) -> None:
+def test_summarize_counts_calls_and_sums_artifact_sizes_on_disk(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "run"
     context_dir = tmp_path / "context"
     context_dir.mkdir()
@@ -86,11 +88,15 @@ def test_summarize_counts_calls_and_sums_artifact_sizes_on_disk(tmp_path: pathli
     }
 
 
-def test_summarize_missing_run_dir_and_context_dir_returns_zeroes(tmp_path: pathlib.Path) -> None:
+def test_summarize_missing_run_dir_and_context_dir_returns_zeroes(
+    tmp_path: pathlib.Path,
+) -> None:
     """The missing/failed-call case: a run that never recorded anything (e.g.
     telemetry was unavailable for the whole run) must not raise — the
     terminal summary always has a number to print."""
-    assert summarize(str(tmp_path / "never-created"), str(tmp_path / "never-created-ctx")) == {
+    assert summarize(
+        str(tmp_path / "never-created"), str(tmp_path / "never-created-ctx")
+    ) == {
         "call_count": 0,
         "failure_count": 0,
         "working_set_bytes": 0,
@@ -101,15 +107,42 @@ def test_summarize_ignores_blank_lines_in_metrics_file(tmp_path: pathlib.Path) -
     run_dir = tmp_path / "run"
     run_dir.mkdir(parents=True)
     (run_dir / "metrics.jsonl").write_text(
-        json.dumps({"status": "success"}) + "\n\n" + json.dumps({"status": "failure"}) + "\n"
+        json.dumps({"status": "success"})
+        + "\n\n"
+        + json.dumps({"status": "failure"})
+        + "\n"
     )
     result = summarize(str(run_dir), str(tmp_path / "no-context"))
     assert result["call_count"] == 2
     assert result["failure_count"] == 1
 
 
-def test_summarize_ignores_artifact_files_that_do_not_exist(tmp_path: pathlib.Path) -> None:
+def test_summarize_skips_corrupted_line_but_still_counts_the_call(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A run killed/crashed mid-write leaves a truncated trailing JSON line.
+    That line was clearly an attempted call (it must count toward
+    call_count) but its status is unreadable, so it must not count toward
+    failure_count, and it must never raise."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "metrics.jsonl").write_text(
+        json.dumps({"status": "failure"}) + "\n" + '{"status": "fail'
+    )
+    result = summarize(str(run_dir), str(tmp_path / "no-context"))
+    assert result["call_count"] == 2
+    assert result["failure_count"] == 1
+
+
+def test_summarize_ignores_artifact_files_that_do_not_exist(
+    tmp_path: pathlib.Path,
+) -> None:
     context_dir = tmp_path / "context"
     context_dir.mkdir()
     (context_dir / "ticket.md").write_text("abc")
-    assert summarize(str(tmp_path / "never-created"), str(context_dir))["working_set_bytes"] == 3
+    assert (
+        summarize(str(tmp_path / "never-created"), str(context_dir))[
+            "working_set_bytes"
+        ]
+        == 3
+    )
