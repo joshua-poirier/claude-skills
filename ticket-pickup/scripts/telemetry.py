@@ -80,3 +80,54 @@ def summarize(run_dir: str, context_dir: str = ".context") -> dict[str, Any]:
         "failure_count": failure_count,
         "working_set_bytes": working_set_bytes,
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="telemetry")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_call = sub.add_parser("record-call")
+    p_call.add_argument("--run-dir", required=True)
+    p_call.add_argument("--phase", required=True)
+    p_call.add_argument("--purpose", required=True)
+    p_call.add_argument("--model", required=True)
+    p_call.add_argument("--elapsed-s", required=True, type=float)
+    p_call.add_argument("--prompt-bytes", required=True, type=int)
+    p_call.add_argument("--output-bytes", required=True, type=int)
+    p_call.add_argument("--status", required=True)
+
+    p_summary = sub.add_parser("summarize")
+    p_summary.add_argument("--run-dir", required=True)
+    p_summary.add_argument("--context-dir", default=".context")
+
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "record-call":
+            result = record_call(
+                args.run_dir,
+                args.phase,
+                args.purpose,
+                args.model,
+                args.elapsed_s,
+                args.prompt_bytes,
+                args.output_bytes,
+                args.status,
+            )
+        else:
+            result = summarize(args.run_dir, args.context_dir)
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors auto_commit.main
+        outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(outcome))
+        return 1
+
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())

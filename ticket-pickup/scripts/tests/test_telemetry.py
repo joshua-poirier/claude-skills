@@ -1,5 +1,7 @@
 import json
 import pathlib
+import subprocess
+import sys
 
 from telemetry import record_call, summarize
 
@@ -146,3 +148,81 @@ def test_summarize_ignores_artifact_files_that_do_not_exist(
         ]
         == 3
     )
+
+
+def _run_cli(
+    tmp_path: pathlib.Path, args: list[str]
+) -> subprocess.CompletedProcess[str]:
+    script = pathlib.Path(__file__).parent.parent / "telemetry.py"
+    return subprocess.run(
+        [sys.executable, str(script), *args],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_cli_record_call_exits_0_and_prints_record(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path,
+        [
+            "record-call",
+            "--run-dir",
+            "run",
+            "--phase",
+            "phase1",
+            "--purpose",
+            "ticket-read",
+            "--model",
+            "haiku",
+            "--elapsed-s",
+            "1.5",
+            "--prompt-bytes",
+            "10",
+            "--output-bytes",
+            "20",
+            "--status",
+            "success",
+        ],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["status"] == "success"
+
+
+def test_cli_record_call_invalid_status_fails_soft(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path,
+        [
+            "record-call",
+            "--run-dir",
+            "run",
+            "--phase",
+            "phase1",
+            "--purpose",
+            "x",
+            "--model",
+            "haiku",
+            "--elapsed-s",
+            "1.0",
+            "--prompt-bytes",
+            "1",
+            "--output-bytes",
+            "1",
+            "--status",
+            "bogus",
+        ],
+    )
+    assert result.returncode != 0
+    outcome = json.loads(result.stdout)
+    assert outcome["status"] == "failed"
+    assert "error" in outcome
+
+
+def test_cli_summarize_on_missing_run_dir(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(tmp_path, ["summarize", "--run-dir", "never-created"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout) == {
+        "call_count": 0,
+        "failure_count": 0,
+        "working_set_bytes": 0,
+    }
