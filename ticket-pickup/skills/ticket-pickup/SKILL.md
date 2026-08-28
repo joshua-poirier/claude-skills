@@ -1157,11 +1157,28 @@ Phases:
   Phase 5 — loop review (no medium+ issues)
   Phase 6 — acceptance criteria verified (+ improve-review issues filed, if requested)
 
+Telemetry:
+  Model calls         — <call_count> (<failure_count> failed)
+  Working-set (total) — <working_set_bytes> bytes (ticket.md + implementation-plan.md + self-improvement.md)
+
 Improve-review (only when --improve-review; see Phase 6 output above for issue URLs):
   Context builder          — written | failed
   Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
   Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
 ```
+
+The `Telemetry:` line is sourced from a single best-effort call right before
+printing this summary:
+
+```bash
+python3 <telemetry_path> summarize --run-dir ".context/runs/$RUN_ID" --context-dir .context
+```
+
+`call_count`, `failure_count`, and `working_set_bytes` all come from this one
+JSON result (Task 3's `summarize`). If this call fails (telemetry unavailable
+for the whole run), print `Telemetry: unavailable this run` instead of the
+two-line block above — never block or fail the run because the summary call
+failed.
 
 The `Improve-review` block above is emitted **only when `--improve-review` was
 passed**; omit it entirely otherwise. It is a terse roll-up of the outcomes the
