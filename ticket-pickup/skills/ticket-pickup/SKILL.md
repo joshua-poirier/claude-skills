@@ -1114,17 +1114,20 @@ context builder and siblings 2a/2b run in the background — time them per
 Step 4's backgrounded-dispatch note (end timestamp at background-wait
 return, not at dispatch time), and record each sequentially once its own
 wait returns so concurrent `record-call` invocations never overlap on
-metrics.jsonl:
+metrics.jsonl (this recording step happens after both siblings' waits above
+have already returned; it does not mean waiting on 2a's telemetry before
+checking 2b's outcome):
 - `--phase phase6 --purpose acceptance-criteria --model sonnet` — always.
   Status `success` if the sub-agent returned a report (regardless of
   whether individual acceptance criteria passed or failed), `failure` if
   the dispatch itself errored or never returned.
 - `--phase phase6 --purpose context-builder --model sonnet` — only if
   `--improve-review` was passed. Status `success` if
-  `.context/self-improvement.md` was written (regardless of whether it is a
-  full collation or one of the builder's own skip/failure marker lines —
-  the builder itself completed either way), `failure` if the builder's
-  background wait errored, was cancelled, or otherwise failed to return.
+  `.context/self-improvement.md` was written and is non-empty (a full
+  collation or one of the builder's own skip/failure marker lines both
+  count as success — the builder itself completed either way); `failure`
+  otherwise (the background wait errored, was cancelled, failed to return,
+  or the file was never written or was left truncated).
 - `--phase phase6 --purpose review-improvement-2a --model opus` and
   `--phase phase6 --purpose plan-review-improvement-2b --model opus` — only
   if their sibling actually ran (was not skipped because the builder failed
