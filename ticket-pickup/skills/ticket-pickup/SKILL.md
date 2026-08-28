@@ -449,6 +449,10 @@ iteration count so far and the script's JSON failure report).
 
 Wait for the sub-agent to return.
 
+Record telemetry per Step 4: `--phase phase5 --purpose loop-review --model
+fable` (or `opus` if Fable fell back). Status `success` if the sub-agent
+reported "converged", `failure` if it reported "aborted".
+
 **Progress signal:**
 
 If the sub-agent's report says the loop converged:
