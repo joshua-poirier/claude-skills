@@ -120,11 +120,11 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
   || echo "Warning: telemetry record-call failed (continuing)"
 ```
 
-Every `record-call` invocation elsewhere in this plan (Tasks 7, 9, 10, 11,
-12) follows this same `... || echo "Warning: ... (continuing)"` wrapped
-form even where a task's own snippet doesn't repeat it verbatim — telemetry
-is best-effort, mirroring the archive sub-agent's failure handling, and
-must never block or fail a phase.
+Every `record-call` invocation in Phases 1, 3, 4, 5, and 6 below follows
+this same `... || echo "Warning: ... (continuing)"` wrapped form even where
+a phase's own snippet doesn't repeat it verbatim — telemetry is
+best-effort, mirroring the archive sub-agent's failure handling, and must
+never block or fail a phase.
 
 On any abort/failure path, recording the `failure` call is itself a step in
 that failure sequence and happens before the phase halts and surfaces its
@@ -133,7 +133,7 @@ stopped.
 
 `--status` accepts `timeout` per `telemetry.py`'s schema, but no
 dispatch point instrumented by this ticket produces it — every call site in
-Tasks 7, 9, 10, 11, and 12 emits only `success` or `failure`. `timeout` is
+Phases 1, 3, 4, 5, and 6 emits only `success` or `failure`. `timeout` is
 reserved for a future ticket that adds dispatch-level timeout detection and
 is not detected or produced here.
 
