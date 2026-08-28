@@ -68,7 +68,7 @@ RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-ticket-${TICKET_ID_SAFE}-$$"
 mkdir -p ".context/runs/$RUN_ID"
 ```
 
-`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every telemetry call in Step 4 and the phases below. `.context/` is already gitignored, so `.context/runs/` needs no separate gitignore entry. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide; if `.context/runs/$RUN_ID` still somehow already exists, treat it as accumulation from a retried run rather than an error. `.context/runs/` grows by one directory per run with no pruning — accepted as a known limitation of this Wave-0 instrumentation ticket, not addressed here.
+`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every telemetry call in Step 4 and the phases below. `.context/` is already gitignored, so `.context/runs/` needs no separate gitignore entry. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide; if `.context/runs/$RUN_ID` still somehow already exists, treat it as accumulation from a retried run rather than an error. `.context/runs/` grows by one directory per run with no pruning — accepted as a known limitation of this Wave-0 instrumentation ticket, not addressed here. `RUN_ID` is computed once in Step 3 and held in the orchestrating agent's own context, not a persisted shell variable — shell state does not survive across separate tool invocations — so its literal computed value must be substituted into every subsequent command that references it, the same way `<ticket>`/`github_repo` are already handled elsewhere in this document.
 
 ---
 
@@ -102,7 +102,10 @@ For each covered dispatch:
    notification is observed, not when the initial dispatch call returns —
    the latter is near-instantaneous and would record a meaningless
    `elapsed_s` for exactly the long-running dispatches telemetry is meant
-   to characterise. Measure the output's byte length the same
+   to characterise. Compute `--elapsed-s` from the two sub-second float
+   timestamps with `python3`, the same idiom used for `PROMPT_BYTES`/
+   `OUTPUT_BYTES` below — plain `$(( ))` can't subtract floats:
+   `ELAPSED_S=$(python3 -c "print(${END} - ${START})")`. Measure the output's byte length the same
    pipe-to-`wc -c` way as the prompt — never a scratch file.
 3. Record the call — never pass the prompt or output text itself as an
    argument, only their byte counts — and wrap it so a non-zero exit warns
