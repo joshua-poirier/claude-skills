@@ -325,6 +325,15 @@ Once implementation completes, invoke `superpowers:finishing-a-development-branc
 
 Wait for the archive sub-agent to return after implementation completes. Log its result.
 
+Record telemetry per Step 4 for this dispatch only: `--phase phase3 --purpose archive
+--model haiku`, status `success` or `failure` matching the archive sub-agent's outcome.
+Since this dispatch runs in the background in parallel with implementation, capture the
+end timestamp when its result is observed here (at this wait point), not when it was
+originally dispatched, per Step 4's backgrounded-dispatch timing rule. The implementation
+dispatch above is explicitly out of scope for telemetry — it runs through
+`subagent-driven-development`'s own internal fan-out, which this ticket does not
+instrument (epic #427 non-goal).
+
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
 
 **Progress signal:**
