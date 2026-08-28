@@ -326,7 +326,9 @@ Once implementation completes, invoke `superpowers:finishing-a-development-branc
 Wait for the archive sub-agent to return after implementation completes. Log its result.
 
 Record telemetry per Step 4 for this dispatch only: `--phase phase3 --purpose archive
---model haiku`, status `success` or `failure` matching the archive sub-agent's outcome.
+--model haiku`, status `success` or `failure` matching the archive sub-agent's outcome:
+`success` if its returned output contains at least one posted comment URL, `failure`
+otherwise (errored, timed out, or returned without a URL).
 Since this dispatch runs in the background in parallel with implementation, capture the
 end timestamp when its result is observed here (at this wait point), not when it was
 originally dispatched, per Step 4's backgrounded-dispatch timing rule. The implementation
