@@ -1109,6 +1109,32 @@ If --improve-review was passed, print one line noting the context builder's
 outcome: whether .context/self-improvement.md was written successfully, or
 the "Warning: context builder failed..." message if it was not.
 
+Record telemetry per Step 4 for each sub-agent dispatched this phase. The
+context builder and siblings 2a/2b run in the background — time them per
+Step 4's backgrounded-dispatch note (end timestamp at background-wait
+return, not at dispatch time), and record each sequentially once its own
+wait returns so concurrent `record-call` invocations never overlap on
+metrics.jsonl:
+- `--phase phase6 --purpose acceptance-criteria --model sonnet` — always.
+  Status `success` if the sub-agent returned a report (regardless of
+  whether individual acceptance criteria passed or failed), `failure` if
+  the dispatch itself errored or never returned.
+- `--phase phase6 --purpose context-builder --model sonnet` — only if
+  `--improve-review` was passed. Status `success` if
+  `.context/self-improvement.md` was written (regardless of whether it is a
+  full collation or one of the builder's own skip/failure marker lines —
+  the builder itself completed either way), `failure` if the builder's
+  background wait errored, was cancelled, or otherwise failed to return.
+- `--phase phase6 --purpose review-improvement-2a --model opus` and
+  `--phase phase6 --purpose plan-review-improvement-2b --model opus` — only
+  if their sibling actually ran (was not skipped because the builder failed
+  or wrote a skip/failure marker). Status `success` unless that sibling's
+  own background wait errored, was cancelled, or otherwise failed to return.
+
+`.context/self-improvement.md`'s size needs no separate recording — like
+`ticket.md` and `implementation-plan.md`, `summarize` (Task 3) reads it
+directly from disk, when present, at terminal-summary time.
+
 ---
 
 ## Terminal summary
