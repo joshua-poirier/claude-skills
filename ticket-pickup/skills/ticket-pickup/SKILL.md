@@ -362,8 +362,9 @@ Note: the session model only runs the thin entry-point shim (argument parsing, b
 Record telemetry per Step 4 for this shim invocation: `--phase phase4 --purpose
 adversarial-review-shim --model haiku`. Since this phase invokes a skill rather
 than sending a novel prompt, use the fixed invocation line's byte length as
-`--prompt-bytes` and the shim's final printed completion text's byte length as
-`--output-bytes`. Status `success` if the `/adversarial-review` invocation
+`--prompt-bytes` and the byte length of whichever documented terminal output
+(per the status criterion below) the invocation reaches, as `--output-bytes`.
+Status `success` if the `/adversarial-review` invocation
 reaches any of its documented terminal outputs (its terminal summary, or a
 documented early-exit message such as an empty-diff, no-eligible-reviewers,
 or dry-run exit), `failure` if it raises an uncaught error, is interrupted,
