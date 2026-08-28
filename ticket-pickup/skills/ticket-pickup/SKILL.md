@@ -359,6 +359,17 @@ Wait for it to complete before proceeding.
 
 Note: the session model only runs the thin entry-point shim (argument parsing, base ref resolution, init). The adversarial-review skill manages its own model allocation internally for reviewers, meta-critic, and implementer — Haiku is sufficient for the shim.
 
+Record telemetry per Step 4 for this shim invocation: `--phase phase4 --purpose
+adversarial-review-shim --model haiku`. Since this phase invokes a skill rather
+than sending a novel prompt, use the fixed invocation line's byte length as
+`--prompt-bytes` and the shim's final printed completion text's byte length as
+`--output-bytes`. Status `success` if the adversarial-review skill completed
+and the shim printed its completion summary, `failure` if the shim errored or
+the skill was aborted before completion. This does NOT measure the
+adversarial-review skill's own internal reviewer/meta-critic/implementer
+dispatches — those are out of scope (the ticket covers the ticket-pickup shim
+call, not adversarial-review's internals).
+
 **Progress signal:**
 ```
 Adversarial review complete.
