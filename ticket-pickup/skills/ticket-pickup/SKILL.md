@@ -60,7 +60,93 @@ Ensure origin is set to a GitHub remote, then retry.
 ```bash
 mkdir -p .context
 grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
+TICKET_ID_SAFE="<ticket>"
+case "$TICKET_ID_SAFE" in
+  *[!A-Za-z0-9_-]*) TICKET_ID_SAFE="unknown" ;;
+esac
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-ticket-${TICKET_ID_SAFE}-$$"
+mkdir -p ".context/runs/$RUN_ID"
 ```
+
+`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every telemetry call in Step 4 and the phases below. `.context/` is already gitignored, so `.context/runs/` needs no separate gitignore entry. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide; if `.context/runs/$RUN_ID` still somehow already exists, treat it as accumulation from a retried run rather than an error. `.context/runs/` grows by one directory per run with no pruning — accepted as a known limitation of this Wave-0 instrumentation ticket, not addressed here. `RUN_ID` is computed once in Step 3 and held in the orchestrating agent's own context, not a persisted shell variable — shell state does not survive across separate tool invocations — so its literal computed value must be substituted into every subsequent command that references it, the same way `<ticket>`/`github_repo` are already handled elsewhere in this document.
+
+---
+
+## Step 4 — Telemetry pattern
+
+Every sub-agent dispatch in Phases 1, 3 (archive only), 4, 5, and 6 is
+recorded the same way. Resolve the script's absolute path the same way
+Phase 5 resolves `auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`.
+Use the Read tool to confirm it exists before Phase 1's dispatch; if
+missing, this is a corrupted install — warn once and skip telemetry for the
+rest of the run rather than failing it (telemetry is instrumentation, never
+a gate).
+
+For each covered dispatch:
+
+1. Before dispatching, note the start time and the prompt's byte length.
+   Use a sub-second timestamp, not `date +%s` — `elapsed_s` is a float and
+   whole-second resolution makes short dispatches (e.g. Phase 4's shim)
+   read as 0s or 1s regardless of actual cost:
+   `START=$(python3 -c 'import time; print(time.monotonic())')` — use
+   `time.monotonic()`, not `time.time()`: the wall clock is not guaranteed
+   monotonic (an NTP correction or manual clock change between the start
+   and end reads would otherwise yield a negative `elapsed_s`), while
+   `time.monotonic()` never runs backward and stays comparable across the
+   separate `python3` invocations used here on the same machine. Measure the
+   prompt's byte length without ever writing it to disk — pipe it directly
+   into `wc -c`, e.g. `PROMPT_BYTES=$(printf '%s' "$PROMPT" | wc -c)` —
+   never a scratch file, since the prompt text can contain ticket/PR
+   content that must not persist on disk (or use the length of the fixed
+   instruction text for a phase, like Phase 4, that invokes a skill rather
+   than sending a novel prompt).
+2. After the dispatch returns, note the end time the same sub-second way.
+   For a dispatch that is backgrounded relative to the orchestrator (Phase
+   3's archive sub-agent; Phase 6's context builder and siblings 2a/2b),
+   capture the end timestamp when the background wait/completion
+   notification is observed, not when the initial dispatch call returns —
+   the latter is near-instantaneous and would record a meaningless
+   `elapsed_s` for exactly the long-running dispatches telemetry is meant
+   to characterise. Compute `--elapsed-s` from the two sub-second float
+   timestamps with `python3`, the same idiom used for `PROMPT_BYTES`/
+   `OUTPUT_BYTES` below — plain `$(( ))` can't subtract floats:
+   `ELAPSED_S=$(python3 -c "print(${END} - ${START})")`. Measure the output's byte length the same
+   pipe-to-`wc -c` way as the prompt — never a scratch file.
+3. Record the call — never pass the prompt or output text itself as an
+   argument, only their byte counts — and wrap it so a non-zero exit warns
+   and continues instead of failing the phase:
+
+```bash
+python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
+  --phase <phase-name> --purpose <purpose> --model <model-tier> \
+  --elapsed-s <end_time - start_time> \
+  --prompt-bytes <n> --output-bytes <n> \
+  --status success|failure \
+  || echo "Warning: telemetry record-call failed (continuing)"
+```
+
+Every `record-call` invocation in Phases 1, 3, 4, 5, and 6 below follows
+this same `... || echo "Warning: ... (continuing)"` wrapped form even where
+a phase's own snippet doesn't repeat it verbatim — telemetry is
+best-effort, mirroring the archive sub-agent's failure handling, and must
+never block or fail a phase.
+
+On any abort/failure path, recording the `failure` call is itself a step in
+that failure sequence and happens before the phase halts and surfaces its
+error to the user — never after, since nothing runs once the phase has
+stopped.
+
+`--status` accepts `timeout` per `telemetry.py`'s schema, but no
+dispatch point instrumented by this ticket produces it — every call site in
+Phases 1, 3, 4, 5, and 6 emits only `success` or `failure`. `timeout` is
+reserved for a future ticket that adds dispatch-level timeout detection and
+is not detected or produced here.
+
+The working-set byte total (`ticket.md` + `implementation-plan.md` +
+`self-improvement.md`) is computed on demand, directly from their current
+on-disk sizes, when `summarize` runs for the terminal summary — there is no
+separate per-phase artifact-size recording step and no persisted artifacts
+file.
 
 ---
 
@@ -114,6 +200,11 @@ Wait for the sub-agent to return. Verify `.context/ticket.md` exists. If not, ab
 ```
 Error: Phase 1 failed — .context/ticket.md was not written.
 ```
+
+Record telemetry per Step 4: `--phase phase1 --purpose ticket-read --model haiku`,
+status `success` (ticket.md was written) or `failure` (the abort above fired).
+`.context/ticket.md`'s size needs no separate recording — `summarize`
+reads it directly from disk at terminal-summary time.
 
 **Progress signal:**
 ```
@@ -239,6 +330,17 @@ Once implementation completes, invoke `superpowers:finishing-a-development-branc
 
 Wait for the archive sub-agent to return after implementation completes. Log its result.
 
+Record telemetry per Step 4 for this dispatch only: `--phase phase3 --purpose archive
+--model haiku`, status `success` or `failure` matching the archive sub-agent's outcome:
+`success` if its returned output contains at least one posted comment URL, `failure`
+otherwise (errored, timed out, or returned without a URL).
+Since this dispatch runs in the background in parallel with implementation, capture the
+end timestamp when its result is observed here (at this wait point), not when it was
+originally dispatched, per Step 4's backgrounded-dispatch timing rule. The implementation
+dispatch above is explicitly out of scope for telemetry — it runs through
+`subagent-driven-development`'s own internal fan-out, which this ticket does not
+instrument (epic #427 non-goal).
+
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
 
 **Progress signal:**
@@ -261,6 +363,20 @@ Invoke the `adversarial-review:adversarial-review` skill in the current session.
 Wait for it to complete before proceeding.
 
 Note: the session model only runs the thin entry-point shim (argument parsing, base ref resolution, init). The adversarial-review skill manages its own model allocation internally for reviewers, meta-critic, and implementer — Haiku is sufficient for the shim.
+
+Record telemetry per Step 4 for this shim invocation: `--phase phase4 --purpose
+adversarial-review-shim --model haiku`. Since this phase invokes a skill rather
+than sending a novel prompt, use the fixed invocation line's byte length as
+`--prompt-bytes` and the byte length of whichever documented terminal output
+(per the status criterion below) the invocation reaches, as `--output-bytes`.
+Status `success` if the `/adversarial-review` invocation
+reaches any of its documented terminal outputs (its terminal summary, or a
+documented early-exit message such as an empty-diff, no-eligible-reviewers,
+or dry-run exit), `failure` if it raises an uncaught error, is interrupted,
+or never reaches a documented stopping point. This does NOT measure the
+adversarial-review skill's own internal reviewer/meta-critic/implementer
+dispatches — those are out of scope (the ticket covers the ticket-pickup shim
+call, not adversarial-review's internals).
 
 **Progress signal:**
 ```
@@ -337,6 +453,12 @@ iteration count so far and the script's JSON failure report).
 ```
 
 Wait for the sub-agent to return.
+
+Record telemetry per Step 4: `--phase phase5 --purpose loop-review --model
+fable` (or `opus` if the fable dispatch call above errored or was unavailable
+and opus was used instead). Status `success` if the sub-agent reported
+"converged", `failure` if it reported "aborted" or returned without a
+parseable "converged"/"aborted" report at all (error, timeout, or no report).
 
 **Progress signal:**
 
@@ -992,6 +1114,35 @@ If --improve-review was passed, print one line noting the context builder's
 outcome: whether .context/self-improvement.md was written successfully, or
 the "Warning: context builder failed..." message if it was not.
 
+Record telemetry per Step 4 for each sub-agent dispatched this phase. The
+context builder and siblings 2a/2b run in the background — time them per
+Step 4's backgrounded-dispatch note (end timestamp at background-wait
+return, not at dispatch time), and record each sequentially once its own
+wait returns so concurrent `record-call` invocations never overlap on
+metrics.jsonl (this recording step happens after both siblings' waits above
+have already returned; it does not mean waiting on 2a's telemetry before
+checking 2b's outcome):
+- `--phase phase6 --purpose acceptance-criteria --model sonnet` — always.
+  Status `success` if the sub-agent returned a report (regardless of
+  whether individual acceptance criteria passed or failed), `failure` if
+  the dispatch itself errored or never returned.
+- `--phase phase6 --purpose context-builder --model sonnet` — only if
+  `--improve-review` was passed. Status `success` if
+  `.context/self-improvement.md` was written and is non-empty (a full
+  collation or one of the builder's own skip/failure marker lines both
+  count as success — the builder itself completed either way); `failure`
+  otherwise (the background wait errored, was cancelled, failed to return,
+  or the file was never written or was left truncated).
+- `--phase phase6 --purpose review-improvement-2a --model opus` and
+  `--phase phase6 --purpose plan-review-improvement-2b --model opus` — only
+  if their sibling actually ran (was not skipped because the builder failed
+  or wrote a skip/failure marker). Status `success` unless that sibling's
+  own background wait errored, was cancelled, or otherwise failed to return.
+
+`.context/self-improvement.md`'s size needs no separate recording — like
+`ticket.md` and `implementation-plan.md`, `summarize` reads it
+directly from disk, when present, at terminal-summary time.
+
 ---
 
 ## Terminal summary
@@ -1011,11 +1162,28 @@ Phases:
   Phase 5 — loop review (no medium+ issues)
   Phase 6 — acceptance criteria verified (+ improve-review issues filed, if requested)
 
+Telemetry:
+  Model calls         — <call_count> (<failure_count> failed)
+  Working-set (total) — <working_set_bytes> bytes (ticket.md + implementation-plan.md + self-improvement.md)
+
 Improve-review (only when --improve-review; see Phase 6 output above for issue URLs):
   Context builder          — written | failed
   Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
   Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
 ```
+
+The `Telemetry:` line is sourced from a single best-effort call right before
+printing this summary:
+
+```bash
+python3 <telemetry_path> summarize --run-dir ".context/runs/$RUN_ID" --context-dir .context
+```
+
+`call_count`, `failure_count`, and `working_set_bytes` all come from this one
+JSON result (`summarize`). If this call fails (telemetry unavailable
+for the whole run), print `Telemetry: unavailable this run` instead of the
+two-line block above — never block or fail the run because the summary call
+failed.
 
 The `Improve-review` block above is emitted **only when `--improve-review` was
 passed**; omit it entirely otherwise. It is a terse roll-up of the outcomes the
