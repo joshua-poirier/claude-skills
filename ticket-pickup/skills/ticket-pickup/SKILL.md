@@ -511,6 +511,24 @@ placeholder in the prompt below — the sub-agent has no skill base-directory
 context of its own, and a path relative to the target repo only resolves when
 the target repo is claude-skills itself.
 
+Refresh `base_sha` before recording `phase5` as started. The `BASE_SHA`
+captured back in Step 3 is stale by now — Phase 3's implementation
+commit+push (and Phase 4) have already moved HEAD well past it — so
+comparing a future `find-resumable` call's freshly-computed HEAD against
+that Step-3-time value would (almost) never match. Recompute it fresh here,
+right before Phase 5 starts, and overwrite the stored value so it reflects
+"the git state Phase 5 started from": a later resume attempt's comparison
+then only fails on drift that happened *after* the abort — e.g. a manual
+rebase/reset/checkout — not on this run's own expected Phase 3/4 commits
+(best-effort, warn-and-continue):
+
+```bash
+BASE_SHA="$(git rev-parse HEAD)"
+python3 <run_state_path> update-base-sha --run-dir ".context/runs/$RUN_ID" \
+  --base-sha "$BASE_SHA" \
+  || echo "Warning: run_state update-base-sha failed (continuing)"
+```
+
 Record run state as started, before dispatching the loop sub-agent
 (best-effort, warn-and-continue):
 

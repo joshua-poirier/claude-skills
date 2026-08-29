@@ -83,6 +83,23 @@ def update_phase(run_dir: str, phase: str, status: str) -> dict[str, Any]:
     return record
 
 
+def update_base_sha(run_dir: str, base_sha: str) -> dict[str, Any]:
+    """Overwrite run.json's base_sha. Phase 3 (implementation commit+push)
+    and Phase 4 always run before Phase 5, so by the time Phase 5 starts,
+    HEAD has already moved past the base_sha init_run captured back in Step
+    3 — comparing a future find-resumable call's freshly-computed HEAD
+    against that stale value would (almost) never match. Called right
+    before Phase 5 dispatches, with a freshly recomputed base_sha, so the
+    stored value instead reflects "the git state Phase 5 started from":
+    a later find-resumable comparison then only fails on drift that
+    happened *after* the abort (e.g. a manual rebase/reset/checkout), which
+    is exactly the drift it's meant to guard against."""
+    record = _read_run(run_dir)
+    record["base_sha"] = base_sha
+    _write_run(run_dir, record)
+    return record
+
+
 def _hash_file(path: str) -> str:
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
@@ -126,11 +143,16 @@ def find_resumable_run(context_dir: str, ticket: int, base_sha: str) -> dict[str
     version matches, phase5 recorded as `started` (dispatched but the
     process died before a terminal status was written — covers hard aborts:
     crash, context-limit, user interruption) or `failure` (a clean abort the
-    sub-agent itself reported), base SHA unchanged since the run started
-    (guards against `git checkout`/reset/rebase moving HEAD between
-    invocations — `.context/` is gitignored so it survives such moves), and
-    every artifact Phases 1-2 must have produced is present with a hash that
-    still matches the file on disk. `epic` is stored as metadata only and is
+    sub-agent itself reported), base SHA unchanged since the run started,
+    and every artifact Phases 1-2 must have produced is present with a hash
+    that still matches the file on disk. `base_sha` here is not the SHA
+    init_run captured — the orchestrator overwrites it via update_base_sha
+    immediately before Phase 5 dispatches, once Phase 3's implementation
+    commit+push (and Phase 4) have already run, so it reflects the git
+    state Phase 5 itself started from. Comparing against that refreshed
+    value means this check only fails on drift that happened *after* the
+    abort — e.g. a manual `git checkout`/reset/rebase between the abort and
+    the resume attempt — not on the run's own expected Phase 3/4 commits. `epic` is stored as metadata only and is
     not part of this match — a ticket's epic assignment doesn't change
     mid-flight the way git/artifact state can.
 
@@ -189,6 +211,10 @@ def main(argv: list[str] | None = None) -> int:
     p_phase.add_argument("--phase", required=True)
     p_phase.add_argument("--status", required=True)
 
+    p_base_sha = sub.add_parser("update-base-sha")
+    p_base_sha.add_argument("--run-dir", required=True)
+    p_base_sha.add_argument("--base-sha", required=True)
+
     p_hash = sub.add_parser("record-artifact-hash")
     p_hash.add_argument("--run-dir", required=True)
     p_hash.add_argument("--name", required=True)
@@ -206,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
             result = init_run(args.run_dir, args.source, args.ticket, args.epic, args.base_sha)
         elif args.command == "update-phase":
             result = update_phase(args.run_dir, args.phase, args.status)
+        elif args.command == "update-base-sha":
+            result = update_base_sha(args.run_dir, args.base_sha)
         elif args.command == "record-artifact-hash":
             result = record_artifact_hash(args.run_dir, args.name, args.path)
         else:  # find-resumable

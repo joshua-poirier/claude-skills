@@ -11,6 +11,7 @@ from run_state import (
     find_resumable_run,
     init_run,
     record_artifact_hash,
+    update_base_sha,
     update_phase,
 )
 
@@ -97,6 +98,23 @@ def test_update_phase_rejects_invalid_status(tmp_path: pathlib.Path) -> None:
     init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
     with pytest.raises(ValueError, match="status"):
         update_phase(str(run_dir), "phase1", "bogus")
+
+
+def test_update_base_sha_overwrites_value(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    record = update_base_sha(str(run_dir), "def456")
+    assert record["base_sha"] == "def456"
+
+
+def test_update_base_sha_preserves_other_fields(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, 427, "abc123")
+    update_phase(str(run_dir), "phase1", "success")
+    record = update_base_sha(str(run_dir), "def456")
+    assert record["ticket"] == 429
+    assert record["epic"] == 427
+    assert record["phase_state"] == {"phase1": "success"}
 
 
 def test_record_artifact_hash_stores_sha256_of_file_contents(tmp_path: pathlib.Path) -> None:
@@ -284,6 +302,33 @@ def test_cli_update_phase_invalid_status_fails_soft(tmp_path: pathlib.Path) -> N
     assert result.returncode != 0
     outcome = json.loads(result.stdout)
     assert outcome["status"] == "failed"
+
+
+def test_cli_update_base_sha(tmp_path: pathlib.Path) -> None:
+    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
+    result = _run_cli(tmp_path, ["update-base-sha", "--run-dir", "run", "--base-sha", "y"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["base_sha"] == "y"
+
+
+def test_find_resumable_run_matches_refreshed_base_sha_not_init_time_one(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Regression: init_run captures base_sha at Step-3 time, but Phase 3/4
+    commits move HEAD before Phase 5 ever runs. The orchestrator must
+    refresh base_sha via update_base_sha right before Phase 5 dispatches,
+    so a later find-resumable call (comparing against HEAD at resume time)
+    can actually match — comparing against the stale init-time SHA would
+    (almost) never succeed."""
+    run_dir = _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
+    # _make_aborted_run left base_sha at its init-time value (_BASE_SHA).
+    # Simulate Phase 3/4 having moved HEAD before Phase 5 started, and the
+    # orchestrator refreshing base_sha immediately before dispatch.
+    update_base_sha(str(run_dir), "phase5-start-sha")
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    found = find_resumable_run(str(tmp_path), 429, "phase5-start-sha")
+    assert found is not None
+    assert found["run_dir"] == str(run_dir)
 
 
 def test_cli_record_artifact_hash(tmp_path: pathlib.Path) -> None:
