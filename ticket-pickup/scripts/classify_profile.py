@@ -97,9 +97,7 @@ def classify(ticket_text: str, full_review: bool = False) -> dict[str, Any]:
     text = ticket_text.lower()
     for profile in _PRIORITY:
         hits = [
-            kw
-            for kw in _KEYWORDS[profile]
-            if re.search(rf"\b{re.escape(kw)}\b", text)
+            kw for kw in _KEYWORDS[profile] if re.search(rf"\b{re.escape(kw)}\b", text)
         ]
         if hits:
             return {
@@ -111,7 +109,7 @@ def classify(ticket_text: str, full_review: bool = False) -> dict[str, Any]:
     return {
         "profile": "standard",
         "reviewers": PROFILES["standard"],
-        "rationale": "no elevated-risk signal found in ticket text — using default profile",
+        "rationale": "no elevated-risk signal in ticket text — using default profile",
     }
 
 

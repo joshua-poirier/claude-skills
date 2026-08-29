@@ -11,7 +11,7 @@ def test_classify_standard_when_no_keywords_match() -> None:
     assert result == {
         "profile": "standard",
         "reviewers": PROFILES["standard"],
-        "rationale": "no elevated-risk signal found in ticket text — using default profile",
+        "rationale": "no elevated-risk signal in ticket text — using default profile",
     }
 
 
@@ -52,7 +52,7 @@ def test_classify_priority_architecture_wins_over_data_security() -> None:
 
 
 def test_classify_standard_ignores_auth_substring_in_author() -> None:
-    """"auth" must not match inside "author" — plain substring containment
+    """ "auth" must not match inside "author" — plain substring containment
     would misclassify this as data-security."""
     result = classify("Add an author bio field to blog posts.")
     assert result["profile"] == "standard"
