@@ -277,6 +277,23 @@ status `success` (ticket.md was written) or `failure` (the abort above fired).
 `.context/ticket.md`'s size needs no separate recording — `summarize`
 reads it directly from disk at terminal-summary time.
 
+Record run state (best-effort, same posture as telemetry — warn and
+continue on failure, never block the phase):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase1 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+  --name ticket.md --path .context/ticket.md \
+  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+```
+
+Use the same `success`/`failure` value already determined for the telemetry
+call above — do not re-derive it. Skip the `record-artifact-hash` call
+entirely if the phase failed (`.context/ticket.md` was never written, so
+there is nothing to hash).
+
 **Progress signal:**
 ```
 Tickets saved to .context/ticket.md.
