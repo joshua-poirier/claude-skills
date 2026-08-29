@@ -58,6 +58,46 @@ def test_classify_standard_ignores_auth_substring_in_author() -> None:
     assert result["profile"] == "standard"
 
 
+def test_classify_data_security_on_authentication_derived_form() -> None:
+    result = classify("Add authentication to the login flow.")
+    assert result["profile"] == "data-security"
+
+
+def test_classify_data_security_on_unauthorized_derived_form() -> None:
+    result = classify("Block unauthorized requests to the admin API.")
+    assert result["profile"] == "data-security"
+
+
+def test_classify_data_security_on_plural_credentials() -> None:
+    result = classify("Store AWS credentials securely in the vault.")
+    assert result["profile"] == "data-security"
+
+
+def test_classify_data_security_on_plural_permissions() -> None:
+    result = classify("Update permissions for the admin role.")
+    assert result["profile"] == "data-security"
+
+
+def test_classify_data_security_on_encrypted_derived_form() -> None:
+    result = classify("Ensure data is encrypted at rest.")
+    assert result["profile"] == "data-security"
+
+
+def test_classify_cross_service_on_plural_microservices() -> None:
+    result = classify("Notify all microservices about the new event.")
+    assert result["profile"] == "cross-service"
+
+
+def test_classify_cross_service_on_plural_downstream_services() -> None:
+    result = classify("This change affects multiple downstream services.")
+    assert result["profile"] == "cross-service"
+
+
+def test_classify_architecture_on_major_refactoring_gerund_form() -> None:
+    result = classify("Major refactoring of the ingestion layer is required.")
+    assert result["profile"] == "architecture"
+
+
 def test_classify_empty_text_fails_safe_to_architecture() -> None:
     result = classify("")
     assert result["profile"] == "architecture"
