@@ -97,3 +97,75 @@ def record_artifact_hash(run_dir: str, name: str, path: str) -> dict[str, Any]:
     record["artifact_hashes"][name] = digest
     _write_run(run_dir, record)
     return record
+
+
+_REQUIRED_RESUME_ARTIFACTS = ("ticket.md", "implementation-plan.md")
+
+
+def _artifact_hashes_match(context_dir: str, artifact_hashes: dict[str, str]) -> bool:
+    """True only if every artifact Phases 1-2 must have produced is present
+    in artifact_hashes with a hash that still matches the file on disk. An
+    empty or partial map (e.g. record-artifact-hash silently failed) is a
+    mismatch, not a vacuous pass — resuming must skip Phases 1-4 only when
+    their output is provably unchanged, never just because there's nothing
+    on record to contradict."""
+    if not all(name in artifact_hashes for name in _REQUIRED_RESUME_ARTIFACTS):
+        return False
+    for name, expected_hash in artifact_hashes.items():
+        path = pathlib.Path(context_dir) / name
+        if not path.exists():
+            return False
+        if _hash_file(str(path)) != expected_hash:
+            return False
+    return True
+
+
+def find_resumable_run(context_dir: str, ticket: int, base_sha: str) -> dict[str, Any] | None:
+    """Find the most recent run dir under context_dir/runs/ that is safe to
+    resume for `ticket` at the current `base_sha`: same ticket, schema
+    version matches, phase5 recorded as `started` (dispatched but the
+    process died before a terminal status was written — covers hard aborts:
+    crash, context-limit, user interruption) or `failure` (a clean abort the
+    sub-agent itself reported), base SHA unchanged since the run started
+    (guards against `git checkout`/reset/rebase moving HEAD between
+    invocations — `.context/` is gitignored so it survives such moves), and
+    every artifact Phases 1-2 must have produced is present with a hash that
+    still matches the file on disk. `epic` is stored as metadata only and is
+    not part of this match — a ticket's epic assignment doesn't change
+    mid-flight the way git/artifact state can.
+
+    The ticket check runs before every other check, so a run dir for a
+    different ticket is never even inspected for staleness by this
+    invocation — it isn't stale, it's just not this run's to touch. Any
+    candidate that fails a check (wrong ticket, schema mismatch, corrupt
+    JSON, wrong phase5 status, base SHA drift, artifact drift) is left in
+    place, untouched — this function never mutates the filesystem; "fail
+    safely" is the whole mechanism, there is no separate quarantine step."""
+    runs_dir = pathlib.Path(context_dir) / "runs"
+    if not runs_dir.exists():
+        return None
+    candidates = sorted(
+        (d for d in runs_dir.iterdir() if d.is_dir()),
+        key=lambda d: d.name,
+        reverse=True,
+    )
+    for candidate in candidates:
+        run_json = candidate / _RUN_JSON_FILENAME
+        if not run_json.exists():
+            continue
+        try:
+            data = json.loads(run_json.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if data.get("ticket") != ticket:
+            continue
+        if data.get("schema_version") != SCHEMA_VERSION:
+            continue
+        if data.get("phase_state", {}).get("phase5") not in ("started", "failure"):
+            continue
+        if data.get("base_sha") != base_sha:
+            continue
+        if not _artifact_hashes_match(context_dir, data.get("artifact_hashes", {})):
+            continue
+        return {**data, "run_dir": str(candidate)}
+    return None

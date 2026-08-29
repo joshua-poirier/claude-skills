@@ -4,7 +4,34 @@ import pathlib
 
 import pytest
 
-from run_state import SCHEMA_VERSION, init_run, record_artifact_hash, update_phase
+from run_state import (
+    SCHEMA_VERSION,
+    find_resumable_run,
+    init_run,
+    record_artifact_hash,
+    update_phase,
+)
+
+_BASE_SHA = "abc123"
+
+
+def _make_aborted_run(
+    context_dir: pathlib.Path, run_id: str, ticket: int, phase5_status: str = "failure"
+) -> pathlib.Path:
+    """A run dir in the shape find_resumable_run expects to resume: ticket.md
+    and implementation-plan.md written and hashed, then Phase 5 recorded as
+    `phase5_status` (default "failure" — a clean abort; pass "started" to
+    simulate a hard abort that never reached a terminal status)."""
+    run_dir = context_dir / "runs" / run_id
+    init_run(str(run_dir), "ticket-pickup", ticket, None, _BASE_SHA)
+    ticket_md = context_dir / "ticket.md"
+    ticket_md.write_text("ticket body")
+    record_artifact_hash(str(run_dir), "ticket.md", str(ticket_md))
+    plan_md = context_dir / "implementation-plan.md"
+    plan_md.write_text("plan body")
+    record_artifact_hash(str(run_dir), "implementation-plan.md", str(plan_md))
+    update_phase(str(run_dir), "phase5", phase5_status)
+    return run_dir
 
 
 def test_init_run_writes_run_json_with_all_required_fields(tmp_path: pathlib.Path) -> None:
@@ -96,3 +123,118 @@ def test_record_artifact_hash_missing_file_raises(tmp_path: pathlib.Path) -> Non
     init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
     with pytest.raises(FileNotFoundError):
         record_artifact_hash(str(run_dir), "ticket.md", str(tmp_path / "missing.md"))
+
+
+def test_find_resumable_run_returns_none_when_runs_dir_missing(tmp_path: pathlib.Path) -> None:
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+
+
+def test_find_resumable_run_finds_aborted_run_for_matching_ticket(tmp_path: pathlib.Path) -> None:
+    run_dir = _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
+    found = find_resumable_run(str(tmp_path), 429, _BASE_SHA)
+    assert found is not None
+    assert found["run_dir"] == str(run_dir)
+    assert found["ticket"] == 429
+
+
+def test_find_resumable_run_resumable_when_phase5_started_not_just_failure(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A hard abort (crash/context-limit/interrupt) only ever leaves phase5
+    as "started" — the process dies before the terminal update_phase call
+    that would write "failure". This must still be resumable."""
+    run_dir = _make_aborted_run(
+        tmp_path, "20260101T000000Z-ticket-429-1", 429, phase5_status="started"
+    )
+    found = find_resumable_run(str(tmp_path), 429, _BASE_SHA)
+    assert found is not None
+    assert found["run_dir"] == str(run_dir)
+
+
+def test_find_resumable_run_ignores_unrelated_ticket(tmp_path: pathlib.Path) -> None:
+    _make_aborted_run(tmp_path, "20260101T000000Z-ticket-999-1", 999)
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+
+
+def test_find_resumable_run_ignores_run_that_did_not_abort_at_phase5(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
+    init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
+    update_phase(str(run_dir), "phase1", "success")
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+
+
+def test_find_resumable_run_picks_the_most_recent_candidate(tmp_path: pathlib.Path) -> None:
+    _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
+    newer = _make_aborted_run(tmp_path, "20260102T000000Z-ticket-429-2", 429)
+    found = find_resumable_run(str(tmp_path), 429, _BASE_SHA)
+    assert found["run_dir"] == str(newer)
+
+
+def test_find_resumable_run_ignores_corrupt_run_json(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text("{not json")
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    assert run_dir.exists()  # left in place, never moved or deleted
+
+
+def test_find_resumable_run_ignores_schema_version_mismatch(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
+    init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
+    data = json.loads((run_dir / "run.json").read_text())
+    data["schema_version"] = 999
+    (run_dir / "run.json").write_text(json.dumps(data))
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    assert run_dir.exists()
+
+
+def test_find_resumable_run_schema_mismatch_on_other_ticket_leaves_it_untouched(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Regression: the ticket check must run before the schema-version check.
+    A schema bump must not cause an unrelated ticket's run dir to even be
+    evaluated for staleness by this invocation."""
+    run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-999-1"
+    init_run(str(run_dir), "ticket-pickup", 999, None, _BASE_SHA)
+    data = json.loads((run_dir / "run.json").read_text())
+    data["schema_version"] = 999
+    (run_dir / "run.json").write_text(json.dumps(data))
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    assert run_dir.exists()
+
+
+def test_find_resumable_run_ignores_when_artifact_changed_since(tmp_path: pathlib.Path) -> None:
+    run_dir = _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
+    (tmp_path / "ticket.md").write_text("a different ticket body now")
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    assert run_dir.exists()
+
+
+def test_find_resumable_run_ignores_base_sha_mismatch(tmp_path: pathlib.Path) -> None:
+    run_dir = _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
+    assert find_resumable_run(str(tmp_path), 429, "a-different-sha") is None
+    assert run_dir.exists()
+
+
+def test_find_resumable_run_rejects_empty_artifact_hashes(tmp_path: pathlib.Path) -> None:
+    """A run whose artifact-hash recording silently failed (record-artifact-
+    hash is best-effort) must not be treated as resumable just because it has
+    no hashes to contradict — an empty map must not vacuously pass."""
+    run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
+    init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
+    update_phase(str(run_dir), "phase5", "failure")
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    assert run_dir.exists()
+
+
+def test_find_resumable_run_rejects_partial_artifact_hashes(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
+    init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
+    ticket_md = tmp_path / "ticket.md"
+    ticket_md.write_text("ticket body")
+    record_artifact_hash(str(run_dir), "ticket.md", str(ticket_md))
+    # implementation-plan.md was never hashed (e.g. Phase 2 aborted before
+    # the record-artifact-hash call, or that call itself failed).
+    update_phase(str(run_dir), "phase5", "failure")
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
+    assert run_dir.exists()
