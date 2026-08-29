@@ -60,3 +60,24 @@ def init_run(
     }
     _write_run(run_dir, record)
     return record
+
+
+def update_phase(run_dir: str, phase: str, status: str) -> dict[str, Any]:
+    """Record one phase's status in run.json's phase_state map. `status` is
+    telemetry.py's success/failure vocabulary (no `timeout` — no phase in
+    this ticket's scope produces one) plus `started`: a phase writes
+    `started` immediately before dispatching its sub-agent and overwrites it
+    with success/failure on a clean return. This makes `started` (never
+    overwritten) the signal that the phase was dispatched but the process
+    died before it could report a terminal outcome — see Task 9, where
+    phase5's `started` marker is what makes a hard abort (crash,
+    context-limit, user interruption) resumable, not just a clean failure
+    the sub-agent itself reported before returning."""
+    if status not in _VALID_PHASE_STATUSES:
+        raise ValueError(
+            f"status must be one of {sorted(_VALID_PHASE_STATUSES)}, got {status!r}"
+        )
+    record = _read_run(run_dir)
+    record["phase_state"][phase] = status
+    _write_run(run_dir, record)
+    return record
