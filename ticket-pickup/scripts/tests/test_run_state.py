@@ -5,7 +5,6 @@ import subprocess
 import sys
 
 import pytest
-
 from run_state import (
     SCHEMA_VERSION,
     find_resumable_run,
@@ -37,7 +36,9 @@ def _make_aborted_run(
     return run_dir
 
 
-def test_init_run_writes_run_json_with_all_required_fields(tmp_path: pathlib.Path) -> None:
+def test_init_run_writes_run_json_with_all_required_fields(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "run"
     record = init_run(
         run_dir=str(run_dir),
@@ -117,16 +118,22 @@ def test_update_base_sha_preserves_other_fields(tmp_path: pathlib.Path) -> None:
     assert record["phase_state"] == {"phase1": "success"}
 
 
-def test_record_artifact_hash_stores_sha256_of_file_contents(tmp_path: pathlib.Path) -> None:
+def test_record_artifact_hash_stores_sha256_of_file_contents(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "run"
     init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
     artifact = tmp_path / "ticket.md"
     artifact.write_text("hello")
     record = record_artifact_hash(str(run_dir), "ticket.md", str(artifact))
-    assert record["artifact_hashes"]["ticket.md"] == hashlib.sha256(b"hello").hexdigest()
+    assert (
+        record["artifact_hashes"]["ticket.md"] == hashlib.sha256(b"hello").hexdigest()
+    )
 
 
-def test_record_artifact_hash_accumulates_multiple_names(tmp_path: pathlib.Path) -> None:
+def test_record_artifact_hash_accumulates_multiple_names(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "run"
     init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
     a = tmp_path / "ticket.md"
@@ -145,11 +152,15 @@ def test_record_artifact_hash_missing_file_raises(tmp_path: pathlib.Path) -> Non
         record_artifact_hash(str(run_dir), "ticket.md", str(tmp_path / "missing.md"))
 
 
-def test_find_resumable_run_returns_none_when_runs_dir_missing(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_returns_none_when_runs_dir_missing(
+    tmp_path: pathlib.Path,
+) -> None:
     assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
 
 
-def test_find_resumable_run_finds_aborted_run_for_matching_ticket(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_finds_aborted_run_for_matching_ticket(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
     found = find_resumable_run(str(tmp_path), 429, _BASE_SHA)
     assert found is not None
@@ -176,14 +187,18 @@ def test_find_resumable_run_ignores_unrelated_ticket(tmp_path: pathlib.Path) -> 
     assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
 
 
-def test_find_resumable_run_ignores_run_that_did_not_abort_at_phase5(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_ignores_run_that_did_not_abort_at_phase5(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
     init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
     update_phase(str(run_dir), "phase1", "success")
     assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
 
 
-def test_find_resumable_run_picks_the_most_recent_candidate(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_picks_the_most_recent_candidate(
+    tmp_path: pathlib.Path,
+) -> None:
     _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
     newer = _make_aborted_run(tmp_path, "20260102T000000Z-ticket-429-2", 429)
     found = find_resumable_run(str(tmp_path), 429, _BASE_SHA)
@@ -198,7 +213,9 @@ def test_find_resumable_run_ignores_corrupt_run_json(tmp_path: pathlib.Path) -> 
     assert run_dir.exists()  # left in place, never moved or deleted
 
 
-def test_find_resumable_run_ignores_schema_version_mismatch(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_ignores_schema_version_mismatch(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
     init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
     data = json.loads((run_dir / "run.json").read_text())
@@ -223,7 +240,9 @@ def test_find_resumable_run_schema_mismatch_on_other_ticket_leaves_it_untouched(
     assert run_dir.exists()
 
 
-def test_find_resumable_run_ignores_when_artifact_changed_since(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_ignores_when_artifact_changed_since(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = _make_aborted_run(tmp_path, "20260101T000000Z-ticket-429-1", 429)
     (tmp_path / "ticket.md").write_text("a different ticket body now")
     assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
@@ -236,7 +255,9 @@ def test_find_resumable_run_ignores_base_sha_mismatch(tmp_path: pathlib.Path) ->
     assert run_dir.exists()
 
 
-def test_find_resumable_run_rejects_empty_artifact_hashes(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_rejects_empty_artifact_hashes(
+    tmp_path: pathlib.Path,
+) -> None:
     """A run whose artifact-hash recording silently failed (record-artifact-
     hash is best-effort) must not be treated as resumable just because it has
     no hashes to contradict — an empty map must not vacuously pass."""
@@ -247,7 +268,9 @@ def test_find_resumable_run_rejects_empty_artifact_hashes(tmp_path: pathlib.Path
     assert run_dir.exists()
 
 
-def test_find_resumable_run_rejects_partial_artifact_hashes(tmp_path: pathlib.Path) -> None:
+def test_find_resumable_run_rejects_partial_artifact_hashes(
+    tmp_path: pathlib.Path,
+) -> None:
     run_dir = tmp_path / "runs" / "20260101T000000Z-ticket-429-1"
     init_run(str(run_dir), "ticket-pickup", 429, None, _BASE_SHA)
     ticket_md = tmp_path / "ticket.md"
@@ -260,17 +283,32 @@ def test_find_resumable_run_rejects_partial_artifact_hashes(tmp_path: pathlib.Pa
     assert run_dir.exists()
 
 
-def _run_cli(tmp_path: pathlib.Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    tmp_path: pathlib.Path, args: list[str]
+) -> subprocess.CompletedProcess[str]:
     script = pathlib.Path(__file__).parent.parent / "run_state.py"
     return subprocess.run(
-        [sys.executable, str(script), *args], cwd=tmp_path, capture_output=True, text=True
+        [sys.executable, str(script), *args],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
     )
 
 
 def test_cli_init_exits_0_and_prints_record(tmp_path: pathlib.Path) -> None:
     result = _run_cli(
         tmp_path,
-        ["init", "--run-dir", "run", "--source", "ticket-pickup", "--ticket", "429", "--base-sha", "abc123"],
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "ticket-pickup",
+            "--ticket",
+            "429",
+            "--base-sha",
+            "abc123",
+        ],
     )
     assert result.returncode == 0, result.stdout + result.stderr
     record = json.loads(result.stdout)
@@ -282,31 +320,95 @@ def test_cli_init_with_epic(tmp_path: pathlib.Path) -> None:
     result = _run_cli(
         tmp_path,
         [
-            "init", "--run-dir", "run", "--source", "ticket-pickup",
-            "--ticket", "429", "--epic", "427", "--base-sha", "abc123",
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "ticket-pickup",
+            "--ticket",
+            "429",
+            "--epic",
+            "427",
+            "--base-sha",
+            "abc123",
         ],
     )
     assert json.loads(result.stdout)["epic"] == 427
 
 
 def test_cli_update_phase(tmp_path: pathlib.Path) -> None:
-    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
-    result = _run_cli(tmp_path, ["update-phase", "--run-dir", "run", "--phase", "phase1", "--status", "success"])
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path,
+        [
+            "update-phase",
+            "--run-dir",
+            "run",
+            "--phase",
+            "phase1",
+            "--status",
+            "success",
+        ],
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout)["phase_state"] == {"phase1": "success"}
 
 
 def test_cli_update_phase_invalid_status_fails_soft(tmp_path: pathlib.Path) -> None:
-    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
-    result = _run_cli(tmp_path, ["update-phase", "--run-dir", "run", "--phase", "phase1", "--status", "bogus"])
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path,
+        ["update-phase", "--run-dir", "run", "--phase", "phase1", "--status", "bogus"],
+    )
     assert result.returncode != 0
     outcome = json.loads(result.stdout)
     assert outcome["status"] == "failed"
 
 
 def test_cli_update_base_sha(tmp_path: pathlib.Path) -> None:
-    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
-    result = _run_cli(tmp_path, ["update-base-sha", "--run-dir", "run", "--base-sha", "y"])
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path, ["update-base-sha", "--run-dir", "run", "--base-sha", "y"]
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout)["base_sha"] == "y"
 
@@ -332,11 +434,32 @@ def test_find_resumable_run_matches_refreshed_base_sha_not_init_time_one(
 
 
 def test_cli_record_artifact_hash(tmp_path: pathlib.Path) -> None:
-    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
     (tmp_path / "ticket.md").write_text("hi")
     result = _run_cli(
         tmp_path,
-        ["record-artifact-hash", "--run-dir", "run", "--name", "ticket.md", "--path", "ticket.md"],
+        [
+            "record-artifact-hash",
+            "--run-dir",
+            "run",
+            "--name",
+            "ticket.md",
+            "--path",
+            "ticket.md",
+        ],
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ticket.md" in json.loads(result.stdout)["artifact_hashes"]
@@ -344,7 +467,8 @@ def test_cli_record_artifact_hash(tmp_path: pathlib.Path) -> None:
 
 def test_cli_find_resumable_none(tmp_path: pathlib.Path) -> None:
     result = _run_cli(
-        tmp_path, ["find-resumable", "--context-dir", ".", "--ticket", "429", "--base-sha", "x"]
+        tmp_path,
+        ["find-resumable", "--context-dir", ".", "--ticket", "429", "--base-sha", "x"],
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout) == {"resumable": False}
@@ -353,24 +477,59 @@ def test_cli_find_resumable_none(tmp_path: pathlib.Path) -> None:
 def test_cli_find_resumable_found(tmp_path: pathlib.Path) -> None:
     _run_cli(
         tmp_path,
-        ["init", "--run-dir", "runs/r1", "--source", "s", "--ticket", "429", "--base-sha", "x"],
+        [
+            "init",
+            "--run-dir",
+            "runs/r1",
+            "--source",
+            "s",
+            "--ticket",
+            "429",
+            "--base-sha",
+            "x",
+        ],
     )
     (tmp_path / "ticket.md").write_text("hi")
     _run_cli(
         tmp_path,
-        ["record-artifact-hash", "--run-dir", "runs/r1", "--name", "ticket.md", "--path", "ticket.md"],
+        [
+            "record-artifact-hash",
+            "--run-dir",
+            "runs/r1",
+            "--name",
+            "ticket.md",
+            "--path",
+            "ticket.md",
+        ],
     )
     (tmp_path / "implementation-plan.md").write_text("plan")
     _run_cli(
         tmp_path,
         [
-            "record-artifact-hash", "--run-dir", "runs/r1",
-            "--name", "implementation-plan.md", "--path", "implementation-plan.md",
+            "record-artifact-hash",
+            "--run-dir",
+            "runs/r1",
+            "--name",
+            "implementation-plan.md",
+            "--path",
+            "implementation-plan.md",
         ],
     )
-    _run_cli(tmp_path, ["update-phase", "--run-dir", "runs/r1", "--phase", "phase5", "--status", "failure"])
+    _run_cli(
+        tmp_path,
+        [
+            "update-phase",
+            "--run-dir",
+            "runs/r1",
+            "--phase",
+            "phase5",
+            "--status",
+            "failure",
+        ],
+    )
     result = _run_cli(
-        tmp_path, ["find-resumable", "--context-dir", ".", "--ticket", "429", "--base-sha", "x"]
+        tmp_path,
+        ["find-resumable", "--context-dir", ".", "--ticket", "429", "--base-sha", "x"],
     )
     outcome = json.loads(result.stdout)
     assert outcome["resumable"] is True

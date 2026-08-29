@@ -137,7 +137,9 @@ def _artifact_hashes_match(context_dir: str, artifact_hashes: dict[str, str]) ->
     return True
 
 
-def find_resumable_run(context_dir: str, ticket: int, base_sha: str) -> dict[str, Any] | None:
+def find_resumable_run(
+    context_dir: str, ticket: int, base_sha: str
+) -> dict[str, Any] | None:
     """Find the most recent run dir under context_dir/runs/ that is safe to
     resume for `ticket` at the current `base_sha`: same ticket, schema
     version matches, phase5 recorded as `started` (dispatched but the
@@ -152,9 +154,10 @@ def find_resumable_run(context_dir: str, ticket: int, base_sha: str) -> dict[str
     state Phase 5 itself started from. Comparing against that refreshed
     value means this check only fails on drift that happened *after* the
     abort — e.g. a manual `git checkout`/reset/rebase between the abort and
-    the resume attempt — not on the run's own expected Phase 3/4 commits. `epic` is stored as metadata only and is
-    not part of this match — a ticket's epic assignment doesn't change
-    mid-flight the way git/artifact state can.
+    the resume attempt — not on the run's own expected Phase 3/4 commits.
+    `epic` is stored as metadata only and is not part of this match — a
+    ticket's epic assignment doesn't change mid-flight the way git/artifact
+    state can.
 
     The ticket check runs before every other check, so a run dir for a
     different ticket is never even inspected for staleness by this
@@ -229,7 +232,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "init":
-            result = init_run(args.run_dir, args.source, args.ticket, args.epic, args.base_sha)
+            result = init_run(
+                args.run_dir, args.source, args.ticket, args.epic, args.base_sha
+            )
         elif args.command == "update-phase":
             result = update_phase(args.run_dir, args.phase, args.status)
         elif args.command == "update-base-sha":
@@ -238,7 +243,9 @@ def main(argv: list[str] | None = None) -> int:
             result = record_artifact_hash(args.run_dir, args.name, args.path)
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
-            result = {"resumable": False} if found is None else {"resumable": True, **found}
+            result = (
+                {"resumable": False} if found is None else {"resumable": True, **found}
+            )
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors telemetry.main
         outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
         print(json.dumps(outcome))
