@@ -1269,6 +1269,28 @@ checking 2b's outcome):
   or wrote a skip/failure marker). Status `success` unless that sibling's
   own background wait errored, was cancelled, or otherwise failed to return.
 
+Record overall phase6 run state once, after the above telemetry calls
+(best-effort, warn-and-continue):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase6 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
+
+Status `success` if the acceptance-criteria sub-agent (always run) returned a
+report; `failure` if that dispatch itself errored or never returned — mirror
+its own telemetry status above rather than re-deriving it. If
+`--improve-review` was passed and `.context/self-improvement.md` was written
+(non-empty, per the context-builder's own success criterion above), also
+record its hash:
+
+```bash
+python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+  --name self-improvement.md --path .context/self-improvement.md \
+  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+```
+
 `.context/self-improvement.md`'s size needs no separate recording — like
 `ticket.md` and `implementation-plan.md`, `summarize` reads it
 directly from disk, when present, at terminal-summary time.
@@ -1314,6 +1336,11 @@ JSON result (`summarize`). If this call fails (telemetry unavailable
 for the whole run), print `Telemetry: unavailable this run` instead of the
 two-line block above — never block or fail the run because the summary call
 failed.
+
+`run.json` for this run (or the resumed run, if Step 3 resumed one) lives at
+`.context/runs/$RUN_ID/run.json` and needs no separate print step here — it
+is internal state for future resume/telemetry consumption, not part of the
+user-facing summary.
 
 The `Improve-review` block above is emitted **only when `--improve-review` was
 passed**; omit it entirely otherwise. It is a terse roll-up of the outcomes the
