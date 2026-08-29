@@ -169,3 +169,58 @@ def find_resumable_run(context_dir: str, ticket: int, base_sha: str) -> dict[str
             continue
         return {**data, "run_dir": str(candidate)}
     return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="run_state")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init")
+    p_init.add_argument("--run-dir", required=True)
+    p_init.add_argument("--source", required=True)
+    p_init.add_argument("--ticket", required=True, type=int)
+    p_init.add_argument("--epic", type=int, default=None)
+    p_init.add_argument("--base-sha", required=True)
+
+    p_phase = sub.add_parser("update-phase")
+    p_phase.add_argument("--run-dir", required=True)
+    p_phase.add_argument("--phase", required=True)
+    p_phase.add_argument("--status", required=True)
+
+    p_hash = sub.add_parser("record-artifact-hash")
+    p_hash.add_argument("--run-dir", required=True)
+    p_hash.add_argument("--name", required=True)
+    p_hash.add_argument("--path", required=True)
+
+    p_find = sub.add_parser("find-resumable")
+    p_find.add_argument("--context-dir", required=True)
+    p_find.add_argument("--ticket", required=True, type=int)
+    p_find.add_argument("--base-sha", required=True)
+
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "init":
+            result = init_run(args.run_dir, args.source, args.ticket, args.epic, args.base_sha)
+        elif args.command == "update-phase":
+            result = update_phase(args.run_dir, args.phase, args.status)
+        elif args.command == "record-artifact-hash":
+            result = record_artifact_hash(args.run_dir, args.name, args.path)
+        else:  # find-resumable
+            found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
+            result = {"resumable": False} if found is None else {"resumable": True, **found}
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors telemetry.main
+        outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(outcome))
+        return 1
+
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())

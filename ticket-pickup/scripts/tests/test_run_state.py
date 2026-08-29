@@ -1,6 +1,8 @@
 import hashlib
 import json
 import pathlib
+import subprocess
+import sys
 
 import pytest
 
@@ -238,3 +240,93 @@ def test_find_resumable_run_rejects_partial_artifact_hashes(tmp_path: pathlib.Pa
     update_phase(str(run_dir), "phase5", "failure")
     assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is None
     assert run_dir.exists()
+
+
+def _run_cli(tmp_path: pathlib.Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    script = pathlib.Path(__file__).parent.parent / "run_state.py"
+    return subprocess.run(
+        [sys.executable, str(script), *args], cwd=tmp_path, capture_output=True, text=True
+    )
+
+
+def test_cli_init_exits_0_and_prints_record(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path,
+        ["init", "--run-dir", "run", "--source", "ticket-pickup", "--ticket", "429", "--base-sha", "abc123"],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = json.loads(result.stdout)
+    assert record["ticket"] == 429
+    assert record["epic"] is None
+
+
+def test_cli_init_with_epic(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path,
+        [
+            "init", "--run-dir", "run", "--source", "ticket-pickup",
+            "--ticket", "429", "--epic", "427", "--base-sha", "abc123",
+        ],
+    )
+    assert json.loads(result.stdout)["epic"] == 427
+
+
+def test_cli_update_phase(tmp_path: pathlib.Path) -> None:
+    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
+    result = _run_cli(tmp_path, ["update-phase", "--run-dir", "run", "--phase", "phase1", "--status", "success"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["phase_state"] == {"phase1": "success"}
+
+
+def test_cli_update_phase_invalid_status_fails_soft(tmp_path: pathlib.Path) -> None:
+    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
+    result = _run_cli(tmp_path, ["update-phase", "--run-dir", "run", "--phase", "phase1", "--status", "bogus"])
+    assert result.returncode != 0
+    outcome = json.loads(result.stdout)
+    assert outcome["status"] == "failed"
+
+
+def test_cli_record_artifact_hash(tmp_path: pathlib.Path) -> None:
+    _run_cli(tmp_path, ["init", "--run-dir", "run", "--source", "s", "--ticket", "1", "--base-sha", "x"])
+    (tmp_path / "ticket.md").write_text("hi")
+    result = _run_cli(
+        tmp_path,
+        ["record-artifact-hash", "--run-dir", "run", "--name", "ticket.md", "--path", "ticket.md"],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ticket.md" in json.loads(result.stdout)["artifact_hashes"]
+
+
+def test_cli_find_resumable_none(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path, ["find-resumable", "--context-dir", ".", "--ticket", "429", "--base-sha", "x"]
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout) == {"resumable": False}
+
+
+def test_cli_find_resumable_found(tmp_path: pathlib.Path) -> None:
+    _run_cli(
+        tmp_path,
+        ["init", "--run-dir", "runs/r1", "--source", "s", "--ticket", "429", "--base-sha", "x"],
+    )
+    (tmp_path / "ticket.md").write_text("hi")
+    _run_cli(
+        tmp_path,
+        ["record-artifact-hash", "--run-dir", "runs/r1", "--name", "ticket.md", "--path", "ticket.md"],
+    )
+    (tmp_path / "implementation-plan.md").write_text("plan")
+    _run_cli(
+        tmp_path,
+        [
+            "record-artifact-hash", "--run-dir", "runs/r1",
+            "--name", "implementation-plan.md", "--path", "implementation-plan.md",
+        ],
+    )
+    _run_cli(tmp_path, ["update-phase", "--run-dir", "runs/r1", "--phase", "phase5", "--status", "failure"])
+    result = _run_cli(
+        tmp_path, ["find-resumable", "--context-dir", ".", "--ticket", "429", "--base-sha", "x"]
+    )
+    outcome = json.loads(result.stdout)
+    assert outcome["resumable"] is True
+    assert outcome["ticket"] == 429
