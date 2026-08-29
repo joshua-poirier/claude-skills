@@ -511,6 +511,15 @@ placeholder in the prompt below — the sub-agent has no skill base-directory
 context of its own, and a path relative to the target repo only resolves when
 the target repo is claude-skills itself.
 
+Record run state as started, before dispatching the loop sub-agent
+(best-effort, warn-and-continue):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase5 --status started \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
+
 Dispatch a foreground sub-agent using model **fable** (fall back to **opus** if Fable is unavailable):
 
 ```
@@ -563,6 +572,23 @@ fable` (or `opus` if the fable dispatch call above errored or was unavailable
 and opus was used instead). Status `success` if the sub-agent reported
 "converged", `failure` if it reported "aborted" or returned without a
 parseable "converged"/"aborted" report at all (error, timeout, or no report).
+
+Record run state using the same success/failure determination as the
+telemetry call above (best-effort, warn-and-continue). This overwrites the
+`started` value written before dispatch:
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase5 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
+
+A `failure` status here (the loop "aborted" per the sub-agent's report) is
+exactly the signal Step 3's `find-resumable` check looks for on a future
+invocation of `/ticket-pickup` for the same ticket, same as the `started`
+value left behind by a hard abort that never reaches this point. No other
+action is needed here to support resume — Step 3 handles detection and
+re-entry.
 
 **Progress signal:**
 
