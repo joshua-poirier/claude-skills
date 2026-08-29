@@ -99,7 +99,11 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
   a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
   nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged.
+  aborted run left something staged. Since Phase 1's dispatch (which
+  normally triggers `<telemetry_path>`'s resolution per Step 4) is being
+  skipped on this branch, resolve `<telemetry_path>` here instead, before
+  proceeding to Phase 5 — Phase 5 needs it for its own telemetry recording
+  same as on a fresh run.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
   failed/warned per the best-effort posture above): proceed as a fresh run —
   compute `RUN_ID` and create the run directory exactly as before, then
@@ -118,6 +122,14 @@ python3 <run_state_path> init --run-dir ".context/runs/$RUN_ID" \
   --base-sha "$BASE_SHA" \
   || echo "Warning: run_state init failed (continuing without run-state tracking)"
 ```
+
+When `--epic` was not passed this run, substitute `<epic>` as the empty
+string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates
+false and the `--epic` segment is correctly omitted — `init`'s `--epic` is
+an `int` argument, so passing the literal text `<epic>` would make the test
+always true and fail the `init` call (silently, since it's wrapped in
+`|| echo "Warning: ..."`), leaving every ticket run without `--epic` with no
+`run.json` at all.
 
 `RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by
 every telemetry call in Step 4, every run-state call below, and the phases
