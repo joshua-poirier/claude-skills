@@ -369,6 +369,22 @@ This phase runs in the current session.
      terminal summary that the plan-review outcome could not be confirmed from
      the record.
 
+Record run state for this phase (best-effort, warn-and-continue):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase2 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+  --name implementation-plan.md --path .context/implementation-plan.md \
+  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+```
+
+Status is `failure` if the phase stopped at `decompose-required` or
+`integrity-violation` (Phase 3 is never reached); `success` otherwise. Skip
+`record-artifact-hash` if `.context/implementation-plan.md` does not exist
+(the decompose-required path can be reached before any plan file is written).
+
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
 **Progress signal:**
