@@ -81,3 +81,19 @@ def update_phase(run_dir: str, phase: str, status: str) -> dict[str, Any]:
     record["phase_state"][phase] = status
     _write_run(run_dir, record)
     return record
+
+
+def _hash_file(path: str) -> str:
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def record_artifact_hash(run_dir: str, name: str, path: str) -> dict[str, Any]:
+    """Hash the artifact's *current* on-disk bytes and store it under
+    artifact_hashes[name]. Takes a path rather than content so no artifact
+    text (which may carry ticket/PR content) is ever passed through this
+    function's arguments or return value — only its digest."""
+    digest = _hash_file(path)
+    record = _read_run(run_dir)
+    record["artifact_hashes"][name] = digest
+    _write_run(run_dir, record)
+    return record

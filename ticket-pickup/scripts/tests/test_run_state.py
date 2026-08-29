@@ -1,9 +1,10 @@
+import hashlib
 import json
 import pathlib
 
 import pytest
 
-from run_state import SCHEMA_VERSION, init_run, update_phase
+from run_state import SCHEMA_VERSION, init_run, record_artifact_hash, update_phase
 
 
 def test_init_run_writes_run_json_with_all_required_fields(tmp_path: pathlib.Path) -> None:
@@ -67,3 +68,31 @@ def test_update_phase_rejects_invalid_status(tmp_path: pathlib.Path) -> None:
     init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
     with pytest.raises(ValueError, match="status"):
         update_phase(str(run_dir), "phase1", "bogus")
+
+
+def test_record_artifact_hash_stores_sha256_of_file_contents(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    artifact = tmp_path / "ticket.md"
+    artifact.write_text("hello")
+    record = record_artifact_hash(str(run_dir), "ticket.md", str(artifact))
+    assert record["artifact_hashes"]["ticket.md"] == hashlib.sha256(b"hello").hexdigest()
+
+
+def test_record_artifact_hash_accumulates_multiple_names(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    a = tmp_path / "ticket.md"
+    a.write_text("a")
+    b = tmp_path / "implementation-plan.md"
+    b.write_text("b")
+    record_artifact_hash(str(run_dir), "ticket.md", str(a))
+    record = record_artifact_hash(str(run_dir), "implementation-plan.md", str(b))
+    assert set(record["artifact_hashes"]) == {"ticket.md", "implementation-plan.md"}
+
+
+def test_record_artifact_hash_missing_file_raises(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    with pytest.raises(FileNotFoundError):
+        record_artifact_hash(str(run_dir), "ticket.md", str(tmp_path / "missing.md"))
