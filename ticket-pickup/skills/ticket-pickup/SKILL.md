@@ -1,6 +1,6 @@
 ---
 name: ticket-pickup
-description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review].
+description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review].
 ---
 
 ## Overview
@@ -1193,7 +1193,7 @@ Ticket pickup complete.
 Ticket:  #<ticket>
 Epic:    #<epic or "n/a">
 Plan:    .context/implementation-plan.md
-Review profile: <profile> — <rationale> (from Phase 2; T2 run-state not yet landed — reported inline)
+Review profile: <profile> — <rationale>
 
 Phases:
   Phase 1 — tickets read
