@@ -152,9 +152,14 @@ def find_resumable_run(
     immediately before Phase 5 dispatches, once Phase 3's implementation
     commit+push (and Phase 4) have already run, so it reflects the git
     state Phase 5 itself started from. Comparing against that refreshed
-    value means this check only fails on drift that happened *after* the
-    abort — e.g. a manual `git checkout`/reset/rebase between the abort and
-    the resume attempt — not on the run's own expected Phase 3/4 commits.
+    value means this check does not trip on the run's own Phase 3/4 commits
+    — but the refresh happens only once, before Phase 5 dispatch, so any
+    commit made *during* Phase 5 (each fixed loop iteration commits via
+    auto_commit.py) moves HEAD past the recorded SHA too. Resume therefore
+    only matches aborts that happened before the first Phase 5 loop commit;
+    later aborts (and any manual checkout/reset/rebase, including simply
+    re-invoking from a different branch than the run's feature branch) fall
+    through to a fresh run — safe, just not resumed.
     `epic` is stored as metadata only and is not part of this match — a
     ticket's epic assignment doesn't change mid-flight the way git/artifact
     state can.

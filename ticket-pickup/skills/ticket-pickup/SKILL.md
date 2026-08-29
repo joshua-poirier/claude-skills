@@ -86,7 +86,11 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
 - If the result has `"resumable": true`: a previous run for this ticket
   aborted during Phase 5 (loop review) and its `ticket.md` /
   `implementation-plan.md` still match what that run recorded, and `git HEAD`
-  hasn't moved since — nothing changed out from under it. (`epic` is not part
+  hasn't moved since — nothing changed out from under it. Note: this match
+  compares HEAD, so it only succeeds when the aborted run's feature branch
+  is still checked out at its recorded SHA — re-invoking `/ticket-pickup`
+  from `main` (or any other branch) will not find the run and starts fresh;
+  check out the feature branch first if a resume is wanted. (`epic` is not part
   of this match — it's stored as metadata only, since a ticket's epic
   assignment doesn't change mid-flight the way git/artifact state can.) Reuse
   that run: set `RUN_ID` to the basename of its `run_dir` field, skip Phases
@@ -530,9 +534,12 @@ comparing a future `find-resumable` call's freshly-computed HEAD against
 that Step-3-time value would (almost) never match. Recompute it fresh here,
 right before Phase 5 starts, and overwrite the stored value so it reflects
 "the git state Phase 5 started from": a later resume attempt's comparison
-then only fails on drift that happened *after* the abort — e.g. a manual
-rebase/reset/checkout — not on this run's own expected Phase 3/4 commits
-(best-effort, warn-and-continue):
+then does not trip on this run's own expected Phase 3/4 commits. Known
+limit: this refresh runs once — each fixed loop iteration inside Phase 5
+also commits (via `auto_commit.py`) and moves HEAD past the stored value,
+so resume only matches aborts that happen before the first Phase 5 loop
+commit; later aborts safely fall through to a fresh run rather than
+resuming (best-effort, warn-and-continue):
 
 ```bash
 BASE_SHA="$(git rev-parse HEAD)"
