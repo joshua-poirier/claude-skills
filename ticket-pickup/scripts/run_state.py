@@ -10,6 +10,8 @@ import os
 import pathlib
 from typing import Any
 
+from loop_tier import DEFAULT_TIER, ESCALATED_TIER
+
 SCHEMA_VERSION = 1
 _RUN_JSON_FILENAME = "run.json"
 _VALID_PHASE_STATUSES = {"success", "failure", "started"}
@@ -117,7 +119,7 @@ def record_artifact_hash(run_dir: str, name: str, path: str) -> dict[str, Any]:
 
 
 _VALID_LOOP_OUTCOMES = {"converged", "aborted", "cap-reached"}
-_VALID_LOOP_TIERS = {"sonnet", "opus"}
+_VALID_LOOP_TIERS = {DEFAULT_TIER, ESCALATED_TIER}
 
 
 def record_loop_decision(
