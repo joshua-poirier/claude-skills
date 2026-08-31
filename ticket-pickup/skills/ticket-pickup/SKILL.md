@@ -238,64 +238,47 @@ file.
 
 ---
 
-## Phase 1 — Read ticket(s) [Haiku]
+## Phase 1 — Read ticket(s)
 
 **Progress signal:**
 ```
 Phase 1 / 6 — reading ticket(s) from <github_repo>…
 ```
 
-Dispatch a foreground sub-agent using model **haiku** with the following prompt. Construct it based on whether `--epic` was provided:
+This is a fixed-format `gh` call with no model judgment involved, so it runs
+as a plain script in the orchestrating session rather than a sub-agent
+dispatch (T4, issue #431). Resolve `ticket_read.py`'s absolute path the same
+way Step 3 resolves `run_state.py`: `<base_dir>/../../scripts/ticket_read.py`.
+Use the Read tool to confirm it exists — if missing, this is a corrupted
+install; abort with:
 
-**With `--epic`:**
 ```
-Read GitHub issues #<epic> and #<ticket> from the <github_repo> repository.
-
-For each, run: gh issue view <N> --repo <github_repo> --json title,body,labels,milestone
-
-Write the combined output to .context/ticket.md in this exact format:
-
-# Epic: #<epic> — <title>
-
-<body>
-
----
-
-# Ticket: #<ticket> — <title>
-
-<body>
-
-Preserve the full body verbatim — do not summarize. If acceptance criteria appear, copy them exactly.
+Error: ticket-pickup/scripts/ticket_read.py not found.
 ```
 
-**Without `--epic`:**
-```
-Read GitHub issue #<ticket> from the <github_repo> repository.
+Run it directly:
 
-Run: gh issue view <ticket> --repo <github_repo> --json title,body,labels,milestone
-
-Write the output to .context/ticket.md in this format:
-
-# Ticket: #<ticket> — <title>
-
-<body>
-
-Preserve the full body verbatim. Copy acceptance criteria exactly.
+```bash
+python3 <ticket_read_path> --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
+  $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" )
 ```
 
-Wait for the sub-agent to return. Verify `.context/ticket.md` exists. If not, abort:
+Same `<epic>` empty-string substitution rule as Step 3's `run_state.py init`
+call: when `--epic` was not passed this run, substitute the empty string —
+never the literal placeholder text — so the `--epic` segment is correctly
+omitted.
+
+It prints one JSON line: `{"status": "success", "path": ".context/ticket.md"}`
+on success, or `{"status": "failed", "error": "<message>"}` on a non-zero
+exit. Verify `.context/ticket.md` exists and the script reported
+`"status": "success"`. If not, abort:
 
 ```
 Error: Phase 1 failed — .context/ticket.md was not written.
 ```
 
-Record telemetry per Step 4: `--phase phase1 --purpose ticket-read --model haiku`,
-status `success` (ticket.md was written) or `failure` (the abort above fired).
-`.context/ticket.md`'s size needs no separate recording — `summarize`
-reads it directly from disk at terminal-summary time.
-
-Record run state (best-effort, same posture as telemetry — warn and
-continue on failure, never block the phase):
+Record run state (best-effort — warn and continue on failure, never block
+the phase):
 
 ```bash
 python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
@@ -306,10 +289,8 @@ python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" 
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
 
-Use the same `success`/`failure` value already determined for the telemetry
-call above — do not re-derive it. Skip the `record-artifact-hash` call
-entirely if the phase failed (`.context/ticket.md` was never written, so
-there is nothing to hash).
+Skip `record-artifact-hash` entirely if the phase failed (`.context/ticket.md`
+was never written, so there is nothing to hash).
 
 **Progress signal:**
 ```
