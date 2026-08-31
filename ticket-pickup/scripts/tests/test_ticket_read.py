@@ -54,6 +54,28 @@ def test_format_ticket_md_preserves_body_verbatim():
     assert "```bash\ngh issue view\n```" in result
 
 
+def test_format_ticket_md_strips_trailing_newline_in_body():
+    """Real `gh issue view --json body` output routinely ends bodies in a
+    trailing newline. format_ticket_md's own separators already supply the
+    blank line, so a body-trailing \\n must not add a second one — otherwise
+    every real ticket gets stray blank lines the fixture-based tests (which
+    use bodies without a trailing \\n) never catch."""
+    ticket = {"title": "T4", "body": "Ticket body text.\n"}
+    epic = {"title": "Epic", "body": "Epic body text.\n"}
+    result = format_ticket_md(431, ticket, epic_number=427, epic=epic)
+    assert result == (
+        "# Epic: #427 — Epic\n"
+        "\n"
+        "Epic body text.\n"
+        "\n"
+        "---\n"
+        "\n"
+        "# Ticket: #431 — T4\n"
+        "\n"
+        "Ticket body text.\n"
+    )
+
+
 class FakeShell:
     def __init__(self, outputs):
         self.outputs = dict(outputs)

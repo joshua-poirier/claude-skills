@@ -55,9 +55,11 @@ def format_ticket_md(
     are transcribed verbatim — never summarized or reformatted."""
     sections = []
     if epic is not None:
-        sections.append(f"# Epic: #{epic_number} — {epic['title']}\n\n{epic['body']}")
+        epic_body = epic["body"].rstrip("\n")
+        sections.append(f"# Epic: #{epic_number} — {epic['title']}\n\n{epic_body}")
+    ticket_body = ticket["body"].rstrip("\n")
     sections.append(
-        f"# Ticket: #{ticket_number} — {ticket['title']}\n\n{ticket['body']}"
+        f"# Ticket: #{ticket_number} — {ticket['title']}\n\n{ticket_body}"
     )
     return "\n\n---\n\n".join(sections) + "\n"
 
