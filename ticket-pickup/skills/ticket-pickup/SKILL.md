@@ -883,9 +883,10 @@ chronological order):
   jq ".reviews | $CAP" /tmp/si-pr.json > /tmp/si-reviews-capped.json
 
 The `40` above is the cap value. It also appears in `$CAP`'s `.[0:40]` /
-`length > 40` clauses and in the note text below at each of this section's
-two call sites — if the cap value ever changes, update every occurrence
-together (and Task 1's regression test).
+`length > 40` clauses, in the note text below at each of this section's
+two call sites, and in the Copilot Record section's three occurrences below
+— if the cap value ever changes, update every occurrence together (and
+Task 1's regression test).
 
 If either `jq` invocation above fails, or its output isn't valid JSON, treat
 that list as `{"kept": [], "total": 0, "omitted": 0}` (write that literal
@@ -924,7 +925,8 @@ this is a fresh shell):
   inline-comments endpoint returns `"user": null` for such comments, and a
   bare `null | test(...)` is a hard jq error that would abort this section)
 If either `jq` invocation above fails, or its output isn't valid JSON, treat
-that list as `{"kept": [], "total": 0, "omitted": 0}` and continue.
+that list as `{"kept": [], "total": 0, "omitted": 0}` (write that literal
+JSON to the corresponding capped file) and continue.
 
 These two lists are capped independently (PR-side and inline-side), the
 same way the PR Record above caps comments independently of reviews — so up
