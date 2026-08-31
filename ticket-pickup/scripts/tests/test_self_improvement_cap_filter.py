@@ -73,12 +73,15 @@ def test_cap_falls_back_across_timestamp_key_variants() -> None:
     assert result["omitted"] == 0
 
 
-def test_cap_treats_a_null_ghost_author_entry_as_oldest_without_crashing() -> None:
-    """A since-deleted "ghost" author can leave a bare `null` entry in the
-    REST inline-comments array (see the Copilot Record section's `// ""`
-    null-guard for `.user.login`). `null.createdAt` evaluates to `null` in
-    jq, not an error, so a null entry sorts as "oldest" and is dropped first
-    when over the cap, instead of aborting the whole pipeline."""
+def test_cap_treats_a_malformed_null_list_entry_as_oldest_without_crashing() -> None:
+    """Defensive coverage for a malformed `null` array entry, not the
+    ghost-author case specifically: a ghost-authored comment is a full
+    object with a null `.user` field (see the Copilot Record section's
+    `// ""` null-guard for `.user.login`), which CAP_FILTER sorts normally
+    since it never touches `.user`. This test instead covers a bare `null`
+    element reaching CAP_FILTER — `null.createdAt` evaluates to `null` in
+    jq, not an error, so it sorts as "oldest" and is dropped first when over
+    the cap, instead of aborting the whole pipeline."""
     items = [None, {"id": "has-ts", "createdAt": "2026-01-01T00:00:00Z"}]
     result = _run_cap(items)
     assert result["total"] == 2
