@@ -10,6 +10,8 @@ import os
 import pathlib
 from typing import Any
 
+from loop_tier import DEFAULT_TIER, ESCALATED_TIER
+
 SCHEMA_VERSION = 1
 _RUN_JSON_FILENAME = "run.json"
 _VALID_PHASE_STATUSES = {"success", "failure", "started"}
@@ -112,6 +114,41 @@ def record_artifact_hash(run_dir: str, name: str, path: str) -> dict[str, Any]:
     digest = _hash_file(path)
     record = _read_run(run_dir)
     record["artifact_hashes"][name] = digest
+    _write_run(run_dir, record)
+    return record
+
+
+_VALID_LOOP_OUTCOMES = {"converged", "aborted", "cap-reached"}
+_VALID_LOOP_TIERS = {DEFAULT_TIER, ESCALATED_TIER}
+
+
+def record_loop_decision(
+    run_dir: str,
+    tier: str,
+    trigger: str | None,
+    rounds: int,
+    outcome: str,
+) -> dict[str, Any]:
+    """Record Phase 5's final loop-review tier decision under the
+    `loop_review` key: which tier the loop ultimately ran at, why (None if it
+    never left the default tier), how many rounds ran in total across
+    attempts, and how it ended. Called once, after Phase 5's (possibly
+    escalated) dispatch returns a terminal report — not per attempt."""
+    if outcome not in _VALID_LOOP_OUTCOMES:
+        raise ValueError(
+            f"outcome must be one of {sorted(_VALID_LOOP_OUTCOMES)}, got {outcome!r}"
+        )
+    if tier not in _VALID_LOOP_TIERS:
+        raise ValueError(
+            f"tier must be one of {sorted(_VALID_LOOP_TIERS)}, got {tier!r}"
+        )
+    record = _read_run(run_dir)
+    record["loop_review"] = {
+        "tier": tier,
+        "trigger": trigger,
+        "rounds": rounds,
+        "outcome": outcome,
+    }
     _write_run(run_dir, record)
     return record
 
@@ -228,6 +265,13 @@ def main(argv: list[str] | None = None) -> int:
     p_hash.add_argument("--name", required=True)
     p_hash.add_argument("--path", required=True)
 
+    p_loop = sub.add_parser("record-loop-decision")
+    p_loop.add_argument("--run-dir", required=True)
+    p_loop.add_argument("--tier", required=True)
+    p_loop.add_argument("--trigger", default=None)
+    p_loop.add_argument("--rounds", required=True, type=int)
+    p_loop.add_argument("--outcome", required=True)
+
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
     p_find.add_argument("--ticket", required=True, type=int)
@@ -246,6 +290,10 @@ def main(argv: list[str] | None = None) -> int:
             result = update_base_sha(args.run_dir, args.base_sha)
         elif args.command == "record-artifact-hash":
             result = record_artifact_hash(args.run_dir, args.name, args.path)
+        elif args.command == "record-loop-decision":
+            result = record_loop_decision(
+                args.run_dir, args.tier, args.trigger, args.rounds, args.outcome
+            )
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
             result = (

@@ -85,10 +85,10 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
 ```
 
 - If the result has `"resumable": true`: a previous run for this ticket
-  aborted during Phase 5 (loop review) and its `ticket.md` /
+  did not complete Phase 5 (loop review) and its `ticket.md` /
   `implementation-plan.md` still match what that run recorded, and `git HEAD`
   hasn't moved since — nothing changed out from under it. Note: this match
-  compares HEAD, so it only succeeds when the aborted run's feature branch
+  compares HEAD, so it only succeeds when the previous run's feature branch
   is still checked out at its recorded SHA — re-invoking `/ticket-pickup`
   from `main` (or any other branch) will not find the run and starts fresh;
   check out the feature branch first if a resume is wanted. (`epic` is not part
@@ -98,7 +98,7 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
   1–4 entirely (their artifacts and PR already exist and are unchanged), and
   resume directly at **Phase 5**. Print:
   ```
-  Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously aborted.
+  Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously did not complete.
   ```
   Continuation safety: resuming does not touch `auto_commit.py` or replay any
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
@@ -542,7 +542,7 @@ Adversarial review complete.
 
 ---
 
-## Phase 5 — Loop review [Fable, Opus fallback]
+## Phase 5 — Loop review [Sonnet, Opus escalation]
 
 **Progress signal:**
 ```
@@ -594,10 +594,115 @@ python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
   || echo "Warning: run_state update-phase failed (continuing)"
 ```
 
-Dispatch a foreground sub-agent using model **fable** (fall back to **opus** if Fable is unavailable):
+Resolve the tier-decision script's absolute path the same way:
+`<base_dir>/../../scripts/loop_tier.py`. Use the Read tool to confirm it
+exists — if missing, this is a corrupted install; fail safe by treating this
+run as the escalated tier (rationale: `FAILSAFE: loop_tier script missing —
+failing safe to full tier`) rather than aborting the phase, mirroring how
+Phase 2 fails safe on a missing `classify_profile.py`. (`FAILSAFE:` prefixes
+every trigger string produced by this section's own fallback handling below,
+distinguishing this de facto third trigger — a corrupted install or
+undefined input, not a risk profile or a stalled loop — from the two
+triggers named in this ticket's goal, so it reads distinctly in telemetry
+and the terminal summary rather than looking like a legitimate risk-profile
+or round-cap escalation.)
+
+Before computing the starting tier, check whether this is a resumed run that
+already exhausted escalation last time: if `.context/runs/$RUN_ID/run.json`
+exists and its `loop_review` key has `outcome == "cap-reached"` and
+`tier == "opus"` (both tiers already proven insufficient on a prior attempt
+at this same ticket), skip the attempt loop entirely — do not recompute a
+starting tier or dispatch anything, and skip the `record-loop-decision` call
+in the final recording step below: the existing `loop_review` entry in
+run.json already holds the correct terminal decision from the prior attempt
+(including its real round count), and nothing about that decision has
+changed — recording a fresh entry here would overwrite it with `0` rounds and
+lose that history. Instead, read `tier` (`"opus"`), `rounds`, and `trigger`
+back from that existing `loop_review` entry, set `outcome = "cap-reached"`,
+and go straight to the progress signal below using those values. Do still
+re-run the final recording step's `update-phase --status failure` call
+(best-effort, warn-and-continue) even on this skip path — the `started`
+status written above, before this check, must not be left standing forever;
+`update-phase` only overwrites `phase_state.phase5`, so it cannot itself
+clobber the `loop_review` key.
+
+Otherwise, compute the starting tier, reusing Phase 2's `profile` value (the
+risk profile T3 classified this ticket into — held in this session since
+Phase 2, no file read needed).
+
+If `<profile>` was never set this session — a resumed run that skipped
+Phases 1–4 and jumped straight to Phase 5 — recover it rather than assuming
+the worst. Step 3's `find-resumable` has already verified that
+`.context/ticket.md` is present and hash-identical to the artifact the
+original run classified, so re-running the classifier on it with the same
+flags deterministically reproduces that run's profile. Resolve
+`<base_dir>/../../scripts/classify_profile.py` the same way Phase 2 does, and
+run:
+
+```bash
+python3 <classify_profile_path> --ticket-file .context/ticket.md
+```
+
+Append `--full-review` if `--full-review` was passed to this invocation of
+`/ticket-pickup`, exactly as Phase 2 does. That flag short-circuits the
+classifier ahead of any keyword matching, so omitting it here would not
+reproduce Phase 2's answer: a keyword-free ticket the user explicitly forced
+to `architecture` would come back `standard` and quietly run the loop review
+at the default tier, contradicting the flag the user just typed.
+
+Parse `profile` and `rationale` from that JSON line, hold them as `<profile>`
+and `<rationale>` for the rest of this run (the terminal summary's
+`Review profile:` line is otherwise unavailable on a resumed run), and
+continue to the `initial-tier` call below as normal. Without this recovery
+every resumed run would take the failsafe branch to the escalated tier — and
+the most common reason to resume is a transient Phase 5 abort (an
+`auto_commit.py` push failure) on an ordinary `standard` ticket, which would
+then be re-reviewed at the expensive tier for no risk-related reason.
+
+Only if that recovery is unavailable — the classifier script is missing
+(T3 not yet merged into this codebase), or `.context/ticket.md` is missing,
+or the call exits non-zero or does not parse as JSON with a `profile` key —
+skip the `initial-tier` call below entirely and fail safe directly to the
+escalated tier: `{"tier": "opus", "trigger": "FAILSAFE: Phase 2 profile
+unavailable and not recoverable from .context/ticket.md — failing safe to
+full tier"}`.
+
+Otherwise, run:
+
+```bash
+python3 <loop_tier_path> initial-tier --profile "<profile>"
+```
+
+This prints one JSON line: `{"tier": "sonnet"|"opus", "trigger": <string or
+null>}`. Parse it and hold `tier` and `trigger`. The loop sub-agent's round
+limit below is always `<round_cap>` = `5` (`loop_tier.py`'s `ROUND_CAP`
+constant) — a fixed value that never varies by profile or any other input,
+so it is referenced directly here rather than round-tripped through this
+JSON call.
+
+If the subprocess exits non-zero, or stdout does not parse as JSON with
+those two keys, treat this identically to the missing-script case above:
+fail safe to `{"tier": "opus", "trigger": "FAILSAFE: loop_tier script
+missing or unparseable — failing safe to full tier"}`.
+
+Track one counter across this phase, starting at zero: `TOTAL_ROUNDS` (summed
+across every dispatch attempt below). It is used only for the run-state/
+telemetry recording and terminal summary at the end of this phase — it is
+not passed into the sub-agent prompt.
+
+**Attempt loop.** Run the following once at `<tier>` (the tier computed
+above). If it reports `cap-reached`, check `<loop_tier_path> escalate`
+(below) — if that says to escalate, run this exact same block again at
+the new tier (this happens at most once: Sonnet → Opus is the only step, and
+Opus has nowhere higher to escalate to, so a second `cap-reached` ends the
+phase rather than triggering a third attempt).
+
+Dispatch a foreground sub-agent using model **<tier>**:
 
 ```
-Run the following loop until the exit condition is met:
+Run the following loop until an exit condition is met. Track a round
+counter, ROUND, starting at 0; increment it at the start of each iteration,
+before step 1.
 
 1. Invoke /requesting-code-review.
 2. Post the review summary as a comment on the open GitHub PR for the current
@@ -627,53 +732,143 @@ Run the following loop until the exit condition is met:
       `"failed"` or `"noop"`), stop the loop and report the failure by
       writing the script's JSON output to a file under .context/ and posting
       it to the PR via `gh pr comment --body-file <file>` — do not proceed to
-      step (d) as though the fix had landed. Otherwise (status
-      `"committed"`), post a follow-up PR comment describing what was
-      resolved, again via `gh pr comment --body-file <file>`.
-   d. Return to step 1.
+      step (d) or step 3d's round check as though the fix had landed.
+      Otherwise (status `"committed"`), post a follow-up PR comment describing
+      what was resolved, again via `gh pr comment --body-file <file>`, then
+      continue to 3d.
+   d. If ROUND has reached <round_cap>, stop the loop and report "cap-reached"
+      (with ROUND and the total issues fixed so far) — do not return to step 1
+      again. Before stopping, post a cap-reached summary to the PR the same way
+      step 3c posts its failure report: write it to a file under .context/ and
+      post it with `gh pr comment --body-file <file>`, covering rounds run,
+      issues fixed, and the issues from the last review that are still
+      outstanding. This is the outcome where the human most needs that detail —
+      several rounds of fixes were committed and pushed, and the last round's
+      fixes were never re-reviewed. Otherwise, return to step 1.
 4. Exit when /requesting-code-review finds no medium or higher severity issues.
 
-Report: how the loop ended — either "converged" (step 4: no medium+ issues
-remain, with the iteration count and total issues fixed) or "aborted" (step
-3c: auto_commit.py did not report `status: "committed"`, with the run's
-iteration count so far and the script's JSON failure report).
+Report exactly one of:
+- "converged" (step 4: no medium+ issues remain), with ROUND and total issues fixed.
+- "aborted" (step 3c: auto_commit.py did not report `status: "committed"`), with
+  ROUND so far and the script's JSON failure report.
+- "cap-reached" (step 3d: ROUND reached <round_cap> while medium+ issues were
+  still being found each round), with ROUND and total issues fixed so far.
 ```
 
-Wait for the sub-agent to return.
+Wait for the sub-agent to return. The reported `ROUND` is self-reported by
+the sub-agent's own natural-language round-counting, not independently
+verified — treat it defensively before use: if missing or not parseable as a
+non-negative integer, treat it as `0`; if it exceeds `<round_cap>`, clamp it
+to `<round_cap>` (a report that has clearly overshot the cap should not be
+taken at face value). Add the resulting value to `TOTAL_ROUNDS`.
 
-Record telemetry per Step 4: `--phase phase5 --purpose loop-review --model
-fable` (or `opus` if the fable dispatch call above errored or was unavailable
-and opus was used instead). Status `success` if the sub-agent reported
-"converged", `failure` if it reported "aborted" or returned without a
-parseable "converged"/"aborted" report at all (error, timeout, or no report).
+Record telemetry for this attempt (Step 4's telemetry call): `--phase phase5
+--purpose loop-review --model <tier>`. Status `success` if this attempt
+reported "converged", `failure` if it reported "aborted", "cap-reached", or
+returned without a parseable report at all (error, timeout, no report).
 
-Record run state using the same success/failure determination as the
-telemetry call above (best-effort, warn-and-continue). This overwrites the
-`started` value written before dispatch:
+**If this attempt returned without a parseable report at all** (error,
+timeout, no report): treat this identically to "aborted" for recording
+purposes — do not attempt escalation. Skip to the final recording step below
+with `outcome = "aborted"`, `tier = <tier of this attempt>`. Remember that
+this attempt produced no report: the `aborted` progress signal below has a
+separate variant for it, because the standard `aborted` wording names
+`auto_commit.py` as the cause and that is not known to be true here (on a
+timeout the script may never have run at all).
+
+**If this attempt reported "aborted":** stop — do not check escalation. This
+is unrelated to tier/round escalation; it is the same hard stop as today,
+regardless of which attempt it happened on. Skip to the final recording step
+below with `outcome = "aborted"`, `tier = <tier of this attempt>`.
+
+**If this attempt reported "converged":** stop — the loop is done. Skip to
+the final recording step below with `outcome = "converged"`, `tier = <tier of
+this attempt>`.
+
+**If this attempt reported "cap-reached":** check whether to escalate:
+
+```bash
+python3 <loop_tier_path> escalate --current-tier "<tier of this attempt>"
+```
+
+If this subprocess exits non-zero, or stdout does not parse as JSON with an
+`escalate` key, fail safe the same way as the missing-script case above:
+if `<tier of this attempt>` is not already `"opus"`, treat the result as
+`{"escalate": true, "tier": "opus", "trigger": "FAILSAFE: loop_tier escalate
+call failed or unparseable — failing safe to full tier"}`; if it is already
+`"opus"`, treat it as `{"escalate": false, "tier": null, "trigger": null}`
+(terminal — nowhere higher to fail safe to).
+
+This prints `{"escalate": bool, "tier": "opus"|null, "trigger": <string or
+null>}`. If `escalate` is `true`: set `<tier>` to the returned `tier`, set
+`<trigger>` to the returned `trigger`, and re-run the Attempt loop above once
+more at the new tier. If `escalate` is
+`false` (already at the escalated tier — nowhere higher to go): stop, with
+`outcome = "cap-reached"`, `tier = <tier of this attempt>`.
+
+**Final recording** (once a stopping condition above is reached; best-effort,
+warn-and-continue):
 
 ```bash
 python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase5 --status success|failure \
+  --phase phase5 --status <success if outcome is converged, else failure> \
   || echo "Warning: run_state update-phase failed (continuing)"
+
+loop_args=(--run-dir ".context/runs/$RUN_ID" --tier "<final tier>" \
+  --rounds "<TOTAL_ROUNDS>" --outcome "<outcome>")
+[ -n "<trigger, if any>" ] && loop_args+=(--trigger "<trigger, if any>")
+python3 <run_state_path> record-loop-decision "${loop_args[@]}" \
+  || echo "Warning: run_state record-loop-decision failed (continuing)"
 ```
 
-A `failure` status here (the loop "aborted" per the sub-agent's report) is
-exactly the signal Step 3's `find-resumable` check looks for on a future
-invocation of `/ticket-pickup` for the same ticket, same as the `started`
-value left behind by a hard abort that never reaches this point. No other
-action is needed here to support resume — Step 3 handles detection and
-re-entry.
+`<trigger, if any>` is whichever trigger is currently held: the one
+`initial-tier` returned (if the run started at the escalated tier because of
+the risk profile) or the one `escalate` returned (if the run escalated
+mid-phase because of a round cap). If neither ever fired (default tier,
+converged before the cap), omit `--trigger` entirely — `record-loop-decision`
+defaults it to `null`.
+
+A `failure` status here (outcome `aborted` or `cap-reached`) is exactly the
+signal Step 3's `find-resumable` check looks for on a future invocation of
+`/ticket-pickup` for the same ticket, same as the `started` value left behind
+by a hard abort that never reaches this point. No other action is needed here
+to support resume — Step 3 handles detection and re-entry.
 
 **Progress signal:**
 
-If the sub-agent's report says the loop converged:
+If `outcome` is "converged":
 ```
-Loop review complete. No medium+ severity issues remaining.
+Loop review complete. No medium+ severity issues remaining. (<final tier>, <TOTAL_ROUNDS> round(s)<, tier reason — <trigger> if a trigger is recorded>)
 ```
 
-If the sub-agent's report says the loop aborted on a commit failure (step 3c):
+The `, tier reason — <trigger>` suffix is shown whenever `<trigger>` is
+non-null — regardless of whether it came from `initial-tier` (this ticket
+started directly at `<final tier>` because of its risk profile) or from
+`escalate` (a mid-loop round-cap escalation reached `<final tier>`) — not
+only when escalation happened mid-loop. Gating on mid-loop escalation alone
+would silently drop the reason for any run that started at the escalated
+tier via the risk profile and converged on its first attempt.
+
+If `outcome` is "aborted" because the sub-agent reported "aborted":
 ```
 Loop review aborted — auto_commit.py did not report a successful commit. See the PR comment for the failure report.
+```
+
+If `outcome` is "aborted" because the attempt returned without a parseable
+report at all (error, timeout, no report), use this instead — the sub-agent
+never got far enough to say what failed, so naming `auto_commit.py` would
+assert something unknown and send debugging down the wrong path. State only
+what is known: no *failure report* was posted, but the loop posts a review
+summary at step 2 of every round, so a mid-loop timeout usually does leave
+several comments behind, and those are the best available evidence of how far
+it got:
+```
+Loop review aborted — the review sub-agent did not return a usable report. No failure report was posted; check the PR for any round summaries posted before it stopped.
+```
+
+If `outcome` is "cap-reached":
+```
+Loop review stopped — round cap reached at <final tier> without convergence. See the PR comment for the cap-reached summary.
 ```
 
 ---
@@ -1452,13 +1647,14 @@ Ticket:  #<ticket>
 Epic:    #<epic or "n/a">
 Plan:    .context/implementation-plan.md
 Review profile: <profile> — <rationale>
+Loop review:    <tier> — <trigger or "none">, <rounds> round(s), <outcome>
 
 Phases:
   Phase 1 — tickets read
   Phase 2 — plan written and reviewed
   Phase 3 — plan archived, implementation complete
   Phase 4 — adversarial review
-  Phase 5 — loop review (no medium+ issues)
+  Phase 5 — loop review (<"no medium+ issues" if outcome is converged, else "stopped: <outcome>">)
   Phase 6 — acceptance criteria verified (+ improve-review issues filed, if requested)
 
 Telemetry:
@@ -1470,6 +1666,27 @@ Improve-review (only when --improve-review; see Phase 6 output above for issue U
   Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
   Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
 ```
+
+The `Loop review:` line's four values (`<tier>`, `<trigger>`, `<rounds>`,
+`<outcome>`) are exactly what Phase 5's final recording step passed to
+`record-loop-decision` — read them back from
+`.context/runs/$RUN_ID/run.json`'s `loop_review` key rather than
+re-deriving them, the same way the `Telemetry:` block below reads from
+`telemetry.py summarize` rather than recomputing. If `run.json` is missing or
+`loop_review` is absent (e.g. Phase 5 never reached its recording step —
+a hard abort before any dispatch even started), print
+`Loop review:    unavailable this run` instead — never block or fail the run
+because this read failed.
+
+The `Phases:` block's Phase 5 line reads its parenthetical from that same
+`loop_review.outcome`: `no medium+ issues` only when `outcome` is
+`converged`, otherwise `stopped: <outcome>` (e.g. `stopped: cap-reached`).
+Hardcoding the converged wording would have the summary claim "no medium+
+issues" on exactly the run where that is false and most dangerous — a
+`cap-reached` run stopped with issues still outstanding and the last round's
+fixes never re-reviewed, six lines under a `Loop review:` line saying so.
+If `loop_review` was unavailable, print `Phase 5 — loop review (outcome
+unavailable)`.
 
 The `Telemetry:` line is sourced from a single best-effort call right before
 printing this summary:
