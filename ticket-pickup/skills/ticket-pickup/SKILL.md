@@ -949,8 +949,9 @@ Otherwise:
 If both capped files' `.total` are 0, write the literal line instead:
   Copilot: (none)
 If either capped file's `omitted` is greater than 0, add a line after the
-fence (outside it):
-  Copilot Record: showing 40 most-recent of <pr-side total> PR-side Copilot items (<omitted> omitted); showing 40 most-recent of <inline-side total> inline-side Copilot items (<omitted> omitted).
+fence (outside it) — as with PR Record above, include one clause per capped
+list, omitting whichever list has omitted = 0:
+  Copilot Record: showing 40 most-recent of <pr-side total> PR-side Copilot items (<pr-side omitted> omitted); showing 40 most-recent of <inline-side total> inline-side Copilot items (<inline-side omitted> omitted).
 
 ## Plan-Review Record
 Apply the stale-state-dir guard below, in order, and stop at the first that
