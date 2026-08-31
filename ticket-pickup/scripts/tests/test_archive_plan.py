@@ -106,3 +106,41 @@ def test_post_plan_fails_soft_on_shell_error(tmp_path):
     result = post_plan(431, "org/repo", str(plan_path), raising_shell, tmp_dir=str(tmp_path))
 
     assert result == {"status": "failed", "error": "gh: could not comment"}
+
+
+def test_main_exits_0_and_prints_success_json(tmp_path, monkeypatch, capsys):
+    import archive_plan as mod
+
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text("short plan")
+
+    def fake_run_shell(cmd):
+        return "https://github.com/org/repo/issues/431#issuecomment-1\n"
+
+    monkeypatch.setattr(mod, "_default_run_shell", fake_run_shell)
+
+    rc = mod.main(
+        ["--ticket", "431", "--repo", "org/repo", "--plan-file", str(plan_path), "--tmp-dir", str(tmp_path)]
+    )
+
+    assert rc == 0
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["status"] == "success"
+    assert outcome["urls"] == ["https://github.com/org/repo/issues/431#issuecomment-1"]
+
+
+def test_main_exits_1_and_prints_failed_json_on_missing_plan(tmp_path, capsys):
+    import archive_plan as mod
+
+    rc = mod.main(
+        [
+            "--ticket", "431",
+            "--repo", "org/repo",
+            "--plan-file", str(tmp_path / "does-not-exist.md"),
+            "--tmp-dir", str(tmp_path),
+        ]
+    )
+
+    assert rc == 1
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["status"] == "failed"
