@@ -869,24 +869,89 @@ Generated: <current UTC ISO-8601 timestamp, e.g. 2026-07-07T18:30:00Z>
 PR: <the "url" field from /tmp/si-pr.json>
 
 ## PR Record
-The "comments" and "reviews" JSON from /tmp/si-pr.json, verbatim, via
-`jq '{comments, reviews}' /tmp/si-pr.json`, fenced as a ```json code block.
-Do not summarize or reformat it.
+Cap comments and reviews by count, independently, before rendering — a PR
+with hundreds of small comments should still produce a file that's fast to
+read, even though it stays under the byte cap. Apply this filter to each
+list (it sorts most-recent-first, falling back across the field-name variant
+each source actually uses, then keeps the 40 most recent — safe to sort as
+plain strings because gh's API always returns UTC, `Z`-suffixed,
+second-precision ISO-8601 timestamps, so lexicographic order matches
+chronological order):
+
+  CAP='sort_by(.createdAt // .submittedAt // .created_at // "") | reverse | {kept: .[0:40], total: length, omitted: (if length > 40 then length - 40 else 0 end)}'
+  jq ".comments | $CAP" /tmp/si-pr.json > /tmp/si-comments-capped.json
+  jq ".reviews | $CAP" /tmp/si-pr.json > /tmp/si-reviews-capped.json
+
+The `40` above is the cap value. It also appears in `$CAP`'s `.[0:40]` /
+`length > 40` clauses, in the note text below at each of this section's
+two call sites, and throughout the Copilot Record section below — if the
+cap value ever changes, update every occurrence together (and Task 1's
+regression test).
+
+If either `jq` invocation above fails, or its output isn't valid JSON, treat
+that list as `{"kept": [], "total": 0, "omitted": 0}` (write that literal
+JSON to the corresponding capped file) and continue — this section is
+best-effort, matching the context builder's overall fail-soft posture.
+
+Each capped file is `{"kept": [...], "total": N, "omitted": N}`. Render the
+kept comments and reviews as a single object, verbatim, fenced as a ```json
+code block. Do not summarize or reformat it:
+
+  jq -n --slurpfile c /tmp/si-comments-capped.json --slurpfile r /tmp/si-reviews-capped.json \
+    '{comments: $c[0].kept, reviews: $r[0].kept}'
+
+Apply the Size note's byte cap (below) to this rendered object, same as any
+other section — if it's still over ~200 KB even after count-capping, the
+byte cap wins: omit the whole json block and skip the omitted-count note
+below for this section.
+
+Otherwise, if either capped file's `omitted` is greater than 0, add a line
+after the fence (outside it), matching the existing byte-truncation note
+convention — include one clause per capped list, omitting whichever clause
+doesn't apply:
+  PR Record: showing 40 most-recent of <comments total> comments (<comments omitted> omitted); showing 40 most-recent of <reviews total> reviews (<reviews omitted> omitted).
 
 ## Copilot Record
-Filter BOTH temp files for Copilot authorship and dump matches verbatim as
-JSON under this header, fenced as ```json:
+Filter BOTH temp files for Copilot authorship, then cap each filtered list
+by count using the same `$CAP` filter as the PR Record above (re-set it if
+this is a fresh shell):
   - from /tmp/si-pr.json: entries in .comments or .reviews whose
     .author.login contains "copilot" (case-insensitive), via
-    `jq '[.comments[], .reviews[]] | map(select((.author.login // "") | test("copilot"; "i")))' /tmp/si-pr.json`
+    `jq "[.comments[], .reviews[]] | map(select((.author.login // \"\") | test(\"copilot\"; \"i\"))) | $CAP" /tmp/si-pr.json > /tmp/si-copilot-pr-capped.json`
   - from /tmp/si-inline.json: entries whose .user.login contains "copilot"
     (case-insensitive), via
-    `jq 'map(select((.user.login // "") | test("copilot"; "i")))' /tmp/si-inline.json`
+    `jq "map(select((.user.login // \"\") | test(\"copilot\"; \"i\"))) | $CAP" /tmp/si-inline.json > /tmp/si-copilot-inline-capped.json`
   (the `// ""` null-guards a since-deleted "ghost" author — the REST
   inline-comments endpoint returns `"user": null` for such comments, and a
   bare `null | test(...)` is a hard jq error that would abort this section)
-If neither filter matches anything, write the literal line:
+If either `jq` invocation above fails, or its output isn't valid JSON, treat
+that list as `{"kept": [], "total": 0, "omitted": 0}` (write that literal
+JSON to the corresponding capped file) and continue.
+
+These two lists are capped independently (PR-side and inline-side), the
+same way the PR Record above caps comments independently of reviews — so up
+to 40 PR-side plus 40 inline-side Copilot items (80 total) can appear, not a
+single 40-item pool shared across both sources. This matches the per-list
+capping convention used throughout this section rather than introducing a
+new cross-source merge-and-resort step for one section only.
+
+Render the combined `.kept` arrays from both capped files verbatim, fenced
+as ```json:
+  jq -n --slurpfile p /tmp/si-copilot-pr-capped.json --slurpfile i /tmp/si-copilot-inline-capped.json \
+    '{pr: $p[0].kept, inline: $i[0].kept}'
+
+Apply the Size note's byte cap (below) to this rendered object, same as any
+other section — if it's still over ~200 KB even after count-capping, the
+byte cap wins: omit the whole json block and skip the omitted-count note
+below for this section.
+
+Otherwise:
+If both capped files' `.total` are 0, write the literal line instead:
   Copilot: (none)
+If either capped file's `omitted` is greater than 0, add a line after the
+fence (outside it) — as with PR Record above, include one clause per capped
+list, omitting whichever list has omitted = 0:
+  Copilot Record: showing 40 most-recent of <pr-side total> PR-side Copilot items (<pr-side omitted> omitted); showing 40 most-recent of <inline-side total> inline-side Copilot items (<inline-side omitted> omitted).
 
 ## Plan-Review Record
 Apply the stale-state-dir guard below, in order, and stop at the first that
@@ -965,6 +1030,13 @@ If a section's verbatim content would exceed roughly 200 KB:
     placeholder line in its place (outside any fence) noting the omission and
     its approximate byte size, e.g.:
       <Section name> omitted — content was <N> bytes, exceeding the ~200 KB cap.
+  - The PR Record and Copilot Record sections are additionally capped by
+    count (see those sections above) before this byte check runs. Apply
+    `wc -c` to their count-capped, rendered JSON, not the raw /tmp/si-*.json
+    fetch files. If a count-capped section's rendered content is still over
+    ~200 KB, this byte cap takes precedence: omit the ```json block per the
+    rule above, and skip that section's own omitted-count note (write only
+    the byte-omission placeholder line, not both notes).
 Never drop the section silently, and never inline it unbounded.
 
 Print a one-line confirmation: "Self-improvement context written to
