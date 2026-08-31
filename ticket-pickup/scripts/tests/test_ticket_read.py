@@ -83,3 +83,92 @@ def test_fetch_issue_raises_on_shell_failure():
     shell = FakeShell({cmd: RuntimeError("gh: issue not found")})
     with pytest.raises(RuntimeError, match="issue not found"):
         fetch_issue(431, "org/repo", shell)
+
+
+def test_main_writes_ticket_md_without_epic(tmp_path, monkeypatch):
+    import ticket_read as mod
+
+    calls = []
+
+    def fake_run_shell(cmd):
+        calls.append(cmd)
+        return json.dumps({"title": "T4", "body": "body text"})
+
+    monkeypatch.setattr(mod, "_default_run_shell", fake_run_shell)
+    out_path = tmp_path / "ticket.md"
+
+    rc = mod.main(["--ticket", "431", "--repo", "org/repo", "--out", str(out_path)])
+
+    assert rc == 0
+    assert out_path.read_text() == "# Ticket: #431 — T4\n\nbody text\n"
+    assert len(calls) == 1
+
+
+def test_main_writes_ticket_md_with_epic(tmp_path, monkeypatch):
+    import ticket_read as mod
+
+    responses = {
+        (
+            "gh",
+            "issue",
+            "view",
+            "431",
+            "--repo",
+            "org/repo",
+            "--json",
+            "title,body",
+        ): json.dumps({"title": "T4", "body": "ticket body"}),
+        (
+            "gh",
+            "issue",
+            "view",
+            "427",
+            "--repo",
+            "org/repo",
+            "--json",
+            "title,body",
+        ): json.dumps({"title": "Epic", "body": "epic body"}),
+    }
+
+    def fake_run_shell(cmd):
+        return responses[tuple(cmd)]
+
+    monkeypatch.setattr(mod, "_default_run_shell", fake_run_shell)
+    out_path = tmp_path / "ticket.md"
+
+    rc = mod.main(
+        [
+            "--ticket",
+            "431",
+            "--epic",
+            "427",
+            "--repo",
+            "org/repo",
+            "--out",
+            str(out_path),
+        ]
+    )
+
+    assert rc == 0
+    content = out_path.read_text()
+    assert content.startswith(
+        "# Epic: #427 — Epic\n\nepic body\n\n---\n\n# Ticket: #431 — T4"
+    )
+
+
+def test_main_reports_failure_on_shell_error(tmp_path, monkeypatch, capsys):
+    import ticket_read as mod
+
+    def fake_run_shell(cmd):
+        raise RuntimeError("gh: issue not found")
+
+    monkeypatch.setattr(mod, "_default_run_shell", fake_run_shell)
+    out_path = tmp_path / "ticket.md"
+
+    rc = mod.main(["--ticket", "431", "--repo", "org/repo", "--out", str(out_path)])
+
+    assert rc == 1
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["status"] == "failed"
+    assert "issue not found" in outcome["error"]
+    assert not out_path.exists()
