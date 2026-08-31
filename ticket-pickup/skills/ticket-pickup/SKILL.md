@@ -85,10 +85,10 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
 ```
 
 - If the result has `"resumable": true`: a previous run for this ticket
-  aborted during Phase 5 (loop review) and its `ticket.md` /
+  did not complete Phase 5 (loop review) and its `ticket.md` /
   `implementation-plan.md` still match what that run recorded, and `git HEAD`
   hasn't moved since — nothing changed out from under it. Note: this match
-  compares HEAD, so it only succeeds when the aborted run's feature branch
+  compares HEAD, so it only succeeds when the previous run's feature branch
   is still checked out at its recorded SHA — re-invoking `/ticket-pickup`
   from `main` (or any other branch) will not find the run and starts fresh;
   check out the feature branch first if a resume is wanted. (`epic` is not part
@@ -98,7 +98,7 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
   1–4 entirely (their artifacts and PR already exist and are unchanged), and
   resume directly at **Phase 5**. Print:
   ```
-  Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously aborted.
+  Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously did not complete.
   ```
   Continuation safety: resuming does not touch `auto_commit.py` or replay any
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
@@ -1585,7 +1585,7 @@ Phases:
   Phase 2 — plan written and reviewed
   Phase 3 — plan archived, implementation complete
   Phase 4 — adversarial review
-  Phase 5 — loop review (no medium+ issues)
+  Phase 5 — loop review (<"no medium+ issues" if outcome is converged, else "stopped: <outcome>">)
   Phase 6 — acceptance criteria verified (+ improve-review issues filed, if requested)
 
 Telemetry:
@@ -1608,6 +1608,16 @@ re-deriving them, the same way the `Telemetry:` block below reads from
 a hard abort before any dispatch even started), print
 `Loop review:    unavailable this run` instead — never block or fail the run
 because this read failed.
+
+The `Phases:` block's Phase 5 line reads its parenthetical from that same
+`loop_review.outcome`: `no medium+ issues` only when `outcome` is
+`converged`, otherwise `stopped: <outcome>` (e.g. `stopped: cap-reached`).
+Hardcoding the converged wording would have the summary claim "no medium+
+issues" on exactly the run where that is false and most dangerous — a
+`cap-reached` run stopped with issues still outstanding and the last round's
+fixes never re-reviewed, six lines under a `Loop review:` line saying so.
+If `loop_review` was unavailable, print `Phase 5 — loop review (outcome
+unavailable)`.
 
 The `Telemetry:` line is sourced from a single best-effort call right before
 printing this summary:
