@@ -440,28 +440,38 @@ Phase 3 / 6 — archiving plan and starting implementation (parallel)…
 
 Dispatch the archive sub-agent in the background, then proceed with implementation in the current session.
 
-### Archive sub-agent [Haiku — background]
+### Archive plan [background, mechanical]
 
-Dispatch a sub-agent using model **haiku**:
+This is a fixed-format `gh` call with no model judgment involved (including
+the >65,000-char split-into-parts logic), so it runs as a backgrounded shell
+command in the orchestrating session rather than a sub-agent dispatch (T4,
+issue #431). Resolve `archive_plan.py`'s absolute path the same way:
+`<base_dir>/../../scripts/archive_plan.py`. Use the Read tool to confirm it
+exists — if missing, this is a corrupted install; log a warning and skip
+archiving for this run (archiving is informational, never a gate — same
+posture as before).
 
+Launch it as a background shell command via the `Bash` tool with
+`run_in_background: true`; note the returned shell id so its output can be
+retrieved after implementation completes:
+
+```bash
+python3 <archive_plan_path> --ticket <ticket> --repo <github_repo> \
+  --plan-file .context/implementation-plan.md --tmp-dir ".context/runs/$RUN_ID"
 ```
-Post the implementation plan as a comment on GitHub issue #<ticket> in <github_repo>.
 
-Pass the file directly — never interpolate the plan text into a shell argument
-(it contains backticks, $(...), and quotes that would break quoting or execute):
+It handles GitHub's 65,536-char per-comment limit itself: a plan at or under
+~65,000 characters posts as a single comment via `--body-file`; a larger plan
+is split into sequential part files under `.context/runs/$RUN_ID/` (e.g.
+`.context/runs/$RUN_ID/plan-part-1.md`), each prefixed with an `Implementation Plan (part
+N/M):` header line, and posted individually — unchanged from the prior
+sub-agent's behavior. It prints one JSON line on completion:
+`{"status": "success", "urls": [...]}` or `{"status": "failed", "error":
+"<message>"}`, and its exit code matches (`0`/`1`).
 
-  gh issue comment <ticket> --repo <github_repo> --body-file .context/implementation-plan.md
-
-GitHub's per-comment limit is 65,536 characters. If .context/implementation-plan.md
-exceeds ~65,000 characters, split the FILE into sequential part files under .context/
-(e.g. .context/plan-part-1.md), each prefixed with a "Implementation Plan (part N/M):"
-header line, and post each with its own --body-file. Do not build the body via string
-interpolation.
-
-Print the URL(s) of the posted comment(s).
-```
-
-This sub-agent runs in parallel with implementation. If it fails, log a warning and continue — archiving is informational, not a gate.
+This runs in parallel with implementation. If it exits non-zero or reports
+`"status": "failed"`, log a warning and continue — archiving is
+informational, not a gate.
 
 ### Implementation [current session]
 
@@ -469,18 +479,20 @@ Invoke the `superpowers:subagent-driven-development` skill, passing `.context/im
 
 Once implementation completes, invoke `superpowers:finishing-a-development-branch` to commit, push, and open a PR.
 
-Wait for the archive sub-agent to return after implementation completes. Log its result.
+Wait for the background archive command to finish after implementation
+completes, then retrieve its stdout via the background-output tool using the
+noted shell id and parse the JSON line the same way `main()`'s output is
+parsed elsewhere. Log its result (the posted comment URL(s), or the warning
+above on failure).
 
-Record telemetry per Step 4 for this dispatch only: `--phase phase3 --purpose archive
---model haiku`, status `success` or `failure` matching the archive sub-agent's outcome:
-`success` if its returned output contains at least one posted comment URL, `failure`
-otherwise (errored, timed out, or returned without a URL).
-Since this dispatch runs in the background in parallel with implementation, capture the
-end timestamp when its result is observed here (at this wait point), not when it was
-originally dispatched, per Step 4's backgrounded-dispatch timing rule. The implementation
-dispatch above is explicitly out of scope for telemetry — it runs through
-`subagent-driven-development`'s own internal fan-out, which this ticket does not
-instrument (epic #427 non-goal).
+Record run state (best-effort — warn and continue on failure, never block
+the phase):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase3archive --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
 
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
 
