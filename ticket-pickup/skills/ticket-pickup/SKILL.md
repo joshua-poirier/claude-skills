@@ -615,15 +615,19 @@ already exhausted escalation last time: if `.context/runs/$RUN_ID/run.json`
 exists and its `loop_review` key has `outcome == "cap-reached"` and
 `tier == "opus"` (both tiers already proven insufficient on a prior attempt
 at this same ticket), skip the attempt loop entirely — do not recompute a
-starting tier or dispatch anything, and skip both the `update-phase` and
-`record-loop-decision` calls in the final recording step below: the existing
-`loop_review` entry in run.json already holds the correct terminal decision
-from the prior attempt (including its real round count), and nothing about
-that decision has changed — recording a fresh entry here would overwrite it
-with `0` rounds and lose that history. Instead, read `tier` (`"opus"`),
-`rounds`, and `trigger` back from that existing `loop_review` entry, set
-`outcome = "cap-reached"`, and go straight to the progress signal below
-using those values.
+starting tier or dispatch anything, and skip the `record-loop-decision` call
+in the final recording step below: the existing `loop_review` entry in
+run.json already holds the correct terminal decision from the prior attempt
+(including its real round count), and nothing about that decision has
+changed — recording a fresh entry here would overwrite it with `0` rounds and
+lose that history. Instead, read `tier` (`"opus"`), `rounds`, and `trigger`
+back from that existing `loop_review` entry, set `outcome = "cap-reached"`,
+and go straight to the progress signal below using those values. Do still
+re-run the final recording step's `update-phase --status failure` call
+(best-effort, warn-and-continue) even on this skip path — the `started`
+status written above, before this check, must not be left standing forever;
+`update-phase` only overwrites `phase_state.phase5`, so it cannot itself
+clobber the `loop_review` key.
 
 Otherwise, compute the starting tier, reusing Phase 2's `profile` value (the
 risk profile T3 classified this ticket into — held in this session since
