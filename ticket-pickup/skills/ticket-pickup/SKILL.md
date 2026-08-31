@@ -1427,12 +1427,12 @@ still reads `0 issue(s) filed`.
 
 On **context-builder failure**, both siblings are skipped and an explicit
 warning is emitted under `Warnings:` (e.g. `improve-review skipped — context
-build failed`), consistent with the archive sub-agent's best-effort failure
+build failed`), consistent with the archive step's best-effort failure
 handling. An **individual sibling's own failure** (builder succeeded, but that
 sibling's background wait errored, was cancelled, or otherwise failed to return)
 is reported **only** via its roll-up line above (`wait failed`) and does **not**
 also get a separate `Warnings:` entry — `Warnings:` is reserved for the
 builder-failure case and other phases' best-effort failures.
 
-If any phase produced warnings (e.g. archive sub-agent failure, or the
+If any phase produced warnings (e.g. archive step failure, or the
 context-builder failure above), list them here under `Warnings:`.
