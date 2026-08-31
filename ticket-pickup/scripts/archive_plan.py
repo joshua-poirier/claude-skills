@@ -76,7 +76,7 @@ def post_plan(
     tmp_dir: str = ".context",
     max_chars: int = MAX_COMMENT_CHARS,
 ) -> dict[str, Any]:
-    """Post plan_path as one or more PR comments on `ticket`. Never raises —
+    """Post plan_path as one or more issue comments on `ticket`. Never raises —
     archiving is informational, not a gate, so every failure resolves to a
     fail-soft {"status": "failed", "error": ...} dict for the caller to warn
     and continue on."""
