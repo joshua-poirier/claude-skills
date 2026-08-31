@@ -26,11 +26,15 @@ def _default_run_shell(cmd: list[str]) -> str:
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s") from exc
+        raise RuntimeError(
+            f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s"
+        ) from exc
     except OSError as exc:
         raise RuntimeError(f"Command {cmd} could not be run: {exc}") from exc
     if result.returncode != 0:
-        raise RuntimeError(f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}")
+        raise RuntimeError(
+            f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
     return result.stdout
 
 
@@ -82,7 +86,16 @@ def post_plan(
         urls = []
         if len(chunks) == 1:
             url = run_shell(
-                ["gh", "issue", "comment", str(ticket), "--repo", repo, "--body-file", plan_path]
+                [
+                    "gh",
+                    "issue",
+                    "comment",
+                    str(ticket),
+                    "--repo",
+                    repo,
+                    "--body-file",
+                    plan_path,
+                ]
             ).strip()
             urls.append(url)
         else:
@@ -96,7 +109,16 @@ def post_plan(
                 part_path = str(pathlib.Path(tmp_dir) / f"plan-part-{i}.md")
                 pathlib.Path(part_path).write_text(format_part(chunk, i, total))
                 url = run_shell(
-                    ["gh", "issue", "comment", str(ticket), "--repo", repo, "--body-file", part_path]
+                    [
+                        "gh",
+                        "issue",
+                        "comment",
+                        str(ticket),
+                        "--repo",
+                        repo,
+                        "--body-file",
+                        part_path,
+                    ]
                 ).strip()
                 urls.append(url)
         return {"status": "success", "urls": urls}
@@ -114,7 +136,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tmp-dir", default=".context")
     args = parser.parse_args(argv)
 
-    result = post_plan(args.ticket, args.repo, args.plan_file, _default_run_shell, args.tmp_dir)
+    result = post_plan(
+        args.ticket, args.repo, args.plan_file, _default_run_shell, args.tmp_dir
+    )
     print(json.dumps(result))
     return 0 if result["status"] == "success" else 1
 

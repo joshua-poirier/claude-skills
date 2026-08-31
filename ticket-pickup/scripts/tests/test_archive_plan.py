@@ -1,7 +1,6 @@
 import json
 
-import pytest
-from archive_plan import MAX_COMMENT_CHARS, format_part, post_plan, split_plan
+from archive_plan import format_part, post_plan, split_plan
 
 
 def test_split_plan_returns_single_chunk_when_under_limit():
@@ -65,7 +64,16 @@ def test_post_plan_single_comment_when_under_limit(tmp_path):
         "urls": ["https://github.com/org/repo/issues/431#issuecomment-1"],
     }
     assert shell.calls == [
-        ["gh", "issue", "comment", "431", "--repo", "org/repo", "--body-file", str(plan_path)]
+        [
+            "gh",
+            "issue",
+            "comment",
+            "431",
+            "--repo",
+            "org/repo",
+            "--body-file",
+            str(plan_path),
+        ]
     ]
 
 
@@ -83,7 +91,9 @@ def test_post_plan_splits_into_part_files_when_over_limit(tmp_path):
         ]
     )
 
-    result = post_plan(431, "org/repo", str(plan_path), shell, tmp_dir=str(tmp_path), max_chars=100)
+    result = post_plan(
+        431, "org/repo", str(plan_path), shell, tmp_dir=str(tmp_path), max_chars=100
+    )
 
     assert result["status"] == "success"
     assert len(result["urls"]) == 2
@@ -103,7 +113,9 @@ def test_post_plan_fails_soft_on_shell_error(tmp_path):
     def raising_shell(cmd):
         raise RuntimeError("gh: could not comment")
 
-    result = post_plan(431, "org/repo", str(plan_path), raising_shell, tmp_dir=str(tmp_path))
+    result = post_plan(
+        431, "org/repo", str(plan_path), raising_shell, tmp_dir=str(tmp_path)
+    )
 
     assert result == {"status": "failed", "error": "gh: could not comment"}
 
@@ -120,7 +132,16 @@ def test_main_exits_0_and_prints_success_json(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(mod, "_default_run_shell", fake_run_shell)
 
     rc = mod.main(
-        ["--ticket", "431", "--repo", "org/repo", "--plan-file", str(plan_path), "--tmp-dir", str(tmp_path)]
+        [
+            "--ticket",
+            "431",
+            "--repo",
+            "org/repo",
+            "--plan-file",
+            str(plan_path),
+            "--tmp-dir",
+            str(tmp_path),
+        ]
     )
 
     assert rc == 0
@@ -134,10 +155,14 @@ def test_main_exits_1_and_prints_failed_json_on_missing_plan(tmp_path, capsys):
 
     rc = mod.main(
         [
-            "--ticket", "431",
-            "--repo", "org/repo",
-            "--plan-file", str(tmp_path / "does-not-exist.md"),
-            "--tmp-dir", str(tmp_path),
+            "--ticket",
+            "431",
+            "--repo",
+            "org/repo",
+            "--plan-file",
+            str(tmp_path / "does-not-exist.md"),
+            "--tmp-dir",
+            str(tmp_path),
         ]
     )
 
