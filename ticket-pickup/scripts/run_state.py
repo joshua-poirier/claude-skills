@@ -1,0 +1,266 @@
+"""Versioned run-state contract for /ticket-pickup: one run.json per run
+directory recording source, ticket/epic, base SHA, per-phase status, and
+artifact hashes. Like telemetry.py, this schema stores only identifiers and
+hashes — never file content — so it never becomes a place credentials or raw
+ticket/PR text can leak."""
+
+import hashlib
+import json
+import os
+import pathlib
+from typing import Any
+
+SCHEMA_VERSION = 1
+_RUN_JSON_FILENAME = "run.json"
+_VALID_PHASE_STATUSES = {"success", "failure", "started"}
+
+
+def _run_json_path(run_dir: str) -> pathlib.Path:
+    return pathlib.Path(run_dir) / _RUN_JSON_FILENAME
+
+
+def _read_run(run_dir: str) -> dict[str, Any]:
+    return json.loads(_run_json_path(run_dir).read_text())
+
+
+def _write_run(run_dir: str, record: dict[str, Any]) -> None:
+    """Write run.json atomically: a crash mid-write must never leave a
+    truncated/corrupt file, since that would silently disable run-state
+    tracking for the rest of the run (JSONDecodeError on the next read) and
+    lose resumability for exactly the crash scenario resumability exists to
+    handle. Write to a sibling temp file, then os.replace() onto the real
+    path — os.replace is atomic on both POSIX and Windows."""
+    path = pathlib.Path(run_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    final_path = path / _RUN_JSON_FILENAME
+    tmp_path = path / f"{_RUN_JSON_FILENAME}.tmp"
+    tmp_path.write_text(json.dumps(record))
+    os.replace(tmp_path, final_path)
+
+
+def init_run(
+    run_dir: str,
+    source: str,
+    ticket: int,
+    epic: int | None,
+    base_sha: str,
+) -> dict[str, Any]:
+    """Write a fresh run.json. Only called once per run directory — RUN_ID
+    already embeds a timestamp + PID, so a fresh run never collides with an
+    existing one; callers resuming a prior run use update_phase /
+    record_artifact_hash instead of calling this again."""
+    record: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "source": source,
+        "ticket": ticket,
+        "epic": epic,
+        "base_sha": base_sha,
+        "phase_state": {},
+        "artifact_hashes": {},
+    }
+    _write_run(run_dir, record)
+    return record
+
+
+def update_phase(run_dir: str, phase: str, status: str) -> dict[str, Any]:
+    """Record one phase's status in run.json's phase_state map. `status` is
+    telemetry.py's success/failure vocabulary (no `timeout` — no phase in
+    this ticket's scope produces one) plus `started`: a phase writes
+    `started` immediately before dispatching its sub-agent and overwrites it
+    with success/failure on a clean return. This makes `started` (never
+    overwritten) the signal that the phase was dispatched but the process
+    died before it could report a terminal outcome — see Task 9, where
+    phase5's `started` marker is what makes a hard abort (crash,
+    context-limit, user interruption) resumable, not just a clean failure
+    the sub-agent itself reported before returning."""
+    if status not in _VALID_PHASE_STATUSES:
+        raise ValueError(
+            f"status must be one of {sorted(_VALID_PHASE_STATUSES)}, got {status!r}"
+        )
+    record = _read_run(run_dir)
+    record["phase_state"][phase] = status
+    _write_run(run_dir, record)
+    return record
+
+
+def update_base_sha(run_dir: str, base_sha: str) -> dict[str, Any]:
+    """Overwrite run.json's base_sha. Phase 3 (implementation commit+push)
+    and Phase 4 always run before Phase 5, so by the time Phase 5 starts,
+    HEAD has already moved past the base_sha init_run captured back in Step
+    3 — comparing a future find-resumable call's freshly-computed HEAD
+    against that stale value would (almost) never match. Called right
+    before Phase 5 dispatches, with a freshly recomputed base_sha, so the
+    stored value instead reflects "the git state Phase 5 started from":
+    a later find-resumable comparison then only fails on drift that
+    happened *after* the abort (e.g. a manual rebase/reset/checkout), which
+    is exactly the drift it's meant to guard against."""
+    record = _read_run(run_dir)
+    record["base_sha"] = base_sha
+    _write_run(run_dir, record)
+    return record
+
+
+def _hash_file(path: str) -> str:
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def record_artifact_hash(run_dir: str, name: str, path: str) -> dict[str, Any]:
+    """Hash the artifact's *current* on-disk bytes and store it under
+    artifact_hashes[name]. Takes a path rather than content so no artifact
+    text (which may carry ticket/PR content) is ever passed through this
+    function's arguments or return value — only its digest."""
+    digest = _hash_file(path)
+    record = _read_run(run_dir)
+    record["artifact_hashes"][name] = digest
+    _write_run(run_dir, record)
+    return record
+
+
+_REQUIRED_RESUME_ARTIFACTS = ("ticket.md", "implementation-plan.md")
+
+
+def _artifact_hashes_match(context_dir: str, artifact_hashes: dict[str, str]) -> bool:
+    """True only if every artifact Phases 1-2 must have produced is present
+    in artifact_hashes with a hash that still matches the file on disk. An
+    empty or partial map (e.g. record-artifact-hash silently failed) is a
+    mismatch, not a vacuous pass — resuming must skip Phases 1-4 only when
+    their output is provably unchanged, never just because there's nothing
+    on record to contradict."""
+    if not all(name in artifact_hashes for name in _REQUIRED_RESUME_ARTIFACTS):
+        return False
+    for name, expected_hash in artifact_hashes.items():
+        path = pathlib.Path(context_dir) / name
+        if not path.exists():
+            return False
+        if _hash_file(str(path)) != expected_hash:
+            return False
+    return True
+
+
+def find_resumable_run(
+    context_dir: str, ticket: int, base_sha: str
+) -> dict[str, Any] | None:
+    """Find the most recent run dir under context_dir/runs/ that is safe to
+    resume for `ticket` at the current `base_sha`: same ticket, schema
+    version matches, phase5 recorded as `started` (dispatched but the
+    process died before a terminal status was written — covers hard aborts:
+    crash, context-limit, user interruption) or `failure` (a clean abort the
+    sub-agent itself reported), base SHA unchanged since the run started,
+    and every artifact Phases 1-2 must have produced is present with a hash
+    that still matches the file on disk. `base_sha` here is not the SHA
+    init_run captured — the orchestrator overwrites it via update_base_sha
+    immediately before Phase 5 dispatches, once Phase 3's implementation
+    commit+push (and Phase 4) have already run, so it reflects the git
+    state Phase 5 itself started from. Comparing against that refreshed
+    value means this check does not trip on the run's own Phase 3/4 commits
+    — but the refresh happens only once, before Phase 5 dispatch, so any
+    commit made *during* Phase 5 (each fixed loop iteration commits via
+    auto_commit.py) moves HEAD past the recorded SHA too. Resume therefore
+    only matches aborts that happened before the first Phase 5 loop commit;
+    later aborts (and any manual checkout/reset/rebase, including simply
+    re-invoking from a different branch than the run's feature branch) fall
+    through to a fresh run — safe, just not resumed.
+    `epic` is stored as metadata only and is not part of this match — a
+    ticket's epic assignment doesn't change mid-flight the way git/artifact
+    state can.
+
+    The ticket check runs before every other check, so a run dir for a
+    different ticket is never even inspected for staleness by this
+    invocation — it isn't stale, it's just not this run's to touch. Any
+    candidate that fails a check (wrong ticket, schema mismatch, corrupt
+    JSON, wrong phase5 status, base SHA drift, artifact drift) is left in
+    place, untouched — this function never mutates the filesystem; "fail
+    safely" is the whole mechanism, there is no separate quarantine step."""
+    runs_dir = pathlib.Path(context_dir) / "runs"
+    if not runs_dir.exists():
+        return None
+    candidates = sorted(
+        (d for d in runs_dir.iterdir() if d.is_dir()),
+        key=lambda d: d.name,
+        reverse=True,
+    )
+    for candidate in candidates:
+        run_json = candidate / _RUN_JSON_FILENAME
+        if not run_json.exists():
+            continue
+        try:
+            data = json.loads(run_json.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if data.get("ticket") != ticket:
+            continue
+        if data.get("schema_version") != SCHEMA_VERSION:
+            continue
+        if data.get("phase_state", {}).get("phase5") not in ("started", "failure"):
+            continue
+        if data.get("base_sha") != base_sha:
+            continue
+        if not _artifact_hashes_match(context_dir, data.get("artifact_hashes", {})):
+            continue
+        return {**data, "run_dir": str(candidate)}
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="run_state")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init")
+    p_init.add_argument("--run-dir", required=True)
+    p_init.add_argument("--source", required=True)
+    p_init.add_argument("--ticket", required=True, type=int)
+    p_init.add_argument("--epic", type=int, default=None)
+    p_init.add_argument("--base-sha", required=True)
+
+    p_phase = sub.add_parser("update-phase")
+    p_phase.add_argument("--run-dir", required=True)
+    p_phase.add_argument("--phase", required=True)
+    p_phase.add_argument("--status", required=True)
+
+    p_base_sha = sub.add_parser("update-base-sha")
+    p_base_sha.add_argument("--run-dir", required=True)
+    p_base_sha.add_argument("--base-sha", required=True)
+
+    p_hash = sub.add_parser("record-artifact-hash")
+    p_hash.add_argument("--run-dir", required=True)
+    p_hash.add_argument("--name", required=True)
+    p_hash.add_argument("--path", required=True)
+
+    p_find = sub.add_parser("find-resumable")
+    p_find.add_argument("--context-dir", required=True)
+    p_find.add_argument("--ticket", required=True, type=int)
+    p_find.add_argument("--base-sha", required=True)
+
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "init":
+            result = init_run(
+                args.run_dir, args.source, args.ticket, args.epic, args.base_sha
+            )
+        elif args.command == "update-phase":
+            result = update_phase(args.run_dir, args.phase, args.status)
+        elif args.command == "update-base-sha":
+            result = update_base_sha(args.run_dir, args.base_sha)
+        elif args.command == "record-artifact-hash":
+            result = record_artifact_hash(args.run_dir, args.name, args.path)
+        else:  # find-resumable
+            found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
+            result = (
+                {"resumable": False} if found is None else {"resumable": True, **found}
+            )
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors telemetry.main
+        outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+        print(json.dumps(outcome))
+        return 1
+
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())

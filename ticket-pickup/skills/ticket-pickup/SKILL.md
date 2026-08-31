@@ -56,20 +56,107 @@ Ensure origin is set to a GitHub remote, then retry.
 
 ---
 
-## Step 3 — Initialise .context/
+## Step 3 — Initialise .context/ and run state
 
 ```bash
 mkdir -p .context
 grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
+```
+
+Resolve `run_state.py`'s absolute path the same way Step 4 resolves
+`telemetry.py`: `<base_dir>/../../scripts/run_state.py`. Use the Read tool to
+confirm it exists — if missing, this is a corrupted install; warn once and
+skip run-state tracking for the rest of the run (same best-effort posture as
+telemetry — run-state tracking must never block a run). Substitute the
+resolved absolute path for every `<run_state_path>` placeholder below and in
+the phases that follow — the same treatment `<telemetry_path>` gets in Step 4
+and `<auto_commit_path>` gets in Phase 5.
+
+Compute the base SHA once, before any implementation work begins:
+
+```bash
+BASE_SHA="$(git rev-parse HEAD)"
+```
+
+Check for a resumable prior run before creating a new one:
+
+```bash
+python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket> --base-sha "$BASE_SHA"
+```
+
+- If the result has `"resumable": true`: a previous run for this ticket
+  aborted during Phase 5 (loop review) and its `ticket.md` /
+  `implementation-plan.md` still match what that run recorded, and `git HEAD`
+  hasn't moved since — nothing changed out from under it. Note: this match
+  compares HEAD, so it only succeeds when the aborted run's feature branch
+  is still checked out at its recorded SHA — re-invoking `/ticket-pickup`
+  from `main` (or any other branch) will not find the run and starts fresh;
+  check out the feature branch first if a resume is wanted. (`epic` is not part
+  of this match — it's stored as metadata only, since a ticket's epic
+  assignment doesn't change mid-flight the way git/artifact state can.) Reuse
+  that run: set `RUN_ID` to the basename of its `run_dir` field, skip Phases
+  1–4 entirely (their artifacts and PR already exist and are unchanged), and
+  resume directly at **Phase 5**. Print:
+  ```
+  Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously aborted.
+  ```
+  Continuation safety: resuming does not touch `auto_commit.py` or replay any
+  prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
+  a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
+  nothing is staged, so re-entering the loop is safe whether or not the
+  aborted run left something staged. Since Phase 1's dispatch (which
+  normally triggers `<telemetry_path>`'s resolution per Step 4) is being
+  skipped on this branch, resolve `<telemetry_path>` here instead, before
+  proceeding to Phase 5 — Phase 5 needs it for its own telemetry recording
+  same as on a fresh run.
+- If `"resumable": false` (no prior aborted run, or `find-resumable` itself
+  failed/warned per the best-effort posture above): proceed as a fresh run —
+  compute `RUN_ID` and create the run directory exactly as before, then
+  initialise `run.json`:
+
+```bash
 TICKET_ID_SAFE="<ticket>"
 case "$TICKET_ID_SAFE" in
   *[!A-Za-z0-9_-]*) TICKET_ID_SAFE="unknown" ;;
 esac
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-ticket-${TICKET_ID_SAFE}-$$"
 mkdir -p ".context/runs/$RUN_ID"
+python3 <run_state_path> init --run-dir ".context/runs/$RUN_ID" \
+  --source ticket-pickup --ticket <ticket> \
+  $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" ) \
+  --base-sha "$BASE_SHA" \
+  || echo "Warning: run_state init failed (continuing without run-state tracking)"
 ```
 
-`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every telemetry call in Step 4 and the phases below. `.context/` is already gitignored, so `.context/runs/` needs no separate gitignore entry. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide; if `.context/runs/$RUN_ID` still somehow already exists, treat it as accumulation from a retried run rather than an error. `.context/runs/` grows by one directory per run with no pruning — accepted as a known limitation of this Wave-0 instrumentation ticket, not addressed here. `RUN_ID` is computed once in Step 3 and held in the orchestrating agent's own context, not a persisted shell variable — shell state does not survive across separate tool invocations — so its literal computed value must be substituted into every subsequent command that references it, the same way `<ticket>`/`github_repo` are already handled elsewhere in this document.
+When `--epic` was not passed this run, substitute `<epic>` as the empty
+string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates
+false and the `--epic` segment is correctly omitted — `init`'s `--epic` is
+an `int` argument, so passing the literal text `<epic>` would make the test
+always true and fail the `init` call (silently, since it's wrapped in
+`|| echo "Warning: ..."`), leaving every ticket run without `--epic` with no
+`run.json` at all.
+
+`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by
+every telemetry call in Step 4, every run-state call below, and the phases
+that follow. `.context/` is already gitignored, so `.context/runs/` needs no
+separate gitignore entry. The ticket value is restricted to
+`[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back
+to the literal string `unknown` otherwise) to prevent path traversal, and the
+shell PID (`$$`) is appended so two runs starting within the same UTC second
+never collide. `.context/runs/` grows by one directory per run, with no
+pruning and no quarantine subdirectory — a rejected candidate is left in
+place, never moved — accepted as a known limitation, not addressed here.
+`RUN_ID` is computed once in Step 3 and held in the orchestrating agent's own
+context, not a persisted shell variable — its literal computed value must be
+substituted into every subsequent command that references it, the same way
+`<ticket>`/`github_repo` are already handled elsewhere in this document.
+Run-state tracking (`init`/`update-phase`/`record-artifact-hash` below) is
+best-effort exactly like telemetry — a failure warns and continues, never
+blocks or fails a phase. This flow assumes a single writer per ticket: two
+concurrent `/ticket-pickup` invocations for the same ticket are not
+supported and are not guarded against (no lockfile, no mutual exclusion) —
+out of scope for this ticket absent evidence it's a real operational
+occurrence.
 
 ---
 
@@ -207,6 +294,23 @@ status `success` (ticket.md was written) or `failure` (the abort above fired).
 `.context/ticket.md`'s size needs no separate recording — `summarize`
 reads it directly from disk at terminal-summary time.
 
+Record run state (best-effort, same posture as telemetry — warn and
+continue on failure, never block the phase):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase1 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+  --name ticket.md --path .context/ticket.md \
+  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+```
+
+Use the same `success`/`failure` value already determined for the telemetry
+call above — do not re-derive it. Skip the `record-artifact-hash` call
+entirely if the phase failed (`.context/ticket.md` was never written, so
+there is nothing to hash).
+
 **Progress signal:**
 ```
 Tickets saved to .context/ticket.md.
@@ -320,6 +424,22 @@ This phase runs in the current session.
      Phase 3 only if `.context/implementation-plan.md` exists, and note in the
      terminal summary that the plan-review outcome could not be confirmed from
      the record.
+
+Record run state for this phase (best-effort, warn-and-continue):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase2 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+  --name implementation-plan.md --path .context/implementation-plan.md \
+  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+```
+
+Status is `failure` if the phase stopped at `decompose-required` or
+`integrity-violation` (Phase 3 is never reached); `success` otherwise. Skip
+`record-artifact-hash` if `.context/implementation-plan.md` does not exist
+(the decompose-required path can be reached before any plan file is written).
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
@@ -447,6 +567,36 @@ placeholder in the prompt below — the sub-agent has no skill base-directory
 context of its own, and a path relative to the target repo only resolves when
 the target repo is claude-skills itself.
 
+Refresh `base_sha` before recording `phase5` as started. The `BASE_SHA`
+captured back in Step 3 is stale by now — Phase 3's implementation
+commit+push (and Phase 4) have already moved HEAD well past it — so
+comparing a future `find-resumable` call's freshly-computed HEAD against
+that Step-3-time value would (almost) never match. Recompute it fresh here,
+right before Phase 5 starts, and overwrite the stored value so it reflects
+"the git state Phase 5 started from": a later resume attempt's comparison
+then does not trip on this run's own expected Phase 3/4 commits. Known
+limit: this refresh runs once — each fixed loop iteration inside Phase 5
+also commits (via `auto_commit.py`) and moves HEAD past the stored value,
+so resume only matches aborts that happen before the first Phase 5 loop
+commit; later aborts safely fall through to a fresh run rather than
+resuming (best-effort, warn-and-continue):
+
+```bash
+BASE_SHA="$(git rev-parse HEAD)"
+python3 <run_state_path> update-base-sha --run-dir ".context/runs/$RUN_ID" \
+  --base-sha "$BASE_SHA" \
+  || echo "Warning: run_state update-base-sha failed (continuing)"
+```
+
+Record run state as started, before dispatching the loop sub-agent
+(best-effort, warn-and-continue):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase5 --status started \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
+
 Dispatch a foreground sub-agent using model **fable** (fall back to **opus** if Fable is unavailable):
 
 ```
@@ -499,6 +649,23 @@ fable` (or `opus` if the fable dispatch call above errored or was unavailable
 and opus was used instead). Status `success` if the sub-agent reported
 "converged", `failure` if it reported "aborted" or returned without a
 parseable "converged"/"aborted" report at all (error, timeout, or no report).
+
+Record run state using the same success/failure determination as the
+telemetry call above (best-effort, warn-and-continue). This overwrites the
+`started` value written before dispatch:
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase5 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
+
+A `failure` status here (the loop "aborted" per the sub-agent's report) is
+exactly the signal Step 3's `find-resumable` check looks for on a future
+invocation of `/ticket-pickup` for the same ticket, same as the `started`
+value left behind by a hard abort that never reaches this point. No other
+action is needed here to support resume — Step 3 handles detection and
+re-entry.
 
 **Progress signal:**
 
@@ -1179,6 +1346,28 @@ checking 2b's outcome):
   or wrote a skip/failure marker). Status `success` unless that sibling's
   own background wait errored, was cancelled, or otherwise failed to return.
 
+Record overall phase6 run state once, after the above telemetry calls
+(best-effort, warn-and-continue):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase6 --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
+
+Status `success` if the acceptance-criteria sub-agent (always run) returned a
+report; `failure` if that dispatch itself errored or never returned — mirror
+its own telemetry status above rather than re-deriving it. If
+`--improve-review` was passed and `.context/self-improvement.md` was written
+(non-empty, per the context-builder's own success criterion above), also
+record its hash:
+
+```bash
+python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+  --name self-improvement.md --path .context/self-improvement.md \
+  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+```
+
 `.context/self-improvement.md`'s size needs no separate recording — like
 `ticket.md` and `implementation-plan.md`, `summarize` reads it
 directly from disk, when present, at terminal-summary time.
@@ -1225,6 +1414,11 @@ JSON result (`summarize`). If this call fails (telemetry unavailable
 for the whole run), print `Telemetry: unavailable this run` instead of the
 two-line block above — never block or fail the run because the summary call
 failed.
+
+`run.json` for this run (or the resumed run, if Step 3 resumed one) lives at
+`.context/runs/$RUN_ID/run.json` and needs no separate print step here — it
+is internal state for future resume/telemetry consumption, not part of the
+user-facing summary.
 
 The `Improve-review` block above is emitted **only when `--improve-review` was
 passed**; omit it entirely otherwise. It is a terse roll-up of the outcomes the
