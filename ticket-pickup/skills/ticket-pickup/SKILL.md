@@ -631,13 +631,37 @@ clobber the `loop_review` key.
 
 Otherwise, compute the starting tier, reusing Phase 2's `profile` value (the
 risk profile T3 classified this ticket into — held in this session since
-Phase 2, no file read needed). If `<profile>` was never set this session —
-either because this is a resumed run that skipped Phases 1–4 and jumped
-straight to Phase 5, or because T3's `classify_profile.py` has not been
-merged into this codebase yet — skip the `initial-tier` call below entirely
-and fail safe directly to the escalated tier: `{"tier": "opus", "trigger":
-"FAILSAFE: Phase 2 profile unavailable (resumed run or T3 not yet merged) —
-failing safe to full tier"}`.
+Phase 2, no file read needed).
+
+If `<profile>` was never set this session — a resumed run that skipped
+Phases 1–4 and jumped straight to Phase 5 — recover it rather than assuming
+the worst. Step 3's `find-resumable` has already verified that
+`.context/ticket.md` is present and hash-identical to the artifact the
+original run classified, so re-running the classifier on it deterministically
+reproduces that run's profile. Resolve
+`<base_dir>/../../scripts/classify_profile.py` the same way Phase 2 does, and
+run:
+
+```bash
+python3 <classify_profile_path> --ticket-file .context/ticket.md
+```
+
+Parse `profile` and `rationale` from that JSON line, hold them as `<profile>`
+and `<rationale>` for the rest of this run (the terminal summary's
+`Review profile:` line is otherwise unavailable on a resumed run), and
+continue to the `initial-tier` call below as normal. Without this recovery
+every resumed run would take the failsafe branch to the escalated tier — and
+the most common reason to resume is a transient Phase 5 abort (an
+`auto_commit.py` push failure) on an ordinary `standard` ticket, which would
+then be re-reviewed at the expensive tier for no risk-related reason.
+
+Only if that recovery is unavailable — the classifier script is missing
+(T3 not yet merged into this codebase), or `.context/ticket.md` is missing,
+or the call exits non-zero or does not parse as JSON with a `profile` key —
+skip the `initial-tier` call below entirely and fail safe directly to the
+escalated tier: `{"tier": "opus", "trigger": "FAILSAFE: Phase 2 profile
+unavailable and not recoverable from .context/ticket.md — failing safe to
+full tier"}`.
 
 Otherwise, run:
 
@@ -710,7 +734,13 @@ before step 1.
       continue to 3d.
    d. If ROUND has reached <round_cap>, stop the loop and report "cap-reached"
       (with ROUND and the total issues fixed so far) — do not return to step 1
-      again. Otherwise, return to step 1.
+      again. Before stopping, post a cap-reached summary to the PR the same way
+      step 3c posts its failure report: write it to a file under .context/ and
+      post it with `gh pr comment --body-file <file>`, covering rounds run,
+      issues fixed, and the issues from the last review that are still
+      outstanding. This is the outcome where the human most needs that detail —
+      several rounds of fixes were committed and pushed, and the last round's
+      fixes were never re-reviewed. Otherwise, return to step 1.
 4. Exit when /requesting-code-review finds no medium or higher severity issues.
 
 Report exactly one of:
@@ -736,7 +766,11 @@ returned without a parseable report at all (error, timeout, no report).
 **If this attempt returned without a parseable report at all** (error,
 timeout, no report): treat this identically to "aborted" for recording
 purposes — do not attempt escalation. Skip to the final recording step below
-with `outcome = "aborted"`, `tier = <tier of this attempt>`.
+with `outcome = "aborted"`, `tier = <tier of this attempt>`. Remember that
+this attempt produced no report: the `aborted` progress signal below has a
+separate variant for it, because the standard `aborted` wording names
+`auto_commit.py` as the cause and that is not known to be true here (on a
+timeout the script may never have run at all).
 
 **If this attempt reported "aborted":** stop — do not check escalation. This
 is unrelated to tier/round escalation; it is the same hard stop as today,
@@ -811,14 +845,22 @@ only when escalation happened mid-loop. Gating on mid-loop escalation alone
 would silently drop the reason for any run that started at the escalated
 tier via the risk profile and converged on its first attempt.
 
-If `outcome` is "aborted":
+If `outcome` is "aborted" because the sub-agent reported "aborted":
 ```
 Loop review aborted — auto_commit.py did not report a successful commit. See the PR comment for the failure report.
 ```
 
+If `outcome` is "aborted" because the attempt returned without a parseable
+report at all (error, timeout, no report), use this instead — the sub-agent
+never got far enough to say what failed, so naming `auto_commit.py` would
+assert something unknown and send debugging down the wrong path:
+```
+Loop review aborted — the review sub-agent did not return a usable report. No PR comment was posted.
+```
+
 If `outcome` is "cap-reached":
 ```
-Loop review aborted — round cap reached at <final tier> without convergence. See the PR comment for the failure report.
+Loop review stopped — round cap reached at <final tier> without convergence. See the PR comment for the cap-reached summary.
 ```
 
 ---

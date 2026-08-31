@@ -19,6 +19,20 @@ ROUND_CAP = 5
 # Elevated == every profile above the "standard" baseline. Derived from
 # classify_profile.py's own PROFILES dict rather than duplicated here, so a
 # future profile added there is automatically elevated here too.
+#
+# Deliberately includes "data-security", which has by far the widest keyword
+# set in classify_profile.py ("token", "security", "permission", ...) and so
+# will fire on tickets that only mention those terms in passing — epic #427's
+# own text classifies as data-security on the single word "token". The round
+# cap is NOT an adequate substitute here: it escalates a loop that keeps
+# finding issues, but a reviewer too weak to see a security bug finds nothing
+# and converges in round one, so the cap never fires. Paying for the stronger
+# model up front is the safer side of that trade. The cost of the false
+# positives is real though, and it is the single biggest lever on epic #427's
+# "fewer non-implementation model calls" target — T7 (#434) should measure the
+# initial-escalation rate rather than assume it is rare, and narrow this set
+# (e.g. to architecture/cross-service only) if the data says the keyword
+# breadth is dominating the numbers.
 _ELEVATED_PROFILES = set(PROFILES) - {"standard"}
 
 
