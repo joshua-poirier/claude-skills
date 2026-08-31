@@ -10,6 +10,7 @@ from run_state import (
     find_resumable_run,
     init_run,
     record_artifact_hash,
+    record_loop_decision,
     update_base_sha,
     update_phase,
 )
@@ -534,3 +535,184 @@ def test_cli_find_resumable_found(tmp_path: pathlib.Path) -> None:
     outcome = json.loads(result.stdout)
     assert outcome["resumable"] is True
     assert outcome["ticket"] == 429
+
+
+def test_record_loop_decision_stores_all_fields(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    record = record_loop_decision(
+        str(run_dir),
+        tier="opus",
+        trigger="round cap (5) reached without convergence at sonnet",
+        rounds=7,
+        outcome="converged",
+    )
+    assert record["loop_review"] == {
+        "tier": "opus",
+        "trigger": "round cap (5) reached without convergence at sonnet",
+        "rounds": 7,
+        "outcome": "converged",
+    }
+
+
+def test_record_loop_decision_trigger_none_when_no_escalation(
+    tmp_path: pathlib.Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    record = record_loop_decision(
+        str(run_dir), tier="sonnet", trigger=None, rounds=2, outcome="converged"
+    )
+    assert record["loop_review"]["trigger"] is None
+
+
+def test_record_loop_decision_cap_reached_outcome(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    record = record_loop_decision(
+        str(run_dir), tier="opus", trigger=None, rounds=5, outcome="cap-reached"
+    )
+    assert record["loop_review"]["outcome"] == "cap-reached"
+
+
+def test_record_loop_decision_aborted_outcome(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    record = record_loop_decision(
+        str(run_dir), tier="sonnet", trigger=None, rounds=1, outcome="aborted"
+    )
+    assert record["loop_review"]["outcome"] == "aborted"
+
+
+def test_record_loop_decision_rejects_invalid_outcome(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    with pytest.raises(ValueError, match="outcome"):
+        record_loop_decision(
+            str(run_dir), tier="sonnet", trigger=None, rounds=1, outcome="bogus"
+        )
+
+
+def test_record_loop_decision_rejects_invalid_tier(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, None, "abc123")
+    with pytest.raises(ValueError, match="tier"):
+        record_loop_decision(
+            str(run_dir), tier="bogus", trigger=None, rounds=1, outcome="converged"
+        )
+
+
+def test_record_loop_decision_preserves_other_fields(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 429, 427, "abc123")
+    update_phase(str(run_dir), "phase1", "success")
+    record = record_loop_decision(
+        str(run_dir), tier="sonnet", trigger=None, rounds=1, outcome="converged"
+    )
+    assert record["ticket"] == 429
+    assert record["phase_state"] == {"phase1": "success"}
+
+
+def test_cli_record_loop_decision(tmp_path: pathlib.Path) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path,
+        [
+            "record-loop-decision",
+            "--run-dir",
+            "run",
+            "--tier",
+            "opus",
+            "--trigger",
+            "round cap (5) reached without convergence at sonnet",
+            "--rounds",
+            "7",
+            "--outcome",
+            "converged",
+        ],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["loop_review"]["tier"] == "opus"
+
+
+def test_cli_record_loop_decision_omitted_trigger_defaults_to_none(
+    tmp_path: pathlib.Path,
+) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path,
+        [
+            "record-loop-decision",
+            "--run-dir",
+            "run",
+            "--tier",
+            "sonnet",
+            "--rounds",
+            "2",
+            "--outcome",
+            "converged",
+        ],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["loop_review"]["trigger"] is None
+
+
+def test_cli_record_loop_decision_invalid_outcome_fails_soft(
+    tmp_path: pathlib.Path,
+) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path,
+        [
+            "record-loop-decision",
+            "--run-dir",
+            "run",
+            "--tier",
+            "sonnet",
+            "--rounds",
+            "2",
+            "--outcome",
+            "bogus",
+        ],
+    )
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["status"] == "failed"
