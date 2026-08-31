@@ -1,6 +1,6 @@
 ---
 name: ticket-pickup
-description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review].
+description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review].
 ---
 
 ## Overview
@@ -18,6 +18,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes and adversaria
 | `--ticket <N>` | required | GitHub issue number for the task ticket |
 | `--epic <N>` | optional | GitHub issue number for the parent epic |
 | `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
+| `--full-review` | optional flag | Force the full five-reviewer profile (`architecture`) in Phase 2's plan review, bypassing ticket-based classification |
 
 If `--ticket` is not provided, prompt interactively:
 
@@ -231,11 +232,50 @@ This phase runs in the current session.
      [ -d docs/plans ] && cp "$(ls -t docs/plans/*.md 2>/dev/null | head -1)" .context/implementation-plan.md
      ```
    - If neither location contains a plan, write the plan content directly to `.context/implementation-plan.md`.
-4. Invoke `adversarial-plan-review`:
+4. Classify the review profile (risk-adaptive). Resolve the classifier
+   script's absolute path the same way Phase 5 resolves `auto_commit.py`:
+   `<base_dir>/../../scripts/classify_profile.py`. Use the Read tool to
+   confirm it exists — if missing, this is a corrupted install; fail safe by
+   treating this run as the `architecture` profile (rationale:
+   `classifier script missing — failing safe to full review`) rather than
+   aborting the phase.
+
+   Run:
+   ```bash
+   python3 <classify_profile_path> --ticket-file .context/ticket.md
    ```
-   /adversarial-plan-review .context/implementation-plan.md --ticket <ticket>
+   (append `--full-review` if `--full-review` was passed to `/ticket-pickup`).
+
+   This prints one JSON line: `{"profile": "<standard|data-security|cross-service|architecture>", "reviewers": [...], "rationale": "<string>"}`.
+   Parse it and hold `profile`, `reviewers`, and `rationale` for the rest of
+   this run — the terminal summary reports them.
+
+   If the subprocess exits non-zero, or stdout does not parse as JSON with
+   those three keys, treat this identically to the missing-script case
+   above: fail safe to the `architecture` profile with a rationale naming
+   the runtime failure (e.g. `classifier subprocess failed (exit <code>) —
+   failing safe to full review` or `classifier produced unparseable output —
+   failing safe to full review`), and continue the phase rather than
+   aborting.
+
+   Print:
    ```
-5. Check the plan-review outcome before continuing.
+   Review profile: <profile> — <rationale>
+   ```
+
+   T2 (versioned run state, issue #429) has not landed as of this ticket —
+   record the selected profile and rationale only in the terminal summary
+   below, not in a run-state file. Once T2 lands, this should also be
+   persisted there.
+5. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
+   as a comma-joined `--reviewers` flag:
+   ```
+   /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined>
+   ```
+   (The `architecture` profile's reviewer list is all five, which is
+   `--reviewers`'s own default — passing it explicitly here keeps this step
+   uniform across all four profiles rather than special-casing one of them.)
+6. Check the plan-review outcome before continuing.
 
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
    session, so you read its output directly. If it printed a
@@ -1153,6 +1193,7 @@ Ticket pickup complete.
 Ticket:  #<ticket>
 Epic:    #<epic or "n/a">
 Plan:    .context/implementation-plan.md
+Review profile: <profile> — <rationale>
 
 Phases:
   Phase 1 — tickets read
