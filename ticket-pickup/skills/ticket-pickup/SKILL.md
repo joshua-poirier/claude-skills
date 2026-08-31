@@ -884,9 +884,9 @@ chronological order):
 
 The `40` above is the cap value. It also appears in `$CAP`'s `.[0:40]` /
 `length > 40` clauses, in the note text below at each of this section's
-two call sites, and in the Copilot Record section's three occurrences below
-— if the cap value ever changes, update every occurrence together (and
-Task 1's regression test).
+two call sites, and throughout the Copilot Record section below — if the
+cap value ever changes, update every occurrence together (and Task 1's
+regression test).
 
 If either `jq` invocation above fails, or its output isn't valid JSON, treat
 that list as `{"kept": [], "total": 0, "omitted": 0}` (write that literal
