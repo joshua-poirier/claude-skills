@@ -637,14 +637,21 @@ If `<profile>` was never set this session — a resumed run that skipped
 Phases 1–4 and jumped straight to Phase 5 — recover it rather than assuming
 the worst. Step 3's `find-resumable` has already verified that
 `.context/ticket.md` is present and hash-identical to the artifact the
-original run classified, so re-running the classifier on it deterministically
-reproduces that run's profile. Resolve
+original run classified, so re-running the classifier on it with the same
+flags deterministically reproduces that run's profile. Resolve
 `<base_dir>/../../scripts/classify_profile.py` the same way Phase 2 does, and
 run:
 
 ```bash
 python3 <classify_profile_path> --ticket-file .context/ticket.md
 ```
+
+Append `--full-review` if `--full-review` was passed to this invocation of
+`/ticket-pickup`, exactly as Phase 2 does. That flag short-circuits the
+classifier ahead of any keyword matching, so omitting it here would not
+reproduce Phase 2's answer: a keyword-free ticket the user explicitly forced
+to `architecture` would come back `standard` and quietly run the loop review
+at the default tier, contradicting the flag the user just typed.
 
 Parse `profile` and `rationale` from that JSON line, hold them as `<profile>`
 and `<rationale>` for the rest of this run (the terminal summary's
@@ -853,9 +860,13 @@ Loop review aborted — auto_commit.py did not report a successful commit. See t
 If `outcome` is "aborted" because the attempt returned without a parseable
 report at all (error, timeout, no report), use this instead — the sub-agent
 never got far enough to say what failed, so naming `auto_commit.py` would
-assert something unknown and send debugging down the wrong path:
+assert something unknown and send debugging down the wrong path. State only
+what is known: no *failure report* was posted, but the loop posts a review
+summary at step 2 of every round, so a mid-loop timeout usually does leave
+several comments behind, and those are the best available evidence of how far
+it got:
 ```
-Loop review aborted — the review sub-agent did not return a usable report. No PR comment was posted.
+Loop review aborted — the review sub-agent did not return a usable report. No failure report was posted; check the PR for any round summaries posted before it stopped.
 ```
 
 If `outcome` is "cap-reached":
