@@ -104,8 +104,10 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
   a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
   nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged. Since Phase 1's dispatch (which
-  normally triggers `<telemetry_path>`'s resolution per Step 4) is being
+  aborted run left something staged. Since Phase 4's dispatch (which
+  normally triggers `<telemetry_path>`'s resolution per Step 4 — the first
+  telemetry-covered phase, now that Phase 1's ticket read and Phase 3's
+  archive step are direct mechanical `gh` calls, T4 issue #431) is being
   skipped on this branch, resolve `<telemetry_path>` here instead, before
   proceeding to Phase 5 — Phase 5 needs it for its own telemetry recording
   same as on a fresh run.
@@ -162,13 +164,15 @@ occurrence.
 
 ## Step 4 — Telemetry pattern
 
-Every sub-agent dispatch in Phases 1, 3 (archive only), 4, 5, and 6 is
-recorded the same way. Resolve the script's absolute path the same way
-Phase 5 resolves `auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`.
-Use the Read tool to confirm it exists before Phase 1's dispatch; if
-missing, this is a corrupted install — warn once and skip telemetry for the
-rest of the run rather than failing it (telemetry is instrumentation, never
-a gate).
+Every sub-agent dispatch in Phases 4, 5, and 6 is recorded the same way.
+Phase 1's ticket read and Phase 3's archive step are direct mechanical `gh`
+calls (T4, issue #431), not sub-agent dispatches, and record no telemetry.
+Resolve the script's absolute path the same way Phase 5 resolves
+`auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`. Use the Read tool
+to confirm it exists before Phase 4's dispatch (the first telemetry-covered
+phase); if missing, this is a corrupted install — warn once and skip
+telemetry for the rest of the run rather than failing it (telemetry is
+instrumentation, never a gate).
 
 For each covered dispatch:
 
@@ -213,7 +217,7 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
   || echo "Warning: telemetry record-call failed (continuing)"
 ```
 
-Every `record-call` invocation in Phases 1, 3, 4, 5, and 6 below follows
+Every `record-call` invocation in Phases 4, 5, and 6 below follows
 this same `... || echo "Warning: ... (continuing)"` wrapped form even where
 a phase's own snippet doesn't repeat it verbatim — telemetry is
 best-effort, mirroring the archive sub-agent's failure handling, and must
@@ -226,7 +230,7 @@ stopped.
 
 `--status` accepts `timeout` per `telemetry.py`'s schema, but no
 dispatch point instrumented by this ticket produces it — every call site in
-Phases 1, 3, 4, 5, and 6 emits only `success` or `failure`. `timeout` is
+Phases 4, 5, and 6 emits only `success` or `failure`. `timeout` is
 reserved for a future ticket that adds dispatch-level timeout detection and
 is not detected or produced here.
 
