@@ -194,7 +194,7 @@ For each covered dispatch:
    than sending a novel prompt).
 2. After the dispatch returns, note the end time the same sub-second way.
    For a dispatch that is backgrounded relative to the orchestrator (Phase
-   3's archive sub-agent; Phase 6's context builder and siblings 2a/2b),
+   6's context builder and siblings 2a/2b),
    capture the end timestamp when the background wait/completion
    notification is observed, not when the initial dispatch call returns —
    the latter is near-instantaneous and would record a meaningless
@@ -220,7 +220,7 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
 Every `record-call` invocation in Phases 4, 5, and 6 below follows
 this same `... || echo "Warning: ... (continuing)"` wrapped form even where
 a phase's own snippet doesn't repeat it verbatim — telemetry is
-best-effort, mirroring the archive sub-agent's failure handling, and must
+best-effort, mirroring the archive step's failure handling, and must
 never block or fail a phase.
 
 On any abort/failure path, recording the `failure` call is itself a step in
@@ -442,7 +442,7 @@ Plan written and reviewed: .context/implementation-plan.md
 Phase 3 / 6 — archiving plan and starting implementation (parallel)…
 ```
 
-Dispatch the archive sub-agent in the background, then proceed with implementation in the current session.
+Launch the archive step in the background, then proceed with implementation in the current session.
 
 ### Archive plan [background, mechanical]
 
