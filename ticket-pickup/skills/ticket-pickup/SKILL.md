@@ -104,8 +104,10 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
   a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
   nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged. Since Phase 1's dispatch (which
-  normally triggers `<telemetry_path>`'s resolution per Step 4) is being
+  aborted run left something staged. Since Phase 4's dispatch (which
+  normally triggers `<telemetry_path>`'s resolution per Step 4 — the first
+  telemetry-covered phase, now that Phase 1's ticket read and Phase 3's
+  archive step are direct mechanical `gh` calls, T4 issue #431) is being
   skipped on this branch, resolve `<telemetry_path>` here instead, before
   proceeding to Phase 5 — Phase 5 needs it for its own telemetry recording
   same as on a fresh run.
@@ -162,13 +164,15 @@ occurrence.
 
 ## Step 4 — Telemetry pattern
 
-Every sub-agent dispatch in Phases 1, 3 (archive only), 4, 5, and 6 is
-recorded the same way. Resolve the script's absolute path the same way
-Phase 5 resolves `auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`.
-Use the Read tool to confirm it exists before Phase 1's dispatch; if
-missing, this is a corrupted install — warn once and skip telemetry for the
-rest of the run rather than failing it (telemetry is instrumentation, never
-a gate).
+Every sub-agent dispatch in Phases 4, 5, and 6 is recorded the same way.
+Phase 1's ticket read and Phase 3's archive step are direct mechanical `gh`
+calls (T4, issue #431), not sub-agent dispatches, and record no telemetry.
+Resolve the script's absolute path the same way Phase 5 resolves
+`auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`. Use the Read tool
+to confirm it exists before Phase 4's dispatch (the first telemetry-covered
+phase); if missing, this is a corrupted install — warn once and skip
+telemetry for the rest of the run rather than failing it (telemetry is
+instrumentation, never a gate).
 
 For each covered dispatch:
 
@@ -190,7 +194,7 @@ For each covered dispatch:
    than sending a novel prompt).
 2. After the dispatch returns, note the end time the same sub-second way.
    For a dispatch that is backgrounded relative to the orchestrator (Phase
-   3's archive sub-agent; Phase 6's context builder and siblings 2a/2b),
+   6's context builder and siblings 2a/2b),
    capture the end timestamp when the background wait/completion
    notification is observed, not when the initial dispatch call returns —
    the latter is near-instantaneous and would record a meaningless
@@ -213,10 +217,10 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
   || echo "Warning: telemetry record-call failed (continuing)"
 ```
 
-Every `record-call` invocation in Phases 1, 3, 4, 5, and 6 below follows
+Every `record-call` invocation in Phases 4, 5, and 6 below follows
 this same `... || echo "Warning: ... (continuing)"` wrapped form even where
 a phase's own snippet doesn't repeat it verbatim — telemetry is
-best-effort, mirroring the archive sub-agent's failure handling, and must
+best-effort, mirroring the archive step's failure handling, and must
 never block or fail a phase.
 
 On any abort/failure path, recording the `failure` call is itself a step in
@@ -226,7 +230,7 @@ stopped.
 
 `--status` accepts `timeout` per `telemetry.py`'s schema, but no
 dispatch point instrumented by this ticket produces it — every call site in
-Phases 1, 3, 4, 5, and 6 emits only `success` or `failure`. `timeout` is
+Phases 4, 5, and 6 emits only `success` or `failure`. `timeout` is
 reserved for a future ticket that adds dispatch-level timeout detection and
 is not detected or produced here.
 
@@ -238,64 +242,47 @@ file.
 
 ---
 
-## Phase 1 — Read ticket(s) [Haiku]
+## Phase 1 — Read ticket(s)
 
 **Progress signal:**
 ```
 Phase 1 / 6 — reading ticket(s) from <github_repo>…
 ```
 
-Dispatch a foreground sub-agent using model **haiku** with the following prompt. Construct it based on whether `--epic` was provided:
+This is a fixed-format `gh` call with no model judgment involved, so it runs
+as a plain script in the orchestrating session rather than a sub-agent
+dispatch (T4, issue #431). Resolve `ticket_read.py`'s absolute path the same
+way Step 3 resolves `run_state.py`: `<base_dir>/../../scripts/ticket_read.py`.
+Use the Read tool to confirm it exists — if missing, this is a corrupted
+install; abort with:
 
-**With `--epic`:**
 ```
-Read GitHub issues #<epic> and #<ticket> from the <github_repo> repository.
-
-For each, run: gh issue view <N> --repo <github_repo> --json title,body,labels,milestone
-
-Write the combined output to .context/ticket.md in this exact format:
-
-# Epic: #<epic> — <title>
-
-<body>
-
----
-
-# Ticket: #<ticket> — <title>
-
-<body>
-
-Preserve the full body verbatim — do not summarize. If acceptance criteria appear, copy them exactly.
+Error: ticket-pickup/scripts/ticket_read.py not found.
 ```
 
-**Without `--epic`:**
-```
-Read GitHub issue #<ticket> from the <github_repo> repository.
+Run it directly:
 
-Run: gh issue view <ticket> --repo <github_repo> --json title,body,labels,milestone
-
-Write the output to .context/ticket.md in this format:
-
-# Ticket: #<ticket> — <title>
-
-<body>
-
-Preserve the full body verbatim. Copy acceptance criteria exactly.
+```bash
+python3 <ticket_read_path> --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
+  $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" )
 ```
 
-Wait for the sub-agent to return. Verify `.context/ticket.md` exists. If not, abort:
+Same `<epic>` empty-string substitution rule as Step 3's `run_state.py init`
+call: when `--epic` was not passed this run, substitute the empty string —
+never the literal placeholder text — so the `--epic` segment is correctly
+omitted.
+
+It prints one JSON line: `{"status": "success", "path": ".context/ticket.md"}`
+on success, or `{"status": "failed", "error": "<message>"}` on a non-zero
+exit. Verify `.context/ticket.md` exists and the script reported
+`"status": "success"`. If not, abort:
 
 ```
 Error: Phase 1 failed — .context/ticket.md was not written.
 ```
 
-Record telemetry per Step 4: `--phase phase1 --purpose ticket-read --model haiku`,
-status `success` (ticket.md was written) or `failure` (the abort above fired).
-`.context/ticket.md`'s size needs no separate recording — `summarize`
-reads it directly from disk at terminal-summary time.
-
-Record run state (best-effort, same posture as telemetry — warn and
-continue on failure, never block the phase):
+Record run state (best-effort — warn and continue on failure, never block
+the phase):
 
 ```bash
 python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
@@ -306,10 +293,8 @@ python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" 
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
 
-Use the same `success`/`failure` value already determined for the telemetry
-call above — do not re-derive it. Skip the `record-artifact-hash` call
-entirely if the phase failed (`.context/ticket.md` was never written, so
-there is nothing to hash).
+Skip `record-artifact-hash` entirely if the phase failed (`.context/ticket.md`
+was never written, so there is nothing to hash).
 
 **Progress signal:**
 ```
@@ -457,30 +442,40 @@ Plan written and reviewed: .context/implementation-plan.md
 Phase 3 / 6 — archiving plan and starting implementation (parallel)…
 ```
 
-Dispatch the archive sub-agent in the background, then proceed with implementation in the current session.
+Launch the archive step in the background, then proceed with implementation in the current session.
 
-### Archive sub-agent [Haiku — background]
+### Archive plan [background, mechanical]
 
-Dispatch a sub-agent using model **haiku**:
+This is a fixed-format `gh` call with no model judgment involved (including
+the >65,000-char split-into-parts logic), so it runs as a backgrounded shell
+command in the orchestrating session rather than a sub-agent dispatch (T4,
+issue #431). Resolve `archive_plan.py`'s absolute path the same way:
+`<base_dir>/../../scripts/archive_plan.py`. Use the Read tool to confirm it
+exists — if missing, this is a corrupted install; log a warning and skip
+archiving for this run (archiving is informational, never a gate — same
+posture as before).
 
+Launch it as a background shell command via the `Bash` tool with
+`run_in_background: true`; note the returned shell id so its output can be
+retrieved after implementation completes:
+
+```bash
+python3 <archive_plan_path> --ticket <ticket> --repo <github_repo> \
+  --plan-file .context/implementation-plan.md --tmp-dir ".context/runs/$RUN_ID"
 ```
-Post the implementation plan as a comment on GitHub issue #<ticket> in <github_repo>.
 
-Pass the file directly — never interpolate the plan text into a shell argument
-(it contains backticks, $(...), and quotes that would break quoting or execute):
+It handles GitHub's 65,536-char per-comment limit itself: a plan at or under
+~65,000 characters posts as a single comment via `--body-file`; a larger plan
+is split into sequential part files under `.context/runs/$RUN_ID/` (e.g.
+`.context/runs/$RUN_ID/plan-part-1.md`), each prefixed with an `Implementation Plan (part
+N/M):` header line, and posted individually — unchanged from the prior
+sub-agent's behavior. It prints one JSON line on completion:
+`{"status": "success", "urls": [...]}` or `{"status": "failed", "error":
+"<message>"}`, and its exit code matches (`0`/`1`).
 
-  gh issue comment <ticket> --repo <github_repo> --body-file .context/implementation-plan.md
-
-GitHub's per-comment limit is 65,536 characters. If .context/implementation-plan.md
-exceeds ~65,000 characters, split the FILE into sequential part files under .context/
-(e.g. .context/plan-part-1.md), each prefixed with a "Implementation Plan (part N/M):"
-header line, and post each with its own --body-file. Do not build the body via string
-interpolation.
-
-Print the URL(s) of the posted comment(s).
-```
-
-This sub-agent runs in parallel with implementation. If it fails, log a warning and continue — archiving is informational, not a gate.
+This runs in parallel with implementation. If it exits non-zero or reports
+`"status": "failed"`, log a warning and continue — archiving is
+informational, not a gate.
 
 ### Implementation [current session]
 
@@ -488,18 +483,20 @@ Invoke the `superpowers:subagent-driven-development` skill, passing `.context/im
 
 Once implementation completes, invoke `superpowers:finishing-a-development-branch` to commit, push, and open a PR.
 
-Wait for the archive sub-agent to return after implementation completes. Log its result.
+Wait for the background archive command to finish after implementation
+completes, then retrieve its stdout via the background-output tool using the
+noted shell id and parse the JSON line the same way `main()`'s output is
+parsed elsewhere. Log its result (the posted comment URL(s), or the warning
+above on failure).
 
-Record telemetry per Step 4 for this dispatch only: `--phase phase3 --purpose archive
---model haiku`, status `success` or `failure` matching the archive sub-agent's outcome:
-`success` if its returned output contains at least one posted comment URL, `failure`
-otherwise (errored, timed out, or returned without a URL).
-Since this dispatch runs in the background in parallel with implementation, capture the
-end timestamp when its result is observed here (at this wait point), not when it was
-originally dispatched, per Step 4's backgrounded-dispatch timing rule. The implementation
-dispatch above is explicitly out of scope for telemetry — it runs through
-`subagent-driven-development`'s own internal fan-out, which this ticket does not
-instrument (epic #427 non-goal).
+Record run state (best-effort — warn and continue on failure, never block
+the phase):
+
+```bash
+python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+  --phase phase3archive --status success|failure \
+  || echo "Warning: run_state update-phase failed (continuing)"
+```
 
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
 
@@ -1502,12 +1499,12 @@ still reads `0 issue(s) filed`.
 
 On **context-builder failure**, both siblings are skipped and an explicit
 warning is emitted under `Warnings:` (e.g. `improve-review skipped — context
-build failed`), consistent with the archive sub-agent's best-effort failure
+build failed`), consistent with the archive step's best-effort failure
 handling. An **individual sibling's own failure** (builder succeeded, but that
 sibling's background wait errored, was cancelled, or otherwise failed to return)
 is reported **only** via its roll-up line above (`wait failed`) and does **not**
 also get a separate `Warnings:` entry — `Warnings:` is reserved for the
 builder-failure case and other phases' best-effort failures.
 
-If any phase produced warnings (e.g. archive sub-agent failure, or the
+If any phase produced warnings (e.g. archive step failure, or the
 context-builder failure above), list them here under `Warnings:`.
