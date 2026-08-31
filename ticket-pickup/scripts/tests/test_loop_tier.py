@@ -3,7 +3,13 @@ import pathlib
 import subprocess
 import sys
 
-from loop_tier import DEFAULT_TIER, ESCALATED_TIER, ROUND_CAP, decide_escalation, initial_tier
+from loop_tier import (
+    DEFAULT_TIER,
+    ESCALATED_TIER,
+    ROUND_CAP,
+    decide_escalation,
+    initial_tier,
+)
 
 
 def test_initial_tier_standard_profile_starts_at_default_tier() -> None:
@@ -52,7 +58,9 @@ def test_decide_escalation_triggered_from_default_tier() -> None:
     assert result == {
         "escalate": True,
         "tier": ESCALATED_TIER,
-        "trigger": f"round cap ({ROUND_CAP}) reached without convergence at {DEFAULT_TIER}",
+        "trigger": (
+            f"round cap ({ROUND_CAP}) reached without convergence at {DEFAULT_TIER}"
+        ),
     }
 
 
@@ -72,7 +80,9 @@ def test_decide_escalation_invalid_tier_treated_as_terminal() -> None:
     assert result == {"escalate": False, "tier": None, "trigger": None}
 
 
-def _run_cli(tmp_path: pathlib.Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+def _run_cli(
+    tmp_path: pathlib.Path, args: list[str]
+) -> subprocess.CompletedProcess[str]:
     script = pathlib.Path(__file__).parent.parent / "loop_tier.py"
     return subprocess.run(
         [sys.executable, str(script), *args],
