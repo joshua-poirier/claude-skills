@@ -615,10 +615,15 @@ already exhausted escalation last time: if `.context/runs/$RUN_ID/run.json`
 exists and its `loop_review` key has `outcome == "cap-reached"` and
 `tier == "opus"` (both tiers already proven insufficient on a prior attempt
 at this same ticket), skip the attempt loop entirely — do not recompute a
-starting tier or dispatch anything. Set `TOTAL_ROUNDS` to `0`, and go
-straight to the final recording step below with `outcome = "cap-reached"`,
-`tier = "opus"`, `trigger = "FAILSAFE: prior run already exhausted
-escalation (cap-reached at opus) — skipping repeat attempt"`.
+starting tier or dispatch anything, and skip both the `update-phase` and
+`record-loop-decision` calls in the final recording step below: the existing
+`loop_review` entry in run.json already holds the correct terminal decision
+from the prior attempt (including its real round count), and nothing about
+that decision has changed — recording a fresh entry here would overwrite it
+with `0` rounds and lose that history. Instead, read `tier` (`"opus"`),
+`rounds`, and `trigger` back from that existing `loop_review` entry, set
+`outcome = "cap-reached"`, and go straight to the progress signal below
+using those values.
 
 Otherwise, compute the starting tier, reusing Phase 2's `profile` value (the
 risk profile T3 classified this ticket into — held in this session since
@@ -648,15 +653,14 @@ those two keys, treat this identically to the missing-script case above:
 fail safe to `{"tier": "opus", "trigger": "FAILSAFE: loop_tier script
 missing or unparseable — failing safe to full tier"}`.
 
-Track two counters across this phase, starting at zero: `TOTAL_ROUNDS` (summed
-across every dispatch attempt below) and `ESCALATED` (whether any dispatch
-after the first one runs). Both are used only for the run-state/telemetry
-recording and terminal summary at the end of this phase — they are not passed
-into the sub-agent prompt.
+Track one counter across this phase, starting at zero: `TOTAL_ROUNDS` (summed
+across every dispatch attempt below). It is used only for the run-state/
+telemetry recording and terminal summary at the end of this phase — it is
+not passed into the sub-agent prompt.
 
 **Attempt loop.** Run the following once at `<tier>` (the tier computed
 above). If it reports `cap-reached`, check `<loop_tier_path> escalate`
-(Step 4 below) — if that says to escalate, run this exact same block again at
+(below) — if that says to escalate, run this exact same block again at
 the new tier (this happens at most once: Sonnet → Opus is the only step, and
 Opus has nowhere higher to escalate to, so a second `cap-reached` ends the
 phase rather than triggering a third attempt).
@@ -746,7 +750,7 @@ python3 <loop_tier_path> escalate --current-tier "<tier of this attempt>"
 ```
 
 If this subprocess exits non-zero, or stdout does not parse as JSON with an
-`escalate` key, fail safe the same way as the missing-script case in Step 2:
+`escalate` key, fail safe the same way as the missing-script case above:
 if `<tier of this attempt>` is not already `"opus"`, treat the result as
 `{"escalate": true, "tier": "opus", "trigger": "FAILSAFE: loop_tier escalate
 call failed or unparseable — failing safe to full tier"}`; if it is already
@@ -754,9 +758,9 @@ call failed or unparseable — failing safe to full tier"}`; if it is already
 (terminal — nowhere higher to fail safe to).
 
 This prints `{"escalate": bool, "tier": "opus"|null, "trigger": <string or
-null>}`. If `escalate` is `true`: set `ESCALATED` to true, set `<tier>` to the
-returned `tier`, set `<trigger>` to the returned `trigger`, and re-run the
-**Attempt loop** (Step 3 above) once more at the new tier. If `escalate` is
+null>}`. If `escalate` is `true`: set `<tier>` to the returned `tier`, set
+`<trigger>` to the returned `trigger`, and re-run the Attempt loop above once
+more at the new tier. If `escalate` is
 `false` (already at the escalated tier — nowhere higher to go): stop, with
 `outcome = "cap-reached"`, `tier = <tier of this attempt>`.
 
@@ -792,8 +796,16 @@ to support resume — Step 3 handles detection and re-entry.
 
 If `outcome` is "converged":
 ```
-Loop review complete. No medium+ severity issues remaining. (<final tier>, <TOTAL_ROUNDS> round(s)<, escalated — <trigger> if ESCALATED>)
+Loop review complete. No medium+ severity issues remaining. (<final tier>, <TOTAL_ROUNDS> round(s)<, tier reason — <trigger> if a trigger is recorded>)
 ```
+
+The `, tier reason — <trigger>` suffix is shown whenever `<trigger>` is
+non-null — regardless of whether it came from `initial-tier` (this ticket
+started directly at `<final tier>` because of its risk profile) or from
+`escalate` (a mid-loop round-cap escalation reached `<final tier>`) — not
+only when escalation happened mid-loop. Gating on mid-loop escalation alone
+would silently drop the reason for any run that started at the escalated
+tier via the risk profile and converged on its first attempt.
 
 If `outcome` is "aborted":
 ```
