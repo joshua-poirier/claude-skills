@@ -1521,6 +1521,7 @@ Ticket:  #<ticket>
 Epic:    #<epic or "n/a">
 Plan:    .context/implementation-plan.md
 Review profile: <profile> — <rationale>
+Loop review:    <tier> — <trigger or "none">, <rounds> round(s), <outcome>
 
 Phases:
   Phase 1 — tickets read
@@ -1539,6 +1540,17 @@ Improve-review (only when --improve-review; see Phase 6 output above for issue U
   Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
   Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
 ```
+
+The `Loop review:` line's four values (`<tier>`, `<trigger>`, `<rounds>`,
+`<outcome>`) are exactly what Phase 5's final recording step passed to
+`record-loop-decision` — read them back from
+`.context/runs/$RUN_ID/run.json`'s `loop_review` key rather than
+re-deriving them, the same way the `Telemetry:` block below reads from
+`telemetry.py summarize` rather than recomputing. If `run.json` is missing or
+`loop_review` is absent (e.g. Phase 5 never reached its recording step —
+a hard abort before any dispatch even started), print
+`Loop review:    unavailable this run` instead — never block or fail the run
+because this read failed.
 
 The `Telemetry:` line is sourced from a single best-effort call right before
 printing this summary:
