@@ -10,13 +10,13 @@ from __future__ import annotations
 def evaluate_gate(
     *,
     estimated_loc: int | None,
-    threshold: int = 200,
+    threshold: int = 300,
     allow_large: bool,
     estimator_failed: bool = False,
 ) -> dict[str, bool]:
     """Decide whether Step 6 halts the run in `decompose-required`.
 
-    `threshold` defaults to 200 — SI-5 ships it as a fixed constant with no
+    `threshold` defaults to 300 — SI-5 ships it as a fixed constant with no
     user-facing flag, so this default is its single source of truth. The
     parameter stays overridable for tests and for a future --loc-threshold.
 

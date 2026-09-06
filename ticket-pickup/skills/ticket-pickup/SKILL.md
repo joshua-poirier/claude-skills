@@ -1,6 +1,6 @@
 ---
 name: ticket-pickup
-description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review].
+description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review] [--allow-large].
 ---
 
 ## Overview
@@ -19,6 +19,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes and adversaria
 | `--epic <N>` | optional | GitHub issue number for the parent epic |
 | `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
 | `--full-review` | optional flag | Force the full five-reviewer profile (`architecture`) in Phase 2's plan review, bypassing ticket-based classification |
+| `--allow-large` | optional flag | Passed through to `/adversarial-plan-review` in Phase 2 as `--allow-large`, bypassing its Step 6 change-size gate for this run |
 
 If `--ticket` is not provided, prompt interactively:
 
@@ -357,9 +358,10 @@ This phase runs in the current session.
    below, not in a run-state file. Once T2 lands, this should also be
    persisted there.
 5. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
-   as a comma-joined `--reviewers` flag:
+   as a comma-joined `--reviewers` flag, and `--allow-large` if it was passed
+   to this invocation of `/ticket-pickup`:
    ```
-   /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined>
+   /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined> [--allow-large]
    ```
    (The `architecture` profile's reviewer list is all five, which is
    `--reviewers`'s own default — passing it explicitly here keeps this step
@@ -372,9 +374,12 @@ This phase runs in the current session.
    of what the record check below returns. The Step 6 change-size gate halted
    the run **before any reviewer ran**, so the plan is entirely unreviewed. Do
    NOT continue to Phase 3. Report the split candidates the skill printed, so
-   the ticket can be split into smaller tickets. Re-running with
-   `--allow-large` reviews the oversized plan as-is, but that is the user's
-   call — do not add the flag yourself.
+   the ticket can be split into smaller tickets. Reaching this block means
+   `--allow-large` was not passed to this `/ticket-pickup` invocation (had it
+   been, Step 5 above would have cascaded it into `/adversarial-plan-review`
+   and the gate would not have fired). Re-running `/ticket-pickup` with
+   `--allow-large` added reviews the oversized plan as-is, but that is the
+   user's call — do not add the flag yourself.
 
    If it instead printed an `Error: working-tree integrity violation after
    dispatching <agent-name>.` block, **stop here** too, for a different
