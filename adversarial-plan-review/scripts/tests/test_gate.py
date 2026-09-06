@@ -45,7 +45,7 @@ def test_estimator_failure_ignores_allow_large() -> None:
     assert result == {"gated": False, "overridden": False}
 
 
-def test_default_threshold_is_200() -> None:
+def test_default_threshold_is_300() -> None:
     """gate.py is the single source of truth for the shipped threshold."""
-    assert evaluate_gate(estimated_loc=200, allow_large=False)["gated"] is True
-    assert evaluate_gate(estimated_loc=199, allow_large=False)["gated"] is False
+    assert evaluate_gate(estimated_loc=300, allow_large=False)["gated"] is True
+    assert evaluate_gate(estimated_loc=299, allow_large=False)["gated"] is False

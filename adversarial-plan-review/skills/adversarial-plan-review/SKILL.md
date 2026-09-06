@@ -292,7 +292,7 @@ Skip directly to Phase 1 (the block below does not apply).
 
 ### Evaluate the gate
 
-If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 200`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below: pass `estimated_loc` and `allow_large` as a JSON object over stdin rather than substituting them into the Python source, since both values can carry attacker-influenced content (the estimate is LLM output derived from plan content, which may include untrusted ticket text). Substitute `<allow_large>` as the JSON boolean `run.json` stores it as (`true`/`false`) — `json.loads` parses it directly. Substitute `<estimated_loc_total>` as a **bare integer literal** (e.g. `340`), never the raw estimator field verbatim: the heredoc body is inert against expansion but not against its own delimiter, so a substituted value containing a line equal to `JSON` would terminate the heredoc early and hand the remainder to the shell. If the value is not a plain integer, treat it as an estimator failure per the section above.
+If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 300`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below: pass `estimated_loc` and `allow_large` as a JSON object over stdin rather than substituting them into the Python source, since both values can carry attacker-influenced content (the estimate is LLM output derived from plan content, which may include untrusted ticket text). Substitute `<allow_large>` as the JSON boolean `run.json` stores it as (`true`/`false`) — `json.loads` parses it directly. Substitute `<estimated_loc_total>` as a **bare integer literal** (e.g. `340`), never the raw estimator field verbatim: the heredoc body is inert against expansion but not against its own delimiter, so a substituted value containing a line equal to `JSON` would terminate the heredoc early and hand the remainder to the shell. If the value is not a plain integer, treat it as an estimator failure per the section above.
 
 ```bash
 python3 -c "
@@ -303,7 +303,7 @@ from gate import evaluate_gate
 params = json.loads(sys.stdin.read())
 result = evaluate_gate(
     estimated_loc=params['estimated_loc'],
-    threshold=200,
+    threshold=300,
     allow_large=params['allow_large'],
 )
 print(json.dumps(result))

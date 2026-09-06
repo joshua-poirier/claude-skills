@@ -211,7 +211,7 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
 }
 ```
 
-The Step 6 gate threshold is a fixed constant (200), not user-configurable; see `adversarial-plan-review/scripts/gate.py`.
+The Step 6 gate threshold is a fixed constant (300), not user-configurable; see `adversarial-plan-review/scripts/gate.py`.
 
 ### ledger.json
 
@@ -244,7 +244,7 @@ plugin.
   "detail": {
     "gate": {
       "estimated_loc_total": 340,
-      "threshold": 200,
+      "threshold": 300,
       "allow_large": false,
       "gated": true,
       "overridden": false,
@@ -337,6 +337,6 @@ The estimator agent (`adversarial-plan-review:estimator`) produces a change-size
 
 **Rules:**
 
-- The estimator does not compute `gated` or `overridden` — that decision belongs to the controller (see `adversarial-plan-review/scripts/gate.py::evaluate_gate`), applied against the fixed threshold (200) and `run.json`'s `allow_large`.
+- The estimator does not compute `gated` or `overridden` — that decision belongs to the controller (see `adversarial-plan-review/scripts/gate.py::evaluate_gate`), applied against the fixed threshold (300) and `run.json`'s `allow_large`.
 - The controller prints `tasks` sorted by `estimated_loc` descending as split candidates in the `decompose-required` terminal state. The estimator emits `tasks` in plan order; sorting is the controller's job, not the estimator's.
 - `estimated_loc_total` MUST equal the sum of `tasks[].estimated_loc`. The controller validates this and treats a mismatch as an estimator failure (fail-open).
