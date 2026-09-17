@@ -359,23 +359,28 @@ This phase runs in the current session.
    persisted there.
 5. Cheap plan-level over-engineering pass, before the far more expensive
    `adversarial-plan-review` loop below.
-   a. Invoke `ponytail:ponytail-review`, passing
-      `.context/implementation-plan.md`'s content as the review target (its
-      diff-shaped format applies unchanged to a new-file review). Skip
-      `stdlib:`/`native:` findings — they rarely fit plan prose.
-   b. `Lean already. Ship.` → record `N=0`, go to step 6.
+   a. `.context/` is gitignored, so the plan never shows up in an ordinary
+      `git diff`, and its raw prose isn't the diff format the reviewer
+      expects. Build one (`git diff --no-index -- /dev/null
+      .context/implementation-plan.md`; exit code 1 is expected) and invoke
+      `ponytail:ponytail-review` against it. Drop `stdlib:`/`native:`
+      findings from the result — they rarely fit plan prose.
+   b. If no findings remain after that filtering (including the
+      `Lean already. Ship.` case), set `N=0`, `M=0`, `U=0`, print
+      `Plan lint: <N> finding(s), <M> applied, <U> undecided`, and go to
+      step 6.
    c. Otherwise, invoke `superpowers:receiving-code-review` to evaluate each
-      finding against the ticket's requirements and edit
+      remaining finding against the ticket's requirements and edit
       `.context/implementation-plan.md` for ones that hold up (cut scope,
       tighten wording, drop speculative detail — "test each" means
       re-reading against the ticket, not running code). Push back on and
-      discard the rest; no rubber-stamping. No human in the loop here —
-      where that skill says ask/stop for clarification, mark the finding
-      `undecided` in the print line below instead of blocking.
+      discard findings that don't hold up; no rubber-stamping. No human in
+      the loop here — where that skill says ask/stop for clarification,
+      count the finding as `undecided` instead of blocking.
 
-   Tally `N` (total findings) and `M` (applied). Print `Plan lint: <N>
-   finding(s), <M> applied`. Runs in-session — no sub-agent dispatch, no
-   telemetry.
+      Tally `N` (findings evaluated), `M` (applied), and `U` (undecided).
+      Print `Plan lint: <N> finding(s), <M> applied, <U> undecided`.
+      Runs in-session — no sub-agent dispatch, no telemetry.
 6. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
    as a comma-joined `--reviewers` flag, and `--allow-large` if it was passed
    to this invocation of `/ticket-pickup`:
