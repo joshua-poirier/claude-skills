@@ -5,9 +5,9 @@ description: End-to-end ticket pickup workflow — read GitHub ticket(s) → pla
 
 ## Overview
 
-Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes and adversarially reviews an implementation plan, archives the plan to the ticket, implements via subagent-driven development, runs adversarial + loop review, and verifies acceptance criteria. All ephemeral artifacts live under `.context/`.
+Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementation plan, lints it for over-engineering, adversarially reviews it, archives it to the ticket, implements via subagent-driven development, runs adversarial + loop review, and verifies acceptance criteria. All ephemeral artifacts live under `.context/`.
 
-**Depends on:** `superpowers` plugin (writing-plans, subagent-driven-development, finishing-a-development-branch, requesting-code-review), `adversarial-plan-review` plugin, `adversarial-review` plugin.
+**Depends on:** `superpowers` plugin (writing-plans, subagent-driven-development, finishing-a-development-branch, requesting-code-review, receiving-code-review), `adversarial-plan-review` plugin, `adversarial-review` plugin, `ponytail` plugin (ponytail-review).
 
 ---
 
@@ -357,7 +357,26 @@ This phase runs in the current session.
    record the selected profile and rationale only in the terminal summary
    below, not in a run-state file. Once T2 lands, this should also be
    persisted there.
-5. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
+5. Cheap plan-level over-engineering pass, before the far more expensive
+   `adversarial-plan-review` loop below.
+   a. Invoke `ponytail:ponytail-review`, passing
+      `.context/implementation-plan.md`'s content as the review target (its
+      diff-shaped format applies unchanged to a new-file review). Skip
+      `stdlib:`/`native:` findings — they rarely fit plan prose.
+   b. `Lean already. Ship.` → record `N=0`, go to step 6.
+   c. Otherwise, invoke `superpowers:receiving-code-review` to evaluate each
+      finding against the ticket's requirements and edit
+      `.context/implementation-plan.md` for ones that hold up (cut scope,
+      tighten wording, drop speculative detail — "test each" means
+      re-reading against the ticket, not running code). Push back on and
+      discard the rest; no rubber-stamping. No human in the loop here —
+      where that skill says ask/stop for clarification, mark the finding
+      `undecided` in the print line below instead of blocking.
+
+   Tally `N` (total findings) and `M` (applied). Print `Plan lint: <N>
+   finding(s), <M> applied`. Runs in-session — no sub-agent dispatch, no
+   telemetry.
+6. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
    as a comma-joined `--reviewers` flag, and `--allow-large` if it was passed
    to this invocation of `/ticket-pickup`:
    ```
@@ -366,7 +385,7 @@ This phase runs in the current session.
    (The `architecture` profile's reviewer list is all five, which is
    `--reviewers`'s own default — passing it explicitly here keeps this step
    uniform across all four profiles rather than special-casing one of them.)
-6. Check the plan-review outcome before continuing.
+7. Check the plan-review outcome before continuing.
 
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
    session, so you read its output directly. If it printed a
@@ -376,7 +395,7 @@ This phase runs in the current session.
    NOT continue to Phase 3. Report the split candidates the skill printed, so
    the ticket can be split into smaller tickets. Reaching this block means
    `--allow-large` was not passed to this `/ticket-pickup` invocation (had it
-   been, Step 5 above would have cascaded it into `/adversarial-plan-review`
+   been, Step 6 above would have cascaded it into `/adversarial-plan-review`
    and the gate would not have fired). Re-running `/ticket-pickup` with
    `--allow-large` added reviews the oversized plan as-is, but that is the
    user's call — do not add the flag yourself.
