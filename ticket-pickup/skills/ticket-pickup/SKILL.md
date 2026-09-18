@@ -45,10 +45,13 @@ allowlist check first — `<ref>`'s own verification command is itself a
 shell command built from `<ref>`, so running it against an unvalidated
 value would already execute any shell metacharacters embedded in `<ref>`.
 Only once `<ref>` passes the allowlist, verify it resolves via
-`git rev-parse --verify -- "<ref>"` (always double-quoted, with the `--`
-separator as defense in depth against any git-argument parsing quirk even
-though the allowlist above already excludes a leading `-`); abort the run
-with a clear error before Phase 2 begins if either check fails.
+`git rev-parse --verify "<ref>" --` (always double-quoted, with the `--`
+separator placed AFTER `<ref>` — not before it: `git rev-parse --verify --
+"<ref>"` makes rev-parse treat `<ref>` as a pathspec instead of a revision
+and always fails, even for a legitimate ref — as defense in depth against
+any git-argument parsing quirk, even though the allowlist above already
+excludes a leading `-`); abort the run with a clear error before Phase 2
+begins if either check fails.
 
 **Quoting requirement — applies everywhere `<pr_base>` is used below.**
 `<pr_base>` (and any substring derived from it, such as Phase 3's stripped
