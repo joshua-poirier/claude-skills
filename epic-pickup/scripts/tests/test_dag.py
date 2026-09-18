@@ -1,4 +1,14 @@
-from dag import Child, parse_blocked_by, parse_children, parse_waves_table
+import pytest
+from dag import (
+    Child,
+    CycleError,
+    build_dag,
+    parse_blocked_by,
+    parse_children,
+    parse_waves_table,
+    topo_order,
+    validate_closure,
+)
 
 
 def test_parse_children_extracts_number_and_label():
@@ -163,3 +173,140 @@ def test_parse_children_allows_duplicate_labels():
         Child(number=10, label="T1", position=0),
         Child(number=11, label="T1", position=1),
     ]
+
+
+def _epic_body(waves_table: str = "") -> str:
+    return (
+        waves_table
+        + "\n## Sub-issues\n\n"
+        + "- [ ] #10 T1 — first\n"
+        + "- [ ] #11 T2 — second\n"
+        + "- [ ] #12 T3 — third\n"
+    )
+
+
+def test_build_dag_uses_blocked_by_as_authoritative():
+    epic_body = _epic_body()
+    child_bodies = {
+        10: "no deps here",
+        11: "Blocked By: #10",
+        12: "Blocked By: #10, #11",
+    }
+    dag = build_dag(epic_body, child_bodies)
+    assert dag.edges == {10: [], 11: [10], 12: [10, 11]}
+    assert dag.warnings == []
+
+
+def test_build_dag_falls_back_to_waves_table_when_no_blocked_by_line():
+    waves_table = (
+        "## Wave / dependency structure\n\n"
+        "| Wave | Ticket | Depends on |\n|---|---|---|\n"
+        "| 0 | T1 | none |\n| 1 | T2 | T1 |\n| 1 | T3 | T1 |\n"
+    )
+    epic_body = _epic_body(waves_table)
+    child_bodies = {
+        10: "no blocked-by line",
+        11: "no blocked-by line",
+        12: "no blocked-by line",
+    }
+    dag = build_dag(epic_body, child_bodies)
+    assert dag.edges == {10: [], 11: [10], 12: [10]}
+    assert dag.wave == {10: 0, 11: 1, 12: 1}
+
+
+def test_build_dag_warns_on_disagreement_but_prefers_blocked_by():
+    waves_table = (
+        "## Wave / dependency structure\n\n"
+        "| Wave | Ticket | Depends on |\n|---|---|---|\n"
+        "| 0 | T1 | none |\n| 1 | T2 | T1 |\n"
+    )
+    epic_body = "## Sub-issues\n\n- [ ] #10 T1 — first\n- [ ] #11 T2 — second\n"
+    epic_body = waves_table + "\n" + epic_body
+    child_bodies = {10: "", 11: "Blocked By: none"}
+    dag = build_dag(epic_body, child_bodies)
+    assert dag.edges[11] == []
+    assert len(dag.warnings) == 1
+    assert "#11" in dag.warnings[0]
+
+
+def test_build_dag_no_dependency_info_means_root_node():
+    epic_body = _epic_body()
+    child_bodies = {10: "plain body", 11: "plain body", 12: "plain body"}
+    dag = build_dag(epic_body, child_bodies)
+    assert dag.edges == {10: [], 11: [], 12: []}
+
+
+def test_topo_order_linear_chain():
+    epic_body = _epic_body()
+    child_bodies = {10: "", 11: "Blocked By: #10", 12: "Blocked By: #11"}
+    dag = build_dag(epic_body, child_bodies)
+    assert topo_order(dag) == [10, 11, 12]
+
+
+def test_topo_order_tie_break_by_wave_then_position():
+    waves_table = (
+        "## Wave / dependency structure\n\n"
+        "| Wave | Ticket | Depends on |\n|---|---|---|\n"
+        "| 1 | T2 | none |\n| 0 | T1 | none |\n"
+    )
+    epic_body = waves_table + "\n## Sub-issues\n\n- [ ] #11 T2 — b\n- [ ] #10 T1 — a\n"
+    dag = build_dag(epic_body, {10: "", 11: ""})
+    assert topo_order(dag) == [10, 11]
+
+
+def test_topo_order_raises_cycle_error():
+    epic_body = _epic_body()
+    child_bodies = {10: "Blocked By: #12", 11: "Blocked By: #10", 12: "Blocked By: #11"}
+    dag = build_dag(epic_body, child_bodies)
+    with pytest.raises(CycleError):
+        topo_order(dag)
+
+
+def test_topo_order_ignores_edges_outside_the_epic():
+    epic_body = "## Sub-issues\n\n- [ ] #10 T1 — first\n"
+    dag = build_dag(epic_body, {10: "Blocked By: #999"})
+    assert topo_order(dag) == [10]
+
+
+def test_validate_closure_passes_when_selection_is_closed():
+    epic_body = _epic_body()
+    child_bodies = {10: "", 11: "Blocked By: #10", 12: "Blocked By: #10"}
+    dag = build_dag(epic_body, child_bodies)
+    assert validate_closure(dag, {10, 11}) == []
+
+
+def test_validate_closure_reports_missing_dependency():
+    epic_body = _epic_body()
+    child_bodies = {10: "", 11: "Blocked By: #10", 12: "Blocked By: #10"}
+    dag = build_dag(epic_body, child_bodies)
+    errors = validate_closure(dag, {11})
+    assert errors == [
+        "#11 is blocked by #10, which isn't in --tickets. Add it or drop #11."
+    ]
+
+
+def test_validate_closure_ignores_dependency_outside_the_epic():
+    epic_body = "## Sub-issues\n\n- [ ] #10 T1 — first\n"
+    dag = build_dag(epic_body, {10: "Blocked By: #999"})
+    assert validate_closure(dag, {10}) == []
+
+
+def test_build_dag_dedupes_repeated_dependency_ref():
+    """A duplicate ref in a "Blocked By:" line (e.g. "#10, #10") must not
+    survive into dag.edges — otherwise validate_closure emits the same
+    error line twice for one missing dependency."""
+    epic_body = _epic_body()
+    child_bodies = {10: "", 11: "Blocked By: #10, #10", 12: ""}
+    dag = build_dag(epic_body, child_bodies)
+    assert dag.edges[11] == [10]
+    assert validate_closure(dag, {11}) == [
+        "#11 is blocked by #10, which isn't in --tickets. Add it or drop #11."
+    ]
+
+
+def test_build_dag_handles_empty_sub_issues_section():
+    epic_body = "## Sub-issues\n"
+    dag = build_dag(epic_body, {})
+    assert dag.edges == {}
+    assert topo_order(dag) == []
+    assert validate_closure(dag, set()) == []

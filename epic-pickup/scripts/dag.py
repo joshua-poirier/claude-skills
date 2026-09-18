@@ -7,7 +7,7 @@ no model judgment, so — like ticket-pickup/scripts/ticket_read.py (T4,
 issue #431) — it runs as a plain script rather than a sub-agent dispatch."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _CHECKLIST_RE = re.compile(r"^- \[[ xX]\][ \t]*#(\d+)[ \t]*(.*)$", re.MULTILINE)
 _LABEL_RE = re.compile(r"^([A-Za-z]{1,4}\d+)\b")
@@ -150,3 +150,114 @@ def parse_waves_table(
                     deps.append(label_to_number[token])
         result[ticket_number] = (wave, deps)
     return result
+
+
+@dataclass
+class DagResult:
+    edges: dict[int, list[int]]  # ticket -> dependency ticket numbers
+    wave: dict[int, int]  # ticket -> wave number (default 0)
+    position: dict[int, int]  # ticket -> listed order in Sub-issues checklist
+    warnings: list[str] = field(default_factory=list[str])
+
+
+def build_dag(epic_body: str, child_bodies: dict[int, str]) -> DagResult:
+    """Combine parse_children/parse_blocked_by/parse_waves_table per this
+    epic's resolved precedence: a child's own Blocked-By line is
+    authoritative; the Waves table is a fallback edge source used only
+    when no Blocked-By line exists, and is the sole wave-number source;
+    a disagreement between the two is a warning, not a halt. Sub-issue
+    labels are assumed unique within the epic checklist (guaranteed by
+    epic-pickup's own checklist format); on a duplicate label, the
+    last-listed child wins for Waves-table label matching."""
+    children = parse_children(epic_body)
+    label_to_number = {c.label: c.number for c in children if c.label}
+    waves = parse_waves_table(epic_body, label_to_number)
+
+    edges: dict[int, list[int]] = {}
+    wave: dict[int, int] = {}
+    position: dict[int, int] = {}
+    warnings: list[str] = []
+
+    for child in children:
+        position[child.number] = child.position
+        wave[child.number] = waves.get(child.number, (0, []))[0]
+
+        blocked_by = parse_blocked_by(child_bodies.get(child.number, ""))
+        table_deps = waves.get(child.number)
+
+        if blocked_by is not None:
+            resolved = blocked_by
+            if table_deps is not None and set(table_deps[1]) != set(blocked_by):
+                warnings.append(
+                    f"#{child.number}: Blocked By line {sorted(blocked_by)} and "
+                    f"Waves-table Depends-on {sorted(table_deps[1])} disagree — "
+                    "using the Blocked By line."
+                )
+        elif table_deps is not None:
+            resolved = table_deps[1]
+        else:
+            resolved = []
+        # Dedupe here (the one place edges are finalized) so a duplicate
+        # dependency ref — e.g. "Blocked By: #10, #10" or a "T1, T1" table
+        # cell — can't surface as a duplicate validate_closure error line.
+        edges[child.number] = list(dict.fromkeys(resolved))
+
+    return DagResult(edges=edges, wave=wave, position=position, warnings=warnings)
+
+
+class CycleError(Exception):
+    def __init__(self, remaining: list[int]):
+        self.remaining = sorted(remaining)
+        super().__init__(f"dependency cycle detected among tickets: {self.remaining}")
+
+
+def topo_order(dag: DagResult) -> list[int]:
+    """Kahn's algorithm; ties broken by (wave, position) per the ticket's
+    stated linearization rule. Edges referencing an issue number outside
+    this epic's own children (not one of dag.edges' keys) are ignored —
+    this DAG only orders the epic's own nodes."""
+    nodes = set(dag.edges)
+    in_degree = dict.fromkeys(nodes, 0)
+    dependents: dict[int, list[int]] = {n: [] for n in nodes}
+    for n, deps in dag.edges.items():
+        for d in deps:
+            if d not in nodes:
+                continue
+            in_degree[n] += 1
+            dependents[d].append(n)
+
+    ready = [n for n in nodes if in_degree[n] == 0]
+    order: list[int] = []
+    while ready:
+        # O(n^2 log n) frontier re-sort; fine for tens of tickets, switch to
+        # heapq with (wave, position, number) keys if this ever orders a
+        # large graph
+        ready.sort(key=lambda n: (dag.wave.get(n, 0), dag.position.get(n, 0)))
+        current = ready.pop(0)
+        order.append(current)
+        for dependent in dependents[current]:
+            in_degree[dependent] -= 1
+            if in_degree[dependent] == 0:
+                ready.append(dependent)
+
+    if len(order) != len(nodes):
+        raise CycleError(remaining=[n for n in nodes if n not in order])
+    return order
+
+
+def validate_closure(dag: DagResult, selected: set[int]) -> list[str]:
+    """Returns halt-worthy error messages — empty when `selected` is closed
+    under dependency. Message wording matches the ticket's spec exactly.
+    Dependencies outside the epic (not a key in dag.edges) are exempt —
+    only in-epic dependencies gate closure. Checks direct (one-hop)
+    dependencies only; after adding a dependency reported as missing,
+    re-run validate_closure to surface any further (transitive) gaps."""
+    errors: list[str] = []
+    for ticket in sorted(selected):
+        for dep in dag.edges.get(ticket, []):
+            if dep in dag.edges and dep not in selected:
+                errors.append(
+                    f"#{ticket} is blocked by #{dep}, which isn't in --tickets. "
+                    f"Add it or drop #{ticket}."
+                )
+    return errors
