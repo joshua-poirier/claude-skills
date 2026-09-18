@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 _CHECKLIST_RE = re.compile(r"^- \[[ xX]\][ \t]*#(\d+)[ \t]*(.*)$", re.MULTILINE)
 _LABEL_RE = re.compile(r"^([A-Za-z]{1,4}\d+)\b")
-_BLOCKED_BY_RE = re.compile(r"(?im)^blocked by:[ \t]*(.+)$")
+_BLOCKED_BY_RE = re.compile(r"(?im)^blocked by:[ \t]*(\S.*)$")
 _ISSUE_REF_RE = re.compile(r"#(\d+)")
 _WAVE_NUM_RE = re.compile(r"(\d+)")
 _SEPARATOR_RE = re.compile(r"^[\s:|-]+$")

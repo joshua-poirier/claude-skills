@@ -49,6 +49,14 @@ def test_parse_blocked_by_value_wrapped_to_next_line_is_not_silently_truncated()
     assert parse_blocked_by(body) is None
 
 
+def test_parse_blocked_by_whitespace_only_value_returns_none():
+    """A "Blocked By:" line with only trailing whitespace and no real
+    content must not match at all — regex backtracking could otherwise let
+    the capture group swallow the whitespace itself, returning [] (asserting
+    "confirmed zero deps") instead of None ("no info, fall back")."""
+    assert parse_blocked_by("Blocked By:   \n\nRest of body.") is None
+
+
 def test_parse_waves_table_real_epic_427_shape():
     body = """## Wave / dependency structure
 
