@@ -260,7 +260,7 @@ Known limitation: `phase_state.phase6 == "success"` means ticket-pickup's Phase 
   ```
   Halt: node #<N> failed (phase6=<phase6 value>, loop_review.outcome=<loop_outcome value>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
   ```
-  (`<M>`, `<total>`, `<remaining tickets>` as defined above.) Stop here — re-invoking `/epic-pickup --epic <epic>` later resumes from this exact node (`ticket-pickup`'s own branch-keyed resume composes for free, per epic #443's Failure Policy).
+  Stop here — re-invoking `/epic-pickup --epic <epic>` later resumes from this exact node (`ticket-pickup`'s own branch-keyed resume composes for free, per epic #443's Failure Policy).
 
 On success, gather the branch and PR:
 
@@ -269,7 +269,7 @@ git branch --show-current   # → <branch>
 gh pr view --json url -q .url   # → <pr_url>
 ```
 
-Validate both before recording: `<branch>` must be non-empty and not `HEAD` (a detached HEAD means the checkout didn't land on a real branch), and `<pr_url>` must be non-empty and match a `github.com` PR URL pattern (e.g. `^https://github\.com/.+/pull/[0-9]+$`). If either check fails, halt (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+Validate both before recording: `<branch>` must be non-empty, not `HEAD` (a detached HEAD means the checkout didn't land on a real branch), and match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` — the same ref-name allowlist `ticket-pickup`'s SKILL.md uses for `<ref>`/`<pr_base>` before shell use. This matters beyond this call site: `<branch>` is what `mark-complete` stores, and every subsequent node reads it back verbatim as `<base>` via `resume-base` and passes it straight into `git checkout "<base>"` — double-quoting alone does not stop `$(...)`/backtick command substitution, so an unvalidated branch name is a live shell-injection sink twice, not once. `<pr_url>` must be non-empty and match a `github.com` PR URL pattern (e.g. `^https://github\.com/.+/pull/[0-9]+$`). If any check fails, halt (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
 
 ```
 Halt: node #<N> succeeded but its branch/PR could not be resolved (branch=<branch>, pr_url=<pr_url>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
