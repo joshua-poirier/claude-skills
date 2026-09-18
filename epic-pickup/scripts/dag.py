@@ -18,6 +18,7 @@ from typing import Any
 _CHECKLIST_RE = re.compile(r"^- \[[ xX]\][ \t]*#(\d+)[ \t]*(.*)$", re.MULTILINE)
 _LABEL_RE = re.compile(r"^([A-Za-z]{1,4}\d+)\b")
 _BLOCKED_BY_RE = re.compile(r"(?im)^blocked by:[ \t]*(\S.*)$")
+_REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
 _ISSUE_REF_RE = re.compile(r"#(\d+)")
 _WAVE_NUM_RE = re.compile(r"(\d+)")
 _SEPARATOR_RE = re.compile(r"^[\s:|-]+$")
@@ -321,6 +322,17 @@ def linearize(
     run with status=failed; the caller can simply re-run the command
     (fetches are read-only and idempotent)."""
     try:
+        if not _REPO_RE.match(repo):
+            return {
+                "status": "failed",
+                "error": f"--repo must look like 'owner/repo', got {repo!r}",
+            }
+        if epic < 0:
+            return {
+                "status": "failed",
+                "error": f"--epic must be non-negative, got {epic}",
+            }
+
         parsed_tickets = (
             [int(t) for t in tickets.split(",") if t.strip()] if tickets else None
         )
@@ -328,6 +340,13 @@ def linearize(
             return {
                 "status": "failed",
                 "error": "--tickets resolved to no tickets",
+            }
+        if parsed_tickets is not None and any(t < 0 for t in parsed_tickets):
+            return {
+                "status": "failed",
+                "error": (
+                    f"--tickets entries must be non-negative, got {parsed_tickets}"
+                ),
             }
 
         epic_issue = fetch_issue(epic, repo, run_shell)

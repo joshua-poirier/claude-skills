@@ -465,3 +465,27 @@ def test_main_fails_on_malformed_tickets(monkeypatch, capsys):
 def test_linearize_fails_on_whitespace_only_tickets():
     result = linearize(epic=1, repo="owner/repo", tickets=" ", run_shell=MagicMock())
     assert result == {"status": "failed", "error": "--tickets resolved to no tickets"}
+
+
+def test_linearize_fails_on_malformed_repo():
+    run_shell = MagicMock()
+    result = linearize(epic=1, repo="not-a-repo", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "owner/repo" in result["error"]
+    run_shell.assert_not_called()
+
+
+def test_linearize_fails_on_negative_epic():
+    run_shell = MagicMock()
+    result = linearize(epic=-1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "non-negative" in result["error"]
+    run_shell.assert_not_called()
+
+
+def test_linearize_fails_on_negative_ticket():
+    run_shell = MagicMock()
+    result = linearize(epic=1, repo="owner/repo", tickets="10,-5", run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "non-negative" in result["error"]
+    run_shell.assert_not_called()
