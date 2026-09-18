@@ -1,0 +1,231 @@
+import json
+import pathlib
+
+import pytest
+from epic_state import (
+    init,
+    load,
+    main,
+    mark_complete,
+    next_node,
+    resume_base,
+    state_path,
+)
+
+
+def test_state_path_is_namespaced_by_epic(tmp_path: pathlib.Path) -> None:
+    assert state_path(str(tmp_path), 427) == tmp_path / "epic-pickup" / "epic-427.json"
+
+
+def test_load_returns_none_when_no_state_file(tmp_path: pathlib.Path) -> None:
+    assert load(str(tmp_path), 427) is None
+
+
+def test_load_raises_on_corrupt_state_file(tmp_path: pathlib.Path) -> None:
+    path = state_path(str(tmp_path), 427)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not valid json")
+    with pytest.raises(RuntimeError, match="corrupt epic-pickup state"):
+        load(str(tmp_path), 427)
+
+
+def test_init_writes_and_returns_state(tmp_path: pathlib.Path) -> None:
+    state = init(str(tmp_path), 427, [10, 11, 12])
+    assert state == {"epic": 427, "order": [10, 11, 12], "completed": {}}
+    assert load(str(tmp_path), 427) == state
+
+
+def test_init_raises_when_state_already_exists(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11])
+    mark_complete(str(tmp_path), 427, 10, branch="b1", pr_url="u1")
+    with pytest.raises(RuntimeError, match="already exists"):
+        init(str(tmp_path), 427, [10, 11, 12])
+
+
+def test_mark_complete_records_branch(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11])
+    state = mark_complete(
+        str(tmp_path),
+        427,
+        10,
+        branch="epic-427/ticket-10",
+        pr_url="https://github.com/x/y/pull/1",
+    )
+    assert state["completed"]["10"] == {
+        "branch": "epic-427/ticket-10",
+        "pr_url": "https://github.com/x/y/pull/1",
+    }
+    assert load(str(tmp_path), 427) == state
+
+
+def test_mark_complete_raises_when_not_initialised(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(RuntimeError, match="no epic-pickup state"):
+        mark_complete(str(tmp_path), 427, 10, branch="b", pr_url="u")
+
+
+def test_mark_complete_raises_when_ticket_not_in_order(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11])
+    with pytest.raises(ValueError, match="not in epic"):
+        mark_complete(str(tmp_path), 427, 999, branch="b", pr_url="u")
+
+
+def test_next_node_returns_first_incomplete_ticket(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11, 12])
+    mark_complete(str(tmp_path), 427, 10, branch="b1", pr_url="u1")
+    state = load(str(tmp_path), 427)
+    assert state is not None
+    assert next_node(state) == 11
+
+
+def test_next_node_returns_none_when_all_complete(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10])
+    mark_complete(str(tmp_path), 427, 10, branch="b1", pr_url="u1")
+    state = load(str(tmp_path), 427)
+    assert state is not None
+    assert next_node(state) is None
+
+
+def test_resume_base_is_main_for_first_node(tmp_path: pathlib.Path) -> None:
+    state = init(str(tmp_path), 427, [10, 11])
+    assert resume_base(state, 10) == "main"
+
+
+def test_resume_base_is_previous_nodes_branch(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11])
+    mark_complete(str(tmp_path), 427, 10, branch="epic-427/ticket-10", pr_url="u")
+    state = load(str(tmp_path), 427)
+    assert state is not None
+    assert resume_base(state, 11) == "epic-427/ticket-10"
+
+
+def test_save_is_atomic_no_partial_file_on_crash(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mirrors ticket-pickup/scripts/run_state.py's atomic-write pattern:
+    a crash mid-write must never leave a truncated/corrupt state file,
+    since that would break resume for exactly the crash scenario resume
+    exists to handle."""
+    init(str(tmp_path), 427, [10])
+    path = state_path(str(tmp_path), 427)
+    original = path.read_text()
+
+    def broken_replace(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    import epic_state as mod
+
+    monkeypatch.setattr(mod.os, "replace", broken_replace)
+    with pytest.raises(OSError):
+        mark_complete(str(tmp_path), 427, 10, branch="b", pr_url="u")
+    assert path.read_text() == original
+    assert json.loads(original)["completed"] == {}
+
+
+def test_cli_init_prints_one_json_line(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(
+        ["--context-dir", str(tmp_path), "--epic", "427", "init", "--order", "10,11"]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    assert json.loads(out) == {"epic": 427, "order": [10, 11], "completed": {}}
+
+
+def test_cli_mark_complete_and_next_node(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["--context-dir", str(tmp_path), "--epic", "427", "init", "--order", "10,11"])
+    capsys.readouterr()
+    rc = main(
+        [
+            "--context-dir",
+            str(tmp_path),
+            "--epic",
+            "427",
+            "mark-complete",
+            "--ticket",
+            "10",
+            "--branch",
+            "b1",
+            "--pr-url",
+            "u1",
+        ]
+    )
+    assert rc == 0
+    capsys.readouterr()
+    rc = main(["--context-dir", str(tmp_path), "--epic", "427", "next-node"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert json.loads(out) == {"next_node": 11}
+
+
+def test_cli_resume_base(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["--context-dir", str(tmp_path), "--epic", "427", "init", "--order", "10,11"])
+    main(
+        [
+            "--context-dir",
+            str(tmp_path),
+            "--epic",
+            "427",
+            "mark-complete",
+            "--ticket",
+            "10",
+            "--branch",
+            "epic-427/ticket-10",
+            "--pr-url",
+            "u",
+        ]
+    )
+    capsys.readouterr()
+    rc = main(["--context-dir", str(tmp_path), "--epic", "427", "resume-base"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert json.loads(out) == {"ticket": 11, "base": "epic-427/ticket-10"}
+
+
+def test_cli_mark_complete_before_init_prints_one_json_error_line(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(
+        [
+            "--context-dir",
+            str(tmp_path),
+            "--epic",
+            "427",
+            "mark-complete",
+            "--ticket",
+            "10",
+            "--branch",
+            "b",
+            "--pr-url",
+            "u",
+        ]
+    )
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    assert "error" in json.loads(out)
+
+
+def test_cli_catches_domain_exceptions_as_one_json_error_line(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(
+        [
+            "--context-dir",
+            str(tmp_path),
+            "--epic",
+            "427",
+            "init",
+            "--order",
+            "not-a-number",
+        ]
+    )
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    assert "error" in json.loads(out)
