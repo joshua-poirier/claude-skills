@@ -20,6 +20,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementat
 | `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
 | `--full-review` | optional flag | Force the full five-reviewer profile (`architecture`) in Phase 2's plan review, bypassing ticket-based classification |
 | `--allow-large` | optional flag | Passed through to `/adversarial-plan-review` in Phase 2 as `--allow-large`, bypassing its Step 6 change-size gate for this run |
+| `--base <ref>` | optional | Base ref for review/self-improvement diffs and the eventual PR — default `origin/main`. Set by `/epic-pickup` to the previous node's branch when stacking; unattended runs should pass this explicitly to pre-answer `finishing-a-development-branch`'s interactive base-confirmation prompt (Phase 3) rather than leaving it to guess `main`/`master` via `git merge-base`. |
 
 If `--ticket` is not provided, prompt interactively:
 
@@ -32,6 +33,18 @@ Accept only a positive integer. On invalid input, fail with:
 ```
 Error: ticket number must be a positive integer (e.g. --ticket 697).
 ```
+
+Hold the resolved value — `<ref>` if `--base` was passed, `origin/main`
+otherwise — as `<pr_base>` for the rest of this run. If `--base` was
+passed, reject a `<ref>` beginning with `-` (it would be parsed as a git
+option, not a ref) and verify it resolves via `git rev-parse --verify
+<ref>`; abort the run with a clear error before Phase 2 begins if either
+check fails. Every review/self-improvement diff command in Phases 3 and 6
+below uses `<pr_base>` instead of a hardcoded `origin/main`. Sub-agents
+dispatched in Phases 3 and 6 do not inherit this session variable: before
+sending each dispatch prompt, substitute the literal resolved value for
+`<pr_base>` into its text, the same way `<path>` is already substituted
+per-file in those prompts.
 
 ---
 
@@ -510,7 +523,18 @@ informational, not a gate.
 
 Invoke the `superpowers:subagent-driven-development` skill, passing `.context/implementation-plan.md` as the plan.
 
-Once implementation completes, invoke `superpowers:finishing-a-development-branch` to commit, push, and open a PR.
+Once implementation completes, invoke `superpowers:finishing-a-development-branch`
+to commit, push, and open a PR. Provide `<pr_base>` as the base branch up
+front — this pre-answers the skill's own Step 2 ("Determine base branch")
+confirmation, which otherwise guesses `main`/`master` via `git merge-base`
+and would guess wrong for a stacked node whose real parent is the previous
+node's branch, not `main`. Before doing so, sanity-check that `<pr_base>`
+is a plausible parent for the current branch: `git merge-base
+--is-ancestor <pr_base> HEAD` must succeed and `git diff <pr_base>...HEAD
+--stat` must be non-empty. If either check fails, abort with an error
+naming `<pr_base>` instead of opening a PR against a wrong base. Choose
+"2. Push and Create Pull Request" at its Step 3 without prompting the
+user — this run is unattended.
 
 Wait for the background archive command to finish after implementation
 completes, then retrieve its stdout via the background-output tool using the
@@ -929,7 +953,7 @@ Dispatch a foreground sub-agent using model **sonnet**:
 ```
 Read .context/ticket.md and .context/implementation-plan.md.
 
-Run: git diff origin/main...HEAD --stat
+Run: git diff <pr_base>...HEAD --stat
 
 Assess whether each acceptance criterion from the ticket has been met by the implementation.
 
@@ -1227,9 +1251,14 @@ data when the current source file doesn't exist:
   verdicts-round-1.json not present — no findings were curated this run.
 
 ## Implementation Record
-Base branch: origin/main
-Run: git fetch origin main
-Then run: git diff origin/main...HEAD --stat
+Base branch: <pr_base>
+If `<pr_base>` starts with `origin/` (the default `origin/main`, or any
+explicit `--base origin/<branch>`), run: git fetch origin <branch> — using
+the name after the `origin/` prefix (e.g. `origin/release-2.1` ->
+`git fetch origin release-2.1`).
+Otherwise `<pr_base>` is a local branch already present in the working
+tree (the previous node in an /epic-pickup stack) — skip the fetch.
+Then run: git diff <pr_base>...HEAD --stat
 Include the full --stat output verbatim, fenced as a ```text code block. Do
 NOT inline the full diff — anything that needs the full diff runs git itself.
 If either git command fails, write instead the literal line (substituting the
@@ -1312,7 +1341,7 @@ Otherwise, use these sections of `.context/self-improvement.md`:
     comment's source URL for the "Source:" field below.
   - **Implementation Record** — the base branch and `git diff --stat`. For any
     finer diff detail you need, run local `git` yourself (e.g.
-    `git diff origin/main...HEAD -- <path>`) — during this analysis phase, this
+    `git diff <pr_base>...HEAD -- <path>`) — during this analysis phase, this
     is the only command you may run beyond reading the file. (Filing issues
     later via `gh issue create --body-file`, per the unchanged filing steps
     below, is a separate phase and is unaffected by this restriction.)
@@ -1454,7 +1483,7 @@ gap):
 **Signal A — implementation deviations (recall).** Compare
 `.context/implementation-plan.md` against the actual implementation. Use the
 Implementation Record's `git diff --stat` for an overview, and run local
-`git diff origin/main...HEAD -- <path>` yourself for any file where you need
+`git diff <pr_base>...HEAD -- <path>` yourself for any file where you need
 finer detail — this is the only command beyond reading the file you may run
 during analysis (filing issues later via `gh issue create --body-file` is a
 separate, unaffected phase). Look for deviations from the plan that a
