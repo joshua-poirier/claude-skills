@@ -475,6 +475,17 @@ def test_linearize_fails_on_malformed_repo():
     run_shell.assert_not_called()
 
 
+def test_linearize_fails_on_repo_with_trailing_newline():
+    """`$` in _REPO_RE matches just before a trailing newline, so a plain
+    `.match()` (which doesn't require the whole string to be consumed) would
+    let 'owner/repo\\n' sneak past validation. fullmatch closes that gap."""
+    run_shell = MagicMock()
+    result = linearize(epic=1, repo="owner/repo\n", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "owner/repo" in result["error"]
+    run_shell.assert_not_called()
+
+
 def test_linearize_fails_on_negative_epic():
     run_shell = MagicMock()
     result = linearize(epic=-1, repo="owner/repo", tickets=None, run_shell=run_shell)

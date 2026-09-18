@@ -322,7 +322,7 @@ def linearize(
     run with status=failed; the caller can simply re-run the command
     (fetches are read-only and idempotent)."""
     try:
-        if not _REPO_RE.match(repo):
+        if not _REPO_RE.fullmatch(repo):
             return {
                 "status": "failed",
                 "error": f"--repo must look like 'owner/repo', got {repo!r}",
