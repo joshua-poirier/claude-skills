@@ -589,9 +589,14 @@ Phase 4 / 6 — adversarial review…
 ```
 
 Invoke the `adversarial-review:adversarial-review` skill in the current
-session, passing `--base "<pr_base>"` as its override args (substitute the
-literal resolved value for `<pr_base>`, double-quoted per the Step 1 quoting
-requirement). Without this, the skill falls back to its own default of
+session, with override args including `--base <pr_base>` (substitute the
+literal resolved value for `<pr_base>`). Quote that substituted value per
+`adversarial-review`'s own Step 1 quoting rule — single-quoted when composing
+its Bash invocation of `init_run.py` — not this file's double-quoting
+convention (this file's quoting requirement, above, governs commands this
+skill runs directly; `adversarial-review`'s override-parsing call site is a
+different command owned by that skill, with its own documented quoting rule).
+Without passing `--base` at all, the skill falls back to its own default of
 `origin/main` and would silently diff against the wrong base for a stacked
 `/epic-pickup` node — re-reviewing every prior node's already-reviewed
 changes on top of this node's, instead of just this node's diff.
@@ -642,6 +647,15 @@ Substitute the resolved absolute path for every `<auto_commit_path>`
 placeholder in the prompt below — the sub-agent has no skill base-directory
 context of its own, and a path relative to the target repo only resolves when
 the target repo is claude-skills itself.
+
+Also substitute the literal resolved value for every `<pr_base>` placeholder
+in the prompt below, double-quoted per the Step 1 quoting requirement — the
+loop sub-agent does not inherit this session's `<pr_base>` variable either.
+Without this, the loop's `/requesting-code-review` step would fall back to
+its own default base-guessing (`HEAD~1`/`origin/main`), which is wrong for a
+stacked `/epic-pickup` node: it would re-review every prior node's
+already-reviewed changes on top of this node's instead of just this node's
+diff — the same failure mode `<pr_base>` already fixes in Phase 4.
 
 Refresh `base_sha` before recording `phase5` as started. The `BASE_SHA`
 captured back in Step 3 is stale by now — Phase 3's implementation
@@ -783,7 +797,10 @@ Run the following loop until an exit condition is met. Track a round
 counter, ROUND, starting at 0; increment it at the start of each iteration,
 before step 1.
 
-1. Invoke /requesting-code-review.
+1. Invoke /requesting-code-review, with the diff base explicitly set to
+   `<pr_base>` — not `/requesting-code-review`'s own default guess
+   (`HEAD~1`/`origin/main`), which does not reflect this node's real parent
+   in a stacked `/epic-pickup` run.
 2. Post the review summary as a comment on the open GitHub PR for the current
    branch. Always write the summary to a file under .context/ first and post it
    with `gh pr comment --body-file <file>` — never interpolate the summary into a
