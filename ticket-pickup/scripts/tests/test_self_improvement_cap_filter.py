@@ -4,10 +4,10 @@
 addition to the existing ~200 KB byte cap.
 
 CAP_FILTER below is a **verbatim copy** of the filter string embedded in
-SKILL.md's prompt text, not a shared import — SKILL.md prompt text isn't
-importable Python. If the filter changes in one place, update it in the
-other; both locations are named in each other's comments so a `grep` for
-`sort_by(.createdAt` finds both.
+SKILL.md's prompt text — SKILL.md prompt text isn't importable Python. The
+two cannot drift silently: test_structural_regression.py imports this
+constant and asserts it appears verbatim in the live SKILL.md, so editing
+one without the other fails that test.
 """
 
 import json

@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "run_id": "20260918T014620",
+  "ts": "2026-09-18T02:10:23Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/santiago-v3/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "alternatives",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 19,
+      "by_severity": {
+        "critical": 0,
+        "high": 6,
+        "medium": 11,
+        "low": 2,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 12,
+      "modified": 7,
+      "rejected": 0,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 145,
+      "threshold": 300,
+      "allow_large": false,
+      "gated": false,
+      "overridden": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config",
+    "note": "supersedes an earlier record for this run_id: Phase 2's first dispatch batch tripped the working-tree integrity guard on an unrelated concurrent Conductor workspace (barcelona-v3, ticket #443), confirmed a false positive, and the run continued to completion."
+  }
+}
