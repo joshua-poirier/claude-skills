@@ -6,12 +6,19 @@ selection is closed under dependency. A fixed parsing/graph algorithm with
 no model judgment, so — like ticket-pickup/scripts/ticket_read.py (T4,
 issue #431) — it runs as a plain script rather than a sub-agent dispatch."""
 
+import json
+import os
 import re
+import subprocess  # nosec B404
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 _CHECKLIST_RE = re.compile(r"^- \[[ xX]\][ \t]*#(\d+)[ \t]*(.*)$", re.MULTILINE)
 _LABEL_RE = re.compile(r"^([A-Za-z]{1,4}\d+)\b")
 _BLOCKED_BY_RE = re.compile(r"(?im)^blocked by:[ \t]*(\S.*)$")
+_REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
 _ISSUE_REF_RE = re.compile(r"#(\d+)")
 _WAVE_NUM_RE = re.compile(r"(\d+)")
 _SEPARATOR_RE = re.compile(r"^[\s:|-]+$")
@@ -261,3 +268,137 @@ def validate_closure(dag: DagResult, selected: set[int]) -> list[str]:
                     f"Add it or drop #{ticket}."
                 )
     return errors
+
+
+_SHELL_TIMEOUT_SECONDS = 60
+
+
+def _default_run_shell(cmd: list[str]) -> str:
+    try:
+        result = subprocess.run(  # nosec B603 B607
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=_SHELL_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s"
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(f"Command {cmd} could not be run: {exc}") from exc
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def fetch_issue(
+    number: int, repo: str, run_shell: Callable[[list[str]], str]
+) -> dict[str, Any]:
+    output = run_shell(
+        ["gh", "issue", "view", str(number), "--repo", repo, "--json", "title,body"]
+    )
+    return json.loads(output)
+
+
+def linearize(
+    epic: int,
+    repo: str,
+    tickets: str | None,
+    run_shell: Callable[[list[str]], str] = _default_run_shell,
+) -> dict[str, Any]:
+    """Fetch the epic and its children, build the DAG, validate closure of
+    `tickets` (default: every child), topo-sort, and filter the full order
+    down to the selected subset while preserving topo order. `tickets` is
+    the raw comma-separated string from the CLI (or None for "all"); it is
+    parsed here, inside the try/except, so malformed input fails fast with
+    a JSON error instead of crashing before any network call. Never raises —
+    every failure path (malformed --tickets, shell error, closure violation,
+    unresolvable --tickets entry, cycle) returns
+    {"status": "failed", "error": "..."}. A transient gh failure aborts the
+    run with status=failed; the caller can simply re-run the command
+    (fetches are read-only and idempotent)."""
+    try:
+        if not _REPO_RE.fullmatch(repo):
+            return {
+                "status": "failed",
+                "error": f"--repo must look like 'owner/repo', got {repo!r}",
+            }
+        if epic < 0:
+            return {
+                "status": "failed",
+                "error": f"--epic must be non-negative, got {epic}",
+            }
+
+        parsed_tickets = (
+            [int(t) for t in tickets.split(",") if t.strip()] if tickets else None
+        )
+        if tickets is not None and not parsed_tickets:
+            return {
+                "status": "failed",
+                "error": "--tickets resolved to no tickets",
+            }
+        if parsed_tickets is not None and any(t < 0 for t in parsed_tickets):
+            return {
+                "status": "failed",
+                "error": (
+                    f"--tickets entries must be non-negative, got {parsed_tickets}"
+                ),
+            }
+
+        epic_issue = fetch_issue(epic, repo, run_shell)
+        children = parse_children(epic_issue["body"])
+        child_bodies: dict[int, str] = {}
+        for child in children:
+            print(f"fetching #{child.number}", file=sys.stderr)
+            child_bodies[child.number] = fetch_issue(child.number, repo, run_shell)[
+                "body"
+            ]
+        dag = build_dag(epic_issue["body"], child_bodies)
+
+        selected = set(parsed_tickets) if parsed_tickets is not None else set(dag.edges)
+        unresolvable = selected - set(dag.edges)
+        if unresolvable:
+            return {
+                "status": "failed",
+                "error": f"--tickets entry not found among epic children: "
+                f"{sorted(unresolvable)}",
+            }
+
+        closure_errors = validate_closure(dag, selected)
+        if closure_errors:
+            return {"status": "failed", "error": "; ".join(closure_errors)}
+
+        full_order = topo_order(dag)
+        order = [n for n in full_order if n in selected]
+        return {"status": "success", "order": order, "warnings": dag.warnings}
+    except CycleError as exc:
+        return {"status": "failed", "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors ticket_read.main
+        return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint. Argparse-level usage errors (e.g. missing --epic) exit
+    via SystemExit(2) with argparse's own stderr text and no JSON line —
+    this matches ticket_read.py's established precedent."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="dag")
+    parser.add_argument("--epic", required=True, type=int)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument(
+        "--tickets", default=None, help="comma-separated ticket numbers (default: all)"
+    )
+    args = parser.parse_args(argv)
+
+    result = linearize(args.epic, args.repo, args.tickets, _default_run_shell)
+    print(json.dumps(result))
+    return 0 if result["status"] == "success" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

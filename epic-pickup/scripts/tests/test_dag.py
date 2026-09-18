@@ -1,8 +1,13 @@
+from unittest.mock import MagicMock
+
 import pytest
 from dag import (
     Child,
     CycleError,
     build_dag,
+    fetch_issue,
+    linearize,
+    main,
     parse_blocked_by,
     parse_children,
     parse_waves_table,
@@ -310,3 +315,188 @@ def test_build_dag_handles_empty_sub_issues_section():
     assert dag.edges == {}
     assert topo_order(dag) == []
     assert validate_closure(dag, set()) == []
+
+
+def _issue_json(number: int, title: str, body: str) -> str:
+    import json
+
+    return json.dumps({"title": title, "body": body})
+
+
+def test_fetch_issue_calls_gh_and_parses_json():
+    run_shell = MagicMock(return_value=_issue_json(10, "T1", "some body"))
+    result = fetch_issue(10, "owner/repo", run_shell)
+    assert result == {"title": "T1", "body": "some body"}
+    run_shell.assert_called_once_with(
+        ["gh", "issue", "view", "10", "--repo", "owner/repo", "--json", "title,body"]
+    )
+
+
+def test_linearize_returns_success_with_order_and_warnings():
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {"status": "success", "order": [10, 11, 12], "warnings": []}
+
+
+def test_linearize_filters_to_tickets_subset_preserving_topo_order():
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets="10,12", run_shell=run_shell)
+    assert result == {"status": "success", "order": [10, 12], "warnings": []}
+
+
+def test_linearize_fails_on_closure_violation():
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets="11", run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "#11 is blocked by #10" in result["error"]
+
+
+def test_linearize_fails_on_unresolvable_tickets_entry():
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "no deps", 11: "no deps", 12: "no deps"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets="10,999", run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "999" in result["error"]
+
+
+def test_linearize_fails_on_cycle():
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "Blocked By: #12", 11: "Blocked By: #10", 12: "Blocked By: #11"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "cycle" in result["error"]
+
+
+def test_linearize_surfaces_shell_errors_as_failed():
+    run_shell = MagicMock(side_effect=RuntimeError("gh not found"))
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {"status": "failed", "error": "RuntimeError: gh not found"}
+
+
+def test_main_prints_one_json_line_and_returns_0_on_success(monkeypatch, capsys):
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    monkeypatch.setattr("dag._default_run_shell", run_shell)
+    rc = main(["--epic", "1", "--repo", "owner/repo"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    import json
+
+    assert json.loads(out) == {
+        "status": "success",
+        "order": [10, 11, 12],
+        "warnings": [],
+    }
+
+
+def test_main_prints_one_json_line_and_returns_1_on_failure(monkeypatch, capsys):
+    run_shell = MagicMock(side_effect=RuntimeError("network down"))
+    monkeypatch.setattr("dag._default_run_shell", run_shell)
+    rc = main(["--epic", "1", "--repo", "owner/repo"])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    import json
+
+    assert json.loads(out) == {
+        "status": "failed",
+        "error": "RuntimeError: network down",
+    }
+
+
+def test_main_accepts_tickets_flag(monkeypatch, capsys):
+    epic_json = _issue_json(1, "Epic", _epic_body())
+    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
+    run_shell = MagicMock(
+        side_effect=[epic_json]
+        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    )
+    monkeypatch.setattr("dag._default_run_shell", run_shell)
+    rc = main(["--epic", "1", "--repo", "owner/repo", "--tickets", "10,12"])
+    assert rc == 0
+    import json
+
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"status": "success", "order": [10, 12], "warnings": []}
+
+
+def test_main_fails_on_malformed_tickets(monkeypatch, capsys):
+    run_shell = MagicMock()
+    monkeypatch.setattr("dag._default_run_shell", run_shell)
+    rc = main(["--epic", "1", "--repo", "owner/repo", "--tickets", "10,abc"])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    import json
+
+    result = json.loads(out)
+    assert result["status"] == "failed"
+    run_shell.assert_not_called()
+
+
+def test_linearize_fails_on_whitespace_only_tickets():
+    result = linearize(epic=1, repo="owner/repo", tickets=" ", run_shell=MagicMock())
+    assert result == {"status": "failed", "error": "--tickets resolved to no tickets"}
+
+
+def test_linearize_fails_on_malformed_repo():
+    run_shell = MagicMock()
+    result = linearize(epic=1, repo="not-a-repo", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "owner/repo" in result["error"]
+    run_shell.assert_not_called()
+
+
+def test_linearize_fails_on_repo_with_trailing_newline():
+    """`$` in _REPO_RE matches just before a trailing newline, so a plain
+    `.match()` (which doesn't require the whole string to be consumed) would
+    let 'owner/repo\\n' sneak past validation. fullmatch closes that gap."""
+    run_shell = MagicMock()
+    result = linearize(epic=1, repo="owner/repo\n", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "owner/repo" in result["error"]
+    run_shell.assert_not_called()
+
+
+def test_linearize_fails_on_negative_epic():
+    run_shell = MagicMock()
+    result = linearize(epic=-1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "non-negative" in result["error"]
+    run_shell.assert_not_called()
+
+
+def test_linearize_fails_on_negative_ticket():
+    run_shell = MagicMock()
+    result = linearize(epic=1, repo="owner/repo", tickets="10,-5", run_shell=run_shell)
+    assert result["status"] == "failed"
+    assert "non-negative" in result["error"]
+    run_shell.assert_not_called()
