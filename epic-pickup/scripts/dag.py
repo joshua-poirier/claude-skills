@@ -197,7 +197,10 @@ def build_dag(epic_body: str, child_bodies: dict[int, str]) -> DagResult:
             resolved = table_deps[1]
         else:
             resolved = []
-        edges[child.number] = resolved
+        # Dedupe here (the one place edges are finalized) so a duplicate
+        # dependency ref — e.g. "Blocked By: #10, #10" or a "T1, T1" table
+        # cell — can't surface as a duplicate validate_closure error line.
+        edges[child.number] = list(dict.fromkeys(resolved))
 
     return DagResult(edges=edges, wave=wave, position=position, warnings=warnings)
 

@@ -291,6 +291,19 @@ def test_validate_closure_ignores_dependency_outside_the_epic():
     assert validate_closure(dag, {10}) == []
 
 
+def test_build_dag_dedupes_repeated_dependency_ref():
+    """A duplicate ref in a "Blocked By:" line (e.g. "#10, #10") must not
+    survive into dag.edges — otherwise validate_closure emits the same
+    error line twice for one missing dependency."""
+    epic_body = _epic_body()
+    child_bodies = {10: "", 11: "Blocked By: #10, #10", 12: ""}
+    dag = build_dag(epic_body, child_bodies)
+    assert dag.edges[11] == [10]
+    assert validate_closure(dag, {11}) == [
+        "#11 is blocked by #10, which isn't in --tickets. Add it or drop #11."
+    ]
+
+
 def test_build_dag_handles_empty_sub_issues_section():
     epic_body = "## Sub-issues\n"
     dag = build_dag(epic_body, {})
