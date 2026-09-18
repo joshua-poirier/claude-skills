@@ -74,7 +74,7 @@ Every `python3 <script>` invocation in this skill (`dag.py` in Step 3, `epic_sta
 Halt: <script> returned unexpected output (exit <code>): <first 200 chars of output>
 ```
 
-This applies uniformly to every helper-script call below and is not repeated at each call site.
+This applies uniformly to every helper-script call below and is not repeated at each call site. For any `epic_state.py` call (Steps 4–5 — `load`, `init`, `next-node`, `resume-base`, `mark-complete` — all of which run after the epic lock is acquired earlier in Step 4), this halt also removes the lock directory first (`rm -rf .context/epic-pickup/epic-<epic>.lock`), consistent with every other halt path in Steps 4–5 — otherwise a malformed-output halt here would leave the lock stuck, contradicting Step 4's guarantee that a halted run resumes without manual lock cleanup. `dag.py`'s call in Step 3 runs before the lock exists, so no removal applies there.
 
 ---
 
