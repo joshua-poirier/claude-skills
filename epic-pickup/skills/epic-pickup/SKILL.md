@@ -1,0 +1,323 @@
+---
+name: epic-pickup
+description: Sequential, DAG-projected epic implementation — reads an epic, derives its dependency order via dag.py, and drives /ticket-pickup once per node into a single stacked PR chain. Use with --epic <N> [--tickets <csv>].
+---
+
+## Overview
+
+Thin orchestrator loop. Reads an epic's children into a dependency DAG, projects it onto one linear order, and runs `ticket-pickup:ticket-pickup` per node sequentially so the epic yields a single stacked PR chain — each ticket's PR based on the previous ticket's branch. Intended for unattended overnight runs.
+
+**Depends on:** `epic-pickup/scripts/dag.py` (T4, #449), `epic-pickup/scripts/epic_state.py` (T5, #447), `ticket-pickup:ticket-pickup`'s `--base <ref>` flag (T6, #444).
+
+This skill re-implements no parsing, linearization, closure-validation, or resume-state logic — all of that lives in `dag.py` and `epic_state.py` and is invoked, not duplicated.
+
+Each node's `ticket-pickup:ticket-pickup` invocation via the `Skill` tool (Step 5) is synchronous and unbounded — no hard timeout exists — so a hung node stalls the rest of the stack; watch the per-node progress output (Step 5) to distinguish a slow node from a hung one. `gh` CLI calls in this skill are not retried, consistent with `dag.py` and `ticket-pickup`'s own established precedent — a transient `gh` failure surfaces as a halt, and re-running `/epic-pickup` resumes at the same node.
+
+---
+
+## Step 1 — Parse arguments
+
+| Argument | Type | Effect |
+|----------|------|--------|
+| `--epic <N>` | required | GitHub issue number for the epic |
+| `--tickets <csv>` | optional | Comma-separated ticket numbers — implement only this subset (default: all of the epic's children) |
+
+If `--epic` is not provided, prompt interactively:
+
+```
+No epic number provided. Enter the GitHub issue number for the epic:
+```
+
+Accept only a positive integer. On invalid input, fail with:
+
+```
+Error: epic number must be a positive integer (e.g. --epic 443).
+```
+
+If `--tickets` is provided, validate it against `^[0-9]+(,[0-9]+)*$` (comma-separated positive
+integers only, no spaces, no other characters) before it is used anywhere else in this skill —
+this is what keeps it safe to splice into the Step 3 command line unquoted. On mismatch, halt:
+
+```
+Error: --tickets must be a comma-separated list of positive integers (e.g. --tickets 444,447).
+```
+
+---
+
+## Step 2 — Infer GitHub repository
+
+```bash
+git remote get-url origin
+```
+
+Parse the output to extract `owner/repo`. Handle all common remote formats:
+- HTTPS: `https://github.com/<owner>/<repo>[.git][/]` → `<owner>/<repo>`
+- SSH (scp-like): `git@github.com:<owner>/<repo>[.git][/]` → `<owner>/<repo>`
+- SSH (URL): `ssh://git@github.com/<owner>/<repo>[.git][/]` → `<owner>/<repo>`
+
+Normalise by stripping any trailing `.git` and trailing `/`. Prefer
+`gh repo view --json nameWithOwner -q .nameWithOwner` when available, falling back to the
+manual parse above. Store as `github_repo`. On failure or unparseable output, abort:
+
+```
+Error: could not infer GitHub repository from git remote.
+Ensure origin is set to a GitHub remote, then retry.
+```
+
+---
+
+## Helper-script output contract
+
+Every `python3 <script>` invocation in this skill (`dag.py` in Step 3, `epic_state.py` in Steps 4–5) is expected to print exactly one JSON line and exit 0 or 1 as documented for that call. If a command instead exits non-zero with output that isn't the documented JSON shape, or prints nothing at all, halt:
+
+```
+Halt: <script> returned unexpected output (exit <code>): <first 200 chars of output>
+```
+
+This applies uniformly to every helper-script call below and is not repeated at each call site. For any `epic_state.py` call (Steps 4–5 — `load`, `init`, `next-node`, `resume-base`, `mark-complete` — all of which run after the epic lock is acquired earlier in Step 4), this halt also removes the lock directory first (`rm -rf .context/epic-pickup/epic-<epic>.lock`), consistent with every other halt path in Steps 4–5 — otherwise a malformed-output halt here would leave the lock stuck, contradicting Step 4's guarantee that a halted run resumes without manual lock cleanup. `dag.py`'s call in Step 3 runs before the lock exists, so no removal applies there.
+
+---
+
+## Step 3 — Derive the linear order
+
+Resolve `dag.py`'s absolute path the same way `ticket-pickup`'s SKILL.md resolves its scripts: `<base_dir>/../../scripts/dag.py`. Use the Read tool to confirm it exists — if missing, this is a corrupted install; abort with:
+
+```
+Error: epic-pickup/scripts/dag.py not found.
+```
+
+Run it:
+
+```bash
+python3 <dag_path> --epic <epic> --repo <github_repo> $( [ -n "<tickets>" ] && printf -- '--tickets %s' "<tickets>" )
+```
+
+Substitute `<tickets>` as the empty string (never the literal placeholder) when `--tickets` was not passed this run, so the `--tickets` segment is correctly omitted — same empty-string substitution convention `ticket-pickup`'s SKILL.md Step 3 uses for `--epic`.
+
+Parse the single printed JSON line.
+
+- If `"status": "failed"`: **halt immediately** — do not proceed to Step 4. Print the error verbatim (this covers both a closure violation — dag.py's exact message `#D is blocked by #B, which isn't in --tickets. Add it or drop #D.` — and an unresolvable `--tickets` entry or a cycle, all surfaced unchanged from dag.py):
+  ```
+  Halt: could not derive a linear order for epic #<epic>.
+  <error, verbatim from dag.py>
+  ```
+  Stop here.
+- If `"status": "success"`: hold `order` (a list of ticket numbers) for the rest of this run. If `warnings` is non-empty, print each one prefixed `Warning:` before continuing (Blocked-By/Waves-table disagreements — informational, not halting). If `order` is empty, halt:
+  ```
+  Halt: no tickets to implement for epic #<epic> (derived order is empty). Check the epic's children or the --tickets selection.
+  ```
+
+---
+
+## Step 4 — Initialise or resume state
+
+Before doing anything else, acquire a lock for this epic so two concurrent `/epic-pickup` runs on the same epic don't race. `mkdir` is atomic — it fails if the directory already exists. Create the parent directory first (`mkdir -p` on a not-yet-existing `.context/epic-pickup/` would otherwise itself fail and be indistinguishable from "lock already held" once stderr is suppressed):
+
+```bash
+mkdir -p .context/epic-pickup
+mkdir .context/epic-pickup/epic-<epic>.lock 2>/dev/null
+```
+
+On success, record the PID and start time inside it:
+
+```bash
+printf 'pid=%s\nstarted=%s\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > .context/epic-pickup/epic-<epic>.lock/info
+```
+
+If `mkdir` failed, halt. Distinguish the two possible causes by checking whether the lock directory now exists: if it does, another run holds it — read `<timestamp>` from its `info` file:
+
+```
+Halt: another /epic-pickup run for epic #<epic> appears to be in progress (lock held since <timestamp>). If that run has actually ended, remove .context/epic-pickup/epic-<epic>.lock and retry.
+```
+
+If the lock directory still doesn't exist (the `mkdir -p` above itself failed — e.g. a permissions problem), halt instead with:
+
+```
+Halt: could not create .context/epic-pickup/ (permissions or disk issue?). Resolve and retry.
+```
+
+Remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) on normal completion (Step 6) and on every halt path in Step 5, so a halted run can be resumed without manual lock cleanup — only a genuinely crashed/killed session leaves a stale lock requiring manual removal.
+
+Resolve `epic_state.py`'s absolute path the same way: `<base_dir>/../../scripts/epic_state.py`. Use the Read tool to confirm it exists — if missing, remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) and abort with `Error: epic-pickup/scripts/epic_state.py not found.`
+
+```bash
+python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> load
+```
+
+- If this prints literal `null` (exit 1) — `epic_state.py load`'s actual documented behavior when no state file exists yet (not the `{"error": ...}` shape that other subcommands use, which `load` never reaches): no prior run exists. Initialise fresh:
+  ```bash
+  python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> init --order <order, comma-joined from Step 3>
+  ```
+- Otherwise (exit 0, a state object): a prior run exists for this epic. Compare its `order` field to Step 3's freshly-derived `order`. If they differ, this is a genuine ambiguity — the epic's dependency structure or `--tickets` selection changed since the last run — remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) and halt:
+  ```
+  Halt: epic #<epic>'s derived order has changed since the last /epic-pickup run
+  (prior: <prior order>, now: <new order>). Resolve the discrepancy (e.g. the
+  epic body or --tickets changed) or delete .context/epic-pickup/epic-<epic>.json
+  to restart from scratch.
+  ```
+  If they match, resume: reuse the existing state as-is (do not re-init).
+
+---
+
+## Step 5 — Loop over remaining nodes
+
+Repeat:
+
+```bash
+python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> next-node
+```
+
+- If `{"next_node": null}`: every node has completed. Proceed to Step 6 (stack summary).
+- Otherwise, `{"next_node": <N>}` — this is the current node.
+
+Determine the base branch:
+
+```bash
+python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> resume-base
+```
+
+This prints `{"ticket": <N>, "base": "<branch-or-main>"}` (`"main"` for the first node, or the previous node's recorded branch).
+
+Print progress:
+
+```
+[<M+1>/<total>] Starting #<N> on base <base>
+```
+
+(`<M>` is the count of nodes already recorded complete in `epic_state.py`'s state before this node; `<total>` is the full `order` length — same `<M>`/`<total>` convention as the halt messages below. `<remaining tickets>`, used in those same halt messages, is every ticket in `order` from this node onward, inclusive of the failed one.)
+
+Before checking out the base branch, confirm the working tree is clean:
+
+```bash
+git status --porcelain
+```
+
+If this prints anything, halt — do not check out over uncommitted changes (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+
+```
+Halt: working tree is not clean (dirty paths: <paths, comma-separated, from git status --porcelain>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+```
+
+If `<base>` is `"main"` (this is the first node), fetch and fast-forward local `main` to `origin/main`'s tip before checking it out — otherwise this node could stack on a stale local `main`:
+
+```bash
+git fetch origin main
+git checkout main
+git merge --ff-only origin/main
+```
+
+For every subsequent node, `<base>` is the previous node's own just-created local branch — no fetch is needed; check it out directly:
+
+```bash
+git checkout "<base>"
+```
+
+Either way, if the checkout (or, for the first node, the fetch/merge) fails, halt — the base branch is missing, unreachable, or local `main` has diverged from `origin/main` (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+
+```
+Halt: could not check out base branch <base> for node #<N> (git checkout/fetch/merge failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+```
+
+Before invoking the ticket, capture the current set of run directories for this ticket number as a baseline — this guards against a stale `run.json` from an unrelated earlier invocation being mistaken for this node's result if the Skill-tool call below fails before creating a new run dir:
+
+```bash
+ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort > .context/epic-pickup/baseline-<N>
+```
+
+Invoke the ticket via the `Skill` tool (not a shell subprocess — this runs in the current session, same as any other skill invocation):
+
+```
+Skill: ticket-pickup:ticket-pickup
+Args: --ticket <N> --epic <epic> --base <base>
+```
+
+Wait for it to complete before continuing.
+
+**Confirm success from the node's own `run.json`** — never by parsing free text output. Find the most recent run directory for this ticket that did NOT exist in the baseline captured above (a directory already present before the Skill-tool call is stale evidence from a prior, unrelated invocation and must not be accepted):
+
+```bash
+comm -13 .context/epic-pickup/baseline-<N> <(ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort) | sort -r | head -1
+```
+
+(Run directory names are `<UTC-timestamp>-ticket-<N>-<pid>` — lexicographic sort on the timestamp-prefixed name is chronological, so the first line after a reverse sort is the most recent among the newly-created directories.)
+
+If no new directory appears (this command prints nothing), or `run.json` inside it is missing/unreadable, halt (run-state tracking is best-effort in `ticket-pickup`, so its total absence — as opposed to a readable-but-failed record — is itself the halt condition here; also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+
+```
+Halt: node #<N> did not produce a readable run.json in .context/runs/ — cannot confirm success. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+```
+
+Otherwise read it:
+
+```bash
+jq '{phase6: .phase_state.phase6, loop_outcome: .loop_review.outcome}' <run_dir>/run.json
+```
+
+Known limitation: `phase_state.phase6 == "success"` means ticket-pickup's Phase 6 acceptance-criteria sub-agent *dispatched and returned a report* — not that every acceptance criterion in that report actually passed (ticket-pickup records `phase6` success whenever the dispatch itself completes, regardless of the report's contents). This gate is therefore necessary but not sufficient; a node whose report lists failed criteria can still read as `phase6="success"` here. Catching that would require parsing the acceptance-criteria report's free text, which this skill deliberately does not do (see "Confirm success from the node's own `run.json`" above). Treat a clean stack as provisional pending the human review pass in Step 6's "Morning workflow."
+
+- If `phase6 == "success"` AND `loop_outcome == "converged"`: this node succeeded. Continue below.
+- Otherwise (any other value, including `null` for either field): **halt** — do not advance to the next node (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+  ```
+  Halt: node #<N> failed (phase6=<phase6 value>, loop_review.outcome=<loop_outcome value>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+  ```
+  Stop here — re-invoking `/epic-pickup --epic <epic>` later resumes from this exact node (`ticket-pickup`'s own branch-keyed resume composes for free, per epic #443's Failure Policy).
+
+On success, gather the branch and PR:
+
+```bash
+git branch --show-current   # → <branch>
+gh pr view --json url -q .url   # → <pr_url>
+```
+
+Validate both before recording: `<branch>` must be non-empty, not `HEAD` (a detached HEAD means the checkout didn't land on a real branch), and match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` — the same ref-name allowlist `ticket-pickup`'s SKILL.md uses for `<ref>`/`<pr_base>` before shell use. This matters beyond this call site: `<branch>` is what `mark-complete` stores, and every subsequent node reads it back verbatim as `<base>` via `resume-base` and passes it straight into `git checkout "<base>"` — double-quoting alone does not stop `$(...)`/backtick command substitution, so an unvalidated branch name is a live shell-injection sink twice, not once. `<pr_url>` must be non-empty and match a `github.com` PR URL pattern (e.g. `^https://github\.com/.+/pull/[0-9]+$`). If any check fails, halt (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+
+```
+Halt: node #<N> succeeded but its branch/PR could not be resolved (branch=<branch>, pr_url=<pr_url>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+```
+
+Otherwise, record it:
+
+```bash
+python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> mark-complete --ticket <N> --branch "<branch>" --pr-url "<pr_url>"
+```
+
+Check `mark-complete`'s exit code. If it fails, halt immediately — do not loop back to the top of Step 5 (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+
+```
+Halt: node #<N> succeeded but epic_state.py mark-complete failed to record it. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>. Resuming later relies on ticket-pickup's own resume detection to avoid re-doing this node's work.
+```
+
+On success of `mark-complete`, print progress:
+
+```
+[<M+1>/<total>] #<N> -> <branch> (<pr_url>)
+```
+
+Loop back to the top of Step 5.
+
+---
+
+## Step 6 — Stack summary
+
+Once every node in `order` has completed, remove the epic lock:
+
+```bash
+rm -rf .context/epic-pickup/epic-<epic>.lock
+```
+
+Then print:
+
+```
+## Epic #<epic> stack complete
+
+<order.length> node(s) landed:
+- #<N1> → <branch1> (<pr_url1>)
+- #<N2> → <branch2> (<pr_url2>)
+  ...
+
+Review top-down starting at #<N1>; merging each PR retargets the next one
+down the stack. Merging the final node closes epic #<epic> (if its ticket
+body says so).
+```
+
+Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.

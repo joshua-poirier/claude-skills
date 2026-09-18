@@ -8,5 +8,6 @@
   "homepage": "https://github.com/Lubricate-AI/claude-skills",
   "repository": "https://github.com/Lubricate-AI/claude-skills",
   "license": "MIT",
-  "keywords": ["workflow", "epic", "orchestration", "stacked-pr", "dag"]
+  "keywords": ["workflow", "epic", "orchestration", "stacked-pr", "dag"],
+  "skills": "./skills/"
 }
