@@ -1,0 +1,165 @@
+from dag import Child, parse_blocked_by, parse_children, parse_waves_table
+
+
+def test_parse_children_extracts_number_and_label():
+    body = (
+        "## Sub-issues\n\n"
+        "- [ ] #428 T1 — run cost & context telemetry\n"
+        "- [x] #429 T2 — versioned run state\n"
+    )
+    result = parse_children(body)
+    assert result == [
+        Child(number=428, label="T1", position=0),
+        Child(number=429, label="T2", position=1),
+    ]
+
+
+def test_parse_children_no_label_when_description_has_no_leading_token():
+    body = "- [ ] #42 Add logging to skill runner\n"
+    result = parse_children(body)
+    assert result == [Child(number=42, label=None, position=0)]
+
+
+def test_parse_children_ignores_non_checklist_lines():
+    body = "Some prose mentioning #42 with no checklist marker.\n"
+    assert parse_children(body) == []
+
+
+def test_parse_blocked_by_returns_issue_numbers():
+    assert parse_blocked_by("Blocked By: #12, #15\n\nRest of body.") == [12, 15]
+
+
+def test_parse_blocked_by_case_insensitive_and_single_ref():
+    assert parse_blocked_by("blocked by: #9") == [9]
+
+
+def test_parse_blocked_by_returns_none_when_absent():
+    """None (not []) signals "no per-ticket edge info" so callers can fall
+    back to the Waves table instead of wrongly asserting zero deps."""
+    assert parse_blocked_by("## Dependencies\n\nT2 (some prose).") is None
+
+
+def test_parse_blocked_by_value_wrapped_to_next_line_is_not_silently_truncated():
+    """The value must be on the same line as the "Blocked By:" label. If it
+    wraps to a following line, the regex must fail closed (None, the safe
+    "no info" fallback) rather than matching just the first wrapped line and
+    silently dropping the rest (e.g. only "#12" from a "#12, #15" pair split
+    across lines)."""
+    body = "Blocked By:\n- #12\n- #15\n"
+    assert parse_blocked_by(body) is None
+
+
+def test_parse_blocked_by_whitespace_only_value_returns_none():
+    """A "Blocked By:" line with only trailing whitespace and no real
+    content must not match at all — regex backtracking could otherwise let
+    the capture group swallow the whitespace itself, returning [] (asserting
+    "confirmed zero deps") instead of None ("no info, fall back")."""
+    assert parse_blocked_by("Blocked By:   \n\nRest of body.") is None
+
+
+def test_parse_waves_table_real_epic_427_shape():
+    body = """## Wave / dependency structure
+
+| Wave | Ticket | Depends on | Notes |
+|---|---|---|---|
+| 0 — Baseline | T1 — run cost & context telemetry | none | first |
+| 1 — Foundations | T2 — versioned run state | T1 | second |
+| 2 — Independent | T4 — deterministic mechanical steps | T2 | third |
+
+## Sub-issues
+
+- [ ] #428 T1 — run cost & context telemetry
+- [ ] #429 T2 — versioned run state
+- [ ] #431 T4 — deterministic mechanical steps
+"""
+    label_to_number = {"T1": 428, "T2": 429, "T4": 431}
+    result = parse_waves_table(body, label_to_number)
+    assert result == {
+        428: (0, []),
+        429: (1, [428]),
+        431: (2, [429]),
+    }
+
+
+def test_parse_waves_table_resolves_issue_number_refs_directly():
+    body = """## Wave / dependency structure
+
+| Wave | Ticket | Depends on |
+|---|---|---|
+| 0 | #10 | none |
+| 1 | #11 | #10 |
+"""
+    result = parse_waves_table(body, {})
+    assert result == {10: (0, []), 11: (1, [10])}
+
+
+def test_parse_waves_table_returns_empty_dict_when_no_table():
+    assert parse_waves_table("Just prose, no table.", {}) == {}
+
+
+def test_parse_waves_table_unresolvable_label_is_skipped_not_raised():
+    body = """## Wave / dependency structure
+
+| Wave | Ticket | Depends on |
+|---|---|---|
+| 0 | T9 | none |
+"""
+    assert parse_waves_table(body, {}) == {}
+
+
+def test_parse_waves_table_handles_missing_separator_row():
+    """A table missing the markdown `|---|---|` separator row must not
+    have its first real data row mistaken for that separator and dropped."""
+    body = """## Wave / dependency structure
+
+| Wave | Ticket | Depends on |
+| 0 | #10 | none |
+| 1 | #11 | #10 |
+"""
+    result = parse_waves_table(body, {})
+    assert result == {10: (0, []), 11: (1, [10])}
+
+
+def test_parse_children_ignores_malformed_checklist_line():
+    """A line deviating from the exact `- [ ] #NNN` spacing (e.g. no space
+    between the dash and the checkbox) is silently skipped, not raised."""
+    body = "-[ ] #42 Missing space after dash\n- [ ] #43 Well formed\n"
+    result = parse_children(body)
+    assert result == [Child(number=43, label=None, position=0)]
+
+
+def test_parse_children_does_not_fuse_empty_checkbox_with_later_bare_ref():
+    """An empty checkbox with no ticket number (`- [ ]`) must be skipped, not
+    fused across blank lines with an unrelated later bare `#NNN` reference in
+    prose into a phantom child."""
+    body = (
+        "## Sub-issues\n\n"
+        "- [ ] #428 T1 — run cost telemetry\n"
+        "- [ ]\n\n"
+        "#427 is the parent epic tracking this work.\n"
+    )
+    result = parse_children(body)
+    assert result == [Child(number=428, label="T1", position=0)]
+
+
+def test_parse_waves_table_duplicate_ticket_last_write_wins():
+    body = """## Wave / dependency structure
+
+| Wave | Ticket | Depends on |
+|---|---|---|
+| 0 | #10 | none |
+| 1 | #10 | none |
+"""
+    assert parse_waves_table(body, {}) == {10: (1, [])}
+
+
+def test_parse_children_allows_duplicate_labels():
+    """parse_children does not dedupe by label; a caller building a
+    label_to_number map from these results resolves to whichever entry it
+    processes last."""
+    body = "- [ ] #10 T1 — first\n- [ ] #11 T1 — duplicate label\n"
+    result = parse_children(body)
+    assert result == [
+        Child(number=10, label="T1", position=0),
+        Child(number=11, label="T1", position=1),
+    ]
