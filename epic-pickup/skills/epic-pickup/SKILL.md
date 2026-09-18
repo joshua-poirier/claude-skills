@@ -34,6 +34,14 @@ Accept only a positive integer. On invalid input, fail with:
 Error: epic number must be a positive integer (e.g. --epic 443).
 ```
 
+If `--tickets` is provided, validate it against `^[0-9]+(,[0-9]+)*$` (comma-separated positive
+integers only, no spaces, no other characters) before it is used anywhere else in this skill —
+this is what keeps it safe to splice into the Step 3 command line unquoted. On mismatch, halt:
+
+```
+Error: --tickets must be a comma-separated list of positive integers (e.g. --tickets 444,447).
+```
+
 ---
 
 ## Step 2 — Infer GitHub repository
@@ -176,7 +184,7 @@ Print progress:
 [<M+1>/<total>] Starting #<N> on base <base>
 ```
 
-(`<M>` is the count of nodes already recorded complete in `epic_state.py`'s state before this node; `<total>` is the full `order` length — same `<M>`/`<total>` convention as the halt messages below.)
+(`<M>` is the count of nodes already recorded complete in `epic_state.py`'s state before this node; `<total>` is the full `order` length — same `<M>`/`<total>` convention as the halt messages below. `<remaining tickets>`, used in those same halt messages, is every ticket in `order` from this node onward, inclusive of the failed one.)
 
 Before checking out the base branch, confirm the working tree is clean:
 
@@ -201,7 +209,7 @@ git merge --ff-only origin/main
 For every subsequent node, `<base>` is the previous node's own just-created local branch — no fetch is needed; check it out directly:
 
 ```bash
-git checkout <base>
+git checkout "<base>"
 ```
 
 Either way, if the checkout (or, for the first node, the fetch/merge) fails, halt — the base branch is missing, unreachable, or local `main` has diverged from `origin/main` (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
@@ -213,7 +221,7 @@ Halt: could not check out base branch <base> for node #<N> (git checkout/fetch/m
 Before invoking the ticket, capture the current set of run directories for this ticket number as a baseline — this guards against a stale `run.json` from an unrelated earlier invocation being mistaken for this node's result if the Skill-tool call below fails before creating a new run dir:
 
 ```bash
-ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort > /tmp/epic-pickup-baseline-<N>
+ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort > .context/epic-pickup/baseline-<N>
 ```
 
 Invoke the ticket via the `Skill` tool (not a shell subprocess — this runs in the current session, same as any other skill invocation):
@@ -228,7 +236,7 @@ Wait for it to complete before continuing.
 **Confirm success from the node's own `run.json`** — never by parsing free text output. Find the most recent run directory for this ticket that did NOT exist in the baseline captured above (a directory already present before the Skill-tool call is stale evidence from a prior, unrelated invocation and must not be accepted):
 
 ```bash
-comm -13 /tmp/epic-pickup-baseline-<N> <(ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort) | sort -r | head -1
+comm -13 .context/epic-pickup/baseline-<N> <(ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort) | sort -r | head -1
 ```
 
 (Run directory names are `<UTC-timestamp>-ticket-<N>-<pid>` — lexicographic sort on the timestamp-prefixed name is chronological, so the first line after a reverse sort is the most recent among the newly-created directories.)
@@ -252,7 +260,7 @@ Known limitation: `phase_state.phase6 == "success"` means ticket-pickup's Phase 
   ```
   Halt: node #<N> failed (phase6=<phase6 value>, loop_review.outcome=<loop_outcome value>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
   ```
-  `<M>` is the count of nodes already recorded complete in `epic_state.py`'s state (before this node); `<total>` is the full `order` length; `<remaining tickets>` is every ticket in `order` from this node onward, inclusive of the failed one. Stop here — re-invoking `/epic-pickup --epic <epic>` later resumes from this exact node (`ticket-pickup`'s own branch-keyed resume composes for free, per epic #443's Failure Policy).
+  (`<M>`, `<total>`, `<remaining tickets>` as defined above.) Stop here — re-invoking `/epic-pickup --epic <epic>` later resumes from this exact node (`ticket-pickup`'s own branch-keyed resume composes for free, per epic #443's Failure Policy).
 
 On success, gather the branch and PR:
 
@@ -270,7 +278,7 @@ Halt: node #<N> succeeded but its branch/PR could not be resolved (branch=<branc
 Otherwise, record it:
 
 ```bash
-python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> mark-complete --ticket <N> --branch <branch> --pr-url <pr_url>
+python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> mark-complete --ticket <N> --branch "<branch>" --pr-url "<pr_url>"
 ```
 
 Check `mark-complete`'s exit code. If it fails, halt immediately — do not loop back to the top of Step 5 (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
