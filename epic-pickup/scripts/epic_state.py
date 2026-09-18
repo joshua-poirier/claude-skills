@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ticket": node, "base": resume_base(state, node)}))
             return 0
         return 1
-    except (ValueError, KeyError, RuntimeError, OSError) as exc:
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors run_state.main
         print(json.dumps({"error": str(exc)}))
         return 1
 
