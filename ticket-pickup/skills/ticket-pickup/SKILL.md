@@ -36,15 +36,32 @@ Error: ticket number must be a positive integer (e.g. --ticket 697).
 
 Hold the resolved value — `<ref>` if `--base` was passed, `origin/main`
 otherwise — as `<pr_base>` for the rest of this run. If `--base` was
-passed, reject a `<ref>` beginning with `-` (it would be parsed as a git
-option, not a ref) and verify it resolves via `git rev-parse --verify
-<ref>`; abort the run with a clear error before Phase 2 begins if either
-check fails. Every review/self-improvement diff command in Phases 3 and 6
-below uses `<pr_base>` instead of a hardcoded `origin/main`. Sub-agents
-dispatched in Phases 3 and 6 do not inherit this session variable: before
-sending each dispatch prompt, substitute the literal resolved value for
-`<pr_base>` into its text, the same way `<path>` is already substituted
-per-file in those prompts.
+passed, validate it BEFORE running any command with it: reject any value
+that does not match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` — note the first
+character is restricted to `[A-Za-z0-9_]`, excluding `-`, `.`, and `/`, so
+a leading `-` (which git would otherwise parse as an option rather than a
+ref) is rejected even though `-` is allowed elsewhere in the value. Do this
+allowlist check first — `<ref>`'s own verification command is itself a
+shell command built from `<ref>`, so running it against an unvalidated
+value would already execute any shell metacharacters embedded in `<ref>`.
+Only once `<ref>` passes the allowlist, verify it resolves via
+`git rev-parse --verify -- "<ref>"` (always double-quoted, with the `--`
+separator as defense in depth against any git-argument parsing quirk even
+though the allowlist above already excludes a leading `-`); abort the run
+with a clear error before Phase 2 begins if either check fails.
+
+**Quoting requirement — applies everywhere `<pr_base>` is used below.**
+`<pr_base>` (and any substring derived from it, such as Phase 3's stripped
+branch name) is always double-quoted when embedded in an actual shell/git
+command, e.g. `git diff "<pr_base>"...HEAD` — never interpolated bare.
+This applies at every one of the sites below, including inside a dispatched
+sub-agent prompt's own command text: sub-agents do not inherit this session
+variable, so before sending each dispatch prompt in Phases 3 and 6,
+substitute the literal resolved value for `<pr_base>` into its text (the
+same way `<path>` is already substituted per-file in those prompts) with
+the same double-quoting applied to the substituted value. Every
+review/self-improvement diff command in Phases 3 and 6 below uses
+`<pr_base>` instead of a hardcoded `origin/main`.
 
 ---
 
@@ -530,7 +547,7 @@ confirmation, which otherwise guesses `main`/`master` via `git merge-base`
 and would guess wrong for a stacked node whose real parent is the previous
 node's branch, not `main`. Before doing so, sanity-check that `<pr_base>`
 is a plausible parent for the current branch: `git merge-base
---is-ancestor <pr_base> HEAD` must succeed and `git diff <pr_base>...HEAD
+--is-ancestor "<pr_base>" HEAD` must succeed and `git diff "<pr_base>"...HEAD
 --stat` must be non-empty. If either check fails, abort the run with an
 error naming `<pr_base>` instead of opening a PR against a wrong base. Choose
 "2. Push and Create Pull Request" at its Step 3 without prompting the
@@ -953,7 +970,7 @@ Dispatch a foreground sub-agent using model **sonnet**:
 ```
 Read .context/ticket.md and .context/implementation-plan.md.
 
-Run: git diff <pr_base>...HEAD --stat
+Run: git diff "<pr_base>"...HEAD --stat
 
 Assess whether each acceptance criterion from the ticket has been met by the implementation.
 
@@ -1253,12 +1270,23 @@ data when the current source file doesn't exist:
 ## Implementation Record
 Base branch: <pr_base>
 If `<pr_base>` starts with `origin/` (the default `origin/main`, or any
-explicit `--base origin/<branch>`), run: git fetch origin <branch> — using
-the name after the `origin/` prefix (e.g. `origin/release-2.1` ->
-`git fetch origin release-2.1`).
-Otherwise `<pr_base>` is a local branch already present in the working
-tree (the previous node in an /epic-pickup stack) — skip the fetch.
-Then run: git diff <pr_base>...HEAD --stat
+explicit `--base origin/<branch>`), derive `<branch>` as the name after the
+`origin/` prefix (e.g. `origin/release-2.1` -> `release-2.1`) and apply the
+Step 1 allowlist check to `<branch>` itself (not just the original
+`--base` value) before using it — the prefix-stripped substring is a new,
+separately-attacker-controllable string that Step 1's check never inspected
+directly. If `<branch>` fails the allowlist check, abort the run with a
+clear error naming `<branch>` — do not run `git fetch` or continue this
+section. If `<branch>` passes, run: `git fetch origin -- "<branch>"` — the
+`--` and double-quoting stop a crafted `<branch>` (e.g.
+`--upload-pack=/tmp/evil.sh`) from being parsed as a git option rather than
+a ref name.
+
+If `<pr_base>` does NOT start with `origin/`, it is a local branch already
+present in the working tree (the previous node in an /epic-pickup stack) —
+skip the fetch.
+
+Then run: git diff "<pr_base>"...HEAD --stat
 Include the full --stat output verbatim, fenced as a ```text code block. Do
 NOT inline the full diff — anything that needs the full diff runs git itself.
 If either git command fails, write instead the literal line (substituting the
@@ -1341,7 +1369,7 @@ Otherwise, use these sections of `.context/self-improvement.md`:
     comment's source URL for the "Source:" field below.
   - **Implementation Record** — the base branch and `git diff --stat`. For any
     finer diff detail you need, run local `git` yourself (e.g.
-    `git diff <pr_base>...HEAD -- <path>`) — during this analysis phase, this
+    `git diff "<pr_base>"...HEAD -- <path>`) — during this analysis phase, this
     is the only command you may run beyond reading the file. (Filing issues
     later via `gh issue create --body-file`, per the unchanged filing steps
     below, is a separate phase and is unaffected by this restriction.)
@@ -1483,7 +1511,7 @@ gap):
 **Signal A — implementation deviations (recall).** Compare
 `.context/implementation-plan.md` against the actual implementation. Use the
 Implementation Record's `git diff --stat` for an overview, and run local
-`git diff <pr_base>...HEAD -- <path>` yourself for any file where you need
+`git diff "<pr_base>"...HEAD -- <path>` yourself for any file where you need
 finer detail — this is the only command beyond reading the file you may run
 during analysis (filing issues later via `gh issue create --body-file` is a
 separate, unaffected phase). Look for deviations from the plan that a
