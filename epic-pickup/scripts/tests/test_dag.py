@@ -39,6 +39,16 @@ def test_parse_blocked_by_returns_none_when_absent():
     assert parse_blocked_by("## Dependencies\n\nT2 (some prose).") is None
 
 
+def test_parse_blocked_by_value_wrapped_to_next_line_is_not_silently_truncated():
+    """The value must be on the same line as the "Blocked By:" label. If it
+    wraps to a following line, the regex must fail closed (None, the safe
+    "no info" fallback) rather than matching just the first wrapped line and
+    silently dropping the rest (e.g. only "#12" from a "#12, #15" pair split
+    across lines)."""
+    body = "Blocked By:\n- #12\n- #15\n"
+    assert parse_blocked_by(body) is None
+
+
 def test_parse_waves_table_real_epic_427_shape():
     body = """## Wave / dependency structure
 
