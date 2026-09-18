@@ -103,9 +103,10 @@ Parse the single printed JSON line.
 
 ## Step 4 — Initialise or resume state
 
-Before doing anything else, acquire a lock for this epic so two concurrent `/epic-pickup` runs on the same epic don't race. `mkdir` is atomic — it fails if the directory already exists:
+Before doing anything else, acquire a lock for this epic so two concurrent `/epic-pickup` runs on the same epic don't race. `mkdir` is atomic — it fails if the directory already exists. Create the parent directory first (`mkdir -p` on a not-yet-existing `.context/epic-pickup/` would otherwise itself fail and be indistinguishable from "lock already held" once stderr is suppressed):
 
 ```bash
+mkdir -p .context/epic-pickup
 mkdir .context/epic-pickup/epic-<epic>.lock 2>/dev/null
 ```
 
@@ -115,25 +116,31 @@ On success, record the PID and start time inside it:
 printf 'pid=%s\nstarted=%s\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > .context/epic-pickup/epic-<epic>.lock/info
 ```
 
-If `mkdir` failed because the lock directory already exists, halt (read `<timestamp>` from the existing lock's `info` file):
+If `mkdir` failed, halt. Distinguish the two possible causes by checking whether the lock directory now exists: if it does, another run holds it — read `<timestamp>` from its `info` file:
 
 ```
 Halt: another /epic-pickup run for epic #<epic> appears to be in progress (lock held since <timestamp>). If that run has actually ended, remove .context/epic-pickup/epic-<epic>.lock and retry.
 ```
 
+If the lock directory still doesn't exist (the `mkdir -p` above itself failed — e.g. a permissions problem), halt instead with:
+
+```
+Halt: could not create .context/epic-pickup/ (permissions or disk issue?). Resolve and retry.
+```
+
 Remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) on normal completion (Step 6) and on every halt path in Step 5, so a halted run can be resumed without manual lock cleanup — only a genuinely crashed/killed session leaves a stale lock requiring manual removal.
 
-Resolve `epic_state.py`'s absolute path the same way: `<base_dir>/../../scripts/epic_state.py`. Use the Read tool to confirm it exists — abort with `Error: epic-pickup/scripts/epic_state.py not found.` if missing.
+Resolve `epic_state.py`'s absolute path the same way: `<base_dir>/../../scripts/epic_state.py`. Use the Read tool to confirm it exists — if missing, remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) and abort with `Error: epic-pickup/scripts/epic_state.py not found.`
 
 ```bash
 python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> load
 ```
 
-- If this prints `{"error": "no epic-pickup state for epic #<epic>"}` (exit 1): no prior run exists. Initialise fresh:
+- If this prints literal `null` (exit 1) — `epic_state.py load`'s actual documented behavior when no state file exists yet (not the `{"error": ...}` shape that other subcommands use, which `load` never reaches): no prior run exists. Initialise fresh:
   ```bash
   python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> init --order <order, comma-joined from Step 3>
   ```
-- Otherwise (exit 0, a state object): a prior run exists for this epic. Compare its `order` field to Step 3's freshly-derived `order`. If they differ, this is a genuine ambiguity — the epic's dependency structure or `--tickets` selection changed since the last run — halt:
+- Otherwise (exit 0, a state object): a prior run exists for this epic. Compare its `order` field to Step 3's freshly-derived `order`. If they differ, this is a genuine ambiguity — the epic's dependency structure or `--tickets` selection changed since the last run — remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) and halt:
   ```
   Halt: epic #<epic>'s derived order has changed since the last /epic-pickup run
   (prior: <prior order>, now: <new order>). Resolve the discrepancy (e.g. the
@@ -237,6 +244,8 @@ Otherwise read it:
 ```bash
 jq '{phase6: .phase_state.phase6, loop_outcome: .loop_review.outcome}' <run_dir>/run.json
 ```
+
+Known limitation: `phase_state.phase6 == "success"` means ticket-pickup's Phase 6 acceptance-criteria sub-agent *dispatched and returned a report* — not that every acceptance criterion in that report actually passed (ticket-pickup records `phase6` success whenever the dispatch itself completes, regardless of the report's contents). This gate is therefore necessary but not sufficient; a node whose report lists failed criteria can still read as `phase6="success"` here. Catching that would require parsing the acceptance-criteria report's free text, which this skill deliberately does not do (see "Confirm success from the node's own `run.json`" above). Treat a clean stack as provisional pending the human review pass in Step 6's "Morning workflow."
 
 - If `phase6 == "success"` AND `loop_outcome == "converged"`: this node succeeded. Continue below.
 - Otherwise (any other value, including `null` for either field): **halt** — do not advance to the next node (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
