@@ -40,6 +40,15 @@
         "name": "Lubricate-AI"
       },
       "keywords": ["workflow", "ticket", "planning", "implementation", "review"]
+    },
+    {
+      "name": "epic-pickup",
+      "description": "Sequential, DAG-projected epic implementation — reads an epic, derives its dependency order, and drives /ticket-pickup once per node into a single stacked PR chain",
+      "source": "./epic-pickup",
+      "author": {
+        "name": "Lubricate-AI"
+      },
+      "keywords": ["workflow", "epic", "orchestration", "stacked-pr", "dag"]
     }
   ]
 }
