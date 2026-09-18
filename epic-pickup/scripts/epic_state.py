@@ -93,6 +93,11 @@ def resume_base(state: dict[str, Any], ticket: int) -> str:
     if idx == 0:
         return "main"
     prev_ticket = order[idx - 1]
+    if str(prev_ticket) not in state["completed"]:
+        raise ValueError(
+            f"ticket #{ticket} cannot be resumed until "
+            f"ticket #{prev_ticket} is completed"
+        )
     return state["completed"][str(prev_ticket)]["branch"]
 
 

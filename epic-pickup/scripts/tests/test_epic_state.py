@@ -98,6 +98,14 @@ def test_resume_base_is_previous_nodes_branch(tmp_path: pathlib.Path) -> None:
     assert resume_base(state, 11) == "epic-427/ticket-10"
 
 
+def test_resume_base_raises_when_predecessor_not_completed(
+    tmp_path: pathlib.Path,
+) -> None:
+    state = init(str(tmp_path), 427, [10, 11])
+    with pytest.raises(ValueError, match="cannot be resumed until"):
+        resume_base(state, 11)
+
+
 def test_save_is_atomic_no_partial_file_on_crash(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
