@@ -9,7 +9,7 @@ issue #431) — it runs as a plain script rather than a sub-agent dispatch."""
 import re
 from dataclasses import dataclass
 
-_CHECKLIST_RE = re.compile(r"^- \[[ xX]\]\s*#(\d+)\s*(.*)$", re.MULTILINE)
+_CHECKLIST_RE = re.compile(r"^- \[[ xX]\][ \t]*#(\d+)[ \t]*(.*)$", re.MULTILINE)
 _LABEL_RE = re.compile(r"^([A-Za-z]{1,4}\d+)\b")
 _BLOCKED_BY_RE = re.compile(r"(?im)^blocked by:[ \t]*(.+)$")
 _ISSUE_REF_RE = re.compile(r"#(\d+)")

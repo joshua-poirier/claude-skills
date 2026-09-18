@@ -120,6 +120,20 @@ def test_parse_children_ignores_malformed_checklist_line():
     assert result == [Child(number=43, label=None, position=0)]
 
 
+def test_parse_children_does_not_fuse_empty_checkbox_with_later_bare_ref():
+    """An empty checkbox with no ticket number (`- [ ]`) must be skipped, not
+    fused across blank lines with an unrelated later bare `#NNN` reference in
+    prose into a phantom child."""
+    body = (
+        "## Sub-issues\n\n"
+        "- [ ] #428 T1 — run cost telemetry\n"
+        "- [ ]\n\n"
+        "#427 is the parent epic tracking this work.\n"
+    )
+    result = parse_children(body)
+    assert result == [Child(number=428, label="T1", position=0)]
+
+
 def test_parse_waves_table_duplicate_ticket_last_write_wins():
     body = """## Wave / dependency structure
 
