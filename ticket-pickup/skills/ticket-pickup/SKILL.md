@@ -54,12 +54,12 @@ excludes a leading `-`); abort the run with a clear error before Phase 2
 begins if either check fails.
 
 **Quoting requirement — applies everywhere `<pr_base>` is used below.**
-`<pr_base>` (and any substring derived from it, such as Phase 3's stripped
+`<pr_base>` (and any substring derived from it, such as Phase 6's stripped
 branch name) is always double-quoted when embedded in an actual shell/git
 command, e.g. `git diff "<pr_base>"...HEAD` — never interpolated bare.
 This applies at every one of the sites below, including inside a dispatched
 sub-agent prompt's own command text: sub-agents do not inherit this session
-variable, so before sending each dispatch prompt in Phases 3 and 6,
+variable, so before sending each dispatch prompt in Phase 6,
 substitute the literal resolved value for `<pr_base>` into its text (the
 same way `<path>` is already substituted per-file in those prompts) with
 the same double-quoting applied to the substituted value. Every
@@ -588,7 +588,13 @@ Plan archived to issue #<ticket>.
 Phase 4 / 6 — adversarial review…
 ```
 
-Invoke the `adversarial-review:adversarial-review` skill in the current session.
+Invoke the `adversarial-review:adversarial-review` skill in the current
+session, passing `--base "<pr_base>"` as its override args (substitute the
+literal resolved value for `<pr_base>`, double-quoted per the Step 1 quoting
+requirement). Without this, the skill falls back to its own default of
+`origin/main` and would silently diff against the wrong base for a stacked
+`/epic-pickup` node — re-reviewing every prior node's already-reviewed
+changes on top of this node's, instead of just this node's diff.
 
 Wait for it to complete before proceeding.
 
