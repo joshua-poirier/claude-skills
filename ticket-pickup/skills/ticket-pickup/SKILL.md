@@ -531,8 +531,8 @@ and would guess wrong for a stacked node whose real parent is the previous
 node's branch, not `main`. Before doing so, sanity-check that `<pr_base>`
 is a plausible parent for the current branch: `git merge-base
 --is-ancestor <pr_base> HEAD` must succeed and `git diff <pr_base>...HEAD
---stat` must be non-empty. If either check fails, abort with an error
-naming `<pr_base>` instead of opening a PR against a wrong base. Choose
+--stat` must be non-empty. If either check fails, abort the run with an
+error naming `<pr_base>` instead of opening a PR against a wrong base. Choose
 "2. Push and Create Pull Request" at its Step 3 without prompting the
 user — this run is unattended.
 
