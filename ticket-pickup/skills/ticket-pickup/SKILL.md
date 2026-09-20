@@ -546,10 +546,11 @@ This phase runs in the current session.
       treated as "already decomposed", never as "safe to create".
 
       This detects a prior **fully successful** decompose only. A prior
-      partial-failure (step 7g) never reached `append_checklist()`, so it leaves
-      no checklist and this guard will not fire; 7g's manual-reconciliation
-      contract is the only protection in that case, and the operator is expected
-      to have honored it before re-running.
+      partial-failure (step 7g) usually leaves no checklist — either it stopped
+      before `append_checklist()` ran, or `append_checklist()` itself is what
+      failed — so this guard will not fire; 7g's manual-reconciliation contract
+      is the only protection in that case, and the operator is expected to have
+      honored it before re-running.
 
       If `ALREADY_DECOMPOSED` was printed, stop here — do not invoke
       `breakdown.py`. The step (d) line was already printed at this point; the
