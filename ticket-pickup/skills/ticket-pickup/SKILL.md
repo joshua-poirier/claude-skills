@@ -2022,6 +2022,16 @@ Phases:
   Phases 3-6 — not run by this invocation; see /epic-pickup's own terminal summary
 ```
 
+Step 7f's other stop-before-Phase-3 branch — the `--epic` stop-after-created
+case, which creates the sub-issues but deliberately does not hand off — also
+never reaches Phases 3-6, so it must not print the full block above either.
+Print the same variant with its last two lines replaced by:
+
+```
+  Phase 2 — plan written, reviewed, and decomposed; no handoff (this run is an /epic-pickup node)
+  Phases 3-6 — not run by this invocation; re-plan epic #<epic> to pick up the new sub-issues
+```
+
 The `Loop review:` line's four values (`<tier>`, `<trigger>`, `<rounds>`,
 `<outcome>`) are exactly what Phase 5's final recording step passed to
 `record-loop-decision` — read them back from
