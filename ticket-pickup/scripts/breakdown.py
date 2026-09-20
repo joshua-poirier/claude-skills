@@ -11,10 +11,15 @@ plan, and — on "decompose" — creates one GitHub issue per task, chained via
 decide()/extract_task_section() are pure; create_issue(), decompose(), and
 append_checklist() are the side-effecting half and DO shell out to `gh`,
 so there is no dry-run path through this module: a "decompose" payload
-creates real issues. main()'s output is two-shaped — `{"decision":
-"override"}` when nothing was created, otherwise `{"status": "created" |
-"partial-failure", "issues": [...]}`. T1's `{"decision": "decompose"}`
-output no longer exists; callers must key the decompose path off `status`.
+creates real issues. main()'s output is three-shaped — `{"decision":
+"override"}` when nothing was created, `{"status": "created" |
+"partial-failure", "issues": [...]}` on the decompose path, and
+`{"status": "failed", "error": ...}` with NO `issues` key from the
+never-crash backstop (malformed stdin, unreadable plan_path — i.e. a crash
+before decompose() ran, so there is nothing to report). A consumer that
+reads `issues` whenever `decision` is absent will KeyError on that third
+shape. T1's `{"decision": "decompose"}` output no longer exists; callers
+must key the decompose path off `status`.
 """
 
 from __future__ import annotations
@@ -114,8 +119,9 @@ def _default_run_shell(cmd: list[str]) -> str:
     """Mirrors epic-pickup/scripts/dag.py's _default_run_shell — same timeout,
     same GIT_TERMINAL_PROMPT=0 env, same raise-on-failure contract, so both
     scripts' gh-calling functions are interchangeable with the same
-    test-injection pattern. Duplicated rather than imported from dag.py --
-    see Architecture above. One deliberate deviation: gh's output is decoded
+    test-injection pattern. Duplicated rather than imported from dag.py
+    because the two live in separate plugin script trees with no cross-plugin
+    import convention. One deliberate deviation: gh's output is decoded
     as explicit UTF-8 rather than dag.py's bare text=True, which follows the
     ambient locale and mangles the non-ASCII (em dashes, accents) that every
     plan and ticket body in this repo carries."""
