@@ -1,0 +1,80 @@
+{
+  "schema_version": "1",
+  "run_id": "20260920T042632",
+  "ts": "2026-09-20T05:06:58Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-clean",
+  "tokens": null,
+  "detail": {
+    "base_ref": "466-breakdown-decision-heuristic-plan-slicing",
+    "head_sha": "386db92fd0843b28877f80e27b0ddddab4c231fe",
+    "head_drifted": false,
+    "rounds_run": 3,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 3,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [
+      {
+        "round": 1,
+        "lines": 107
+      },
+      {
+        "round": 2,
+        "lines": 172
+      }
+    ],
+    "agent_dispatches": 14,
+    "issue_counts": {
+      "total": 7,
+      "open": 0,
+      "by_status": {
+        "accepted": 4,
+        "modified": 2,
+        "rejected": 0,
+        "deferred": 0,
+        "resolved": 1,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        },
+        {
+          "round": 2,
+          "ran": true,
+          "findings": 0
+        },
+        {
+          "round": 3,
+          "ran": true,
+          "findings": 1
+        }
+      ]
+    }
+  }
+}

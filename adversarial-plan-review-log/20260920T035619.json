@@ -1,0 +1,58 @@
+{
+  "schema_version": "1",
+  "run_id": "20260920T035619",
+  "ts": "2026-09-20T04:14:18Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/tegucigalpa/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 5,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 15,
+      "by_severity": {
+        "critical": 1,
+        "high": 5,
+        "medium": 7,
+        "low": 2
+      }
+    },
+    "verdicts": {
+      "accepted": 10,
+      "modified": 5,
+      "rejected": 0,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 305,
+      "threshold": 300,
+      "allow_large": true,
+      "gated": false,
+      "overridden": true,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
