@@ -89,7 +89,7 @@ Error: epic-pickup/scripts/dag.py not found.
 Run it:
 
 ```bash
-python3 <dag_path> --epic <epic> --repo <github_repo> $( [ -n "<tickets>" ] && printf -- '--tickets %s' "<tickets>" )
+python3 <dag_path> --epic "<epic>" --repo "<github_repo>" $( [ -n "<tickets>" ] && printf -- '--tickets %s' "<tickets>" )
 ```
 
 Substitute `<tickets>` as the empty string (never the literal placeholder) when `--tickets` was not passed this run, so the `--tickets` segment is correctly omitted — same empty-string substitution convention `ticket-pickup`'s SKILL.md Step 3 uses for `--epic`.

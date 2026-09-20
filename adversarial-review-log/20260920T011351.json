@@ -1,0 +1,61 @@
+{
+  "schema_version": "1",
+  "run_id": "20260920T011351",
+  "ts": "2026-09-20T01:43:34Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-clean",
+  "tokens": null,
+  "detail": {
+    "base_ref": "origin/main",
+    "head_sha": "369acafa6bb74a345b8d5c2eb069c70c68e991f7",
+    "head_drifted": true,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 2,
+      "open": 0,
+      "by_status": {
+        "accepted": 1,
+        "modified": 1,
+        "rejected": 0,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "posted",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    }
+  }
+}

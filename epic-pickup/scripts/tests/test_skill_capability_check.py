@@ -12,7 +12,10 @@ properties (glob over every cached version, don't assume the version
 segment matches epic-pickup's own) so a future edit can't silently regress
 back to version-string trust."""
 
+import os
 import pathlib
+import subprocess
+import tempfile
 
 SKILL_MD = (
     pathlib.Path(__file__).parent.parent.parent
@@ -77,3 +80,37 @@ def test_created_branch_name_is_validated_before_invoking_ticket_pickup() -> Non
         "before invoking ticket-pickup"
     )
     assert '<N>-*)' in SKILL_MD
+
+
+def _run_branch_guard(branch_name: str) -> int:
+    """Extract the literal case/esac allowlist guard from SKILL.md and
+    actually execute it via a real shell, standing in for the live
+    `$(git branch --show-current)` call with a controlled value. This
+    catches a broken pattern (e.g. a typo'd glob) that a string-presence
+    assertion alone cannot -- see
+    test_created_branch_name_is_validated_before_invoking_ticket_pickup,
+    which only pins the guard's position, not its runtime behavior."""
+    start_idx = SKILL_MD.index('case "$(git branch --show-current)" in')
+    end_idx = SKILL_MD.index("esac", start_idx) + len("esac")
+    snippet = SKILL_MD[start_idx:end_idx]
+    script = snippet.replace('$(git branch --show-current)', '"$TEST_BRANCH"')
+    script = script.replace("<N>", "462").replace("<epic>", "999")
+    with tempfile.TemporaryDirectory() as tmp:
+        result = subprocess.run(
+            ["bash", "-c", script],
+            cwd=tmp,
+            env={**os.environ, "TEST_BRANCH": branch_name},
+            capture_output=True,
+            text=True,
+        )
+        return result.returncode
+
+
+def test_branch_name_guard_halts_at_runtime_on_mismatch() -> None:
+    """Issue #462 (adversarial-review follow-up): the guard's presence and
+    ordering are pinned above, but neither check actually runs the case/esac
+    logic. Extract it verbatim from SKILL.md and execute it against a
+    conforming and a non-conforming branch name to pin the real halt
+    behavior, not just the marker text."""
+    assert _run_branch_guard("462-fix-something") == 0
+    assert _run_branch_guard("totally-different-branch") == 1
