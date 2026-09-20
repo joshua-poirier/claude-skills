@@ -39,7 +39,7 @@ def decide(
 
 
 _TASK_HEADING_LINE_RE = re.compile(r"^### Task (\d+):")
-_FENCE_LINE_RE = re.compile(r"^(```|~~~)")
+_FENCE_LINE_RE = re.compile(r"^(`{3,}|~{3,})")
 
 
 def _task_heading_positions(plan_text: str) -> list[tuple[int, int]]:
@@ -47,14 +47,24 @@ def _task_heading_positions(plan_text: str) -> list[tuple[int, int]]:
     that occurs outside a fenced code block. A plan that quotes another
     plan's headings inside a ``` or ~~~ fence (this file's own Task 1 test
     fixture does exactly that) must not have the fenced text mistaken for a
-    real section boundary."""
+    real section boundary. Per CommonMark's fence-closing rule, a fence only
+    closes on a marker using the SAME character with a run length >= the
+    opening marker's -- a shorter or differently-typed marker nested inside
+    (e.g. a ``` block quoted inside a ~~~ fence) is just fence content, not a
+    close, and must not be mistaken for one."""
     positions: list[tuple[int, int]] = []
     offset = 0
-    in_fence = False
+    fence_char: str | None = None
+    fence_len = 0
     for line in plan_text.splitlines(keepends=True):
-        if _FENCE_LINE_RE.match(line.lstrip()):
-            in_fence = not in_fence
-        elif not in_fence:
+        m_fence = _FENCE_LINE_RE.match(line.lstrip())
+        if m_fence:
+            marker = m_fence.group(1)
+            if fence_char is None:
+                fence_char, fence_len = marker[0], len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                fence_char, fence_len = None, 0
+        elif fence_char is None:
             m = _TASK_HEADING_LINE_RE.match(line)
             if m:
                 positions.append((int(m.group(1)), offset))

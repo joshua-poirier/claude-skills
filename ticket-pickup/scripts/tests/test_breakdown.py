@@ -118,6 +118,38 @@ def test_extract_task_section_ignores_heading_inside_fenced_block() -> None:
     assert "Real body." not in section
 
 
+_PLAN_NESTED_MISMATCHED_FENCE = (
+    "### Task 1: Real Heading\n"
+    "\n"
+    "Body text.\n"
+    "\n"
+    "~~~text\n"
+    "```\n"
+    "### Task 2: Fake Heading Inside A Nested Fence\n"
+    "This line is still inside the outer ~~~ fence even though an inner\n"
+    "``` marker appears -- a ``` cannot close a ~~~ fence.\n"
+    "```\n"
+    "~~~\n"
+    "\n"
+    "Body continues after the outer fence closes.\n"
+    "\n"
+    "### Task 2: Real Second Task\n"
+    "\n"
+    "Real body.\n"
+)
+
+
+def test_extract_task_section_ignores_heading_inside_nested_mismatched_fence() -> None:
+    """A ``` marker nested inside an open ~~~ fence must not close it --
+    CommonMark only closes a fence on a marker of the SAME character (and at
+    least as long). A '### Task N:' line still inside the still-open outer
+    fence must not be mistaken for a real heading."""
+    section = extract_task_section(_PLAN_NESTED_MISMATCHED_FENCE, 1)
+    assert section.startswith("### Task 1: Real Heading")
+    assert "Fake Heading Inside A Nested Fence" in section
+    assert "Real body." not in section
+
+
 _PLAN_DUPLICATE_HEADING = """### Task 1: First
 
 Body A.
