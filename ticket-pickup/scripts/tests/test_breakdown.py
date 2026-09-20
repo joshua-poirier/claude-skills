@@ -284,6 +284,46 @@ def test_create_issue_raises_on_gh_failure(tmp_path):
         )
 
 
+def test_create_issue_refuses_to_write_through_a_symlink(tmp_path):
+    """A symlink pre-planted at the predictable body-file path must not be
+    followed -- O_NOFOLLOW turns it into an OSError instead of truncating
+    whatever the link points at."""
+    target = tmp_path / "victim.txt"
+    target.write_text("do not clobber me")
+    (tmp_path / "issue-body-1.md").symlink_to(target)
+    run_shell = _fake_run_shell([])
+
+    with pytest.raises(OSError):
+        create_issue(
+            repo="acme/repo",
+            title="T1 — Some Task",
+            body="body",
+            tmp_dir=str(tmp_path),
+            index=1,
+            run_shell=run_shell,
+        )
+    assert target.read_text() == "do not clobber me"
+    assert run_shell.calls == []
+
+
+def test_create_issue_overwrites_a_plain_leftover_file(tmp_path):
+    """O_EXCL is deliberately not used: re-running against the same tmp_dir is
+    a legitimate recovery action and must still overwrite a stale body file."""
+    (tmp_path / "issue-body-1.md").write_text("stale body from a prior run")
+    run_shell = _fake_run_shell(["https://github.com/acme/repo/issues/42\n"])
+
+    issue = create_issue(
+        repo="acme/repo",
+        title="T1 — Some Task",
+        body="fresh body",
+        tmp_dir=str(tmp_path),
+        index=1,
+        run_shell=run_shell,
+    )
+    assert issue["number"] == 42
+    assert (tmp_path / "issue-body-1.md").read_text() == "fresh body"
+
+
 _DECOMPOSE_PLAN = """# Some Plan
 
 ### Task 1: First Component
@@ -430,6 +470,51 @@ def test_decompose_rejects_non_contiguous_task_order_without_creating_anything(
     result = decompose(
         tasks=reordered_tasks,
         plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == []
+    assert run_shell.calls == []
+
+
+def test_decompose_validates_every_task_before_creating_any_issue(tmp_path):
+    """A leading well-formed task must not get a real issue created before a
+    later task trips the ordering check -- validation is a full pre-pass, so
+    a gap at Task 3 creates nothing at all, not one orphan for Task 1."""
+    plan = (
+        "# Some Plan\n\n### Task 1: First Component\n\nBody of task 1.\n\n"
+        "### Task 3: Third Component\n\nBody of task 3.\n"
+    )
+    gapped_tasks = [
+        {"task": "Task 1: First Component", "estimated_loc": 100, "files": []},
+        {"task": "Task 3: Third Component", "estimated_loc": 120, "files": []},
+    ]
+    run_shell = _fake_run_shell([])
+
+    result = decompose(
+        tasks=gapped_tasks,
+        plan_text=plan,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == []
+    assert run_shell.calls == []
+    assert "expected Task 2" in result["error"]
+
+
+def test_decompose_creates_nothing_when_a_later_task_section_is_missing(tmp_path):
+    """Same guarantee for the other pre-pass failure mode: Task 2 is numbered
+    correctly but has no `### Task 2:` section in the plan."""
+    plan = "# Some Plan\n\n### Task 1: First Component\n\nBody of task 1.\n"
+    run_shell = _fake_run_shell([])
+
+    result = decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=plan,
         repo="acme/repo",
         tmp_dir=str(tmp_path),
         run_shell=run_shell,

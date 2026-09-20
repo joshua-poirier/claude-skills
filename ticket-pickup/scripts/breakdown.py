@@ -154,10 +154,20 @@ def create_issue(
     no-silent-orphans requirement. If gh's output doesn't match the expected
     '.../issues/<N>' pattern, the raised error includes the raw output
     verbatim so an operator can reconcile a possibly-already-created issue
-    manually."""
+    manually.
+
+    The body file is opened with O_NOFOLLOW so a symlink pre-planted at the
+    predictable `issue-body-<index>.md` path fails loudly instead of being
+    followed and truncated. That guard holds on platforms exposing
+    os.O_NOFOLLOW -- every POSIX platform, which is this tool's supported
+    environment; anywhere else the flag degrades to 0 and the write behaves
+    as a plain open(). O_EXCL is deliberately NOT used: re-running
+    decompose() against the same tmp_dir is a legitimate recovery action and
+    must still overwrite a plain leftover file."""
     os.makedirs(tmp_dir, exist_ok=True)
     body_path = os.path.join(tmp_dir, f"issue-body-{index}.md")
-    with open(body_path, "w") as f:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(body_path, flags, 0o600), "w") as f:
         f.write(body)
     output = run_shell(
         [
@@ -202,31 +212,41 @@ def decompose(
     GitHub -- a naive retry restarts at task 1 and creates duplicate issues
     with a broken Blocked-By chain. Resuming a partial batch (e.g. slicing
     `tasks` down to the unfinished ones) is the caller's responsibility, not
-    this function's."""
-    created: list[dict[str, Any]] = []
-    prev_number: int | None = None
+    this function's.
+
+    Numbering and plan-slicing are validated for EVERY task up front, before
+    the first `gh issue create` runs, so a malformed tasks list (out of order,
+    non-contiguous, or naming a task the plan has no section for) creates
+    nothing at all. Validating inline would let a leading well-formed task
+    create a real issue before a later task tripped the check -- an orphan
+    created by input the function was going to reject anyway."""
+    sections: list[str] = []
     for i, task in enumerate(tasks, start=1):
         num_match = re.match(r"Task (\d+):", task["task"])
         if not num_match:
             return {
                 "status": "partial-failure",
-                "issues": created,
+                "issues": [],
                 "error": f"could not parse task number from {task['task']!r}",
             }
         task_number = int(num_match.group(1))
         if task_number != i:
             return {
                 "status": "partial-failure",
-                "issues": created,
+                "issues": [],
                 "error": (
                     f"tasks list is not in plan order: expected Task {i}, "
                     f"got {task['task']!r}"
                 ),
             }
         try:
-            section = extract_task_section(plan_text, task_number)
+            sections.append(extract_task_section(plan_text, task_number))
         except ValueError as exc:
-            return {"status": "partial-failure", "issues": created, "error": str(exc)}
+            return {"status": "partial-failure", "issues": [], "error": str(exc)}
+
+    created: list[dict[str, Any]] = []
+    prev_number: int | None = None
+    for i, (task, section) in enumerate(zip(tasks, sections, strict=True), start=1):
         blocked_by_line = (
             f"Blocked By: #{prev_number}"
             if prev_number is not None
