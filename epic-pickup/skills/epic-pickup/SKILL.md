@@ -292,18 +292,18 @@ against an already-linked issue fails identically every time without this
 check, permanently stalling the epic on every future resume:
 
 ```bash
-EXISTING_BRANCH="$(gh issue develop <N> --repo <github_repo> --list 2>/dev/null | awk 'NR==1{print $1}')"
+EXISTING_BRANCH="$(gh issue develop "<N>" --repo "<github_repo>" --list 2>/dev/null | awk 'NR==1{print $1}')"
 if [ -n "$EXISTING_BRANCH" ]; then
   # ponytail: doesn't verify the existing branch's base -- gh issue develop
   # --list doesn't expose it; the halt message below asks the operator to
   # confirm manually rather than guessing.
   git checkout "$EXISTING_BRANCH" || {
-    echo "Halt: branch $EXISTING_BRANCH is already linked to #<N> from a prior attempt but could not be checked out. Verify it targets <base>; if not, unlink it (gh issue develop <N> --repo <github_repo> --remove-branch \"$EXISTING_BRANCH\") or delete it, then retry."
+    echo "Halt: branch $EXISTING_BRANCH is already linked to #<N> from a prior attempt but could not be checked out. Verify it targets <base>; if not, unlink it (gh issue develop \"<N>\" --repo \"<github_repo>\" --remove-branch \"$EXISTING_BRANCH\") or delete it, then retry."
     rm -rf .context/epic-pickup/epic-<epic>.lock
     exit 1
   }
 else
-  gh issue develop <N> --repo <github_repo> --base "<base>" --checkout || {
+  gh issue develop "<N>" --repo "<github_repo>" --base "<base>" --checkout || {
     echo "Halt: could not create/checkout a branch for node #<N> off <base> (\`gh issue develop\` failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
     rm -rf .context/epic-pickup/epic-<epic>.lock
     exit 1
