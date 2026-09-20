@@ -275,9 +275,7 @@ def test_create_issue_parses_number_and_url_from_gh_output(tmp_path):
 
 def test_create_issue_raises_on_gh_failure(tmp_path):
     run_shell = _fake_run_shell([RuntimeError("gh: network error")])
-    import pytest as _pytest
-
-    with _pytest.raises(RuntimeError, match="network error"):
+    with pytest.raises(RuntimeError, match="network error"):
         create_issue(
             repo="acme/repo",
             title="T1 — Some Task",
@@ -621,6 +619,46 @@ def test_main_reports_created_issues_when_append_checklist_fails(tmp_path, monke
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
     ]
     assert "rate limited" in result["error"]
+
+
+def test_main_partial_decompose_never_touches_the_parent_ticket(tmp_path, monkeypatch):
+    """Ticket requirement: a failed decompose must not create further issues
+    AND must not touch the original ticket's checklist. The suppression rests
+    entirely on main()'s `if result["status"] == "created"` guard; every other
+    main() test drives a fully successful decompose, so loosening that guard
+    to a best-effort append would otherwise break nothing."""
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(_DECOMPOSE_PLAN)
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            RuntimeError("gh: rate limited"),
+        ]
+    )
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": _DECOMPOSE_TASKS,
+            "threshold": 300,
+            "plan_path": str(plan_path),
+            "repo": "acme/repo",
+            "tmp_dir": str(tmp_path),
+            "ticket_number": 466,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    exit_code = breakdown.main([])
+    assert exit_code == 1
+    result = json.loads(captured.getvalue())
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
+    ]
+    assert len(run_shell.calls) == 2
+    assert not any(cmd[:3] == ["gh", "issue", "edit"] for cmd in run_shell.calls)
+    assert not any(cmd[:3] == ["gh", "issue", "view"] for cmd in run_shell.calls)
 
 
 def test_main_reports_created_issues_when_checklist_json_malformed(

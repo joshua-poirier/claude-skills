@@ -1,13 +1,20 @@
-"""Pure decision + plan-section-slicing logic for ticket-pickup's auto-
-breakdown feature (ticket #466, T1 of epic #465).
+"""Decision, plan-section-slicing, and sub-issue creation for ticket-pickup's
+auto-breakdown feature (tickets #466/#467, T1/T2 of epic #465).
 
 Decides whether a plan gated by adversarial-plan-review's Step 6 change-size
 gate should be split into per-task sub-issues ("decompose") or re-run as one
-monolithic task via --allow-large ("override"), and slices a single
+monolithic task via --allow-large ("override"), slices a single
 `### Task N: ...` section verbatim out of an already-written implementation
-plan so T2 (#467) can attach it to that task's sub-issue body. No `gh` side
-effects here — mirrors gate.py's separation of pure decision logic from the
-orchestration/side-effect layer.
+plan, and — on "decompose" — creates one GitHub issue per task, chained via
+`Blocked By:`, plus a `## Sub-issues` checklist on the parent ticket.
+
+decide()/extract_task_section() are pure; create_issue(), decompose(), and
+append_checklist() are the side-effecting half and DO shell out to `gh`,
+so there is no dry-run path through this module: a "decompose" payload
+creates real issues. main()'s output is two-shaped — `{"decision":
+"override"}` when nothing was created, otherwise `{"status": "created" |
+"partial-failure", "issues": [...]}`. T1's `{"decision": "decompose"}`
+output no longer exists; callers must key the decompose path off `status`.
 """
 
 from __future__ import annotations
@@ -310,7 +317,16 @@ def append_checklist(
     automation editing the ticket between the two calls has its edit
     silently discarded. Accepted risk: decompose runs once per ticket,
     single-operator; revisit with an updatedAt precondition check if
-    concurrent edits become a real occurrence."""
+    concurrent edits become a real occurrence.
+
+    The append is unconditional, so calling this twice against one ticket
+    leaves two `## Sub-issues` sections and dag.py's parse_children() —
+    which scans checklist lines regardless of heading — then sees both sets.
+    Deliberately not de-duplicated by stripping the previous section: on the
+    resume path decompose()'s contract describes (re-run with `tasks` sliced
+    down to the unfinished ones), the previous section holds the issues this
+    call does NOT know about, so stripping it would lose them. A second
+    section is the recoverable failure; a silently truncated one is not."""
     output = run_shell(
         ["gh", "issue", "view", str(ticket_number), "--repo", repo, "--json", "body"]
     )
