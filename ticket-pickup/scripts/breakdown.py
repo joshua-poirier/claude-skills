@@ -13,8 +13,11 @@ orchestration/side-effect layer.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess  # nosec B404
 import sys
+from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
 
@@ -95,26 +98,267 @@ def extract_task_section(plan_text: str, task_number: int) -> str:
     return plan_text[start:end]
 
 
+_ISSUE_URL_RE = re.compile(r"/issues/(\d+)\s*$")
+_SHELL_TIMEOUT_SECONDS = 60
+
+
+def _default_run_shell(cmd: list[str]) -> str:
+    """Mirrors epic-pickup/scripts/dag.py's _default_run_shell exactly —
+    same timeout, same GIT_TERMINAL_PROMPT=0 env, same raise-on-failure
+    contract, so both scripts' gh-calling functions are interchangeable
+    with the same test-injection pattern. Duplicated rather than imported
+    from dag.py -- see Architecture above."""
+    try:
+        result = subprocess.run(  # nosec B603 B607
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=_SHELL_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s"
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(f"Command {cmd} could not be run: {exc}") from exc
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def _task_desc(task: TaskEstimate) -> str:
+    """'Task 1: First Component' -> 'First Component'."""
+    _, _, rest = task["task"].partition(":")
+    return rest.strip() or task["task"]
+
+
+def create_issue(
+    *,
+    repo: str,
+    title: str,
+    body: str,
+    tmp_dir: str,
+    index: int,
+    run_shell: Callable[[list[str]], str],
+) -> dict[str, Any]:
+    """Write body to a file under tmp_dir (created if missing), then
+    `gh issue create`. Title is passed directly as a `--title` argv element
+    (no file needed -- argv, not a file, is what avoids shell interpolation);
+    body goes via --body-file. Raises RuntimeError (propagated from
+    run_shell, or raised here when gh's output is unparseable) on failure --
+    callers use this to short-circuit on partial failure per the ticket's
+    no-silent-orphans requirement. If gh's output doesn't match the expected
+    '.../issues/<N>' pattern, the raised error includes the raw output
+    verbatim so an operator can reconcile a possibly-already-created issue
+    manually."""
+    os.makedirs(tmp_dir, exist_ok=True)
+    body_path = os.path.join(tmp_dir, f"issue-body-{index}.md")
+    with open(body_path, "w") as f:
+        f.write(body)
+    output = run_shell(
+        [
+            "gh",
+            "issue",
+            "create",
+            "--repo",
+            repo,
+            "--title",
+            title,
+            "--body-file",
+            body_path,
+        ]
+    )
+    match = _ISSUE_URL_RE.search(output.strip())
+    if not match:
+        raise RuntimeError(
+            f"could not parse issue number from gh output: {output!r}"
+        )
+    return {
+        "number": int(match.group(1)),
+        "url": output.strip().splitlines()[-1].strip(),
+    }
+
+
+def decompose(
+    *,
+    tasks: list[TaskEstimate],
+    plan_text: str,
+    repo: str,
+    tmp_dir: str,
+    run_shell: Callable[[list[str]], str] = _default_run_shell,
+) -> dict[str, Any]:
+    """Create one GitHub issue per task, in plan order, chained via
+    'Blocked By: #<prev>' (matching dag.py's parse_blocked_by() format;
+    task 1 gets 'Blocked By: none'). Stops immediately on the first
+    failure -- does not create further issues -- and reports exactly which
+    issues already exist so nothing is silently orphaned.
+
+    Caller contract: on 'partial-failure', do NOT re-invoke decompose() with
+    the same tasks/plan_text without first reconciling `issues` against
+    GitHub -- a naive retry restarts at task 1 and creates duplicate issues
+    with a broken Blocked-By chain. Resuming a partial batch (e.g. slicing
+    `tasks` down to the unfinished ones) is the caller's responsibility, not
+    this function's."""
+    created: list[dict[str, Any]] = []
+    prev_number: int | None = None
+    for i, task in enumerate(tasks, start=1):
+        num_match = re.match(r"Task (\d+):", task["task"])
+        if not num_match:
+            return {
+                "status": "partial-failure",
+                "issues": created,
+                "error": f"could not parse task number from {task['task']!r}",
+            }
+        task_number = int(num_match.group(1))
+        if task_number != i:
+            return {
+                "status": "partial-failure",
+                "issues": created,
+                "error": (
+                    f"tasks list is not in plan order: expected Task {i}, "
+                    f"got {task['task']!r}"
+                ),
+            }
+        try:
+            section = extract_task_section(plan_text, task_number)
+        except ValueError as exc:
+            return {"status": "partial-failure", "issues": created, "error": str(exc)}
+        blocked_by_line = (
+            f"Blocked By: #{prev_number}"
+            if prev_number is not None
+            else "Blocked By: none"
+        )
+        body = f"{section.rstrip()}\n\n{blocked_by_line}\n"
+        title = f"T{i} — {_task_desc(task)}"
+        print(f"creating issue for task {i}/{len(tasks)}: {title}", file=sys.stderr)
+        try:
+            issue = create_issue(
+                repo=repo,
+                title=title,
+                body=body,
+                tmp_dir=tmp_dir,
+                index=i,
+                run_shell=run_shell,
+            )
+        except RuntimeError as exc:
+            return {"status": "partial-failure", "issues": created, "error": str(exc)}
+        created.append(issue)
+        prev_number = issue["number"]
+    return {"status": "created", "issues": created}
+
+
+def build_checklist_line(issue: dict[str, Any], task: TaskEstimate, index: int) -> str:
+    """'- [ ] #42 T1 First Component' -- matches dag.py's parse_children()
+    regex (^- \\[[ xX]\\][ \\t]*#(\\d+)[ \\t]*(.*)$) and its label convention
+    (leading [A-Za-z]{1,4}\\d+ token, e.g. 'T1')."""
+    return f"- [ ] #{issue['number']} T{index} {_task_desc(task)}"
+
+
+def append_checklist(
+    *,
+    ticket_number: int,
+    repo: str,
+    issues: list[dict[str, Any]],
+    tasks: list[TaskEstimate],
+    run_shell: Callable[[list[str]], str] = _default_run_shell,
+) -> None:
+    """Fetch the ticket's current body and append a checklist section
+    (one build_checklist_line() per created issue, in plan order), then
+    gh issue edit. Only call after every issue in `issues` was created
+    successfully -- never partial.
+
+    Read-modify-write: this reads the current body, appends in memory, and
+    writes the whole body back unconditionally -- a human or concurrent
+    automation editing the ticket between the two calls has its edit
+    silently discarded. Accepted risk: decompose runs once per ticket,
+    single-operator; revisit with an updatedAt precondition check if
+    concurrent edits become a real occurrence."""
+    output = run_shell(
+        ["gh", "issue", "view", str(ticket_number), "--repo", repo, "--json", "body"]
+    )
+    body = json.loads(output)["body"] or ""
+    lines = [
+        build_checklist_line(issue, task, i)
+        for i, (issue, task) in enumerate(zip(issues, tasks, strict=True), start=1)
+    ]
+    new_body = body.rstrip("\n") + "\n\n## Sub-issues\n" + "\n".join(lines) + "\n"
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".md", prefix="checklist-body-", delete=False
+    ) as f:
+        f.write(new_body)
+        body_path = f.name
+    run_shell(
+        [
+            "gh",
+            "issue",
+            "edit",
+            str(ticket_number),
+            "--repo",
+            repo,
+            "--body-file",
+            body_path,
+        ]
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Read `{tasks, threshold}` JSON from stdin, print `{"decision": ...}`.
-    `threshold` has no local default: gate.py's `evaluate_gate` is the single
-    source of truth for the 300-LOC default, so callers pass the same
-    threshold value they got from that gate run rather than this file
-    restating it as a second, driftable constant."""
+    """Read `{tasks, threshold}` JSON from stdin (plus `plan_path`, `repo`,
+    `tmp_dir`, `ticket_number` when tasks are expected to decompose) and
+    print the result. `decision == "override"` prints `{"decision":
+    "override"}` exactly as T1 did -- no gh calls, no need for the
+    decompose-only payload keys. `decision == "decompose"` calls decompose()
+    and, only once every issue was created successfully, append_checklist();
+    a failure in EITHER step returns the issues already created rather than
+    falling through to the generic never-crash backstop below -- an
+    append_checklist() failure after a fully successful decompose() must not
+    make the created issues disappear from the caller's view."""
     try:
         payload: dict[str, Any] = json.load(sys.stdin)
         tasks = payload["tasks"]
         threshold = payload["threshold"]
         decision = decide(tasks, threshold)
+
+        if decision == "override":
+            print(json.dumps({"decision": decision}))
+            return 0
+
+        with open(payload["plan_path"]) as f:
+            plan_text = f.read()
+        result = decompose(
+            tasks=tasks,
+            plan_text=plan_text,
+            repo=payload["repo"],
+            tmp_dir=payload["tmp_dir"],
+            run_shell=_default_run_shell,
+        )
+        if result["status"] == "created":
+            try:
+                append_checklist(
+                    ticket_number=payload["ticket_number"],
+                    repo=payload["repo"],
+                    issues=result["issues"],
+                    tasks=tasks,
+                    run_shell=_default_run_shell,
+                )
+            except RuntimeError as exc:
+                result = {
+                    "status": "partial-failure",
+                    "issues": result["issues"],
+                    "error": f"checklist append failed: {exc}",
+                }
+        print(json.dumps(result))
+        return 0 if result["status"] == "created" else 1
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors loop_tier.main
         import traceback
 
         print(json.dumps({"status": "failed", "error": f"{type(exc).__name__}: {exc}"}))
         print(traceback.format_exc(), file=sys.stderr)
         return 1
-
-    print(json.dumps({"decision": decision}))
-    return 0
 
 
 if __name__ == "__main__":

@@ -1,10 +1,19 @@
+import io
 import json
 import pathlib
 import subprocess
 import sys as _sys
 
+import breakdown
 import pytest
-from breakdown import decide, extract_task_section
+from breakdown import (
+    append_checklist,
+    build_checklist_line,
+    create_issue,
+    decide,
+    decompose,
+    extract_task_section,
+)
 
 
 def test_two_tasks_both_under_threshold_decomposes() -> None:
@@ -196,10 +205,18 @@ def test_extract_task_section_duplicate_heading_raises() -> None:
 
 
 def test_cli_decide_prints_decision(tmp_path: pathlib.Path) -> None:
+    """Exercises main() as a real subprocess. Deliberately uses a payload
+    that decides "override" -- a "decompose" decision now requires
+    plan_path/repo/tmp_dir/ticket_number and shells out to gh via
+    _default_run_shell, which a subprocess-boundary CLI test can't safely
+    fake (it would need live `gh` and would create real GitHub issues).
+    The decompose/checklist path is covered by the in-process
+    test_main_decompose_payload_creates_issues_and_appends_checklist
+    below, which monkeypatches breakdown._default_run_shell."""
     payload = json.dumps(
         {
             "tasks": [
-                {"task": "Task 1: Foo", "estimated_loc": 100, "files": []},
+                {"task": "Task 1: Foo", "estimated_loc": 300, "files": []},
                 {"task": "Task 2: Bar", "estimated_loc": 150, "files": []},
             ],
             "threshold": 300,
@@ -214,4 +231,277 @@ def test_cli_decide_prints_decision(tmp_path: pathlib.Path) -> None:
         cwd=tmp_path,
     )
     assert result.returncode == 0
-    assert json.loads(result.stdout) == {"decision": "decompose"}
+    assert json.loads(result.stdout) == {"decision": "override"}
+
+
+def _fake_run_shell(responses):
+    """Returns a run_shell callable that pops one canned response per call,
+    in order. Each response is either a string (stdout) or an Exception
+    instance to raise."""
+    calls = []
+
+    def run_shell(cmd):
+        calls.append(cmd)
+        response = responses[len(calls) - 1]
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    run_shell.calls = calls
+    return run_shell
+
+
+def test_create_issue_parses_number_and_url_from_gh_output(tmp_path):
+    run_shell = _fake_run_shell(["https://github.com/acme/repo/issues/42\n"])
+    issue = create_issue(
+        repo="acme/repo",
+        title="T1 — Some Task",
+        body="body text",
+        tmp_dir=str(tmp_path),
+        index=1,
+        run_shell=run_shell,
+    )
+    assert issue == {"number": 42, "url": "https://github.com/acme/repo/issues/42"}
+    assert (tmp_path / "issue-body-1.md").read_text() == "body text"
+    cmd = run_shell.calls[0]
+    assert cmd[:3] == ["gh", "issue", "create"]
+    assert "--body-file" in cmd
+    assert str(tmp_path / "issue-body-1.md") in cmd
+
+
+def test_create_issue_raises_on_gh_failure(tmp_path):
+    run_shell = _fake_run_shell([RuntimeError("gh: network error")])
+    import pytest as _pytest
+
+    with _pytest.raises(RuntimeError, match="network error"):
+        create_issue(
+            repo="acme/repo",
+            title="T1 — Some Task",
+            body="body",
+            tmp_dir=str(tmp_path),
+            index=1,
+            run_shell=run_shell,
+        )
+
+
+_DECOMPOSE_PLAN = """# Some Plan
+
+### Task 1: First Component
+
+Body of task 1.
+
+### Task 2: Second Component
+
+Body of task 2.
+"""
+
+_DECOMPOSE_TASKS = [
+    {"task": "Task 1: First Component", "estimated_loc": 100, "files": ["a.py"]},
+    {"task": "Task 2: Second Component", "estimated_loc": 120, "files": ["b.py"]},
+]
+
+
+def test_decompose_creates_issues_chained_in_plan_order(tmp_path):
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            "https://github.com/acme/repo/issues/11\n",
+        ]
+    )
+    result = decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result == {
+        "status": "created",
+        "issues": [
+            {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
+            {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
+        ],
+    }
+    first_body = (tmp_path / "issue-body-1.md").read_text()
+    second_body = (tmp_path / "issue-body-2.md").read_text()
+    assert "Blocked By: none" in first_body
+    assert "Body of task 1." in first_body
+    assert "Blocked By: #10" in second_body
+    assert "Body of task 2." in second_body
+
+
+def test_decompose_stops_on_first_gh_failure_and_reports_created_so_far(tmp_path):
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            RuntimeError("gh: rate limited"),
+        ]
+    )
+    result = decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == [{"number": 10, "url": "https://github.com/acme/repo/issues/10"}]
+    assert "rate limited" in result["error"]
+    assert len(run_shell.calls) == 2
+
+
+def test_build_checklist_line_matches_dag_py_convention():
+    issue = {"number": 42, "url": "https://github.com/acme/repo/issues/42"}
+    task = {"task": "Task 1: First Component", "estimated_loc": 100, "files": []}
+    line = build_checklist_line(issue, task, 1)
+    assert line == "- [ ] #42 T1 First Component"
+
+
+def test_append_checklist_preserves_existing_body_and_appends_section(tmp_path):
+    run_shell = _fake_run_shell(
+        [
+            '{"body": "Existing ticket body.\\n"}',
+            "",
+        ]
+    )
+    issues = [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
+        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
+    ]
+    append_checklist(
+        ticket_number=466,
+        repo="acme/repo",
+        issues=issues,
+        tasks=_DECOMPOSE_TASKS,
+        run_shell=run_shell,
+    )
+    edit_cmd = run_shell.calls[1]
+    assert edit_cmd[:3] == ["gh", "issue", "edit"]
+    body_file = edit_cmd[edit_cmd.index("--body-file") + 1]
+    import pathlib as _pathlib
+
+    new_body = _pathlib.Path(body_file).read_text()
+    assert "Existing ticket body." in new_body
+    assert "- [ ] #10 T1 First Component" in new_body
+    assert "- [ ] #11 T2 Second Component" in new_body
+
+
+def test_create_issue_includes_raw_output_when_number_unparseable(tmp_path):
+    run_shell = _fake_run_shell(["Warning: something unrelated\n"])
+    with pytest.raises(RuntimeError, match="Warning: something unrelated"):
+        create_issue(
+            repo="acme/repo",
+            title="T1 — Some Task",
+            body="body",
+            tmp_dir=str(tmp_path),
+            index=1,
+            run_shell=run_shell,
+        )
+
+
+def test_decompose_rejects_non_contiguous_task_order_without_creating_anything(
+    tmp_path,
+):
+    run_shell = _fake_run_shell([])
+    reordered_tasks = [_DECOMPOSE_TASKS[1], _DECOMPOSE_TASKS[0]]
+    result = decompose(
+        tasks=reordered_tasks,
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == []
+    assert run_shell.calls == []
+
+
+def test_main_decompose_payload_creates_issues_and_appends_checklist(
+    tmp_path, monkeypatch
+):
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(_DECOMPOSE_PLAN)
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            "https://github.com/acme/repo/issues/11\n",
+            '{"body": "Existing ticket body.\\n"}',
+            "",
+        ]
+    )
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": _DECOMPOSE_TASKS,
+            "threshold": 300,
+            "plan_path": str(plan_path),
+            "repo": "acme/repo",
+            "tmp_dir": str(tmp_path),
+            "ticket_number": 466,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    exit_code = breakdown.main([])
+    assert exit_code == 0
+    result = json.loads(captured.getvalue())
+    assert result["status"] == "created"
+    assert result["issues"] == [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
+        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
+    ]
+    assert len(run_shell.calls) == 4
+
+
+def test_main_override_payload_makes_zero_gh_calls(monkeypatch):
+    run_shell = _fake_run_shell([])
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": [{"task": "Task 1: Only", "estimated_loc": 500, "files": []}],
+            "threshold": 300,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    exit_code = breakdown.main([])
+    assert exit_code == 0
+    assert json.loads(captured.getvalue()) == {"decision": "override"}
+    assert run_shell.calls == []
+
+
+def test_main_reports_created_issues_when_append_checklist_fails(tmp_path, monkeypatch):
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(_DECOMPOSE_PLAN)
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            "https://github.com/acme/repo/issues/11\n",
+            RuntimeError("gh: rate limited"),
+        ]
+    )
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": _DECOMPOSE_TASKS,
+            "threshold": 300,
+            "plan_path": str(plan_path),
+            "repo": "acme/repo",
+            "tmp_dir": str(tmp_path),
+            "ticket_number": 466,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    exit_code = breakdown.main([])
+    assert exit_code == 1
+    result = json.loads(captured.getvalue())
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
+        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
+    ]
+    assert "rate limited" in result["error"]
