@@ -60,3 +60,20 @@ def test_step5_creates_a_per_node_branch_before_invoking_ticket_pickup() -> None
     )
     assert '--base "<base>"' in SKILL_MD
     assert "--checkout" in SKILL_MD
+
+
+def test_created_branch_name_is_validated_before_invoking_ticket_pickup() -> None:
+    """Issue #462: gh issue develop's naming is an external convention this
+    file assumes but does not control. Without a runtime check, a
+    differently-named branch would be silently invoked against
+    ticket-pickup, reproducing the stacking bug this fix exists to close.
+    The case/esac guard must run after branch creation and before ticket-
+    pickup is invoked, and must halt (with lock cleanup) on a mismatch."""
+    develop_idx = SKILL_MD.index("gh issue develop")
+    guard_idx = SKILL_MD.index("does not match the expected", develop_idx)
+    invoke_idx = SKILL_MD.index("Skill: ticket-pickup:ticket-pickup")
+    assert develop_idx < guard_idx < invoke_idx, (
+        "the branch-name allowlist guard must run after branch creation and "
+        "before invoking ticket-pickup"
+    )
+    assert '<N>-*)' in SKILL_MD
