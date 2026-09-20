@@ -104,16 +104,20 @@ _SHELL_TIMEOUT_SECONDS = 60
 
 
 def _default_run_shell(cmd: list[str]) -> str:
-    """Mirrors epic-pickup/scripts/dag.py's _default_run_shell exactly —
-    same timeout, same GIT_TERMINAL_PROMPT=0 env, same raise-on-failure
-    contract, so both scripts' gh-calling functions are interchangeable
-    with the same test-injection pattern. Duplicated rather than imported
-    from dag.py -- see Architecture above."""
+    """Mirrors epic-pickup/scripts/dag.py's _default_run_shell — same timeout,
+    same GIT_TERMINAL_PROMPT=0 env, same raise-on-failure contract, so both
+    scripts' gh-calling functions are interchangeable with the same
+    test-injection pattern. Duplicated rather than imported from dag.py --
+    see Architecture above. One deliberate deviation: gh's output is decoded
+    as explicit UTF-8 rather than dag.py's bare text=True, which follows the
+    ambient locale and mangles the non-ASCII (em dashes, accents) that every
+    plan and ticket body in this repo carries."""
     try:
         result = subprocess.run(  # nosec B603 B607
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=_SHELL_TIMEOUT_SECONDS,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
@@ -167,7 +171,7 @@ def create_issue(
     os.makedirs(tmp_dir, exist_ok=True)
     body_path = os.path.join(tmp_dir, f"issue-body-{index}.md")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(body_path, flags, 0o600), "w") as f:
+    with os.fdopen(os.open(body_path, flags, 0o600), "w", encoding="utf-8") as f:
         f.write(body)
     output = run_shell(
         [
@@ -184,9 +188,7 @@ def create_issue(
     )
     match = _ISSUE_URL_RE.search(output.strip())
     if not match:
-        raise RuntimeError(
-            f"could not parse issue number from gh output: {output!r}"
-        )
+        raise RuntimeError(f"could not parse issue number from gh output: {output!r}")
     return {
         "number": int(match.group(1)),
         "url": output.strip().splitlines()[-1].strip(),
@@ -212,7 +214,11 @@ def decompose(
     GitHub -- a naive retry restarts at task 1 and creates duplicate issues
     with a broken Blocked-By chain. Resuming a partial batch (e.g. slicing
     `tasks` down to the unfinished ones) is the caller's responsibility, not
-    this function's.
+    this function's. That reconciliation must look past `issues`: if `gh
+    issue create` POSTed successfully and then timed out or was killed, the
+    issue exists on GitHub but its URL was never returned, so it appears in
+    neither `issues` nor `error` -- check the repo for a `T<n> — ...` titled
+    issue before resuming.
 
     Numbering and plan-slicing are validated for EVERY task up front, before
     the first `gh issue create` runs, so a malformed tasks list (out of order,
@@ -316,7 +322,7 @@ def append_checklist(
     new_body = body.rstrip("\n") + "\n\n## Sub-issues\n" + "\n".join(lines) + "\n"
     with tempfile.TemporaryDirectory() as tmp_dir:
         body_path = os.path.join(tmp_dir, "checklist-body.md")
-        with open(body_path, "w") as f:
+        with open(body_path, "w", encoding="utf-8") as f:
             f.write(new_body)
         run_shell(
             [
@@ -353,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"decision": decision}))
             return 0
 
-        with open(payload["plan_path"]) as f:
+        with open(payload["plan_path"], encoding="utf-8") as f:
             plan_text = f.read()
         result = decompose(
             tasks=tasks,

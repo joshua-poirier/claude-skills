@@ -252,17 +252,21 @@ def _fake_run_shell(responses):
 
 
 def test_create_issue_parses_number_and_url_from_gh_output(tmp_path):
+    """The body is asserted as raw BYTES, not via read_text(): every plan in
+    this repo carries em dashes, and the body file must be UTF-8 regardless
+    of the ambient locale. read_text() would decode with the same wrong
+    locale the write used and mask the mismatch."""
     run_shell = _fake_run_shell(["https://github.com/acme/repo/issues/42\n"])
     issue = create_issue(
         repo="acme/repo",
         title="T1 — Some Task",
-        body="body text",
+        body="body text — café",
         tmp_dir=str(tmp_path),
         index=1,
         run_shell=run_shell,
     )
     assert issue == {"number": 42, "url": "https://github.com/acme/repo/issues/42"}
-    assert (tmp_path / "issue-body-1.md").read_text() == "body text"
+    assert (tmp_path / "issue-body-1.md").read_bytes() == "body text — café".encode()
     cmd = run_shell.calls[0]
     assert cmd[:3] == ["gh", "issue", "create"]
     assert "--body-file" in cmd
@@ -387,7 +391,9 @@ def test_decompose_reports_created_issues_when_file_write_raises_oserror(tmp_pat
         run_shell=run_shell,
     )
     assert result["status"] == "partial-failure"
-    assert result["issues"] == [{"number": 10, "url": "https://github.com/acme/repo/issues/10"}]
+    assert result["issues"] == [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
+    ]
     assert "error" in result
 
 
@@ -406,7 +412,9 @@ def test_decompose_stops_on_first_gh_failure_and_reports_created_so_far(tmp_path
         run_shell=run_shell,
     )
     assert result["status"] == "partial-failure"
-    assert result["issues"] == [{"number": 10, "url": "https://github.com/acme/repo/issues/10"}]
+    assert result["issues"] == [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
+    ]
     assert "rate limited" in result["error"]
     assert len(run_shell.calls) == 2
 
