@@ -1,5 +1,5 @@
 """Pure decision + plan-section-slicing logic for ticket-pickup's auto-
-breakdown feature (epic #465, T1 of #465).
+breakdown feature (ticket #466, T1 of epic #465).
 
 Decides whether a plan gated by adversarial-plan-review's Step 6 change-size
 gate should be split into per-task sub-issues ("decompose") or re-run as one
@@ -39,7 +39,7 @@ def decide(
 
 
 _TASK_HEADING_LINE_RE = re.compile(r"^### Task (\d+):")
-_FENCE_LINE_RE = re.compile(r"^(`{3,}|~{3,})")
+_FENCE_LINE_RE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 
 
 def _task_heading_positions(plan_text: str) -> list[tuple[int, int]]:
@@ -49,20 +49,21 @@ def _task_heading_positions(plan_text: str) -> list[tuple[int, int]]:
     fixture does exactly that) must not have the fenced text mistaken for a
     real section boundary. Per CommonMark's fence-closing rule, a fence only
     closes on a marker using the SAME character with a run length >= the
-    opening marker's -- a shorter or differently-typed marker nested inside
-    (e.g. a ``` block quoted inside a ~~~ fence) is just fence content, not a
-    close, and must not be mistaken for one."""
+    opening marker's, and carrying NO info string -- a shorter marker, a
+    differently-typed one (e.g. a ``` block quoted inside a ~~~ fence), or one
+    trailed by an info string (```text inside an open ``` fence) is just fence
+    content, not a close, and must not be mistaken for one."""
     positions: list[tuple[int, int]] = []
     offset = 0
     fence_char: str | None = None
     fence_len = 0
     for line in plan_text.splitlines(keepends=True):
-        m_fence = _FENCE_LINE_RE.match(line.lstrip())
+        m_fence = _FENCE_LINE_RE.match(line.strip())
         if m_fence:
-            marker = m_fence.group(1)
+            marker, info = m_fence.group(1), m_fence.group(2)
             if fence_char is None:
                 fence_char, fence_len = marker[0], len(marker)
-            elif marker[0] == fence_char and len(marker) >= fence_len:
+            elif marker[0] == fence_char and len(marker) >= fence_len and not info:
                 fence_char, fence_len = None, 0
         elif fence_char is None:
             m = _TASK_HEADING_LINE_RE.match(line)

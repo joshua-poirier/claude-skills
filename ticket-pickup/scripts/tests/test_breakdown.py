@@ -150,6 +150,36 @@ def test_extract_task_section_ignores_heading_inside_nested_mismatched_fence() -
     assert "Real body." not in section
 
 
+_PLAN_INFO_STRING_FENCE = (
+    "### Task 1: Real Heading\n"
+    "\n"
+    "Example of a plan quoting a fenced example:\n"
+    "\n"
+    "```markdown\n"
+    "````text\n"
+    "### Task 7: Fake Heading Behind An Info String\n"
+    "````\n"
+    "\n"
+    "More real body for task 1.\n"
+    "\n"
+    "### Task 2: Real Second Task\n"
+    "\n"
+    "Real body.\n"
+)
+
+
+def test_extract_task_section_info_string_line_does_not_close_fence() -> None:
+    """CommonMark 4.5: a closing fence may not carry an info string, so
+    '```text' inside an open ``` fence is fence content, not a close. Treating
+    it as a close would silently truncate Task 1's section mid-fence and
+    surface the fenced '### Task 7' line as a real heading."""
+    section = extract_task_section(_PLAN_INFO_STRING_FENCE, 1)
+    assert section.startswith("### Task 1: Real Heading")
+    assert "Fake Heading Behind An Info String" in section
+    assert "More real body for task 1." in section
+    assert "Real body." not in section
+
+
 _PLAN_DUPLICATE_HEADING = """### Task 1: First
 
 Body A.
