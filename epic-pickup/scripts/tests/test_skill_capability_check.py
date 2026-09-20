@@ -42,3 +42,21 @@ def test_capability_check_does_not_trust_version_string() -> None:
     assumption is exactly the failure mode issue #462 describes."""
     assert "ticket-pickup/*/skills/ticket-pickup/SKILL.md" in SKILL_MD
     assert "sort -V" in SKILL_MD
+
+
+def test_step5_creates_a_per_node_branch_before_invoking_ticket_pickup() -> None:
+    """Issue #462: finishing-a-development-branch (invoked deep inside
+    ticket-pickup) never creates a branch itself -- it only pushes whatever
+    is already checked out. Without this, every node's commits land
+    directly on <base> and the whole epic collapses onto one branch/PR.
+    epic-pickup must create the node's own branch itself, after checking
+    out <base> and before invoking ticket-pickup."""
+    checkout_idx = SKILL_MD.index('git checkout "<base>"')
+    develop_idx = SKILL_MD.index("gh issue develop", checkout_idx)
+    invoke_idx = SKILL_MD.index("Skill: ticket-pickup:ticket-pickup")
+    assert checkout_idx < develop_idx < invoke_idx, (
+        "gh issue develop must run after checking out <base> and before "
+        "invoking ticket-pickup"
+    )
+    assert '--base "<base>"' in SKILL_MD
+    assert "--checkout" in SKILL_MD

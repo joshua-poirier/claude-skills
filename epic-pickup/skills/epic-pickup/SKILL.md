@@ -286,15 +286,46 @@ Create and check out the node's branch now, using `gh`'s own linked-branch
 feature — the same `<ticket>-<title-slug>` convention already used throughout
 this repo — rather than reimplementing title slugification here:
 
+Check whether a branch is already linked to #<N> from a prior halted attempt
+first — this link persists across resumes, so retrying `gh issue develop`
+against an already-linked issue fails identically every time without this
+check, permanently stalling the epic on every future resume:
+
 ```bash
-gh issue develop <N> --repo <github_repo> --base "<base>" --checkout
+EXISTING_BRANCH="$(gh issue develop <N> --repo <github_repo> --list 2>/dev/null | awk 'NR==1{print $1}')"
+if [ -n "$EXISTING_BRANCH" ]; then
+  # ponytail: doesn't verify the existing branch's base -- gh issue develop
+  # --list doesn't expose it; the halt message below asks the operator to
+  # confirm manually rather than guessing.
+  git checkout "$EXISTING_BRANCH" || {
+    echo "Halt: branch $EXISTING_BRANCH is already linked to #<N> from a prior attempt but could not be checked out. Verify it targets <base>; if not, unlink it (gh issue develop <N> --repo <github_repo> --remove-branch \"$EXISTING_BRANCH\") or delete it, then retry."
+    rm -rf .context/epic-pickup/epic-<epic>.lock
+    exit 1
+  }
+else
+  gh issue develop <N> --repo <github_repo> --base "<base>" --checkout || {
+    echo "Halt: could not create/checkout a branch for node #<N> off <base> (\`gh issue develop\` failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
+    rm -rf .context/epic-pickup/epic-<epic>.lock
+    exit 1
+  }
+fi
 ```
 
-If this fails (e.g. `<base>` doesn't exist on the remote yet, or a branch is
-already linked to #<N>), halt (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+Confirm the resulting branch actually matches the expected `<N>-<title-slug>`
+convention before proceeding — `gh` producing something unexpected (e.g. a
+differently-named linked branch) should halt here rather than silently
+invoking ticket-pickup on the wrong branch:
 
-```
-Halt: could not create/checkout a branch for node #<N> off <base> (`gh issue develop` failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+```bash
+case "$(git branch --show-current)" in
+  <N>-*) ;;
+  *)
+    echo "Halt: checked-out branch $(git branch --show-current) does not match the expected <N>-<title-slug> convention for node #<N>. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
+    rm -rf .context/epic-pickup/epic-<epic>.lock
+    exit 1
+    ;;
+esac
+echo "Node #<N>: branch $(git branch --show-current) ready off <base>"
 ```
 
 Before invoking the ticket, capture the current set of run directories for this ticket number as a baseline — this guards against a stale `run.json` from an unrelated earlier invocation being mistaken for this node's result if the Skill-tool call below fails before creating a new run dir:
