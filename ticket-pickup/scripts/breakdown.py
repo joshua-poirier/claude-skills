@@ -216,16 +216,21 @@ def decompose(
     failure -- does not create further issues -- and reports exactly which
     issues already exist so nothing is silently orphaned.
 
-    Caller contract: on 'partial-failure', do NOT re-invoke decompose() with
-    the same tasks/plan_text without first reconciling `issues` against
-    GitHub -- a naive retry restarts at task 1 and creates duplicate issues
-    with a broken Blocked-By chain. Resuming a partial batch (e.g. slicing
-    `tasks` down to the unfinished ones) is the caller's responsibility, not
-    this function's. That reconciliation must look past `issues`: if `gh
+    Caller contract: on 'partial-failure', reconcile manually -- there is NO
+    supported automatic resume. Re-invoking with the same tasks/plan_text
+    restarts at task 1 and creates duplicates with a broken Blocked-By chain,
+    and re-invoking with `tasks` sliced down to the unfinished ones is
+    refused outright: the pre-pass below requires tasks[i-1] to be `Task i`,
+    so a sliced list fails its ordering check and returns 'partial-failure'
+    with an empty `issues` -- which reads as "nothing was created" while the
+    first run's issues sit on GitHub. Even if it were accepted it would be
+    wrong twice: the resumed batch's first task would get 'Blocked By: none',
+    severing the chain, and append_checklist would relabel it T1, colliding
+    with the real T1. Reconciliation must also look past `issues`: if `gh
     issue create` POSTed successfully and then timed out or was killed, the
     issue exists on GitHub but its URL was never returned, so it appears in
     neither `issues` nor `error` -- check the repo for a `T<n> — ...` titled
-    issue before resuming.
+    issue too.
 
     Numbering and plan-slicing are validated for EVERY task up front, before
     the first `gh issue create` runs, so a malformed tasks list (out of order,
@@ -322,11 +327,12 @@ def append_checklist(
     The append is unconditional, so calling this twice against one ticket
     leaves two `## Sub-issues` sections and dag.py's parse_children() —
     which scans checklist lines regardless of heading — then sees both sets.
-    Deliberately not de-duplicated by stripping the previous section: on the
-    resume path decompose()'s contract describes (re-run with `tasks` sliced
-    down to the unfinished ones), the previous section holds the issues this
-    call does NOT know about, so stripping it would lose them. A second
-    section is the recoverable failure; a silently truncated one is not."""
+    Deliberately not de-duplicated by stripping the previous section: after
+    the manual reconciliation decompose()'s contract requires, the previous
+    section is the only record of the earlier run's issues, and this call
+    knows nothing about them, so stripping it would erase them from the
+    ticket. A second section is a recoverable failure that leaves every
+    issue number visible; a silently truncated one is not."""
     output = run_shell(
         ["gh", "issue", "view", str(ticket_number), "--repo", repo, "--json", "body"]
     )
@@ -357,7 +363,12 @@ def append_checklist(
 def main(argv: list[str] | None = None) -> int:
     """Read `{tasks, threshold}` JSON from stdin (plus `plan_path`, `repo`,
     `tmp_dir`, `ticket_number` when tasks are expected to decompose) and
-    print the result. `decision == "override"` prints `{"decision":
+    print the result. `threshold` has no local default: gate.py's
+    `evaluate_gate` is the single source of truth for the 300-LOC default,
+    so callers pass the same threshold value they got from that gate run
+    rather than this file restating it as a second, driftable constant.
+
+    `decision == "override"` prints `{"decision":
     "override"}` exactly as T1 did -- no gh calls, no need for the
     decompose-only payload keys. `decision == "decompose"` calls decompose()
     and, only once every issue was created successfully, append_checklist();
