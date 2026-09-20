@@ -167,6 +167,59 @@ after printing it, proceed immediately with the rest of Step 5 in the same
 turn, and after a node's success print, loop back to the top of Step 5
 immediately rather than ending the turn.
 
+Before the loop begins, verify the *installed* `ticket-pickup` skill actually
+supports the `--base <ref>` flag this skill's `Depends on:` line requires.
+Do not trust `ticket-pickup`'s `plugin.json` version string for this: this
+repo's release automation (`pyproject.toml`'s `[tool.semantic_release]`)
+bumps every `*/.claude-plugin/plugin.json` in lockstep on each release, so a
+flag added to `ticket-pickup` without an intervening release leaves its
+version string unchanged whether or not the flag exists — comparing version
+numbers can never distinguish the two (issue #462).
+
+Instead, probe the installed copy's own declared flags directly. `epic-pickup`
+and `ticket-pickup` are installed as sibling plugins under the same
+marketplace cache root — the same `<base_dir>` this skill already uses to
+resolve its own scripts (`dag.py`, `epic_state.py`) also reaches that shared
+root, four levels up:
+
+```bash
+TICKET_PICKUP_SKILL="$(ls -d <base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md 2>/dev/null | sort -V | tail -1)"
+```
+
+Do not assume the matched version segment equals this skill's own — that
+assumption is exactly the failure mode being guarded against here, since a
+stale local plugin cache can leave `ticket-pickup` pinned to an older actual
+install than its advertised version implies. `sort -V` over the glob picks
+the highest cached version regardless of which one that turns out to be.
+
+If `$TICKET_PICKUP_SKILL` is empty, the glob above found no ticket-pickup
+install at the expected sibling path — halt before starting any node, naming
+the attempted glob so the operator can see epic-pickup's own path arithmetic
+failed rather than assuming ticket-pickup itself is broken:
+
+```bash
+if [ -z "$TICKET_PICKUP_SKILL" ]; then
+  echo "Halt: no ticket-pickup SKILL.md found via <base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md — check the marketplace cache layout matches this glob."
+  rm -rf .context/epic-pickup/epic-<epic>.lock
+  exit 1
+fi
+```
+
+If it was found but doesn't contain the literal declared flag `--base <ref>`,
+halt before starting any node with the separate version-skew message:
+
+```bash
+# NOTE: the literal substring '--base <ref>' is a load-bearing cross-plugin
+# contract checked here -- a rewording of ticket-pickup's flag description
+# must stay in sync with this grep.
+grep -q -- '--base <ref>' "$TICKET_PICKUP_SKILL" || {
+  echo "Halt: installed ticket-pickup does not declare a --base <ref> flag (version skew, see issue #462). Update the ticket-pickup plugin, then retry."
+  rm -rf .context/epic-pickup/epic-<epic>.lock
+  exit 1
+}
+echo "Capability check passed: using ticket-pickup at $TICKET_PICKUP_SKILL"
+```
+
 Repeat:
 
 ```bash
@@ -222,6 +275,26 @@ Either way, if the checkout (or, for the first node, the fetch/merge) fails, hal
 
 ```
 Halt: could not check out base branch <base> for node #<N> (git checkout/fetch/merge failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+```
+
+`<base>` is now checked out, but nothing has created this node's own branch yet —
+`ticket-pickup` → `subagent-driven-development` → `finishing-a-development-branch`
+never creates a branch itself; `finishing-a-development-branch` only pushes
+whatever branch is already checked out when it runs. Left alone, the node's
+commits would land directly on `<base>`, collapsing the stack onto one branch.
+Create and check out the node's branch now, using `gh`'s own linked-branch
+feature — the same `<ticket>-<title-slug>` convention already used throughout
+this repo — rather than reimplementing title slugification here:
+
+```bash
+gh issue develop <N> --repo <github_repo> --base "<base>" --checkout
+```
+
+If this fails (e.g. `<base>` doesn't exist on the remote yet, or a branch is
+already linked to #<N>), halt (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+
+```
+Halt: could not create/checkout a branch for node #<N> off <base> (`gh issue develop` failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
 ```
 
 Before invoking the ticket, capture the current set of run directories for this ticket number as a baseline — this guards against a stale `run.json` from an unrelated earlier invocation being mistaken for this node's result if the Skill-tool call below fails before creating a new run dir:
