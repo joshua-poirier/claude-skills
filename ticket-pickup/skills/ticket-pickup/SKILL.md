@@ -462,9 +462,13 @@ This phase runs in the current session.
 
       Validate while parsing: if any `### Split candidates` line does not match
       the documented format, if `estimated_loc` or `threshold` cannot be parsed
-      as integers, or if the sum of parsed `estimated_loc` values does not equal
+      as integers, if the sum of parsed `estimated_loc` values does not equal
       the block's own `Estimated LOC: <N>` total (hold it as
-      `<estimated_loc_total>`), do not proceed — fall back to the pre-automation
+      `<estimated_loc_total>`), if `tasks[]` parses empty, or if after the
+      ascending re-sort the task numbers are not exactly `1..N` with no gaps or
+      duplicates (which is what `decompose()` itself requires — catching it here
+      gives a clear message instead of a later `partial-failure` with zero
+      issues created), do not proceed — fall back to the pre-automation
       behavior in step (b): report the split candidates as printed and stop, do
       not continue to Phase 3.
 
@@ -500,8 +504,19 @@ This phase runs in the current session.
       Run this at column 0 — the 6-space indent is this list item's markdown,
       not part of the command; the `JSON` terminator must be unindented.
 
+      `<parsed tasks[], ascending, as JSON>` (here and everywhere else it
+      appears below) MUST be produced by a real JSON encoder — `json.dumps` on
+      the parsed structure, written to a file that is then fed to the
+      heredoc/stdin — and NEVER hand-assembled by concatenating parsed text into
+      the JSON template above. Task and file text is LLM-derived plan content: a
+      bare quote in it would otherwise break out of its string position and
+      change the object's shape, overwriting sibling keys such as `threshold`.
+
       Parse the single printed JSON line's `decision` (`"override"` or
-      `"decompose"`).
+      `"decompose"`). If `python3` exits non-zero, or stdout is not exactly one
+      line of JSON whose `decision` is `override` or `decompose`, do not guess —
+      fall back to the same pre-automation behavior step (b) defines: report the
+      split candidates as printed and stop, do not continue to Phase 3.
 
    d. Print the decision and its reasoning before doing anything else:
       ```
@@ -570,9 +585,15 @@ This phase runs in the current session.
       JSON
       ```
       Run this at column 0 — the 6-space indent is this list item's markdown,
-      not part of the command; the `JSON` terminator must be unindented.
+      not part of the command; the `JSON` terminator must be unindented. The
+      `json.dumps`-and-feed-a-file rule from step (c) applies to this payload
+      too — hand-substituting task text here could overwrite `repo`,
+      `ticket_number`, `plan_path`, or `tmp_dir`, which drive real `gh` calls.
 
-      Parse the single printed JSON line as `result`.
+      Parse the single printed JSON line as `result`. If the output is not valid
+      single-line JSON, or its `status` is not one of `created`,
+      `partial-failure`, or `failed`, stop here and report the raw output
+      verbatim — do not continue to Phase 3.
 
       If `--epic` was passed to this `/ticket-pickup` invocation, this run is a
       node inside an `/epic-pickup` stack, which confirms node success from
