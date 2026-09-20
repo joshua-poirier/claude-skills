@@ -552,9 +552,10 @@ node's branch, not `main`. Before doing so, sanity-check that `<pr_base>`
 is a plausible parent for the current branch: `git merge-base
 --is-ancestor "<pr_base>" HEAD` must succeed and `git diff "<pr_base>"...HEAD
 --stat` must be non-empty. If either check fails, abort the run with an
-error naming `<pr_base>` instead of opening a PR against a wrong base. Choose
-"2. Push and Create Pull Request" at its Step 3 without prompting the
-user — this run is unattended.
+error naming `<pr_base>` instead of opening a PR against a wrong base. This
+run is unattended: do not present that skill's options menu and do not wait
+for a reply — skip straight to executing "2. Push and Create Pull Request"
+as a pre-made choice, exactly as if the user had already answered.
 
 Wait for the background archive command to finish after implementation
 completes, then retrieve its stdout via the background-output tool using the

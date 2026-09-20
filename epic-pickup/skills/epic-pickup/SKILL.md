@@ -161,6 +161,12 @@ python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> load
 
 ## Step 5 — Loop over remaining nodes
 
+This loop runs fully unattended — do not stop or wait for user input between
+nodes. Each progress line below is a status print, not a stopping point:
+after printing it, proceed immediately with the rest of Step 5 in the same
+turn, and after a node's success print, loop back to the top of Step 5
+immediately rather than ending the turn.
+
 Repeat:
 
 ```bash
