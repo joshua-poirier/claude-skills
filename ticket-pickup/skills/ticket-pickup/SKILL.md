@@ -442,7 +442,8 @@ This phase runs in the current session.
       integer, and `files` as the comma-separated list inside the parens, split
       and trimmed. Parse `threshold` from the block's own
       `Estimated LOC: <N> ≥ threshold <threshold>` line rather than hardcoding
-      `300` — `gate.py`'s default is the single source of truth and this line
+      `300` — `adversarial-plan-review/scripts/gate.py`'s default is the
+      single source of truth and this line
       already carries whatever value produced this gate. This printed block is
       the only place this data exists: the durable run-metrics log
       (`adversarial-plan-review-log/<run_id>.json`) is metrics-only and does not
@@ -488,8 +489,8 @@ This phase runs in the current session.
       `gh issue create` calls — before printing anything, so invoking `main()`
       itself cannot satisfy "print before doing anything else" below. Call the
       pure `decide()` function directly instead, via a `python3 -c` heredoc (the
-      same pattern Step 6 of `adversarial-plan-review` uses for `gate.py`'s
-      `evaluate_gate`):
+      same pattern Step 6 of `adversarial-plan-review` uses for
+      `adversarial-plan-review/scripts/gate.py`'s `evaluate_gate`):
       ```bash
       python3 -c "
       import json, sys
@@ -595,6 +596,14 @@ This phase runs in the current session.
       `partial-failure`, or `failed`, stop here and report the raw output
       verbatim — do not continue to Phase 3.
 
+      Key off `status`, never the exit code: `main()` returns exit 1 on BOTH
+      `partial-failure` and `failed`, so a non-zero exit is the expected,
+      well-formed outcome on those paths. Step (c)'s "exits non-zero → fall back
+      and stop" rule is specific to the `decide()` probe and must NOT be carried
+      over here — doing so would replace step 7g's report with a generic
+      fallback and swallow its reconciliation notice about sub-issues that
+      already exist on GitHub.
+
       If `--epic` was passed to this `/ticket-pickup` invocation, this run is a
       node inside an `/epic-pickup` stack, which confirms node success from
       `run.json`'s `phase_state.phase6` and halts on anything else — a handoff
@@ -687,13 +696,18 @@ python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" 
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
 
-Status is `failure` if the phase stopped at `integrity-violation`, at a
-partial-failure or failed decompose (step 7g/7h), or at a failed override
-re-run (step 7e); `success` otherwise — including the decompose-and-handoff
-path (step 7f), since Phase 2 itself completed correctly even though this
-run's overall work is now delegated to `/epic-pickup`. The terminal summary
-must say "handed off" explicitly in that case rather than implying this run
-finished the ticket directly. Skip
+Status is `failure` whenever the phase stopped on an error path without
+reaching Phase 3: `integrity-violation`, any step 7a/7b/7c fall-back-to-stop
+(an unparseable gate block, a missing `breakdown.py`, or an unusable
+`decide()` result), either step 7f idempotency-guard stop (`GH_VIEW_FAILED`
+or `ALREADY_DECOMPOSED`), a partial-failure or failed decompose (step
+7g/7h), or a failed override re-run (step 7e). `success` otherwise —
+including both of step 7f's deliberate delegation stops (the
+decompose-and-handoff path, and the `--epic` stop-after-created branch),
+since Phase 2 itself completed correctly even though this run's overall work
+is now delegated elsewhere. The terminal summary must say "handed off"
+explicitly on the handoff path rather than implying this run finished the
+ticket directly. Skip
 `record-artifact-hash` if `.context/implementation-plan.md` does not exist
 (a `decompose-required`-derived stop before any plan file existed is no
 longer reachable now that this outcome resolves itself, but the
