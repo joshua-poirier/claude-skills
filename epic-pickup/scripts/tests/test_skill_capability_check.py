@@ -18,10 +18,7 @@ import subprocess
 import tempfile
 
 SKILL_MD = (
-    pathlib.Path(__file__).parent.parent.parent
-    / "skills"
-    / "epic-pickup"
-    / "SKILL.md"
+    pathlib.Path(__file__).parent.parent.parent / "skills" / "epic-pickup" / "SKILL.md"
 ).read_text()
 
 
@@ -79,7 +76,7 @@ def test_created_branch_name_is_validated_before_invoking_ticket_pickup() -> Non
         "the branch-name allowlist guard must run after branch creation and "
         "before invoking ticket-pickup"
     )
-    assert '<N>-*)' in SKILL_MD
+    assert "<N>-*)" in SKILL_MD
 
 
 def _run_branch_guard(branch_name: str) -> int:
@@ -93,10 +90,10 @@ def _run_branch_guard(branch_name: str) -> int:
     start_idx = SKILL_MD.index('case "$(git branch --show-current)" in')
     end_idx = SKILL_MD.index("esac", start_idx) + len("esac")
     snippet = SKILL_MD[start_idx:end_idx]
-    script = snippet.replace('$(git branch --show-current)', '"$TEST_BRANCH"')
+    script = snippet.replace("$(git branch --show-current)", '"$TEST_BRANCH"')
     script = script.replace("<N>", "462").replace("<epic>", "999")
     with tempfile.TemporaryDirectory() as tmp:
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603 B607
             ["bash", "-c", script],
             cwd=tmp,
             env={**os.environ, "TEST_BRANCH": branch_name},
