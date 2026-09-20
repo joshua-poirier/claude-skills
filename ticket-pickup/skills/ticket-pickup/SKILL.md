@@ -591,10 +591,21 @@ This phase runs in the current session.
       too — hand-substituting task text here could overwrite `repo`,
       `ticket_number`, `plan_path`, or `tmp_dir`, which drive real `gh` calls.
 
-      Parse the single printed JSON line as `result`. If the output is not valid
-      single-line JSON, or its `status` is not one of `created`,
+      Parse `result` from the single JSON line `breakdown.py` prints on
+      **stdout** — the same stdout-only qualifier step (c) uses. Unlike every
+      other script this skill calls, `breakdown.py` also writes to **stderr**:
+      one `creating issue for task <i>/<N>: <title>` progress line per task on
+      the success path, plus a traceback on the `failed` path. The Bash tool
+      returns both streams merged, so a normal successful decompose looks like
+      several progress lines followed by the JSON. Those stderr lines are
+      expected — ignore them, and never treat their presence as malformed
+      output. Read the JSON from stdout's last line.
+
+      If that line is not valid JSON, or its `status` is not one of `created`,
       `partial-failure`, or `failed`, stop here and report the raw output
-      verbatim — do not continue to Phase 3.
+      verbatim — do not continue to Phase 3, and record this phase as a failure.
+      Sub-issues may already exist on GitHub in that case, so reconcile as step
+      7g describes before retrying.
 
       Key off `status`, never the exit code: `main()` returns exit 1 on BOTH
       `partial-failure` and `failed`, so a non-zero exit is the expected,
@@ -634,8 +645,26 @@ This phase runs in the current session.
       Error: breakdown.py could not fully decompose ticket #<ticket>.
       Issues already created: <issue URLs, or "none" if `issues` is empty>
       <error>
-      Manually reconcile the issues above (they exist on GitHub) before retrying.
+      <reconciliation line — see below>
       ```
+      An empty `issues` is a real and reachable shape, not just a defensive
+      placeholder: `decompose()` validates task numbering AND slices every
+      task's plan section up front, before the first `gh issue create`, so a
+      plan whose `### Task N:` headings are missing or duplicated returns
+      `partial-failure` with nothing created. Step 7a cannot pre-catch that —
+      it validates the gate block's task numbers, never the plan file. So make
+      the last line conditional rather than asserting existence either way:
+      - `issues` non-empty — `Reconcile the issues above on GitHub before
+        retrying; re-running as-is would duplicate them with a broken Blocked
+        By: chain.`
+      - `issues` empty — `Nothing was created. Fix the cause named above and
+        re-run.`
+
+      In both cases, if `<error>` names a timed-out or killed `gh issue
+      create`, add: `A T<n> — ... issue may also exist on GitHub without
+      appearing above — check the repo.` Per `decompose()`'s docstring, a
+      create that POSTed and then timed out leaves an issue that shows up in
+      neither `issues` nor `error`.
 
    h. **If `result` is `{"status": "failed", "error": "..."}`** (breakdown.py's
       own never-crash backstop — a crash before `decompose()` ran, e.g. an
@@ -701,11 +730,16 @@ reaching Phase 3: `integrity-violation`, any step 7a/7b/7c fall-back-to-stop
 (an unparseable gate block, a missing `breakdown.py`, or an unusable
 `decide()` result), either step 7f idempotency-guard stop (`GH_VIEW_FAILED`
 or `ALREADY_DECOMPOSED`), a partial-failure or failed decompose (step
-7g/7h), or a failed override re-run (step 7e). `success` otherwise —
-including both of step 7f's deliberate delegation stops (the
-decompose-and-handoff path, and the `--epic` stop-after-created branch),
-since Phase 2 itself completed correctly even though this run's overall work
-is now delegated elsewhere. The terminal summary must say "handed off"
+7g/7h), or a failed override re-run (step 7e). Any other stop that does not
+reach Phase 3 — including step 7f's unparseable-`breakdown.py`-output stop
+and the secondary-confirmation `decompose-required` fallback below — is a
+`failure` too: this list fails closed, so a stop path added later defaults to
+`failure` rather than silently reporting `success`. Record `success` only
+when the phase continued into Phase 3, or on either of step 7f's deliberate
+delegation stops (the decompose-and-handoff path, and the `--epic`
+stop-after-created branch), where Phase 2 itself completed correctly even
+though this run's overall work is now delegated elsewhere. The terminal
+summary must say "handed off"
 explicitly on the handoff path rather than implying this run finished the
 ticket directly. Skip
 `record-artifact-hash` if `.context/implementation-plan.md` does not exist
