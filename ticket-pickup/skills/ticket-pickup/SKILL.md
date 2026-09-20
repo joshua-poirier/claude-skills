@@ -731,22 +731,24 @@ reaching Phase 3: `integrity-violation`, any step 7a/7b/7c fall-back-to-stop
 `decide()` result), either step 7f idempotency-guard stop (`GH_VIEW_FAILED`
 or `ALREADY_DECOMPOSED`), a partial-failure or failed decompose (step
 7g/7h), or a failed override re-run (step 7e). Any other stop that does not
-reach Phase 3 — including step 7f's unparseable-`breakdown.py`-output stop
-and the secondary-confirmation `decompose-required` fallback below — is a
-`failure` too: this list fails closed, so a stop path added later defaults to
+reach Phase 3, apart from the two delegation stops named next — including
+step 7f's unparseable-`breakdown.py`-output stop and the
+secondary-confirmation `decompose-required` fallback below — is a `failure`
+too: this list fails closed, so a stop path added later defaults to
 `failure` rather than silently reporting `success`. Record `success` only
 when the phase continued into Phase 3, or on either of step 7f's deliberate
 delegation stops (the decompose-and-handoff path, and the `--epic`
 stop-after-created branch), where Phase 2 itself completed correctly even
 though this run's overall work is now delegated elsewhere. The terminal
-summary must say "handed off"
-explicitly on the handoff path rather than implying this run finished the
-ticket directly. Skip
-`record-artifact-hash` if `.context/implementation-plan.md` does not exist
-(a `decompose-required`-derived stop before any plan file existed is no
-longer reachable now that this outcome resolves itself, but the
-`integrity-violation` stop can still occur before Phase 1 even runs to
-completion in rare cases, so this guard is retained).
+summary must say "handed off" explicitly on the handoff path — and must NOT
+on the `--epic` stop-after-created branch, which deliberately does not hand
+off — rather than implying this run finished the ticket directly. Skip
+`record-artifact-hash` if `.context/implementation-plan.md` does not exist.
+Step 3 always writes the plan before step 6 invokes the plan review, so no
+step 7 path can now reach this point without one; the guard is retained for
+the `integrity-violation` stop, where a rogue agent has mutated the working
+tree and may have removed the plan file itself — which is precisely what
+that guard detects.
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
@@ -2059,8 +2061,13 @@ Phases:
 Step 7f's other stop-before-Phase-3 branch — the `--epic` stop-after-created
 case, which creates the sub-issues but deliberately does not hand off — also
 never reaches Phases 3-6, so it must not print the full block above either.
-Print the same variant with its last two lines replaced by:
+Print the same variant with its heading line and its last two lines replaced
+by — the heading included, because "handed off" is exactly what did NOT
+happen on this branch:
 
+```
+Ticket pickup stopped — decomposed, not handed off.
+```
 ```
   Phase 2 — plan written, reviewed, and decomposed; no handoff (this run is an /epic-pickup node)
   Phases 3-6 — not run by this invocation; re-plan epic #<epic> to pick up the new sub-issues
