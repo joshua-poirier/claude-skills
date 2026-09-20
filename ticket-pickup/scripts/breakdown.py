@@ -252,7 +252,12 @@ def decompose(
             if prev_number is not None
             else "Blocked By: none"
         )
-        body = f"{section.rstrip()}\n\n{blocked_by_line}\n"
+        # Blocked-By goes FIRST, ahead of the plan prose, because dag.py's
+        # parse_blocked_by() uses _BLOCKED_BY_RE.search() and therefore takes
+        # the LEFTMOST "Blocked by:" line in the body. Putting the generated
+        # line first makes it the one dag.py finds even when the plan's own
+        # prose carries a "Blocked by:" line of its own. Do not reorder.
+        body = f"{blocked_by_line}\n\n{section.rstrip()}\n"
         title = f"T{i} — {_task_desc(task)}"
         print(f"creating issue for task {i}/{len(tasks)}: {title}", file=sys.stderr)
         try:

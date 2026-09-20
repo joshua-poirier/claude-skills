@@ -654,3 +654,95 @@ def test_main_reports_created_issues_when_checklist_json_malformed(
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
     ]
     assert "checklist append failed" in result["error"]
+
+
+def _load_dag():
+    """Import epic-pickup's dag.py so the format contract is asserted against
+    its REAL parsers, not a literal string we also wrote. breakdown.py
+    duplicates dag.py's parsing assumptions by design (see its docstrings);
+    string-equality assertions cannot catch a drift in those assumptions --
+    that is exactly how the Blocked-By shadowing bug got in."""
+    import importlib.util
+
+    repo_root = pathlib.Path(__file__).resolve().parents[3]
+    dag_path = repo_root / "epic-pickup" / "scripts" / "dag.py"
+    spec = importlib.util.spec_from_file_location("_dag_for_test", dag_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_decompose_bodies_round_trip_through_dag_parse_blocked_by(tmp_path):
+    dag = _load_dag()
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            "https://github.com/acme/repo/issues/11\n",
+        ]
+    )
+    decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    first_body = (tmp_path / "issue-body-1.md").read_text()
+    second_body = (tmp_path / "issue-body-2.md").read_text()
+    assert dag.parse_blocked_by(first_body) == []
+    assert dag.parse_blocked_by(second_body) == [10]
+
+
+def test_blocked_by_line_is_not_shadowed_by_prose_in_the_plan_section(tmp_path):
+    """dag.py's parse_blocked_by() uses .search(), which takes the LEFTMOST
+    match. A plan section carrying its own 'Blocked By:' line (the idiomatic
+    dependency convention in this repo -- real ticket bodies end with one)
+    must not shadow the generated chain line."""
+    dag = _load_dag()
+    plan = (
+        "# Some Plan\n\n### Task 1: First Component\n\nBody of task 1.\n\n"
+        "### Task 2: Second Component\n\nBody of task 2.\n\nBlocked By: #999\n"
+    )
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            "https://github.com/acme/repo/issues/11\n",
+        ]
+    )
+    decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=plan,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    second_body = (tmp_path / "issue-body-2.md").read_text()
+    assert "Blocked By: #999" in second_body
+    assert dag.parse_blocked_by(second_body) == [10]
+
+
+def test_checklist_line_round_trips_through_dag_parse_children():
+    dag = _load_dag()
+    issue = {"number": 42, "url": "https://github.com/acme/repo/issues/42"}
+    task = {"task": "Task 1: First Component", "estimated_loc": 100, "files": []}
+    line = build_checklist_line(issue, task, 1)
+    children = dag.parse_children(f"Some epic body.\n\n{line}\n")
+    assert len(children) == 1
+    assert children[0].number == 42
+    assert children[0].label == "T1"
+
+
+def test_decompose_rejects_malformed_task_string_without_creating_anything(tmp_path):
+    run_shell = _fake_run_shell([])
+    result = decompose(
+        tasks=[{"task": "First Component", "estimated_loc": 100, "files": []}],
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == []
+    assert run_shell.calls == []
+    assert "could not parse task number" in result["error"]
