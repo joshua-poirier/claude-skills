@@ -1,0 +1,61 @@
+{
+  "schema_version": "1",
+  "run_id": "20260920T061045",
+  "ts": "2026-09-20T06:25:52Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-clean",
+  "tokens": null,
+  "detail": {
+    "base_ref": "467-breakdown-issue-creation-chaining-checklist",
+    "head_sha": "b88e3e68b2eb0a15b54428761159bf90d4d1f39e",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 4,
+    "issue_counts": {
+      "total": 6,
+      "open": 0,
+      "by_status": {
+        "accepted": 6,
+        "modified": 0,
+        "rejected": 0,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    }
+  }
+}
