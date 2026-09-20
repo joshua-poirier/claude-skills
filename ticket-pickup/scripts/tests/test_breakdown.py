@@ -330,6 +330,27 @@ def test_decompose_creates_issues_chained_in_plan_order(tmp_path):
     assert "Body of task 2." in second_body
 
 
+def test_decompose_reports_created_issues_when_file_write_raises_oserror(tmp_path):
+    """create_issue's os.makedirs/open calls can raise OSError, not just
+    RuntimeError. A pre-existing directory at the second body-file path makes
+    the second issue's `open(..., "w")` raise IsADirectoryError (an OSError
+    subclass) without any monkeypatching. decompose() must still report the
+    issue already created for task 1 rather than losing it to a too-narrow
+    except clause."""
+    (tmp_path / "issue-body-2.md").mkdir()
+    run_shell = _fake_run_shell(["https://github.com/acme/repo/issues/10\n"])
+    result = decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == [{"number": 10, "url": "https://github.com/acme/repo/issues/10"}]
+    assert "error" in result
+
+
 def test_decompose_stops_on_first_gh_failure_and_reports_created_so_far(tmp_path):
     run_shell = _fake_run_shell(
         [
@@ -358,12 +379,19 @@ def test_build_checklist_line_matches_dag_py_convention():
 
 
 def test_append_checklist_preserves_existing_body_and_appends_section(tmp_path):
-    run_shell = _fake_run_shell(
-        [
-            '{"body": "Existing ticket body.\\n"}',
-            "",
-        ]
-    )
+    """The body file lives in a TemporaryDirectory that's cleaned up before
+    append_checklist() returns, so the fake run_shell must capture the file's
+    contents at call time rather than the test reading it back afterward."""
+    captured: dict[str, str] = {}
+
+    def run_shell(cmd):
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return '{"body": "Existing ticket body.\\n"}'
+        assert cmd[:3] == ["gh", "issue", "edit"]
+        body_file = cmd[cmd.index("--body-file") + 1]
+        captured["body"] = pathlib.Path(body_file).read_text()
+        return ""
+
     issues = [
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
@@ -375,12 +403,7 @@ def test_append_checklist_preserves_existing_body_and_appends_section(tmp_path):
         tasks=_DECOMPOSE_TASKS,
         run_shell=run_shell,
     )
-    edit_cmd = run_shell.calls[1]
-    assert edit_cmd[:3] == ["gh", "issue", "edit"]
-    body_file = edit_cmd[edit_cmd.index("--body-file") + 1]
-    import pathlib as _pathlib
-
-    new_body = _pathlib.Path(body_file).read_text()
+    new_body = captured["body"]
     assert "Existing ticket body." in new_body
     assert "- [ ] #10 T1 First Component" in new_body
     assert "- [ ] #11 T2 Second Component" in new_body
@@ -505,3 +528,44 @@ def test_main_reports_created_issues_when_append_checklist_fails(tmp_path, monke
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
     ]
     assert "rate limited" in result["error"]
+
+
+def test_main_reports_created_issues_when_checklist_json_malformed(
+    tmp_path, monkeypatch
+):
+    """append_checklist()'s json.loads(...)["body"] can raise JSONDecodeError
+    on a malformed `gh issue view` response -- not a RuntimeError. main()'s
+    except clause around append_checklist() must catch that too, or the
+    already-created issues vanish into the generic never-crash backstop."""
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(_DECOMPOSE_PLAN)
+    run_shell = _fake_run_shell(
+        [
+            "https://github.com/acme/repo/issues/10\n",
+            "https://github.com/acme/repo/issues/11\n",
+            "not valid json",
+        ]
+    )
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": _DECOMPOSE_TASKS,
+            "threshold": 300,
+            "plan_path": str(plan_path),
+            "repo": "acme/repo",
+            "tmp_dir": str(tmp_path),
+            "ticket_number": 466,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    exit_code = breakdown.main([])
+    assert exit_code == 1
+    result = json.loads(captured.getvalue())
+    assert result["status"] == "partial-failure"
+    assert result["issues"] == [
+        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
+        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
+    ]
+    assert "checklist append failed" in result["error"]

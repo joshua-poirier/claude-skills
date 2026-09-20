@@ -17,6 +17,7 @@ import os
 import re
 import subprocess  # nosec B404
 import sys
+import tempfile
 from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
@@ -243,7 +244,10 @@ def decompose(
                 index=i,
                 run_shell=run_shell,
             )
-        except RuntimeError as exc:
+        except Exception as exc:  # noqa: BLE001 — any post-creation failure must
+            # still report issues already created on GitHub; an enumerated
+            # exception list is exactly what leaked create_issue's OSError
+            # (os.makedirs/open) before.
             return {"status": "partial-failure", "issues": created, "error": str(exc)}
         created.append(issue)
         prev_number = issue["number"]
@@ -285,25 +289,22 @@ def append_checklist(
         for i, (issue, task) in enumerate(zip(issues, tasks, strict=True), start=1)
     ]
     new_body = body.rstrip("\n") + "\n\n## Sub-issues\n" + "\n".join(lines) + "\n"
-    import tempfile
-
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".md", prefix="checklist-body-", delete=False
-    ) as f:
-        f.write(new_body)
-        body_path = f.name
-    run_shell(
-        [
-            "gh",
-            "issue",
-            "edit",
-            str(ticket_number),
-            "--repo",
-            repo,
-            "--body-file",
-            body_path,
-        ]
-    )
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        body_path = os.path.join(tmp_dir, "checklist-body.md")
+        with open(body_path, "w") as f:
+            f.write(new_body)
+        run_shell(
+            [
+                "gh",
+                "issue",
+                "edit",
+                str(ticket_number),
+                "--repo",
+                repo,
+                "--body-file",
+                body_path,
+            ]
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -345,7 +346,11 @@ def main(argv: list[str] | None = None) -> int:
                     tasks=tasks,
                     run_shell=_default_run_shell,
                 )
-            except RuntimeError as exc:
+            except Exception as exc:  # noqa: BLE001 — any post-decompose failure
+                # (e.g. json.JSONDecodeError/KeyError on malformed `gh issue
+                # view` output) must still surface the issues already
+                # created on GitHub rather than falling through to the
+                # generic backstop below, which has no `issues` key.
                 result = {
                     "status": "partial-failure",
                     "issues": result["issues"],
