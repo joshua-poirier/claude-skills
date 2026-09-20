@@ -458,26 +458,30 @@ This phase runs in the current session.
       `partial-failure` with zero issues created otherwise, so feeding it the
       printed LOC-descending order only works by coincidence when the largest
       task happens to already be Task 1. Step (d) below prints per-task LOC "in
-      task order", which also means this same ascending order.
+      ascending task order", which is this same ascending order.
 
       Validate while parsing: if any `### Split candidates` line does not match
       the documented format, if `estimated_loc` or `threshold` cannot be parsed
       as integers, or if the sum of parsed `estimated_loc` values does not equal
-      the block's own `Estimated LOC: <N>` total, do not proceed — fall back to
-      the pre-automation behavior in step (b): report the split candidates as
-      printed and stop, do not continue to Phase 3.
+      the block's own `Estimated LOC: <N>` total (hold it as
+      `<estimated_loc_total>`), do not proceed — fall back to the pre-automation
+      behavior in step (b): report the split candidates as printed and stop, do
+      not continue to Phase 3.
 
    b. Resolve `breakdown.py`'s absolute path the same way `classify_profile.py`
       resolves in Phase 2 step 4: `<base_dir>/../../scripts/breakdown.py`. Use
-      the Read tool to confirm it exists — if missing, this is a corrupted
+      the Read tool to confirm it exists. Hold the resolved absolute path as
+      `<breakdown_path>` and its containing directory as `<breakdown_dir>` for
+      the rest of this step — the same substitution treatment
+      `<run_state_path>` gets in Step 3. If missing, this is a corrupted
       install; fall back to the pre-automation behavior instead of guessing:
       report the split candidates as the old block did and stop here, do not
       continue to Phase 3.
 
    c. Determine the decision **without side effects** first, so it can be
-      printed before anything irreversible happens. `breakdown.py`'s `main()` is
-      atomic: on the decompose path it calls `decompose()` — real `gh issue
-      create` calls — before ever printing its result, so invoking `main()`
+      printed before anything irreversible happens. `breakdown.py`'s `main()`
+      offers no dry-run: on the decompose path it calls `decompose()` — real
+      `gh issue create` calls — before printing anything, so invoking `main()`
       itself cannot satisfy "print before doing anything else" below. Call the
       pure `decide()` function directly instead, via a `python3 -c` heredoc (the
       same pattern Step 6 of `adversarial-plan-review` uses for `gate.py`'s
@@ -493,6 +497,9 @@ This phase runs in the current session.
       {"tasks": <parsed tasks[], ascending, as JSON>, "threshold": <parsed threshold>}
       JSON
       ```
+      Run this at column 0 — the 6-space indent is this list item's markdown,
+      not part of the command; the `JSON` terminator must be unindented.
+
       Parse the single printed JSON line's `decision` (`"override"` or
       `"decompose"`).
 
@@ -504,7 +511,8 @@ This phase runs in the current session.
       "auto-overriding with --allow-large" when `decision` is `override`.
 
    e. **If `decision` is `override`:** re-invoke the plan review with the
-      override flag — the same re-run command Step 6's own gate block prints:
+      override flag — the same re-run command `adversarial-plan-review`'s own
+      Step 6 gate block prints:
       ```
       /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined> --allow-large
       ```
@@ -530,10 +538,22 @@ This phase runs in the current session.
       supported automatic resume). Check for a pre-existing sub-issues checklist
       before invoking anything:
       ```bash
-      gh issue view <ticket> --repo <github_repo> --json body --jq '.body' | grep -q '^## Sub-issues$' && echo ALREADY_DECOMPOSED
+      BODY="$(gh issue view <ticket> --repo <github_repo> --json body --jq '.body')" \
+        || echo GH_VIEW_FAILED
+      printf '%s\n' "$BODY" | grep -q '^## Sub-issues$' && echo ALREADY_DECOMPOSED
       ```
+      If `GH_VIEW_FAILED` was printed, stop here — an unverifiable guard is
+      treated as "already decomposed", never as "safe to create".
+
+      This detects a prior **fully successful** decompose only. A prior
+      partial-failure (step 7g) never reached `append_checklist()`, so it leaves
+      no checklist and this guard will not fire; 7g's manual-reconciliation
+      contract is the only protection in that case, and the operator is expected
+      to have honored it before re-running.
+
       If `ALREADY_DECOMPOSED` was printed, stop here — do not invoke
-      `breakdown.py`. Report:
+      `breakdown.py`. The step (d) line was already printed at this point; the
+      error below supersedes it. Report:
       ```
       Error: ticket #<ticket> already has a '## Sub-issues' checklist — refusing
       to re-invoke breakdown.py (re-running would create a duplicate issue set
@@ -548,12 +568,24 @@ This phase runs in the current session.
       {"tasks": <parsed tasks[], ascending, as JSON>, "threshold": <parsed threshold>, "plan_path": ".context/implementation-plan.md", "repo": "<github_repo>", "tmp_dir": ".context/runs/$RUN_ID", "ticket_number": <ticket>}
       JSON
       ```
+      Run this at column 0 — the 6-space indent is this list item's markdown,
+      not part of the command; the `JSON` terminator must be unindented.
+
       Parse the single printed JSON line as `result`.
 
-      **If `result` is `{"status": "created", "issues": [...]}`:** print each
-      created sub-issue's URL, then invoke `/epic-pickup --epic <ticket>` and
-      let it run to completion. Its outcome becomes this run's terminal outcome
-      — do NOT continue into this run's own Phase 3; ticket `<ticket>`'s scope
+      If `--epic` was passed to this `/ticket-pickup` invocation, this run is a
+      node inside an `/epic-pickup` stack, which confirms node success from
+      `run.json`'s `phase_state.phase6` and halts on anything else — a handoff
+      is invisible to it and would stop the stack. In that case do not hand off:
+      on a `{"status": "created", ...}` result, report the decompose decision
+      and the sub-issues that were created, and stop, so the operator can
+      re-plan the parent epic. The handoff sub-block below applies only when
+      `--epic` was NOT passed.
+
+      **If `result` is `{"status": "created", "issues": [...]}`** (and `--epic`
+      was not passed)**:** print each created sub-issue's URL, then invoke
+      `/epic-pickup --epic <ticket>` and let it run to completion. Its outcome
+      becomes this run's terminal outcome — do NOT continue into this run's own Phase 3; ticket `<ticket>`'s scope
       is now implemented via the epic-pickup chain, not by this
       `/ticket-pickup` invocation directly. Print, before invoking epic-pickup:
       ```
@@ -638,8 +670,8 @@ partial-failure or failed decompose (step 7g/7h), or at a failed override
 re-run (step 7e); `success` otherwise — including the decompose-and-handoff
 path (step 7f), since Phase 2 itself completed correctly even though this
 run's overall work is now delegated to `/epic-pickup`. The terminal summary
-must say "handed off" explicitly in that case (step 7f's print already does
-this) rather than implying this run finished the ticket directly. Skip
+must say "handed off" explicitly in that case rather than implying this run
+finished the ticket directly. Skip
 `record-artifact-hash` if `.context/implementation-plan.md` does not exist
 (a `decompose-required`-derived stop before any plan file existed is no
 longer reachable now that this outcome resolves itself, but the
@@ -652,6 +684,9 @@ completion in rare cases, so this guard is retained).
 ```
 Plan written and reviewed: .context/implementation-plan.md
 ```
+
+Skipped on the step 7f decompose-and-handoff path — that path prints its own
+decompose/handoff lines instead.
 
 ---
 
@@ -1936,6 +1971,19 @@ Improve-review (only when --improve-review; see Phase 6 output above for issue U
   Context builder          — written | failed
   Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
   Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
+```
+
+On the Phase 2 step 7f decompose-and-handoff path this run never reaches
+Phases 3-6 — print this instead of the block above:
+
+```
+Ticket pickup handed off.
+
+Ticket:  #<ticket> — auto-decomposed into <N> sub-issue(s)
+Phases:
+  Phase 1 — tickets read
+  Phase 2 — plan written, reviewed, and decomposed → handed off to /epic-pickup --epic <ticket>
+  Phases 3-6 — not run by this invocation; see /epic-pickup's own terminal summary
 ```
 
 The `Loop review:` line's four values (`<tier>`, `<trigger>`, `<rounds>`,
