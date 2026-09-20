@@ -427,16 +427,158 @@ This phase runs in the current session.
 
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
    session, so you read its output directly. If it printed a
-   `## Change-Size Gate — decompose-required` block, **stop here**, regardless
-   of what the record check below returns. The Step 6 change-size gate halted
-   the run **before any reviewer ran**, so the plan is entirely unreviewed. Do
-   NOT continue to Phase 3. Report the split candidates the skill printed, so
-   the ticket can be split into smaller tickets. Reaching this block means
-   `--allow-large` was not passed to this `/ticket-pickup` invocation (had it
-   been, Step 6 above would have cascaded it into `/adversarial-plan-review`
-   and the gate would not have fired). Re-running `/ticket-pickup` with
-   `--allow-large` added reviews the oversized plan as-is, but that is the
-   user's call — do not add the flag yourself.
+   `## Change-Size Gate — decompose-required` block, resolve it automatically
+   via `breakdown.py` (T1 #466, T2 #467) rather than stopping — this human
+   checkpoint has been automated by epic #465; the decision and its reasoning
+   are always printed before proceeding, so this is removing a checkpoint, not
+   silencing one. Reaching this block means `--allow-large` was not passed to
+   this `/ticket-pickup` invocation (had it been, Step 6 above would have
+   cascaded it into `/adversarial-plan-review` and the gate would not have
+   fired) — this branch is what now runs in that case, instead of stopping.
+
+   a. Parse the block's `### Split candidates` lines into `tasks[]`. Each line
+      has the form `- <task> — ~<estimated_loc> LOC (<file1>, <file2>, ...)`;
+      extract `task` verbatim (e.g. `Task 3: ...`), `estimated_loc` as an
+      integer, and `files` as the comma-separated list inside the parens, split
+      and trimmed. Parse `threshold` from the block's own
+      `Estimated LOC: <N> ≥ threshold <threshold>` line rather than hardcoding
+      `300` — `gate.py`'s default is the single source of truth and this line
+      already carries whatever value produced this gate. This printed block is
+      the only place this data exists: the durable run-metrics log
+      (`adversarial-plan-review-log/<run_id>.json`) is metrics-only and does not
+      persist the per-task breakdown (confirmed against
+      `adversarial-plan-review/references/output-schema.md` §6).
+
+      The block is printed sorted by `estimated_loc` descending, largest first
+      (`output-schema.md` §7: "the controller prints `tasks` sorted by
+      `estimated_loc` descending"). Immediately after parsing, re-sort `tasks[]`
+      **ascending** by the integer in each `Task <N>:` prefix before it is used
+      anywhere below — `breakdown.py`'s `decompose()` validates that
+      `tasks[i-1]` is literally `Task i` for every `i` and returns
+      `partial-failure` with zero issues created otherwise, so feeding it the
+      printed LOC-descending order only works by coincidence when the largest
+      task happens to already be Task 1. Step (d) below prints per-task LOC "in
+      task order", which also means this same ascending order.
+
+      Validate while parsing: if any `### Split candidates` line does not match
+      the documented format, if `estimated_loc` or `threshold` cannot be parsed
+      as integers, or if the sum of parsed `estimated_loc` values does not equal
+      the block's own `Estimated LOC: <N>` total, do not proceed — fall back to
+      the pre-automation behavior in step (b): report the split candidates as
+      printed and stop, do not continue to Phase 3.
+
+   b. Resolve `breakdown.py`'s absolute path the same way `classify_profile.py`
+      resolves in Phase 2 step 4: `<base_dir>/../../scripts/breakdown.py`. Use
+      the Read tool to confirm it exists — if missing, this is a corrupted
+      install; fall back to the pre-automation behavior instead of guessing:
+      report the split candidates as the old block did and stop here, do not
+      continue to Phase 3.
+
+   c. Determine the decision **without side effects** first, so it can be
+      printed before anything irreversible happens. `breakdown.py`'s `main()` is
+      atomic: on the decompose path it calls `decompose()` — real `gh issue
+      create` calls — before ever printing its result, so invoking `main()`
+      itself cannot satisfy "print before doing anything else" below. Call the
+      pure `decide()` function directly instead, via a `python3 -c` heredoc (the
+      same pattern Step 6 of `adversarial-plan-review` uses for `gate.py`'s
+      `evaluate_gate`):
+      ```bash
+      python3 -c "
+      import json, sys
+      sys.path.insert(0, '<breakdown_dir>')
+      from breakdown import decide
+      params = json.loads(sys.stdin.read())
+      print(json.dumps({'decision': decide(params['tasks'], params['threshold'])}))
+      " <<'JSON'
+      {"tasks": <parsed tasks[], ascending, as JSON>, "threshold": <parsed threshold>}
+      JSON
+      ```
+      Parse the single printed JSON line's `decision` (`"override"` or
+      `"decompose"`).
+
+   d. Print the decision and its reasoning before doing anything else:
+      ```
+      Change-size gate: <estimated_loc_total> LOC across <N> task(s) (<per-task estimated_loc, slash-joined in ascending task order>) — <auto-splitting into sub-issues|auto-overriding with --allow-large>.
+      ```
+      Use "auto-splitting into sub-issues" when `decision` is `decompose`; use
+      "auto-overriding with --allow-large" when `decision` is `override`.
+
+   e. **If `decision` is `override`:** re-invoke the plan review with the
+      override flag — the same re-run command Step 6's own gate block prints:
+      ```
+      /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined> --allow-large
+      ```
+      Apply this SAME step 7 (Primary signal / Secondary confirmation) logic to
+      THAT invocation's output. `allow_large=true` makes the size gate itself
+      unreachable this time (`evaluate_gate` always returns `gated=false` when
+      `allow_large` is true — see `adversarial-plan-review/scripts/gate.py`), so
+      only the integrity-violation stop and the normal
+      revised/no-findings/dry-run continue-paths are live on this second pass.
+      If it passes, continue into Phase 3 exactly as the non-gated path already
+      does. If the re-run itself fails (integrity-violation, or somehow gates
+      again — should not happen with `allow_large=true`, but do not assume),
+      stop here the same way the first pass would have; record this phase as a
+      failure (see the run-state update below). No further breakdown.py
+      invocation is needed for this branch — `decide()` already told us the
+      outcome and nothing was created.
+
+   f. **If `decision` is `decompose`:** first, an idempotency guard — if step 7
+      runs twice for the same ticket (a manual re-run, or a retried
+      `/ticket-pickup` invocation), re-invoking `breakdown.py` would restart
+      issue numbering at task 1 and create a duplicate set with a broken
+      `Blocked By:` chain (per `decompose()`'s own docstring, there is no
+      supported automatic resume). Check for a pre-existing sub-issues checklist
+      before invoking anything:
+      ```bash
+      gh issue view <ticket> --repo <github_repo> --json body --jq '.body' | grep -q '^## Sub-issues$' && echo ALREADY_DECOMPOSED
+      ```
+      If `ALREADY_DECOMPOSED` was printed, stop here — do not invoke
+      `breakdown.py`. Report:
+      ```
+      Error: ticket #<ticket> already has a '## Sub-issues' checklist — refusing
+      to re-invoke breakdown.py (re-running would create a duplicate issue set
+      with a broken Blocked By: chain). Reconcile manually.
+      ```
+      Otherwise, invoke `breakdown.py`'s full pipeline to actually create the
+      sub-issues, passing the parsed data plus this run's already-known context
+      via stdin JSON — never interpolated into a command line, since task/file
+      text can carry shell metacharacters:
+      ```bash
+      python3 <breakdown_path> <<'JSON'
+      {"tasks": <parsed tasks[], ascending, as JSON>, "threshold": <parsed threshold>, "plan_path": ".context/implementation-plan.md", "repo": "<github_repo>", "tmp_dir": ".context/runs/$RUN_ID", "ticket_number": <ticket>}
+      JSON
+      ```
+      Parse the single printed JSON line as `result`.
+
+      **If `result` is `{"status": "created", "issues": [...]}`:** print each
+      created sub-issue's URL, then invoke `/epic-pickup --epic <ticket>` and
+      let it run to completion. Its outcome becomes this run's terminal outcome
+      — do NOT continue into this run's own Phase 3; ticket `<ticket>`'s scope
+      is now implemented via the epic-pickup chain, not by this
+      `/ticket-pickup` invocation directly. Print, before invoking epic-pickup:
+      ```
+      Ticket #<ticket> auto-decomposed into <N> sub-issue(s): <issue URLs, comma-separated>.
+      Handing off to /epic-pickup --epic <ticket> — see its own terminal summary for the outcome.
+      ```
+
+   g. **If `result` is `{"status": "partial-failure", "issues": [...], "error": "..."}`:**
+      stop here — do not invoke epic-pickup against an incomplete sub-issue set,
+      and do not retry automatically (per `breakdown.py`'s own `decompose()`
+      docstring, there is no supported automatic resume: re-invoking risks
+      duplicate issues with a broken `Blocked By:` chain). Report exactly what
+      was returned:
+      ```
+      Error: breakdown.py could not fully decompose ticket #<ticket>.
+      Issues already created: <issue URLs, or "none" if `issues` is empty>
+      <error>
+      Manually reconcile the issues above (they exist on GitHub) before retrying.
+      ```
+
+   h. **If `result` is `{"status": "failed", "error": "..."}`** (breakdown.py's
+      own never-crash backstop — a crash before `decompose()` ran, e.g. an
+      unreadable `plan_path` or a payload-construction bug in step (f) above):
+      stop and report the error verbatim. Nothing was created in this case, so
+      no reconciliation note is needed.
 
    If it instead printed an `Error: working-tree integrity violation after
    dispatching <agent-name>.` block, **stop here** too, for a different
@@ -457,7 +599,15 @@ This phase runs in the current session.
    jq -r '.outcome' "adversarial-plan-review-log/$(jq -r '.run_id' .adversarial-plan-review/run.json).json"
    ```
 
-   - `decompose-required` — as above: stop, do not continue to Phase 3.
+   - `decompose-required` — the per-task `### Split candidates` breakdown this
+     outcome needs to auto-resolve (step 7's paragraph above) is NOT
+     recoverable from this durable record; it only exists in the block that
+     was printed directly to this session (the primary signal). This bullet
+     is reached only if that primary-signal detection was somehow bypassed —
+     the normal case handles `decompose-required` directly, above, and never
+     falls through to here for this outcome. In that fallback case, do not
+     guess at a decomposition: report that the plan gated and stop, do not
+     continue to Phase 3 — the pre-automation behavior.
    - `integrity-violation` — as above: stop, do not continue to Phase 3.
    - `revised` — the plan-reviser updated `.context/implementation-plan.md` in
      place. `no-findings` / `dry-run` — the plan was reviewed but left
@@ -483,10 +633,18 @@ python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" 
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
 
-Status is `failure` if the phase stopped at `decompose-required` or
-`integrity-violation` (Phase 3 is never reached); `success` otherwise. Skip
+Status is `failure` if the phase stopped at `integrity-violation`, at a
+partial-failure or failed decompose (step 7g/7h), or at a failed override
+re-run (step 7e); `success` otherwise — including the decompose-and-handoff
+path (step 7f), since Phase 2 itself completed correctly even though this
+run's overall work is now delegated to `/epic-pickup`. The terminal summary
+must say "handed off" explicitly in that case (step 7f's print already does
+this) rather than implying this run finished the ticket directly. Skip
 `record-artifact-hash` if `.context/implementation-plan.md` does not exist
-(the decompose-required path can be reached before any plan file is written).
+(a `decompose-required`-derived stop before any plan file existed is no
+longer reachable now that this outcome resolves itself, but the
+`integrity-violation` stop can still occur before Phase 1 even runs to
+completion in rare cases, so this guard is retained).
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
