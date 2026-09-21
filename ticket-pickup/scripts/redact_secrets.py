@@ -1,0 +1,102 @@
+"""Secret redaction for untrusted, externally-authored text.
+
+Used by /ticket-pickup's Phase 6 self-improvement collation to scrub PR
+comments and reviews (untrusted, externally-authored) before they are
+transcribed into .context/self-improvement.md. Redacts well-known
+self-identifying credential formats (AWS keys, GitHub PATs, PEM/PGP key
+blocks, Slack/Stripe/npm/Google tokens, Bearer headers) and labeled
+key/value secrets (e.g. `token: abc123`, `"api_key": "sk-..."`)."""
+
+import argparse
+import pathlib
+import re
+import sys
+
+if sys.version_info < (3, 11):
+    print(
+        "redact_secrets: requires Python 3.11+ (atomic-group regex support)",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+# Bare, self-identifying tokens: safe to replace the whole match, no
+# surrounding quotes involved. Each covers one well-known credential format.
+WHOLE_MATCH_PATTERNS = [
+    r"A(?:KIA|SIA)[0-9A-Z]{16,}",  # AWS access key IDs: AKIA (long-term) and ASIA (STS temporary); open-ended so an abutted/longer run is fully consumed
+    r"gh[pousr]_[A-Za-z0-9]{36,}",  # classic GitHub PATs: ghp_/gho_/ghu_/ghs_/ghr_
+    r"github_pat_[A-Za-z0-9_]{20,}",  # GitHub fine-grained PATs
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",  # RSA/OpenSSH/generic PEM keys
+    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----",  # PGP key blocks (header ends in "BLOCK", not "KEY-----")
+    r"xox[baprs]-[A-Za-z0-9-]{10,}",  # Slack tokens
+    r"[sp]k_live_[A-Za-z0-9]{10,}",  # Stripe live secret/publishable keys
+    r"npm_[A-Za-z0-9]{30,}",  # npm access tokens
+    r"AIza[0-9A-Za-z_-]{35,}",  # Google API keys
+    r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",  # `Authorization: Bearer <token>` headers (space-separated, not colon/equals — handled here rather than in LABELED_VALUE_PATTERN below); includes `+`/`/` for the standard base64 alphabet, not just URL-safe base64; the digit lookahead requires the run to actually look like a token (real tokens/JWTs always contain digits) so plain slash-joined English phrases like "Bearer auth/authz" or "Bearer scheme/handshake" are not over-redacted
+]
+
+# Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside
+# free-form comment prose, or a JSON key/value pair like `"token": "..."`
+# where the key's own closing quote sits directly before the `:`/`=`).
+# The label group also tolerates a compound key where the keyword is a
+# PREFIX rather than the whole label -- e.g. `aws_secret_access_key`,
+# `SecretAccessKey`, `SECRET_KEY` -- via an underscore/hyphen-joined
+# continuation (`[_-][A-Za-z]+`) or an uppercase-led continuation
+# (`(?=[A-Z])(?>[A-Za-z]+)`, case-sensitive even though the rest of the
+# pattern is case-insensitive). Deliberately narrower than "any letters": a
+# bare lowercase continuation with no separator is NOT allowed, so ordinary
+# words that merely start with a keyword -- "secretary:", "tokenizer:",
+# "passwordless:" -- do NOT match and are left untouched; only an explicit
+# `_`/`-` separator or a capitalized continuation counts as "still part of
+# the label". The uppercase-led continuation uses an ATOMIC group
+# (`(?>...)`, requires Python 3.11+) rather than a plain `[A-Za-z]+`: a
+# plain (non-atomic) `[A-Za-z]+` here is vulnerable to catastrophic
+# backtracking (ReDoS) on a run of consecutive uppercase letters with no
+# reachable `:`/`=` after it, because the engine would otherwise try
+# exponentially many ways to re-partition the same run across repeated
+# iterations of the surrounding `*`. The atomic group commits to the
+# longest run in one shot with no backtracking, which also collapses the
+# outer repetition to effectively one iteration for this branch, closing
+# off the exponential blowup entirely (verified: linear time up to input
+# length 500+, versus multi-second hangs at length ~25 without it) -- this
+# matters because this script processes untrusted, externally-authored PR
+# comment/review text (and plan excerpts), so an adversarial or accidental
+# long uppercase run is a realistic input shape. Captures the label,
+# separator (including any quote/backslash immediately before the
+# delimiter), and any optional surrounding quote/backslash around the value
+# in groups so only the secret value itself is replaced -- this keeps the
+# file valid JSON.
+LABELED_VALUE_PATTERN = re.compile(
+    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)([^\'",\s\\]{8,})(\\?[\'"]?)'
+)
+
+
+def redact(text: str) -> str:
+    for pattern in WHOLE_MATCH_PATTERNS:
+        text = re.sub(pattern, "[REDACTED]", text)
+    return LABELED_VALUE_PATTERN.sub(
+        lambda m: m.group(1) + m.group(2) + m.group(3) + "[REDACTED]" + m.group(5),
+        text,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="redact_secrets")
+    parser.add_argument(
+        "paths", nargs="*", help="File paths to redact in place"
+    )
+    args = parser.parse_args(argv)
+
+    failed = False
+    for path in args.paths:
+        p = pathlib.Path(path)
+        try:
+            p.write_text(redact(p.read_text()))
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"redact_secrets: skipping {path}: {exc}", file=sys.stderr)
+            failed = True
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
