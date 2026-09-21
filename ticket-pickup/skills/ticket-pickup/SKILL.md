@@ -1335,7 +1335,11 @@ Run exactly TWO fetches, in this order, and do not retry either one:
 
 Redirect both fetches' raw JSON to temp files and build every section below
 from those temp files using jq and shell redirection — do not manually
-retype, paraphrase, or reformat any JSON by hand. For example:
+retype, paraphrase, or reformat any JSON by hand. Clear the temp paths first
+— a shell redirect follows a pre-existing symlink, so raw unredacted PR JSON
+would land at the symlink's target before the redaction step below can refuse
+it. For example:
+  rm -f /tmp/si-pr.json /tmp/si-inline.json
   gh pr view --json number,url,comments,reviews > /tmp/si-pr.json
   gh api --paginate repos/{owner}/{repo}/pulls/$(jq -r .number /tmp/si-pr.json)/comments \
     > /tmp/si-inline.json
