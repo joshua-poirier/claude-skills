@@ -1,0 +1,202 @@
+import json
+
+import recurrence
+from recurrence import MARKER, count_recurrences, decide_action
+
+
+def test_count_recurrences_counts_only_marked_comments() -> None:
+    bodies = [
+        "just a regular comment",
+        f"{MARKER}\nRecurrence detected.\n- PR: https://x/1",
+        f"{MARKER}\nRecurrence detected.\n- PR: https://x/2",
+    ]
+    assert count_recurrences(bodies) == 2
+
+
+def test_count_recurrences_empty_list_is_zero() -> None:
+    assert count_recurrences([]) == 0
+
+
+def test_open_issue_first_recurrence_is_none() -> None:
+    assert decide_action(new_count=1, is_closed=False, has_decline_label=False) == "none"
+
+
+def test_open_issue_second_recurrence_promotes_high() -> None:
+    assert (
+        decide_action(new_count=2, is_closed=False, has_decline_label=False)
+        == "promote-high"
+    )
+
+
+def test_open_issue_beyond_second_recurrence_stays_promote_high() -> None:
+    """No further escalation past high (no auto-promotion to critical, per
+    the ticket's explicit out-of-scope)."""
+    assert (
+        decide_action(new_count=5, is_closed=False, has_decline_label=False)
+        == "promote-high"
+    )
+
+
+def test_closed_wontfix_first_recurrence_stays_closed() -> None:
+    assert decide_action(new_count=1, is_closed=True, has_decline_label=True) == "none"
+
+
+def test_closed_duplicate_second_recurrence_reopens_at_medium() -> None:
+    assert (
+        decide_action(new_count=2, is_closed=True, has_decline_label=True)
+        == "reopen-medium"
+    )
+
+
+def test_closed_without_decline_label_does_not_reopen() -> None:
+    """A closed issue that isn't wontfix/duplicate (e.g. closed as
+    completed) is out of scope for reopening — the ticket's reopen rule is
+    specific to the decline labels."""
+    assert decide_action(new_count=2, is_closed=True, has_decline_label=False) == "none"
+
+
+def test_build_comment_body_includes_marker_and_fields() -> None:
+    body = recurrence.build_comment_body(
+        pr_url="https://github.com/x/y/pull/1",
+        source_url="https://github.com/x/y/pull/1#comment-1",
+        date="2026-09-20",
+    )
+    assert MARKER in body
+    assert "https://github.com/x/y/pull/1" in body
+    assert "https://github.com/x/y/pull/1#comment-1" in body
+    assert "2026-09-20" in body
+
+
+def test_record_recurrence_open_second_match_promotes(tmp_path) -> None:
+    calls = []
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "OPEN",
+                    "labels": [{"name": "priority: medium"}],
+                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                }
+            )
+        return ""
+
+    result = recurrence.record_recurrence(
+        issue=42,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert result == {"issue": 42, "recurrence_count": 2, "action": "promote-high"}
+    assert ["gh", "issue", "edit", "42", "--repo", "Lubricate-AI/claude-skills", "--remove-label", "priority: medium", "--add-label", "priority: high"] in calls
+
+
+def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> None:
+    def fake_run_shell(cmd: list[str]) -> str:
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "CLOSED",
+                    "labels": [{"name": "duplicate"}],
+                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                }
+            )
+        return ""
+
+    result = recurrence.record_recurrence(
+        issue=7,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert result == {"issue": 7, "recurrence_count": 2, "action": "reopen-medium"}
+
+
+def test_record_recurrence_open_critical_priority_swaps_correct_label(tmp_path) -> None:
+    """An open issue that's already priority: critical must not end up
+    wearing both priority: critical and priority: high."""
+    calls = []
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "OPEN",
+                    "labels": [{"name": "priority: critical"}],
+                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                }
+            )
+        return ""
+
+    recurrence.record_recurrence(
+        issue=43,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert ["gh", "issue", "edit", "43", "--repo", "Lubricate-AI/claude-skills", "--remove-label", "priority: critical", "--add-label", "priority: high"] in calls
+
+
+def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(tmp_path) -> None:
+    """A closed wontfix/duplicate issue that's already priority: low must
+    not reopen carrying both priority: low and priority: medium."""
+    calls = []
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "CLOSED",
+                    "labels": [{"name": "duplicate"}, {"name": "priority: low"}],
+                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                }
+            )
+        return ""
+
+    recurrence.record_recurrence(
+        issue=8,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert ["gh", "issue", "edit", "8", "--repo", "Lubricate-AI/claude-skills", "--remove-label", "priority: low", "--add-label", "priority: medium"] in calls
+
+
+def test_record_recurrence_closed_without_decline_label_makes_no_mutation_calls(tmp_path) -> None:
+    """Closed-as-completed (no wontfix/duplicate) must short-circuit before
+    posting a comment or editing any label — enforced in code, not just in
+    SKILL.md's branching prose."""
+    calls = []
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps({"state": "CLOSED", "labels": [], "comments": []})
+        return ""
+
+    result = recurrence.record_recurrence(
+        issue=9,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert result == {"issue": 9, "recurrence_count": 0, "action": "none"}
+    assert calls == [["gh", "issue", "view", "9", "--repo", "Lubricate-AI/claude-skills", "--json", "state,labels,comments"]]

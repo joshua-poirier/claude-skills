@@ -1,0 +1,175 @@
+"""Recurrence-comment counting and priority-promotion decision for
+ticket-pickup's --improve-review filing path (ticket #474).
+
+Counting recurrence comments and deciding whether to promote a label or
+reopen an issue is deterministic and must not be an LLM judgment call — the
+Opus sub-agent in SKILL.md's siblings 2a/2b calls `record` once it has
+already judged that a search hit is a genuine match. Mirrors loop_tier.py's
+shape: pure decision functions + a thin CLI, no state beyond the target
+GitHub issue itself."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable
+from typing import Any
+
+MARKER = "<!-- ticket-pickup:recurrence -->"
+PROMOTION_THRESHOLD = 2
+_SHELL_TIMEOUT_SECONDS = 30
+
+
+def count_recurrences(comment_bodies: list[str]) -> int:
+    return sum(1 for b in comment_bodies if MARKER in b)
+
+
+def decide_action(*, new_count: int, is_closed: bool, has_decline_label: bool) -> str:
+    """Closed wontfix/duplicate: stays closed on the first recurrence,
+    reopens at priority: medium on the second (one recurrence after a
+    decline is noise; two means the triage call was wrong) — deliberately
+    medium, not high, since reopening is a re-triage, not a promotion.
+    Otherwise (open issues): promote medium -> high once 2 recurrence
+    comments exist. Never promotes past high — auto-promotion to critical
+    is a human call (ticket's explicit out-of-scope)."""
+    if is_closed:
+        if not has_decline_label:
+            return "none"
+        return "reopen-medium" if new_count >= PROMOTION_THRESHOLD else "none"
+    return "promote-high" if new_count >= PROMOTION_THRESHOLD else "none"
+
+
+def build_comment_body(*, pr_url: str, source_url: str, date: str) -> str:
+    return (
+        f"{MARKER}\n"
+        "Recurrence detected by `/ticket-pickup --improve-review`.\n"
+        f"- PR: {pr_url}\n"
+        f"- Source: {source_url}\n"
+        f"- Date: {date}"
+    )
+
+
+def _default_run_shell(cmd: list[str]) -> str:
+    """Mirrors breakdown.py's _default_run_shell (same timeout/env/raise
+    contract) — duplicated rather than imported for the same reason
+    breakdown.py duplicates dag.py's: no cross-script import convention in
+    this scripts tree."""
+    import subprocess  # nosec B404
+
+    try:
+        result = subprocess.run(  # nosec B603 B607
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=_SHELL_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Command {cmd} could not be run: {exc}") from exc
+    if result.returncode != 0:
+        raise RuntimeError(f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}")
+    return result.stdout
+
+
+def record_recurrence(
+    *,
+    issue: int,
+    repo: str,
+    pr_url: str,
+    source_url: str,
+    date: str,
+    tmp_dir: str,
+    run_shell: Callable[[list[str]], str] = _default_run_shell,
+) -> dict[str, Any]:
+    """Fetch current issue state, post the recurrence comment, and apply
+    whatever label/reopen action decide_action() returns. Body goes via
+    --body-file (never inline -{body}) even though this script constructs
+    the body itself, not the LLM — pr_url/source_url originate from the
+    sub-agent's own PR/comment context and are not guaranteed shell-safe.
+
+    # ponytail: read-modify-write against live GitHub state with no
+    # locking — assumes sequential --improve-review runs against a given
+    # issue. Two concurrent runs touching the same issue close together
+    # could both read the same pre-existing comment count and double-post
+    # or double-promote. Upgrade path if that ever matters: an
+    # optimistic-concurrency check (re-fetch and compare comment count
+    # immediately before mutating) rather than a lock."""
+    raw = run_shell(["gh", "issue", "view", str(issue), "--repo", repo, "--json", "state,labels,comments"])
+    data = json.loads(raw)
+    bodies = [c["body"] for c in data.get("comments", [])]
+    labels = {label_obj["name"] for label_obj in data.get("labels", [])}
+    is_closed = data["state"] == "CLOSED"
+    has_decline_label = bool(labels & {"wontfix", "duplicate"})
+    # Whichever priority label the issue actually carries today — swapped
+    # out below instead of a hardcoded "priority: medium", so an issue that
+    # is already priority: critical/low doesn't end up wearing two priority
+    # labels at once.
+    current_priority = next((label for label in labels if label.startswith("priority: ")), None)
+
+    if is_closed and not has_decline_label:
+        # Closed-as-completed (or any other closed reason) is out of scope
+        # for both promotion and reopening — enforced here, not just in the
+        # SKILL.md prose, so a misread of the branching there can't reach
+        # this far.
+        return {"issue": issue, "recurrence_count": count_recurrences(bodies), "action": "none"}
+
+    new_count = count_recurrences(bodies) + 1
+    action = decide_action(new_count=new_count, is_closed=is_closed, has_decline_label=has_decline_label)
+
+    os.makedirs(tmp_dir, exist_ok=True)
+    comment_path = os.path.join(tmp_dir, f"recurrence-comment-{issue}.md")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(comment_path, flags, 0o600), "w", encoding="utf-8") as f:
+        f.write(build_comment_body(pr_url=pr_url, source_url=source_url, date=date))
+    run_shell(["gh", "issue", "comment", str(issue), "--repo", repo, "--body-file", comment_path])
+
+    if action == "promote-high":
+        cmd = ["gh", "issue", "edit", str(issue), "--repo", repo]
+        if current_priority and current_priority != "priority: high":
+            cmd += ["--remove-label", current_priority]
+        run_shell(cmd + ["--add-label", "priority: high"])
+    elif action == "reopen-medium":
+        cmd = ["gh", "issue", "edit", str(issue), "--repo", repo]
+        if current_priority and current_priority != "priority: medium":
+            cmd += ["--remove-label", current_priority]
+        run_shell(cmd + ["--add-label", "priority: medium"])
+        run_shell(["gh", "issue", "reopen", str(issue), "--repo", repo])
+
+    return {"issue": issue, "recurrence_count": new_count, "action": action}
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="recurrence")
+    p = parser.add_argument
+    p("--issue", required=True, type=int)
+    p("--repo", required=True)
+    p("--pr-url", required=True)
+    p("--source-url", required=True)
+    p("--date", required=True)
+    p("--tmp-dir", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        result = record_recurrence(
+            issue=args.issue,
+            repo=args.repo,
+            pr_url=args.pr_url,
+            source_url=args.source_url,
+            date=args.date,
+            tmp_dir=args.tmp_dir,
+        )
+        print(json.dumps(result))
+        return 0
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors loop_tier.main
+        print(json.dumps({"status": "failed", "error": f"{type(exc).__name__}: {exc}"}))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
