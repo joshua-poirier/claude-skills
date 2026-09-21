@@ -1,7 +1,8 @@
 import json
 
+import pytest
 import recurrence
-from recurrence import MARKER, count_recurrences, decide_action
+from recurrence import MARKER, count_recurrences, decide_action, own_comment_bodies
 
 
 def test_count_recurrences_counts_only_marked_comments() -> None:
@@ -57,6 +58,31 @@ def test_closed_without_decline_label_does_not_reopen() -> None:
     assert decide_action(new_count=2, is_closed=True, has_decline_label=False) == "none"
 
 
+def test_own_comment_bodies_filters_by_author_login() -> None:
+    comments = [
+        {"body": f"{MARKER}\nfrom the bot", "author": {"login": "ticket-pickup-bot"}},
+        {
+            "body": f"{MARKER}\nspoofed by a third party",
+            "author": {"login": "some-rando"},
+        },
+    ]
+    assert own_comment_bodies(comments, "ticket-pickup-bot") == [
+        f"{MARKER}\nfrom the bot"
+    ]
+
+
+def test_own_comment_bodies_missing_author_is_excluded() -> None:
+    comments = [{"body": f"{MARKER}\nno author field at all"}]
+    assert own_comment_bodies(comments, "ticket-pickup-bot") == []
+
+
+def test_own_comment_bodies_null_author_is_excluded() -> None:
+    """GitHub returns author: null (not a missing key) for comments from
+    deleted/removed accounts."""
+    comments = [{"body": f"{MARKER}\ndeleted account", "author": None}]
+    assert own_comment_bodies(comments, "ticket-pickup-bot") == []
+
+
 def test_build_comment_body_includes_marker_and_fields() -> None:
     body = recurrence.build_comment_body(
         pr_url="https://github.com/x/y/pull/1",
@@ -79,9 +105,16 @@ def test_record_recurrence_open_second_match_promotes(tmp_path) -> None:
                 {
                     "state": "OPEN",
                     "labels": [{"name": "priority: medium"}],
-                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                    "comments": [
+                        {
+                            "body": f"{MARKER}\nfirst recurrence",
+                            "author": {"login": "ticket-pickup-bot"},
+                        }
+                    ],
                 }
             )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
         return ""
 
     result = recurrence.record_recurrence(
@@ -108,6 +141,45 @@ def test_record_recurrence_open_second_match_promotes(tmp_path) -> None:
     ] in calls
 
 
+def test_record_recurrence_spoofed_comment_does_not_count(tmp_path) -> None:
+    """A marker-containing comment authored by someone other than the tool's
+    own gh identity must not count toward recurrence — otherwise a
+    third-party commenter on a public issue tracker could spoof a promotion
+    or reopen by copying the marker text into their own comment."""
+    calls = []
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "OPEN",
+                    "labels": [{"name": "priority: medium"}],
+                    "comments": [
+                        {
+                            "body": f"{MARKER}\nspoofed by a third party",
+                            "author": {"login": "some-rando"},
+                        }
+                    ],
+                }
+            )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
+        return ""
+
+    result = recurrence.record_recurrence(
+        issue=44,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert result == {"issue": 44, "recurrence_count": 1, "action": "none"}
+    assert not any(c[:3] == ["gh", "issue", "edit"] for c in calls)
+
+
 def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> None:
     def fake_run_shell(cmd: list[str]) -> str:
         if cmd[:3] == ["gh", "issue", "view"]:
@@ -115,9 +187,16 @@ def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> No
                 {
                     "state": "CLOSED",
                     "labels": [{"name": "duplicate"}],
-                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                    "comments": [
+                        {
+                            "body": f"{MARKER}\nfirst recurrence",
+                            "author": {"login": "ticket-pickup-bot"},
+                        }
+                    ],
                 }
             )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
         return ""
 
     result = recurrence.record_recurrence(
@@ -144,9 +223,16 @@ def test_record_recurrence_open_critical_priority_swaps_correct_label(tmp_path) 
                 {
                     "state": "OPEN",
                     "labels": [{"name": "priority: critical"}],
-                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                    "comments": [
+                        {
+                            "body": f"{MARKER}\nfirst recurrence",
+                            "author": {"login": "ticket-pickup-bot"},
+                        }
+                    ],
                 }
             )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
         return ""
 
     recurrence.record_recurrence(
@@ -186,9 +272,16 @@ def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(
                 {
                     "state": "CLOSED",
                     "labels": [{"name": "duplicate"}, {"name": "priority: low"}],
-                    "comments": [{"body": f"{MARKER}\nfirst recurrence"}],
+                    "comments": [
+                        {
+                            "body": f"{MARKER}\nfirst recurrence",
+                            "author": {"login": "ticket-pickup-bot"},
+                        }
+                    ],
                 }
             )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
         return ""
 
     recurrence.record_recurrence(
@@ -250,3 +343,38 @@ def test_record_recurrence_closed_without_decline_label_makes_no_mutation_calls(
             "state,labels,comments",
         ]
     ]
+
+
+def test_record_recurrence_refuses_to_write_through_a_symlink(tmp_path) -> None:
+    """A symlink pre-planted at the predictable comment-file path must not be
+    followed -- O_NOFOLLOW turns it into an OSError instead of truncating
+    whatever the link points at. Mirrors breakdown.py's identical guard and
+    its test_create_issue_refuses_to_write_through_a_symlink."""
+    target = tmp_path / "victim.txt"
+    target.write_text("do not clobber me")
+    (tmp_path / "recurrence-comment-10.md").symlink_to(target)
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "OPEN",
+                    "labels": [],
+                    "comments": [],
+                }
+            )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
+        return ""
+
+    with pytest.raises(OSError):
+        recurrence.record_recurrence(
+            issue=10,
+            repo="Lubricate-AI/claude-skills",
+            pr_url="https://github.com/x/y/pull/9",
+            source_url="https://github.com/x/y/pull/9#comment-1",
+            date="2026-09-20",
+            tmp_dir=str(tmp_path),
+            run_shell=fake_run_shell,
+        )
+    assert target.read_text() == "do not clobber me"

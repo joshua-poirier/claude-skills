@@ -1735,11 +1735,23 @@ undo, so recovery is manual — delete the recurrence comment (identified by
 the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
 change, and re-close the issue if `recurrence.py` reopened it.
 
-**Recurrence handling.** For an open or wontfix/duplicate-closed match, run:
+**Recurrence handling.** For an open or wontfix/duplicate-closed match, run
+`recurrence.py` (below), which posts the recurrence comment and applies
+whatever priority/reopen action is due. Both `--pr-url` and `--source-url`
+can carry externally-influenced content (e.g. a URL derived from PR/comment
+metadata), and this is a real bash command line you are about to execute —
+double-quoting alone does not stop
+`$(...)`/backtick command substitution or an embedded `"` from breaking out
+of the quoted argument. Do not interpolate either value directly. Instead,
+mirror the pattern already used for `--title`/`--body` above: use the Write
+tool — never a Bash `printf`/`echo` command — to write each value verbatim to
+`.context/recurrence-pr-url.txt` and `.context/recurrence-source-url.txt`,
+then pass each file's content via command substitution, which bash treats as
+opaque data with no further quote/metacharacter parsing of what it contains:
 ```bash
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
-  --pr-url <this run's PR URL> --source-url <link to the PR comment that surfaced this gap> \
+  --pr-url "$(cat .context/recurrence-pr-url.txt)" --source-url "$(cat .context/recurrence-source-url.txt)" \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
 ```
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path
@@ -2001,11 +2013,26 @@ undo, so recovery is manual — delete the recurrence comment (identified by
 the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
 change, and re-close the issue if `recurrence.py` reopened it.
 
-**Recurrence handling.** For an open or wontfix/duplicate-closed match, run:
+**Recurrence handling.** For an open or wontfix/duplicate-closed match, run
+`recurrence.py` (below), which posts the recurrence comment and applies
+whatever priority/reopen action is due. Both `--pr-url` and `--source-url`
+can carry externally-influenced content — `--source-url` here may be
+ledger/verdict JSON content or raw git-diff text,
+which is more likely than a plain URL to contain `$()`, backticks, or
+embedded quotes — and this is a real bash command line you are about to
+execute, so double-quoting alone does not stop command substitution or an
+embedded `"` from breaking out of the quoted argument. Do not interpolate
+either value directly. Instead, mirror the pattern already used for
+`--title`/`--body` above (and by sibling 2a's identical recurrence.py
+invocation): use the Write tool — never a Bash `printf`/`echo` command — to
+write each value verbatim to `.context/recurrence-pr-url.txt` and
+`.context/recurrence-source-url.txt`, then pass each file's content via
+command substitution, which bash treats as opaque data with no further
+quote/metacharacter parsing of what it contains:
 ```bash
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
-  --pr-url <2b's PR URL> --source-url <2b's own signal source per the Value proposition Source: field convention — the literal string "derived from ledger.json/verdicts-round-1.json" for signal C, the literal string "derived from git diff vs plan" for signal A, or the URL to the PR comment/finding that surfaced this gap for signal B> \
+  --pr-url "$(cat .context/recurrence-pr-url.txt)" --source-url "$(cat .context/recurrence-source-url.txt)" \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
 ```
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path

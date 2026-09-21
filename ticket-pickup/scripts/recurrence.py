@@ -26,6 +26,21 @@ def count_recurrences(comment_bodies: list[str]) -> int:
     return sum(1 for b in comment_bodies if MARKER in b)
 
 
+def own_comment_bodies(comments: list[dict], actor_login: str) -> list[str]:
+    """Filter to bodies of comments authored by `actor_login`. The marker
+    string is public (it appears in every recurrence comment the tool
+    itself posts), so counting any comment that merely contains it would
+    let a third-party commenter spoof recurrences on a public issue tracker
+    and force a priority promotion or reopen. `actor_login` is the GitHub
+    identity `record_recurrence` runs as (the same one that will post the
+    next comment), so only comments this tool itself posted count."""
+    return [
+        c["body"]
+        for c in comments
+        if (c.get("author") or {}).get("login") == actor_login
+    ]
+
+
 def decide_action(*, new_count: int, is_closed: bool, has_decline_label: bool) -> str:
     """Closed wontfix/duplicate: stays closed on the first recurrence,
     reopens at priority: medium on the second (one recurrence after a
@@ -116,10 +131,25 @@ def record_recurrence(
         ]
     )
     data = json.loads(raw)
-    bodies = [c["body"] for c in data.get("comments", [])]
     labels = {label_obj["name"] for label_obj in data.get("labels", [])}
     is_closed = data["state"] == "CLOSED"
     has_decline_label = bool(labels & {"wontfix", "duplicate"})
+
+    if is_closed and not has_decline_label:
+        # Closed-as-completed (or any other closed reason) is out of scope
+        # for both promotion and reopening — enforced here, not just in the
+        # SKILL.md prose, so a misread of the branching there can't reach
+        # this far. No mutation happens on this path, so there is nothing to
+        # protect against a spoofed comment count and no need for the
+        # identity lookup below.
+        return {
+            "issue": issue,
+            "recurrence_count": count_recurrences(
+                [c["body"] for c in data.get("comments", [])]
+            ),
+            "action": "none",
+        }
+
     # Whichever priority label the issue actually carries today — swapped
     # out below instead of a hardcoded "priority: medium", so an issue that
     # is already priority: critical/low doesn't end up wearing two priority
@@ -128,17 +158,8 @@ def record_recurrence(
         (label for label in labels if label.startswith("priority: ")), None
     )
 
-    if is_closed and not has_decline_label:
-        # Closed-as-completed (or any other closed reason) is out of scope
-        # for both promotion and reopening — enforced here, not just in the
-        # SKILL.md prose, so a misread of the branching there can't reach
-        # this far.
-        return {
-            "issue": issue,
-            "recurrence_count": count_recurrences(bodies),
-            "action": "none",
-        }
-
+    actor_login = run_shell(["gh", "api", "user", "--jq", ".login"]).strip()
+    bodies = own_comment_bodies(data.get("comments", []), actor_login)
     new_count = count_recurrences(bodies) + 1
     action = decide_action(
         new_count=new_count, is_closed=is_closed, has_decline_label=has_decline_label
