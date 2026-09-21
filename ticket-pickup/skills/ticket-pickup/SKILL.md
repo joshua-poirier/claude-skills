@@ -1691,12 +1691,24 @@ closed 170 issues into 13 consolidation anchors shaped differently from the
 anecdotes they absorbed, and an open-only search would refile them on the
 next run.
 
-For each candidate coverage gap, run:
+For each candidate coverage gap, use the Write tool — never a Bash
+`printf`/`echo` — to put the search keywords verbatim in
+`.context/backlog-search-<n>.txt`, then run the search with that file's
+content passed by command substitution, which bash treats as opaque data.
+The keywords come from the same externally-influenced PR-comment text that
+`--title` below refuses to interpolate, and this is a real command line: a
+bare `$` still triggers variable expansion and an unescaped trailing
+backslash can reopen the quoted string.
 ```bash
 gh issue list --repo Lubricate-AI/claude-skills --state all \
-  --search "adversarial-review missed <issue-type keywords>" \
-  --json number,title,state,labels,url --limit 20
+  --search "$(cat .context/backlog-search-<n>.txt)" \
+  --json number,title,state,labels,url,body,updatedAt --limit 20
 ```
+(The file's content should read like `adversarial-review missed <issue-type
+keywords>`. `body` and `updatedAt` are in the field list because the judging
+rules below need them — body-content overlap for closed hits, last-activity
+for the most-specific-match tiebreak — and fetching them per hit with `gh
+issue view` is outside the command carve-out above.)
 Judge the hits yourself (you are already the Opus sub-agent making the
 filing decision) — for **open** hits, titles are machine-uniform
 (`adversarial-review: missed <issue-type> — <brief description>`), so a
@@ -1725,7 +1737,7 @@ search exists to prevent.
   more than one issue per gap, and do not try to name the other matches
   inside the recurrence comment itself: `recurrence.py` builds that body
   from a fixed template with no free-text slot, so there is nowhere to put
-  them. (a closed hit without `wontfix`/`duplicate` is never a
+  them (a closed hit without `wontfix`/`duplicate` is never a
   candidate here — see the "Closed match without wontfix/duplicate" bullet
   below; it is excluded from the match pool entirely, not merely
   deprioritized).
@@ -1746,7 +1758,11 @@ script's error JSON in the run output for manual reconciliation.
 actually unrelated): this is a live, shared-repo mutation with no automated
 undo, so recovery is manual — delete the recurrence comment (identified by
 the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
-change, and re-close the issue if `recurrence.py` reopened it.
+change, and — if `recurrence.py` reopened it — re-add the `wontfix` or
+`duplicate` label it stripped **and then** re-close the issue. Re-adding the
+decline label is not optional: a closed issue with no decline label is the one
+state `recurrence.py` treats as permanently out of scope, so skipping that step
+means no future run can ever record a recurrence against that issue again.
 
 **Recurrence handling.** For an open or wontfix/duplicate-closed match, run
 `recurrence.py` (below), which posts the recurrence comment and applies
@@ -1984,12 +2000,25 @@ closed 170 issues into 13 consolidation anchors shaped differently from the
 anecdotes they absorbed, and an open-only search would refile them on the
 next run.
 
-For each candidate coverage gap, run:
+For each candidate coverage gap, use the Write tool — never a Bash
+`printf`/`echo` — to put the search keywords verbatim in
+`.context/backlog-search-2b-<n>.txt` (the `-2b-<n>` suffix for the same
+concurrency reason as the recurrence files below), then run the search with
+that file's content passed by command substitution, which bash treats as
+opaque data. The keywords come from the same externally-influenced
+verdict-rationale text that `--title` below refuses to interpolate, and this
+is a real command line: a bare `$` still triggers variable expansion and an
+unescaped trailing backslash can reopen the quoted string.
 ```bash
 gh issue list --repo Lubricate-AI/claude-skills --state all \
-  --search "adversarial-plan-review missed <issue-type keywords>" \
-  --json number,title,state,labels,url --limit 20
+  --search "$(cat .context/backlog-search-2b-<n>.txt)" \
+  --json number,title,state,labels,url,body,updatedAt --limit 20
 ```
+(The file's content should read like `adversarial-plan-review missed
+<issue-type keywords>`. `body` and `updatedAt` are in the field list because
+the judging rules below need them — body-content overlap for closed hits,
+last-activity for the most-specific-match tiebreak — and fetching them per
+hit with `gh issue view` is outside the command carve-out above.)
 Judge the hits yourself (you are already the Opus sub-agent making the
 filing decision) — for **open** hits, titles are machine-uniform
 (`adversarial-plan-review: missed <issue-type> — <brief description>`), so a
@@ -2039,7 +2068,11 @@ script's error JSON in the run output for manual reconciliation.
 actually unrelated): this is a live, shared-repo mutation with no automated
 undo, so recovery is manual — delete the recurrence comment (identified by
 the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
-change, and re-close the issue if `recurrence.py` reopened it.
+change, and — if `recurrence.py` reopened it — re-add the `wontfix` or
+`duplicate` label it stripped **and then** re-close the issue. Re-adding the
+decline label is not optional: a closed issue with no decline label is the one
+state `recurrence.py` treats as permanently out of scope, so skipping that step
+means no future run can ever record a recurrence against that issue again.
 
 **Recurrence handling.** For an open or wontfix/duplicate-closed match, run
 `recurrence.py` (below), which posts the recurrence comment and applies

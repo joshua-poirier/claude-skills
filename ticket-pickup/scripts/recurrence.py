@@ -246,9 +246,10 @@ def record_recurrence(
         # would leave the issue CLOSED with its decline label already stripped
         # — the one state this script's own early return treats as permanently
         # out of scope, so the gap could never be recorded again. This order
-        # fails the other way instead: OPEN but still labelled wontfix, which
-        # is visibly wrong and self-heals on the next recurrence via the open
-        # promote path.
+        # fails the other way instead: OPEN but still labelled wontfix — also
+        # wrong, but visibly so, and still reachable by every later run (the
+        # open promote path does not shed the stale decline label on its own,
+        # so it needs the manual reconciliation SKILL.md already asks for).
         run_shell(["gh", "issue", "reopen", str(issue), "--repo", repo])
         run_shell(cmd + set_priority)
 

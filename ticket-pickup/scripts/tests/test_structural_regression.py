@@ -62,6 +62,11 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     )
     assert SKILL_MD.count('--label "priority: medium"') == 2
     assert "recurrence.py" in SKILL_MD
+    # `body` and `updatedAt` are load-bearing, not decoration: the judging
+    # rules weight body-content overlap for closed hits and break
+    # most-specific-match ties on last activity, and re-fetching them per hit
+    # with `gh issue view` is outside the siblings' command carve-out.
+    assert SKILL_MD.count("--json number,title,state,labels,url,body,updatedAt") == 2
 
 
 def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
@@ -112,7 +117,7 @@ def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
     Unindexed, un-namespaced temp filenames would let one sibling `cat` the
     other's --pr-url/--source-url value and post it against the wrong issue on
     a public tracker, with no automated undo."""
-    for stem in ("recurrence-pr-url", "recurrence-source-url"):
+    for stem in ("recurrence-pr-url", "recurrence-source-url", "backlog-search"):
         assert SKILL_MD.count(f".context/{stem}-<n>.txt") == 2
         assert SKILL_MD.count(f".context/{stem}-2b-<n>.txt") == 2
         assert f".context/{stem}.txt" not in SKILL_MD
