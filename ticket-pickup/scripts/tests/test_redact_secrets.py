@@ -134,3 +134,19 @@ def test_cli_warns_on_nonexistent_path(tmp_path: pathlib.Path) -> None:
     )
     assert result.returncode != 0
     assert "missing.json" in result.stderr
+
+
+def test_cli_refuses_to_follow_symlink(tmp_path: pathlib.Path) -> None:
+    target = tmp_path / "real.json"
+    target.write_text('{"token": "abc12345XYZ"}')
+    link = tmp_path / "link.json"
+    link.symlink_to(target)
+    script = pathlib.Path(__file__).parent.parent / "redact_secrets.py"
+    result = subprocess.run(
+        [sys.executable, str(script), str(link)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+    assert "abc12345XYZ" in target.read_text()

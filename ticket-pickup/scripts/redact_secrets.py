@@ -103,6 +103,13 @@ def main(argv: list[str] | None = None) -> int:
     failed = False
     for path in args.paths:
         p = pathlib.Path(path)
+        if p.is_symlink():
+            print(
+                f"redact_secrets: skipping {path}: refusing to follow symlink",
+                file=sys.stderr,
+            )
+            failed = True
+            continue
         try:
             p.write_text(redact(p.read_text()))
         except (OSError, UnicodeDecodeError) as exc:
