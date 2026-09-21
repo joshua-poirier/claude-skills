@@ -1,0 +1,8 @@
+{
+  "issue": 393,
+  "reviewer": "reviewer-scope",
+  "root_cause_category": "scope-gold-plating",
+  "pattern": "Plugin Architecture Bolted Onto A Single-Format Export Button",
+  "positive": {"expect_finding": true, "finding_contains": ["plugin", "csv"]},
+  "negative": {"expect_finding": false}
+}

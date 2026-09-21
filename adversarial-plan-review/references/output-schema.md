@@ -2,6 +2,8 @@
 
 This file is the single source of truth for all JSON data structures used in the adversarial-plan-review plugin. Agent prompts and the controller skill reference this file directly instead of defining schemas inline.
 
+> For per-agent responsibilities and Must-do/Must-NOT-do constraints, see `references/contracts.md`. For catalogued error conditions and controller behaviour on failure, see `references/failure-modes.md`.
+
 ---
 
 ## 1. Raw Reviewer Issue (per-reviewer agent output)

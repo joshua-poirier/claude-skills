@@ -7,6 +7,8 @@ description: Use when the user invokes /adversarial-plan-review or asks to revie
 
 Full orchestrator for adversarial plan review. Owns all four phases: triage, parallel specialist review, meta-critic curation, and plan revision. Parses arguments → validates plan → resolves ticket context → initialises run state → dispatches all phases in sequence.
 
+> For per-agent Must-do/Must-NOT-do contracts, see `references/contracts.md`. For catalogued error conditions, see `references/failure-modes.md`. For the QA-pass log convention, see `references/qa-log.md`.
+
 **This is a single-round process.** Unlike code review, there is no convergence loop — each reviewer runs exactly once, meta-critic consolidates, and plan-reviser evaluates each finding.
 
 ---

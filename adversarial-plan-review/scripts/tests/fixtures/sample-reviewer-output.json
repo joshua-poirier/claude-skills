@@ -1,0 +1,16 @@
+{
+  "reviewer": "completeness",
+  "issues": [
+    {
+      "source_issue_id": "c1",
+      "severity": "critical",
+      "title": "Hard-delete migration has no rollback path",
+      "explanation": "Task 1 drops the deleted_at column and switches to hard DELETE with no backup step. If the filter used in the bulk-delete endpoint is wrong, the deleted rows are unrecoverable and there is no documented recovery procedure.",
+      "suggestion": "Add a rollback step: export the affected rows to a backup file before dropping the column, and document how to restore from it.",
+      "location": {
+        "section": "Task 1: Migration — drop soft-delete column",
+        "excerpt": "Run `ALTER TABLE users DROP COLUMN deleted_at;` and switch all queries to hard `DELETE FROM users WHERE id = ANY($1)`."
+      }
+    }
+  ]
+}
