@@ -24,7 +24,7 @@ This page summarises the responsibility, constraints, and interface of every age
 ### Must NOT do
 - Perform reviewer, meta-critic, or plan-reviser work itself.
 - Let a reviewer's output pass through without JSON-schema validation.
-- Auto-fetch or auto-cleanup after a working-tree integrity violation.
+- Attempt automatic cleanup after a working-tree integrity violation.
 
 ### Input (at a glance)
 ```
