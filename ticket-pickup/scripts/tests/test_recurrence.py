@@ -226,6 +226,13 @@ def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> No
     ] in calls
     reopen = ["gh", "issue", "reopen", "7", "--repo", "Lubricate-AI/claude-skills"]
     assert reopen in calls
+    # Reopen must precede the label edit. The two calls have no transaction
+    # between them and SKILL.md forbids an automatic retry, so the reverse
+    # order can strand the issue CLOSED with its decline label already
+    # stripped — the state record_recurrence itself treats as permanently out
+    # of scope, making the gap unrecordable forever.
+    edits = [i for i, c in enumerate(calls) if c[:3] == ["gh", "issue", "edit"]]
+    assert calls.index(reopen) < min(edits)
     # An open issue still labelled `duplicate` is self-contradicting and drops
     # out of the open-work queries that reopening exists to put it back into.
     assert [

@@ -240,8 +240,17 @@ def record_recurrence(
         # reopen-medium implies has_decline_label.
         for decline in sorted(labels & {"wontfix", "duplicate"}):
             cmd += ["--remove-label", decline]
-        run_shell(cmd + set_priority)
+        # Reopen BEFORE the label edit, not after. These are two calls with no
+        # transaction between them, and SKILL.md forbids an automatic retry, so
+        # one of them will eventually land without the other. Reopening last
+        # would leave the issue CLOSED with its decline label already stripped
+        # — the one state this script's own early return treats as permanently
+        # out of scope, so the gap could never be recorded again. This order
+        # fails the other way instead: OPEN but still labelled wontfix, which
+        # is visibly wrong and self-heals on the next recurrence via the open
+        # promote path.
         run_shell(["gh", "issue", "reopen", str(issue), "--repo", repo])
+        run_shell(cmd + set_priority)
 
     return {"issue": issue, "recurrence_count": new_count, "action": action}
 

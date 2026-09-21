@@ -94,18 +94,16 @@ def test_reproducibility_bar_precedes_the_backlog_search_in_both_siblings() -> N
     comment and, at two recurrences, promotes the issue's priority. If the bar
     drifts back below the search, a one-off style preference that happens to
     match a backlog anchor mutates a live issue with no automated undo."""
-    bars = [
-        i
-        for i, line in enumerate(SKILL_MD.splitlines())
-        if line.startswith("Only carry forward gaps that are clearly reproducible")
-    ]
-    searches = [
-        i
-        for i, line in enumerate(SKILL_MD.splitlines())
-        if line.startswith("Before filing anything, search the backlog")
-    ]
-    assert len(bars) == 2 and len(searches) == 2
-    for bar, search in zip(bars, searches, strict=True):
+    # Split per sibling first. Comparing two flat document-order lists would
+    # let a bar hoisted out of 2b and into 2a's section still satisfy the
+    # pairwise comparison, which is the one drift that matters least but is
+    # also the easiest to rule out.
+    sections = SKILL_MD.split("### Sibling 2b")
+    assert len(sections) == 2
+    for section in sections:
+        bar = section.find("Only carry forward gaps that are clearly reproducible")
+        search = section.find("Before filing anything, search the backlog")
+        assert bar != -1 and search != -1
         assert bar < search
 
 

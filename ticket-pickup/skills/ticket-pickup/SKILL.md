@@ -1928,8 +1928,10 @@ gap):
 Implementation Record's `git diff --stat` for an overview, and run local
 `git diff "<pr_base>"...HEAD -- <path>` yourself for any file where you need
 finer detail — this is the only command beyond reading the file you may run
-during analysis (filing issues later via `gh issue create --body-file` is a
-separate, unaffected phase). Look for deviations from the plan that a
+during analysis. (The backlog search (`gh issue list`), the recurrence
+recording (`recurrence.py`), and filing via `gh issue create --body-file` —
+all per the filing steps below — are a separate phase and are unaffected by
+this restriction.) Look for deviations from the plan that a
 better-specified plan review should have anticipated.
 
 **Signal B — plan-attributable PR findings (recall).** From the PR Record and
