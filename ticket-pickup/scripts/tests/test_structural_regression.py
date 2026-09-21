@@ -50,6 +50,24 @@ def test_skill_md_still_bounds_self_improvement_artifact_by_count() -> None:
     assert CAP_FILTER in SKILL_MD
 
 
+def test_skill_md_still_redacts_untrusted_text_via_extracted_script() -> None:
+    """Ticket #473 moved the redaction script out of an inline SKILL.md code
+    block into scripts/redact_secrets.py. Nothing else pins that wiring: if
+    a call site is dropped, the path placeholder is renamed, or the script is
+    re-inlined, every other test still passes while Phase 6 silently stops
+    scrubbing untrusted, externally-authored PR text before transcribing it
+    into .context/self-improvement.md."""
+    assert "<base_dir>/../../scripts/redact_secrets.py" in SKILL_MD
+    assert (
+        "python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json" in SKILL_MD
+    )
+    assert (
+        "python3 <redact_secrets_path> /tmp/si-ledger.json "
+        "$([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)" in SKILL_MD
+    )
+    assert "Write the following to /tmp/redact-secrets.py" not in SKILL_MD
+
+
 def test_improve_review_siblings_search_backlog_before_filing() -> None:
     """Ticket #474: siblings 2a/2b must search the backlog (--state all)
     before filing, and their filing commands must carry priority: medium —

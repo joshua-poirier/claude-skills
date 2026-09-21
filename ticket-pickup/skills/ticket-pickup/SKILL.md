@@ -1278,6 +1278,19 @@ Report:
 **Overall:** Ready to merge / Needs attention — <one sentence>
 ```
 
+Before dispatching the context builder, resolve the redaction script's
+absolute path the same way Phase 5 resolves `auto_commit.py`:
+`<base_dir>/../../scripts/redact_secrets.py`. Use the Read tool to confirm
+the file exists — if missing, this is a corrupted install; skip the context
+builder and both siblings for this run and warn (surface this in the Phase 6
+final-checks summary shown to the user, not just logged internally):
+```
+Warning: ticket-pickup/scripts/redact_secrets.py not found; skipping self-improvement context collation. See ticket-pickup/scripts/README.md for setup.
+```
+Substitute the resolved absolute path for every `<redact_secrets_path>`
+placeholder in the prompt below — the sub-agent has no skill
+base-directory context of its own.
+
 ### Context builder [Sonnet sub-agent — background, only if `--improve-review`]
 
 If `--improve-review` was passed, dispatch a background sub-agent using model **sonnet**:
@@ -1322,94 +1335,27 @@ Run exactly TWO fetches, in this order, and do not retry either one:
 
 Redirect both fetches' raw JSON to temp files and build every section below
 from those temp files using jq and shell redirection — do not manually
-retype, paraphrase, or reformat any JSON by hand. For example:
+retype, paraphrase, or reformat any JSON by hand. Clear the temp paths first
+— a shell redirect follows a pre-existing symlink, so raw unredacted PR JSON
+would land at the symlink's target before the redaction step below can refuse
+it. For example:
+  rm -f /tmp/si-pr.json /tmp/si-inline.json
   gh pr view --json number,url,comments,reviews > /tmp/si-pr.json
   gh api --paginate repos/{owner}/{repo}/pulls/$(jq -r .number /tmp/si-pr.json)/comments \
     > /tmp/si-inline.json
 
 Redact secrets from both temp files, in place, before building any section
 below — PR comments and reviews are untrusted, externally-authored text and
-may contain accidentally-pasted credentials. Do this by writing a small script
-to a temp file with the Write tool (do not inline this as `python3 -c "..."` —
-the regexes below contain quote characters that are unsafe to nest inside a
-shell-quoted one-liner) and then running it with Bash:
-
-Write the following to /tmp/redact-secrets.py:
-```python
-import re, sys, pathlib
-
-# Bare, self-identifying tokens: safe to replace the whole match, no
-# surrounding quotes involved. Each covers one well-known credential format.
-WHOLE_MATCH_PATTERNS = [
-    r"A(?:KIA|SIA)[0-9A-Z]{16,}",  # AWS access key IDs: AKIA (long-term) and ASIA (STS temporary); open-ended so an abutted/longer run is fully consumed
-    r"gh[pousr]_[A-Za-z0-9]{36,}",  # classic GitHub PATs: ghp_/gho_/ghu_/ghs_/ghr_
-    r"github_pat_[A-Za-z0-9_]{20,}",  # GitHub fine-grained PATs
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",  # RSA/OpenSSH/generic PEM keys
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----",  # PGP key blocks (header ends in "BLOCK", not "KEY-----")
-    r"xox[baprs]-[A-Za-z0-9-]{10,}",  # Slack tokens
-    r"[sp]k_live_[A-Za-z0-9]{10,}",  # Stripe live secret/publishable keys
-    r"npm_[A-Za-z0-9]{30,}",  # npm access tokens
-    r"AIza[0-9A-Za-z_-]{35,}",  # Google API keys
-    r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",  # `Authorization: Bearer <token>` headers (space-separated, not colon/equals — handled here rather than in LABELED_VALUE_PATTERN below); includes `+`/`/` for the standard base64 alphabet, not just URL-safe base64; the digit lookahead requires the run to actually look like a token (real tokens/JWTs always contain digits) so plain slash-joined English phrases like "Bearer auth/authz" or "Bearer scheme/handshake" are not over-redacted
-]
-
-# Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside
-# free-form comment prose, or a JSON key/value pair like `"token": "..."`
-# where the key's own closing quote sits directly before the `:`/`=`).
-# The label group also tolerates a compound key where the keyword is a
-# PREFIX rather than the whole label -- e.g. `aws_secret_access_key`,
-# `SecretAccessKey`, `SECRET_KEY` -- via an underscore/hyphen-joined
-# continuation (`[_-][A-Za-z]+`) or an uppercase-led continuation
-# (`(?=[A-Z])(?>[A-Za-z]+)`, case-sensitive even though the rest of the
-# pattern is case-insensitive). Deliberately narrower than "any letters": a
-# bare lowercase continuation with no separator is NOT allowed, so ordinary
-# words that merely start with a keyword -- "secretary:", "tokenizer:",
-# "passwordless:" -- do NOT match and are left untouched; only an explicit
-# `_`/`-` separator or a capitalized continuation counts as "still part of
-# the label". The uppercase-led continuation uses an ATOMIC group
-# (`(?>...)`, requires Python 3.11+) rather than a plain `[A-Za-z]+`: a
-# plain (non-atomic) `[A-Za-z]+` here is vulnerable to catastrophic
-# backtracking (ReDoS) on a run of consecutive uppercase letters with no
-# reachable `:`/`=` after it, because the engine would otherwise try
-# exponentially many ways to re-partition the same run across repeated
-# iterations of the surrounding `*`. The atomic group commits to the
-# longest run in one shot with no backtracking, which also collapses the
-# outer repetition to effectively one iteration for this branch, closing
-# off the exponential blowup entirely (verified: linear time up to input
-# length 500+, versus multi-second hangs at length ~25 without it) -- this
-# matters because this script processes untrusted, externally-authored PR
-# comment/review text (and plan excerpts), so an adversarial or accidental
-# long uppercase run is a realistic input shape. Captures the label,
-# separator (including any quote/backslash immediately before the
-# delimiter), and any optional surrounding quote/backslash around the value
-# in groups so only the secret value itself is replaced -- this keeps the
-# file valid JSON.
-LABELED_VALUE_PATTERN = re.compile(
-    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)([^\'",\s\\]{8,})(\\?[\'"]?)'
-)
-
-
-def redact(text: str) -> str:
-    for pattern in WHOLE_MATCH_PATTERNS:
-        text = re.sub(pattern, "[REDACTED]", text)
-    return LABELED_VALUE_PATTERN.sub(
-        lambda m: m.group(1) + m.group(2) + m.group(3) + "[REDACTED]" + m.group(5),
-        text,
-    )
-
-
-# Takes one or more file paths as CLI arguments and redacts each in place.
-# Reusable so the same script can be invoked again later for other files
-# that need the identical redaction pass (see the Plan-Review Record
-# section below) without hardcoding a fixed path list here.
-for path in sys.argv[1:]:
-    p = pathlib.Path(path)
-    if p.exists():
-        p.write_text(redact(p.read_text()))
-```
-
-Then run:
-  python3 /tmp/redact-secrets.py /tmp/si-pr.json /tmp/si-inline.json
+may contain accidentally-pasted credentials:
+  python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json
+If this command exits non-zero, do not write the PR Record or Copilot Record
+sections below for the affected file(s), and end your returned report with a
+one-line warning naming the failure, prefixed exactly `Redaction failed:` —
+you run in the background, so anything merely printed mid-run reaches no one,
+and the orchestrator surfaces that line verbatim. Omitting the sections is
+what siblings 2a/2b detect (their missing-sections guard treats the file as
+truncated and skips cleanly), so do not substitute placeholder sections in
+their place.
 
 This must run before either the PR Record or Copilot Record section below
 reads these files — both sections transcribe verbatim from the
@@ -1533,7 +1479,7 @@ entries both carry a verbatim `excerpt` field quoted from the plan (per
 text that, like the PR comments handled above, may contain an accidentally-
 pasted credential (e.g. an example connection string or token used to
 illustrate a config value). Copy each file to a temp path and run it through
-the SAME redaction script already written to /tmp/redact-secrets.py, rather
+the same `<redact_secrets_path>` script used above, rather
 than reading the source files directly — do NOT redact
 `.adversarial-plan-review/ledger.json` or `verdicts-round-1.json` in place;
 these are live state owned by the adversarial-plan-review skill. Remove any
@@ -1544,7 +1490,26 @@ data when the current source file doesn't exist:
   rm -f /tmp/si-ledger.json /tmp/si-verdicts.json
   cp .adversarial-plan-review/ledger.json /tmp/si-ledger.json 2>/dev/null
   cp .adversarial-plan-review/verdicts-round-1.json /tmp/si-verdicts.json 2>/dev/null
-  python3 /tmp/redact-secrets.py /tmp/si-ledger.json /tmp/si-verdicts.json
+Only pass paths that actually exist to the redaction command below —
+`verdicts-round-1.json` legitimately does not exist whenever plan review
+curated no findings (see the empty-findings guard note two paragraphs down),
+in which case the `cp` above was a silent no-op and `/tmp/si-verdicts.json`
+was never created. Passing a nonexistent path makes redact_secrets.py exit
+non-zero even though `/tmp/si-ledger.json` redacted successfully, so include
+`/tmp/si-verdicts.json` in the command only if it exists:
+  python3 <redact_secrets_path> /tmp/si-ledger.json $([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)
+If this command exits non-zero, do not write the ledger or verdict sections
+below. Instead, reusing the stale/missing marker defined above, write only
+this line as the whole Plan-Review Record section — in place of the
+`### run.json summary` subsection specified above as well, so the section
+contains this line and nothing else. A printed warning is not enough here:
+you run in the background, and a Plan-Review Record that is present but
+missing its subsections is neither a marker nor a truncated file, so
+sibling 2b would fall back to reading
+`.adversarial-plan-review/ledger.json` and `verdicts-round-1.json`
+directly — i.e. unredacted, which is exactly what this step exists to
+prevent:
+  Plan-review record: stale/missing — redaction failed: <the script's stderr, joined onto one line — it prints one line per failed path and this marker must stay a single line>
 
   ### ledger.json
   The full, verbatim content of /tmp/si-ledger.json (the redacted copy — not
@@ -1947,8 +1912,9 @@ malformed/truncated, and stop.
 
 Then guard specifically on the Plan-Review Record section: if it reads
 `Plan-review record: stale/missing — <reason>` (the T1 context builder's
-stale-state-dir guard on `plan_path` fired; a fully absent section is already
-caught by the malformed/truncated guard above), this is a
+stale-state-dir guard on `plan_path` fired, or its redaction step failed; a
+fully absent section is already caught by the malformed/truncated guard
+above), this is a
 clean no-op for **all three signals** below, including signal C —
 do not fall back to reading `.adversarial-plan-review/verdicts-round-1.json`
 or `ledger.json` directly. File no issues, print one line stating the
@@ -2283,8 +2249,18 @@ Print the acceptance criteria report.
 If `--improve-review` was passed, print the improvement issue summary.
 
 If --improve-review was passed, print one line noting the context builder's
-outcome: whether .context/self-improvement.md was written successfully, or
-the "Warning: context builder failed..." message if it was not.
+outcome: whether .context/self-improvement.md was written successfully; the
+"Warning: context builder failed..." message if the background dispatch
+failed; or, if `redact_secrets.py` was missing so the context builder was
+never dispatched at all, the "Warning: ticket-pickup/scripts/redact_secrets.py
+not found; skipping self-improvement context collation." message from the
+path-resolution step above. Separately, if the builder's returned report
+contains a line starting `Redaction failed:` (anywhere in the report — it is
+instructed to end with one, but it also prints a success confirmation on this
+path, since the file does still get written), print that line verbatim too:
+the outcome line above reads as success on its own while the sections that
+line covers were silently omitted and both siblings skipped on the resulting
+missing-sections guard.
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase. The
 context builder and siblings 2a/2b run in the background — time them per
