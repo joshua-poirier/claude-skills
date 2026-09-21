@@ -85,7 +85,7 @@ def test_does_not_redact_bearer_slash_phrase_without_digit() -> None:
 
 
 def test_redacts_labeled_token_value() -> None:
-    result = redact('token: abc12345XYZ')
+    result = redact("token: abc12345XYZ")
     assert "abc12345XYZ" not in result
     assert "token:" in result
 

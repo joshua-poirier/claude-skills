@@ -12,7 +12,11 @@ import pathlib
 import re
 import sys
 
-if sys.version_info < (3, 11):
+# The project's own interpreter is pinned to >=3.12 (see pyproject.toml),
+# but this script is invoked by an LLM sub-agent as a bare `python3` — that
+# may not resolve to the project-managed interpreter, so this runtime guard
+# stays as defense-in-depth even though ruff considers it unreachable.
+if sys.version_info < (3, 11):  # noqa: UP036 — defense-in-depth, see above
     print(
         "redact_secrets: requires Python 3.11+ (atomic-group regex support)",
         file=sys.stderr,
@@ -22,16 +26,28 @@ if sys.version_info < (3, 11):
 # Bare, self-identifying tokens: safe to replace the whole match, no
 # surrounding quotes involved. Each covers one well-known credential format.
 WHOLE_MATCH_PATTERNS = [
-    r"A(?:KIA|SIA)[0-9A-Z]{16,}",  # AWS access key IDs: AKIA (long-term) and ASIA (STS temporary); open-ended so an abutted/longer run is fully consumed
-    r"gh[pousr]_[A-Za-z0-9]{36,}",  # classic GitHub PATs: ghp_/gho_/ghu_/ghs_/ghr_
+    # AWS access key IDs: AKIA (long-term) and ASIA (STS temporary);
+    # open-ended so an abutted/longer run is fully consumed
+    r"A(?:KIA|SIA)[0-9A-Z]{16,}",
+    # classic GitHub PATs: ghp_/gho_/ghu_/ghs_/ghr_
+    r"gh[pousr]_[A-Za-z0-9]{36,}",
     r"github_pat_[A-Za-z0-9_]{20,}",  # GitHub fine-grained PATs
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",  # RSA/OpenSSH/generic PEM keys
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----",  # PGP key blocks (header ends in "BLOCK", not "KEY-----")
+    # RSA/OpenSSH/generic PEM keys
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----",
+    # PGP key blocks (header ends in "BLOCK", not "KEY-----")
+    r"-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----",
     r"xox[baprs]-[A-Za-z0-9-]{10,}",  # Slack tokens
     r"[sp]k_live_[A-Za-z0-9]{10,}",  # Stripe live secret/publishable keys
     r"npm_[A-Za-z0-9]{30,}",  # npm access tokens
     r"AIza[0-9A-Za-z_-]{35,}",  # Google API keys
-    r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",  # `Authorization: Bearer <token>` headers (space-separated, not colon/equals — handled here rather than in LABELED_VALUE_PATTERN below); includes `+`/`/` for the standard base64 alphabet, not just URL-safe base64; the digit lookahead requires the run to actually look like a token (real tokens/JWTs always contain digits) so plain slash-joined English phrases like "Bearer auth/authz" or "Bearer scheme/handshake" are not over-redacted
+    # `Authorization: Bearer <token>` headers (space-separated, not
+    # colon/equals — handled here rather than in LABELED_VALUE_PATTERN
+    # below); includes `+`/`/` for the standard base64 alphabet, not just
+    # URL-safe base64; the digit lookahead requires the run to actually
+    # look like a token (real tokens/JWTs always contain digits) so plain
+    # slash-joined English phrases like "Bearer auth/authz" or "Bearer
+    # scheme/handshake" are not over-redacted
+    r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",
 ]
 
 # Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside
@@ -81,9 +97,7 @@ def redact(text: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="redact_secrets")
-    parser.add_argument(
-        "paths", nargs="*", help="File paths to redact in place"
-    )
+    parser.add_argument("paths", nargs="*", help="File paths to redact in place")
     args = parser.parse_args(argv)
 
     failed = False
