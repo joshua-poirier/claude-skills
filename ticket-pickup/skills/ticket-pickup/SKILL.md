@@ -1662,9 +1662,10 @@ Otherwise, use these sections of `.context/self-improvement.md`:
   - **Implementation Record** — the base branch and `git diff --stat`. For any
     finer diff detail you need, run local `git` yourself (e.g.
     `git diff "<pr_base>"...HEAD -- <path>`) — during this analysis phase, this
-    is the only command you may run beyond reading the file. (Filing issues
-    later via `gh issue create --body-file`, per the unchanged filing steps
-    below, is a separate phase and is unaffected by this restriction.)
+    is the only command you may run beyond reading the file. (The backlog
+    search (`gh issue list`), the recurrence recording (`recurrence.py`), and
+    filing via `gh issue create --body-file` — all per the filing steps below —
+    are a separate phase and are unaffected by this restriction.)
 
 Identify issues raised in those PR comments that were NOT caught by
 /adversarial-review.
@@ -1710,9 +1711,12 @@ search exists to prevent.
 
 - **No match:** proceed to file a new issue (below).
 - **Multiple genuine matches for one gap:** record the recurrence against
-  the single most specific match (most recently active on a tie) and
-  mention the other matches in that comment — do not comment on more than
-  one issue per gap. (a closed hit without `wontfix`/`duplicate` is never a
+  the single most specific match (most recently active on a tie) and list
+  the other matches in this run's final summary output — do not comment on
+  more than one issue per gap, and do not try to name the other matches
+  inside the recurrence comment itself: `recurrence.py` builds that body
+  from a fixed template with no free-text slot, so there is nowhere to put
+  them. (a closed hit without `wontfix`/`duplicate` is never a
   candidate here — see the "Closed match without wontfix/duplicate" bullet
   below; it is excluded from the match pool entirely, not merely
   deprioritized).
@@ -1745,13 +1749,17 @@ double-quoting alone does not stop
 of the quoted argument. Do not interpolate either value directly. Instead,
 mirror the pattern already used for `--title`/`--body` above: use the Write
 tool — never a Bash `printf`/`echo` command — to write each value verbatim to
-`.context/recurrence-pr-url.txt` and `.context/recurrence-source-url.txt`,
+`.context/recurrence-pr-url-<n>.txt` and `.context/recurrence-source-url-<n>.txt`
+(`<n>` is this gap's index, exactly as for `improvement-title-<n>.txt` below —
+sibling 2b runs **concurrently** with you and writes its own `-2b-<n>`-suffixed
+copies, so an unindexed shared filename would let one sibling `cat` the other's
+value and post it to the wrong issue, with no automated undo),
 then pass each file's content via command substitution, which bash treats as
 opaque data with no further quote/metacharacter parsing of what it contains:
 ```bash
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
-  --pr-url "$(cat .context/recurrence-pr-url.txt)" --source-url "$(cat .context/recurrence-source-url.txt)" \
+  --pr-url "$(cat .context/recurrence-pr-url-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-<n>.txt)" \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
 ```
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path
@@ -1988,9 +1996,12 @@ search exists to prevent.
 
 - **No match:** proceed to file a new issue (below).
 - **Multiple genuine matches for one gap:** record the recurrence against
-  the single most specific match (most recently active on a tie) and
-  mention the other matches in that comment — do not comment on more than
-  one issue per gap (a closed hit without `wontfix`/`duplicate` is never a
+  the single most specific match (most recently active on a tie) and list
+  the other matches in this run's final summary output — do not comment on
+  more than one issue per gap, and do not try to name the other matches
+  inside the recurrence comment itself: `recurrence.py` builds that body
+  from a fixed template with no free-text slot, so there is nowhere to put
+  them (a closed hit without `wontfix`/`duplicate` is never a
   candidate here — see the "Closed match without wontfix/duplicate" bullet
   below; it is excluded from the match pool entirely, not merely
   deprioritized).
@@ -2025,14 +2036,19 @@ embedded `"` from breaking out of the quoted argument. Do not interpolate
 either value directly. Instead, mirror the pattern already used for
 `--title`/`--body` above (and by sibling 2a's identical recurrence.py
 invocation): use the Write tool — never a Bash `printf`/`echo` command — to
-write each value verbatim to `.context/recurrence-pr-url.txt` and
-`.context/recurrence-source-url.txt`, then pass each file's content via
+write each value verbatim to `.context/recurrence-pr-url-2b-<n>.txt` and
+`.context/recurrence-source-url-2b-<n>.txt` (the `-2b-<n>` suffix matches
+`improvement-title-2b-<n>.txt` below and is required, not cosmetic: sibling 2a
+runs **concurrently** with you and writes its own `-<n>`-suffixed copies, so a
+shared unindexed filename would let 2a `cat` your value — plausibly raw
+ledger/diff text — and post it to the wrong issue, with no automated undo),
+then pass each file's content via
 command substitution, which bash treats as opaque data with no further
 quote/metacharacter parsing of what it contains:
 ```bash
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
-  --pr-url "$(cat .context/recurrence-pr-url.txt)" --source-url "$(cat .context/recurrence-source-url.txt)" \
+  --pr-url "$(cat .context/recurrence-pr-url-2b-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-2b-<n>.txt)" \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
 ```
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path

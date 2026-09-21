@@ -10,6 +10,7 @@ GitHub issue itself."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -41,7 +42,13 @@ def own_comment_bodies(comments: list[dict], actor_login: str) -> list[str]:
     ]
 
 
-def decide_action(*, new_count: int, is_closed: bool, has_decline_label: bool) -> str:
+def decide_action(
+    *,
+    new_count: int,
+    is_closed: bool,
+    has_decline_label: bool,
+    current_priority: str | None = None,
+) -> str:
     """Closed wontfix/duplicate: stays closed on the first recurrence,
     reopens at priority: medium on the second (one recurrence after a
     decline is noise; two means the triage call was wrong) — deliberately
@@ -49,13 +56,20 @@ def decide_action(*, new_count: int, is_closed: bool, has_decline_label: bool) -
     Closed without a decline label: always "none", regardless of count —
     out of scope for both promotion and reopening.
     Otherwise (open issues): promote medium -> high once 2 recurrence
-    comments exist. Never promotes past high — auto-promotion to critical
-    is a human call (ticket's explicit out-of-scope)."""
+    comments exist. This only ever *raises* priority: an issue a human
+    already triaged to priority: high or priority: critical is left alone,
+    because swapping critical for high would be a silent demotion of a
+    deliberate escalation, and auto-promotion past high is a human call
+    (ticket's explicit out-of-scope)."""
     if is_closed:
         if not has_decline_label:
             return "none"
         return "reopen-medium" if new_count >= PROMOTION_THRESHOLD else "none"
-    return "promote-high" if new_count >= PROMOTION_THRESHOLD else "none"
+    if new_count < PROMOTION_THRESHOLD:
+        return "none"
+    if current_priority in ("priority: high", "priority: critical"):
+        return "none"
+    return "promote-high"
 
 
 def build_comment_body(*, pr_url: str, source_url: str, date: str) -> str:
@@ -162,7 +176,10 @@ def record_recurrence(
     bodies = own_comment_bodies(data.get("comments", []), actor_login)
     new_count = count_recurrences(bodies) + 1
     action = decide_action(
-        new_count=new_count, is_closed=is_closed, has_decline_label=has_decline_label
+        new_count=new_count,
+        is_closed=is_closed,
+        has_decline_label=has_decline_label,
+        current_priority=current_priority,
     )
 
     os.makedirs(tmp_dir, exist_ok=True)
@@ -192,15 +209,23 @@ def record_recurrence(
         cmd = ["gh", "issue", "edit", str(issue), "--repo", repo]
         if current_priority and current_priority != "priority: medium":
             cmd += ["--remove-label", current_priority]
+        # Drop the decline label too. An *open* issue still labelled wontfix
+        # or duplicate is a self-contradicting state, and it falls out of the
+        # "open work" queries those labels are normally filtered from — which
+        # defeats the whole point of reopening it.
+        for decline in sorted(labels & {"wontfix", "duplicate"}):
+            cmd += ["--remove-label", decline]
         run_shell(cmd + ["--add-label", "priority: medium"])
         run_shell(["gh", "issue", "reopen", str(issue), "--repo", repo])
 
     return {"issue": issue, "recurrence_count": new_count, "action": action}
 
 
-def main(argv: list[str] | None = None) -> int:
-    import argparse
-
+def build_parser() -> argparse.ArgumentParser:
+    """Public so test_structural_regression.py can pin SKILL.md's invocation
+    prose to the real flag set — the prose is the only thing that ever calls
+    this script, so a rename here that misses SKILL.md breaks the live flow
+    with a fully green suite."""
     parser = argparse.ArgumentParser(prog="recurrence")
     p = parser.add_argument
     p("--issue", required=True, type=int)
@@ -209,7 +234,11 @@ def main(argv: list[str] | None = None) -> int:
     p("--source-url", required=True)
     p("--date", required=True)
     p("--tmp-dir", required=True)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     try:
         result = record_recurrence(

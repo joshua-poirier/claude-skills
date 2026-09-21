@@ -9,6 +9,7 @@ behavior trips a test even if the narrower unit tests still pass."""
 
 import pathlib
 
+import recurrence
 from classify_profile import PROFILES
 from test_self_improvement_cap_filter import CAP_FILTER
 
@@ -61,3 +62,34 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     )
     assert SKILL_MD.count('--label "priority: medium"') == 2
     assert "recurrence.py" in SKILL_MD
+
+
+def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
+    """SKILL.md's prose is the only caller of recurrence.py, so a flag rename
+    that updates build_parser() but not the prose breaks the live
+    --improve-review flow with a fully green suite. Derive the expected flags
+    from the parser itself rather than restating them, so the two cannot
+    drift."""
+    required = {
+        action.option_strings[0]
+        for action in recurrence.build_parser()._actions
+        if action.required and action.option_strings
+    }
+    assert required
+    blocks = [
+        chunk.split("```")[0] for chunk in SKILL_MD.split("scripts/recurrence.py")[1:]
+    ]
+    assert len(blocks) == 2, "expected one invocation block in each of siblings 2a/2b"
+    for block in blocks:
+        assert required <= set(block.split()), sorted(required - set(block.split()))
+
+
+def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
+    """Siblings 2a and 2b run concurrently and both shell out to recurrence.py.
+    Unindexed, un-namespaced temp filenames would let one sibling `cat` the
+    other's --pr-url/--source-url value and post it against the wrong issue on
+    a public tracker, with no automated undo."""
+    for stem in ("recurrence-pr-url", "recurrence-source-url"):
+        assert SKILL_MD.count(f".context/{stem}-<n>.txt") == 2
+        assert SKILL_MD.count(f".context/{stem}-2b-<n>.txt") == 2
+        assert f".context/{stem}.txt" not in SKILL_MD

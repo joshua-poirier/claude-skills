@@ -181,7 +181,10 @@ def test_record_recurrence_spoofed_comment_does_not_count(tmp_path) -> None:
 
 
 def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> None:
+    calls = []
+
     def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
         if cmd[:3] == ["gh", "issue", "view"]:
             return json.dumps(
                 {
@@ -209,11 +212,65 @@ def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> No
         run_shell=fake_run_shell,
     )
     assert result == {"issue": 7, "recurrence_count": 2, "action": "reopen-medium"}
+    # The two mutations that *are* the point of this branch — without these
+    # assertions, deleting either call leaves the suite green.
+    assert [
+        "gh",
+        "issue",
+        "comment",
+        "7",
+        "--repo",
+        "Lubricate-AI/claude-skills",
+        "--body-file",
+        str(tmp_path / "recurrence-comment-7.md"),
+    ] in calls
+    reopen = ["gh", "issue", "reopen", "7", "--repo", "Lubricate-AI/claude-skills"]
+    assert reopen in calls
+    # An open issue still labelled `duplicate` is self-contradicting and drops
+    # out of the open-work queries that reopening exists to put it back into.
+    assert [
+        "gh",
+        "issue",
+        "edit",
+        "7",
+        "--repo",
+        "Lubricate-AI/claude-skills",
+        "--remove-label",
+        "duplicate",
+        "--add-label",
+        "priority: medium",
+    ] in calls
 
 
-def test_record_recurrence_open_critical_priority_swaps_correct_label(tmp_path) -> None:
-    """An open issue that's already priority: critical must not end up
-    wearing both priority: critical and priority: high."""
+def test_open_issue_already_at_high_or_critical_is_left_alone() -> None:
+    """Promotion only ever raises priority. Swapping a human-set
+    priority: critical for priority: high would be a silent demotion of a
+    deliberate escalation, and re-adding priority: high to an issue that
+    already has it is pure churn."""
+    for priority in ("priority: high", "priority: critical"):
+        assert (
+            decide_action(
+                new_count=2,
+                is_closed=False,
+                has_decline_label=False,
+                current_priority=priority,
+            )
+            == "none"
+        )
+    assert (
+        decide_action(
+            new_count=2,
+            is_closed=False,
+            has_decline_label=False,
+            current_priority="priority: low",
+        )
+        == "promote-high"
+    )
+
+
+def test_record_recurrence_open_critical_priority_is_not_demoted(tmp_path) -> None:
+    """An open issue a human triaged to priority: critical must keep it — the
+    recurrence must still be recorded as a comment, but no label edit fires."""
     calls = []
 
     def fake_run_shell(cmd: list[str]) -> str:
@@ -235,7 +292,7 @@ def test_record_recurrence_open_critical_priority_swaps_correct_label(tmp_path) 
             return "ticket-pickup-bot\n"
         return ""
 
-    recurrence.record_recurrence(
+    result = recurrence.record_recurrence(
         issue=43,
         repo="Lubricate-AI/claude-skills",
         pr_url="https://github.com/x/y/pull/9",
@@ -244,18 +301,9 @@ def test_record_recurrence_open_critical_priority_swaps_correct_label(tmp_path) 
         tmp_dir=str(tmp_path),
         run_shell=fake_run_shell,
     )
-    assert [
-        "gh",
-        "issue",
-        "edit",
-        "43",
-        "--repo",
-        "Lubricate-AI/claude-skills",
-        "--remove-label",
-        "priority: critical",
-        "--add-label",
-        "priority: high",
-    ] in calls
+    assert result == {"issue": 43, "recurrence_count": 2, "action": "none"}
+    assert not any(c[:3] == ["gh", "issue", "edit"] for c in calls)
+    assert any(c[:3] == ["gh", "issue", "comment"] for c in calls)
 
 
 def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(
@@ -302,6 +350,8 @@ def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(
         "Lubricate-AI/claude-skills",
         "--remove-label",
         "priority: low",
+        "--remove-label",
+        "duplicate",
         "--add-label",
         "priority: medium",
     ] in calls
