@@ -2005,7 +2005,7 @@ change, and re-close the issue if `recurrence.py` reopened it.
 ```bash
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
-  --pr-url <2b's PR URL> --source-url <2b's own signal source — the literal string "derived from ledger.json/verdicts-round-1.json" for signal C, otherwise the URL to the PR comment/finding that surfaced this gap> \
+  --pr-url <2b's PR URL> --source-url <2b's own signal source per the Value proposition Source: field convention — the literal string "derived from ledger.json/verdicts-round-1.json" for signal C, the literal string "derived from git diff vs plan" for signal A, or the URL to the PR comment/finding that surfaced this gap for signal B> \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
 ```
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path
@@ -2113,11 +2113,13 @@ command substitution, which bash treats as opaque data with no further
 quote/metacharacter parsing of what it contains:
 
 File the issue with (both title and body passed by file, not interpolated).
-Map the `Reviewer:` value used in the body to a component label:
-`completeness` → `component: reviewer-completeness`, `feasibility` →
-`component: reviewer-feasibility`, `alternatives` → `component:
-reviewer-alternatives`, `scope` → `component: reviewer-scope`, `risk` →
-`component: reviewer-risk`, `triage` → `component: reviewer-triage`. If the
+The six `component: reviewer-{completeness,feasibility,alternatives,scope,risk,triage}`
+labels already exist in Lubricate-AI/claude-skills (created and verified in
+Task 3 Step 2). Map the `Reviewer:` value used in the body to a component
+label: `triage` → `component: reviewer-triage`, `completeness` → `component:
+reviewer-completeness`, `feasibility` → `component: reviewer-feasibility`,
+`alternatives` → `component: reviewer-alternatives`, `scope` → `component:
+reviewer-scope`, `risk` → `component: reviewer-risk`. If the
 `Reviewer:` value doesn't match any of these (a new reviewer domain, a
 typo, a compound value), file with `enhancement` and `priority: medium`
 only — omit the `--label` for `component:` and note the unmapped value in
