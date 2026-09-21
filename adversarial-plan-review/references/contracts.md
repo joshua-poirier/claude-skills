@@ -23,7 +23,7 @@ This page summarises the responsibility, constraints, and interface of every age
 
 ### Must NOT do
 - Perform reviewer, meta-critic, or plan-reviser work itself.
-- Let a reviewer's output pass through without JSON-schema validation.
+- Let the estimator's output pass through without validating it against §7 of `output-schema.md`. (SKILL.md only documents full schema-conformance validation at this one dispatch site — Phase 1/2/3 agent outputs are checked only for "no parseable JSON or errors," not full §1/§2 shape validation; see `references/failure-modes.md` items 6, 8, and 9.)
 - Attempt automatic cleanup after a working-tree integrity violation.
 
 ### Input (at a glance)
