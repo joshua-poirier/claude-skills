@@ -47,3 +47,14 @@ def test_skill_md_still_bounds_self_improvement_artifact_by_count() -> None:
     test_self_improvement_cap_filter.py's verbatim copy to the live prompt,
     so the two cannot drift apart silently."""
     assert CAP_FILTER in SKILL_MD
+
+
+def test_improve_review_siblings_search_backlog_before_filing() -> None:
+    """Ticket #474: siblings 2a/2b must search the backlog (--state all)
+    before filing, and their filing commands must carry priority: medium —
+    otherwise every coverage gap gets refiled as a fresh duplicate on every
+    --improve-review run (the exact regrowth the 2026-09-20 170-issue triage
+    was meant to stop)."""
+    assert SKILL_MD.count('gh issue list --repo Lubricate-AI/claude-skills --state all') == 2
+    assert SKILL_MD.count('--label "priority: medium"') == 2
+    assert "recurrence.py" in SKILL_MD
