@@ -1676,6 +1676,15 @@ been flagged **from the plan alone, before any code existed** belongs to sibling
 2b (plan-review improvement) — do NOT file such findings here; skip them. When in
 doubt about whether a finding is plan-alone-catchable, prefer to skip it here.
 
+Only carry forward gaps that are clearly reproducible — drop one-off reviewer
+judgment calls and style preferences here, **before** the backlog search below,
+not after it. A gap that fails this bar must not be searched for, must not have
+a recurrence recorded against it, and must not be filed: recording a recurrence
+comments on a live issue and, at two recurrences, promotes its priority — so a
+style preference that happens to match a backlog anchor would mutate that issue
+with no automated undo, which is precisely the noise regrowth this whole step
+exists to stop.
+
 Before filing anything, search the backlog for an existing match — searching
 `--state all`, not just open issues, is required: the 2026-09-20 triage
 closed 170 issues into 13 consolidation anchors shaped differently from the
@@ -1777,9 +1786,6 @@ Reaching this point already means the backlog search above found no match —
 that is what makes the "doesn't duplicate existing functionality" checklist
 line honest; do not file if the search was skipped for any reason.
 
-Only proceed to file issues for gaps that are clearly reproducible — do not file
-for one-off reviewer judgment calls or style preferences.
-
 For each genuine coverage gap, file a GitHub issue on Lubricate-AI/claude-skills
 using the skill_improvement issue template. The gh CLI does not apply YAML form
 templates automatically, so you MUST construct the body manually to match the
@@ -1855,9 +1861,8 @@ contains:
 
 File the issue with (both title and body passed by file, not interpolated).
 The four `component: reviewer-{generalist,security,architecture,iac}` labels
-already exist in Lubricate-AI/claude-skills (confirmed via `gh label list`
-during planning; Task 3 Step 2 re-verifies them alongside the six new
-labels). Map the `Reviewer:` value used in the body to a component label:
+already exist in Lubricate-AI/claude-skills (verified against `gh label list`).
+Map the `Reviewer:` value used in the body to a component label:
 `generalist` → `component: reviewer-generalist`, `security` → `component:
 reviewer-security`, `architecture` → `component: reviewer-architecture`,
 `iac` → `component: reviewer-iac`, `iac-ci` → `component: reviewer-iac` (no
@@ -1961,6 +1966,16 @@ not file it here. When a finding is genuinely ambiguous between the two —
 plausible either way — sibling 2b defers to sibling 2a: skip filing it here
 rather than risk a duplicate.
 
+Only carry forward gaps that are clearly reproducible — drop one-off reviewer
+judgment calls and style preferences here, **before** the backlog search below,
+not after it (this applies to signals A and B in addition to the explicit
+signal-C filing bar above). A gap that fails this bar must not be searched for,
+must not have a recurrence recorded against it, and must not be filed:
+recording a recurrence comments on a live issue and, at two recurrences,
+promotes its priority — so a style preference that happens to match a backlog
+anchor would mutate that issue with no automated undo, which is precisely the
+noise regrowth this whole step exists to stop.
+
 Before filing anything, search the backlog for an existing match — searching
 `--state all`, not just open issues, is required: the 2026-09-20 triage
 closed 170 issues into 13 consolidation anchors shaped differently from the
@@ -2049,8 +2064,13 @@ quote/metacharacter parsing of what it contains:
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
   --pr-url "$(cat .context/recurrence-pr-url-2b-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-2b-<n>.txt)" \
-  --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
+  --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context/2b
 ```
+(`--tmp-dir .context/2b`, not `.context`, for the same concurrency reason:
+`recurrence.py` names its own comment scratch file after the issue number
+alone, so if you and sibling 2a record against the same consolidation anchor
+at the same time, a shared tmp dir lets one overwrite the other's comment body
+between write and post. The script creates the directory if it is missing.)
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path
 in this document — the skill's own base directory, not a path relative to
 the target repo.) This posts the recurrence comment and applies whatever
@@ -2065,10 +2085,6 @@ searching that issue's own comment history later.
 Reaching this point already means the backlog search above found no match —
 that is what makes the "doesn't duplicate existing functionality" checklist
 line honest; do not file if the search was skipped for any reason.
-
-Only proceed to file issues for gaps that are clearly reproducible — do not
-file for one-off reviewer judgment calls or style preferences (this applies to
-signals A and B in addition to the explicit signal-C filing bar above).
 
 For each genuine coverage gap, file a GitHub issue on Lubricate-AI/claude-skills
 using the skill_improvement issue template, adapted for `adversarial-plan-review`.
@@ -2157,8 +2173,8 @@ quote/metacharacter parsing of what it contains:
 
 File the issue with (both title and body passed by file, not interpolated).
 The six `component: reviewer-{completeness,feasibility,alternatives,scope,risk,triage}`
-labels already exist in Lubricate-AI/claude-skills (created and verified in
-Task 3 Step 2). Map the `Reviewer:` value used in the body to a component
+labels already exist in Lubricate-AI/claude-skills (verified against `gh label
+list`). Map the `Reviewer:` value used in the body to a component
 label: `triage` → `component: reviewer-triage`, `completeness` → `component:
 reviewer-completeness`, `feasibility` → `component: reviewer-feasibility`,
 `alternatives` → `component: reviewer-alternatives`, `scope` → `component:

@@ -20,6 +20,12 @@ from typing import Any
 
 MARKER = "<!-- ticket-pickup:recurrence -->"
 PROMOTION_THRESHOLD = 2
+# Priorities this tool will never overwrite. Both the promote path and the
+# reopen path consult this same tuple: they each want to *set* a priority
+# (high, medium) that is at or below one a human may already have set
+# deliberately, and a shared constant is what stops the two from drifting
+# apart and re-opening the demotion hole on only one of them.
+PROTECTED_PRIORITIES = ("priority: high", "priority: critical")
 _SHELL_TIMEOUT_SECONDS = 30
 
 
@@ -56,18 +62,22 @@ def decide_action(
     Closed without a decline label: always "none", regardless of count —
     out of scope for both promotion and reopening.
     Otherwise (open issues): promote medium -> high once 2 recurrence
-    comments exist. This only ever *raises* priority: an issue a human
-    already triaged to priority: high or priority: critical is left alone,
-    because swapping critical for high would be a silent demotion of a
-    deliberate escalation, and auto-promotion past high is a human call
-    (ticket's explicit out-of-scope)."""
+    comments exist.
+
+    Neither path ever *lowers* priority. An issue a human already triaged to
+    one of PROTECTED_PRIORITIES keeps it: swapping critical for high (or, on
+    the reopen path, for medium) would silently undo a deliberate
+    escalation, and auto-promotion past high is a human call (the ticket's
+    explicit out-of-scope). On the open path that means no action at all; on
+    the reopen path the reopen still has to happen, so the guard lives at
+    the mutation instead — see record_recurrence."""
     if is_closed:
         if not has_decline_label:
             return "none"
         return "reopen-medium" if new_count >= PROMOTION_THRESHOLD else "none"
     if new_count < PROMOTION_THRESHOLD:
         return "none"
-    if current_priority in ("priority: high", "priority: critical"):
+    if current_priority in PROTECTED_PRIORITIES:
         return "none"
     return "promote-high"
 
@@ -164,10 +174,11 @@ def record_recurrence(
             "action": "none",
         }
 
-    # Whichever priority label the issue actually carries today — swapped
-    # out below instead of a hardcoded "priority: medium", so an issue that
-    # is already priority: critical/low doesn't end up wearing two priority
-    # labels at once.
+    # Whichever priority label the issue actually carries today. Read rather
+    # than assumed for two reasons: it is removed alongside the new one below
+    # (a hardcoded `--remove-label "priority: medium"` would leave an issue
+    # wearing two priority labels at once), and it is what PROTECTED_PRIORITIES
+    # is checked against so a human escalation is never overwritten.
     current_priority = next(
         (label for label in labels if label.startswith("priority: ")), None
     )
@@ -201,21 +212,35 @@ def record_recurrence(
     )
 
     if action == "promote-high":
+        # decide_action already refused to return promote-high for a
+        # PROTECTED_PRIORITIES issue, so anything here is genuinely below high.
         cmd = ["gh", "issue", "edit", str(issue), "--repo", repo]
-        if current_priority and current_priority != "priority: high":
+        if current_priority:
             cmd += ["--remove-label", current_priority]
         run_shell(cmd + ["--add-label", "priority: high"])
     elif action == "reopen-medium":
         cmd = ["gh", "issue", "edit", str(issue), "--repo", repo]
-        if current_priority and current_priority != "priority: medium":
+        # Same "never lower a human-set priority" rule as the promote path
+        # (PROTECTED_PRIORITIES) — the drop is worse here (critical -> medium),
+        # and reopening a declined issue is no reason to undo an escalation.
+        # The reopen itself still happens either way, which is why this guard
+        # is on the label swap rather than on the action.
+        set_priority = (
+            []
+            if current_priority in PROTECTED_PRIORITIES
+            else ["--add-label", "priority: medium"]
+        )
+        if set_priority and current_priority and current_priority != "priority: medium":
             cmd += ["--remove-label", current_priority]
         # Drop the decline label too. An *open* issue still labelled wontfix
         # or duplicate is a self-contradicting state, and it falls out of the
         # "open work" queries those labels are normally filtered from — which
-        # defeats the whole point of reopening it.
+        # defeats the whole point of reopening it. This is also what
+        # guarantees `cmd` is never a bare `gh issue edit` with no operands:
+        # reopen-medium implies has_decline_label.
         for decline in sorted(labels & {"wontfix", "duplicate"}):
             cmd += ["--remove-label", decline]
-        run_shell(cmd + ["--add-label", "priority: medium"])
+        run_shell(cmd + set_priority)
         run_shell(["gh", "issue", "reopen", str(issue), "--repo", repo])
 
     return {"issue": issue, "recurrence_count": new_count, "action": action}

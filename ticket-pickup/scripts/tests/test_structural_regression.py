@@ -70,6 +70,9 @@ def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
     --improve-review flow with a fully green suite. Derive the expected flags
     from the parser itself rather than restating them, so the two cannot
     drift."""
+    # `option_strings` filter assumes every required argument stays a flag; a
+    # required *positional* would silently drop out of this set. recurrence.py
+    # has none and has no reason to grow one, but that is the assumption.
     required = {
         action.option_strings[0]
         for action in recurrence.build_parser()._actions
@@ -84,6 +87,28 @@ def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
         assert required <= set(block.split()), sorted(required - set(block.split()))
 
 
+def test_reproducibility_bar_precedes_the_backlog_search_in_both_siblings() -> None:
+    """The "clearly reproducible only" bar used to gate the single mutation
+    these siblings could make (`gh issue create`). The backlog search added by
+    #474 introduced an earlier one — an open match records a recurrence
+    comment and, at two recurrences, promotes the issue's priority. If the bar
+    drifts back below the search, a one-off style preference that happens to
+    match a backlog anchor mutates a live issue with no automated undo."""
+    bars = [
+        i
+        for i, line in enumerate(SKILL_MD.splitlines())
+        if line.startswith("Only carry forward gaps that are clearly reproducible")
+    ]
+    searches = [
+        i
+        for i, line in enumerate(SKILL_MD.splitlines())
+        if line.startswith("Before filing anything, search the backlog")
+    ]
+    assert len(bars) == 2 and len(searches) == 2
+    for bar, search in zip(bars, searches, strict=True):
+        assert bar < search
+
+
 def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
     """Siblings 2a and 2b run concurrently and both shell out to recurrence.py.
     Unindexed, un-namespaced temp filenames would let one sibling `cat` the
@@ -93,3 +118,7 @@ def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
         assert SKILL_MD.count(f".context/{stem}-<n>.txt") == 2
         assert SKILL_MD.count(f".context/{stem}-2b-<n>.txt") == 2
         assert f".context/{stem}.txt" not in SKILL_MD
+    # recurrence.py names its own comment scratch file after the issue number
+    # alone, so the two siblings must not share a --tmp-dir either.
+    assert SKILL_MD.count("--tmp-dir .context\n") == 1
+    assert SKILL_MD.count("--tmp-dir .context/2b") == 2

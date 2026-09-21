@@ -357,6 +357,57 @@ def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(
     ] in calls
 
 
+def test_record_recurrence_reopen_does_not_demote_critical_priority(tmp_path) -> None:
+    """The "never lower a human-set priority" rule applies to the reopen path
+    too, where the drop is worse than on the promote path (critical -> medium).
+    The issue must still be reopened and still shed its decline label — only
+    the priority swap is suppressed."""
+    calls = []
+
+    def fake_run_shell(cmd: list[str]) -> str:
+        calls.append(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return json.dumps(
+                {
+                    "state": "CLOSED",
+                    "labels": [{"name": "wontfix"}, {"name": "priority: critical"}],
+                    "comments": [
+                        {
+                            "body": f"{MARKER}\nfirst recurrence",
+                            "author": {"login": "ticket-pickup-bot"},
+                        }
+                    ],
+                }
+            )
+        if cmd[:2] == ["gh", "api"]:
+            return "ticket-pickup-bot\n"
+        return ""
+
+    recurrence.record_recurrence(
+        issue=11,
+        repo="Lubricate-AI/claude-skills",
+        pr_url="https://github.com/x/y/pull/9",
+        source_url="https://github.com/x/y/pull/9#comment-1",
+        date="2026-09-20",
+        tmp_dir=str(tmp_path),
+        run_shell=fake_run_shell,
+    )
+    assert [
+        "gh",
+        "issue",
+        "edit",
+        "11",
+        "--repo",
+        "Lubricate-AI/claude-skills",
+        "--remove-label",
+        "wontfix",
+    ] in calls
+    reopen = ["gh", "issue", "reopen", "11", "--repo", "Lubricate-AI/claude-skills"]
+    assert reopen in calls
+    assert not any("priority: medium" in c for c in calls)
+    assert not any("priority: critical" in c for c in calls)
+
+
 def test_record_recurrence_closed_without_decline_label_makes_no_mutation_calls(
     tmp_path,
 ) -> None:
