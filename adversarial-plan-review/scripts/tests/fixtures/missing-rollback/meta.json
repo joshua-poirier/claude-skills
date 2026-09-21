@@ -1,0 +1,8 @@
+{
+  "issue": 393,
+  "reviewer": "reviewer-completeness",
+  "root_cause_category": "completeness-missing-rollback",
+  "pattern": "Destructive Migration With No Rollback Step",
+  "positive": {"expect_finding": true, "finding_contains": ["rollback", "backup"]},
+  "negative": {"expect_finding": false}
+}
