@@ -55,6 +55,9 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     otherwise every coverage gap gets refiled as a fresh duplicate on every
     --improve-review run (the exact regrowth the 2026-09-20 170-issue triage
     was meant to stop)."""
-    assert SKILL_MD.count('gh issue list --repo Lubricate-AI/claude-skills --state all') == 2
+    assert (
+        SKILL_MD.count("gh issue list --repo Lubricate-AI/claude-skills --state all")
+        == 2
+    )
     assert SKILL_MD.count('--label "priority: medium"') == 2
     assert "recurrence.py" in SKILL_MD
