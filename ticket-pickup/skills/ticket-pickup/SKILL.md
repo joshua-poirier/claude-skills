@@ -1350,12 +1350,12 @@ may contain accidentally-pasted credentials:
   python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json
 If this command exits non-zero, do not write the PR Record or Copilot Record
 sections below for the affected file(s), and end your returned report with a
-one-line warning naming the failure — you run in the background, so anything
-merely printed mid-run reaches no one; the orchestrator must surface that
-warning in the Phase 6 final-checks summary shown to the user. Omitting the
-sections is what siblings 2a/2b detect (their missing-sections guard treats
-the file as truncated and skips cleanly), so do not substitute placeholder
-sections in their place.
+one-line warning naming the failure, prefixed exactly `Redaction failed:` —
+you run in the background, so anything merely printed mid-run reaches no one,
+and the orchestrator surfaces that line verbatim. Omitting the sections is
+what siblings 2a/2b detect (their missing-sections guard treats the file as
+truncated and skips cleanly), so do not substitute placeholder sections in
+their place.
 
 This must run before either the PR Record or Copilot Record section below
 reads these files — both sections transcribe verbatim from the
@@ -1499,11 +1499,13 @@ non-zero even though `/tmp/si-ledger.json` redacted successfully, so include
 `/tmp/si-verdicts.json` in the command only if it exists:
   python3 <redact_secrets_path> /tmp/si-ledger.json $([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)
 If this command exits non-zero, do not write the ledger or verdict sections
-below. Write only this line as the whole Plan-Review Record section instead,
-reusing the stale/missing marker defined above — a printed warning is not
-enough here: you run in the background, and a Plan-Review Record that is
-present but missing its subsections is neither a marker nor a truncated
-file, so sibling 2b would fall back to reading
+below. Instead, reusing the stale/missing marker defined above, write only
+this line as the whole Plan-Review Record section — in place of the
+`### run.json summary` subsection specified above as well, so the section
+contains this line and nothing else. A printed warning is not enough here:
+you run in the background, and a Plan-Review Record that is present but
+missing its subsections is neither a marker nor a truncated file, so
+sibling 2b would fall back to reading
 `.adversarial-plan-review/ledger.json` and `verdicts-round-1.json`
 directly — i.e. unredacted, which is exactly what this step exists to
 prevent:
@@ -1752,8 +1754,9 @@ malformed/truncated, and stop.
 
 Then guard specifically on the Plan-Review Record section: if it reads
 `Plan-review record: stale/missing — <reason>` (the T1 context builder's
-stale-state-dir guard on `plan_path` fired; a fully absent section is already
-caught by the malformed/truncated guard above), this is a
+stale-state-dir guard on `plan_path` fired, or its redaction step failed; a
+fully absent section is already caught by the malformed/truncated guard
+above), this is a
 clean no-op for **all three signals** below, including signal C —
 do not fall back to reading `.adversarial-plan-review/verdicts-round-1.json`
 or `ledger.json` directly. File no issues, print one line stating the
@@ -1928,7 +1931,10 @@ outcome: whether .context/self-improvement.md was written successfully; the
 failed; or, if `redact_secrets.py` was missing so the context builder was
 never dispatched at all, the "Warning: ticket-pickup/scripts/redact_secrets.py
 not found; skipping self-improvement context collation." message from the
-path-resolution step above.
+path-resolution step above. Separately, if the builder's returned report ended
+with a line starting `Redaction failed:`, print that line verbatim too — the
+file was still written, so the outcome line above reads as success on its own
+while the sections it covers were silently omitted and their sibling skipped.
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase. The
 context builder and siblings 2a/2b run in the background — time them per
