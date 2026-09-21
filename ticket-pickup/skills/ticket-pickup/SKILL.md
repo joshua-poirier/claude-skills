@@ -1349,8 +1349,13 @@ below — PR comments and reviews are untrusted, externally-authored text and
 may contain accidentally-pasted credentials:
   python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json
 If this command exits non-zero, do not write the PR Record or Copilot Record
-sections below for the affected file(s) — print a one-line warning naming
-the failure and skip those sections for this run instead.
+sections below for the affected file(s), and end your returned report with a
+one-line warning naming the failure — you run in the background, so anything
+merely printed mid-run reaches no one; the orchestrator must surface that
+warning in the Phase 6 final-checks summary shown to the user. Omitting the
+sections is what siblings 2a/2b detect (their missing-sections guard treats
+the file as truncated and skips cleanly), so do not substitute placeholder
+sections in their place.
 
 This must run before either the PR Record or Copilot Record section below
 reads these files — both sections transcribe verbatim from the
@@ -1494,8 +1499,15 @@ non-zero even though `/tmp/si-ledger.json` redacted successfully, so include
 `/tmp/si-verdicts.json` in the command only if it exists:
   python3 <redact_secrets_path> /tmp/si-ledger.json $([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)
 If this command exits non-zero, do not write the ledger or verdict sections
-below for the affected file(s) — print a one-line warning naming the failure
-and skip those sections for this run instead.
+below. Write only this line as the whole Plan-Review Record section instead,
+reusing the stale/missing marker defined above — a printed warning is not
+enough here: you run in the background, and a Plan-Review Record that is
+present but missing its subsections is neither a marker nor a truncated
+file, so sibling 2b would fall back to reading
+`.adversarial-plan-review/ledger.json` and `verdicts-round-1.json`
+directly — i.e. unredacted, which is exactly what this step exists to
+prevent:
+  Plan-review record: stale/missing — redaction failed: <the script's stderr line>
 
   ### ledger.json
   The full, verbatim content of /tmp/si-ledger.json (the redacted copy — not

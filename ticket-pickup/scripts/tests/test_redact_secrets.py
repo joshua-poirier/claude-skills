@@ -129,7 +129,7 @@ def test_labeled_pattern_stays_linear_on_long_uppercase_run(
     f = tmp_path / "probe.json"
     f.write_text("SECRET" + "A" * 300)
     try:
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, str(SCRIPT), str(f)],
             capture_output=True,
             text=True,
@@ -137,6 +137,9 @@ def test_labeled_pattern_stays_linear_on_long_uppercase_run(
         )
     except subprocess.TimeoutExpired:
         pytest.fail("redact() did not complete on a 300-char uppercase run (ReDoS)")
+    # without this the test passes vacuously if the script dies instantly for
+    # an unrelated reason (import error, the version guard tripping)
+    assert result.returncode == 0, result.stderr
 
 
 def test_cli_redacts_file_in_place(tmp_path: pathlib.Path) -> None:

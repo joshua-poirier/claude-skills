@@ -111,7 +111,10 @@ def main(argv: list[str] | None = None) -> int:
             failed = True
             continue
         try:
-            p.write_text(redact(p.read_text()))
+            # explicit utf-8, not the locale default: a LANG=C host (common
+            # in containers/CI) would otherwise fail on any emoji, smart
+            # quote, or non-English name in the PR JSON
+            p.write_text(redact(p.read_text(encoding="utf-8")), encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             print(f"redact_secrets: skipping {path}: {exc}", file=sys.stderr)
             failed = True
