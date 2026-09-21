@@ -1509,7 +1509,7 @@ sibling 2b would fall back to reading
 `.adversarial-plan-review/ledger.json` and `verdicts-round-1.json`
 directly — i.e. unredacted, which is exactly what this step exists to
 prevent:
-  Plan-review record: stale/missing — redaction failed: <the script's stderr line>
+  Plan-review record: stale/missing — redaction failed: <the script's stderr, joined onto one line — it prints one line per failed path and this marker must stay a single line>
 
   ### ledger.json
   The full, verbatim content of /tmp/si-ledger.json (the redacted copy — not
@@ -1931,10 +1931,13 @@ outcome: whether .context/self-improvement.md was written successfully; the
 failed; or, if `redact_secrets.py` was missing so the context builder was
 never dispatched at all, the "Warning: ticket-pickup/scripts/redact_secrets.py
 not found; skipping self-improvement context collation." message from the
-path-resolution step above. Separately, if the builder's returned report ended
-with a line starting `Redaction failed:`, print that line verbatim too — the
-file was still written, so the outcome line above reads as success on its own
-while the sections it covers were silently omitted and their sibling skipped.
+path-resolution step above. Separately, if the builder's returned report
+contains a line starting `Redaction failed:` (anywhere in the report — it is
+instructed to end with one, but it also prints a success confirmation on this
+path, since the file does still get written), print that line verbatim too:
+the outcome line above reads as success on its own while the sections that
+line covers were silently omitted and both siblings skipped on the resulting
+missing-sections guard.
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase. The
 context builder and siblings 2a/2b run in the background — time them per
