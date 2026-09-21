@@ -1285,7 +1285,7 @@ the file exists — if missing, this is a corrupted install; skip the context
 builder and both siblings for this run and warn (surface this in the Phase 6
 final-checks summary shown to the user, not just logged internally):
 ```
-Warning: ticket-pickup/scripts/redact_secrets.py not found; skipping self-improvement context collation.
+Warning: ticket-pickup/scripts/redact_secrets.py not found; skipping self-improvement context collation. See ticket-pickup/scripts/README.md for setup.
 ```
 Substitute the resolved absolute path for every `<redact_secrets_path>`
 placeholder in the prompt below — the sub-agent has no skill
@@ -1345,8 +1345,8 @@ below — PR comments and reviews are untrusted, externally-authored text and
 may contain accidentally-pasted credentials:
   python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json
 If this command exits non-zero, do not write the PR Record or Copilot Record
-sections below for the affected file(s) — warn and skip those sections for
-this run instead, mirroring the corrupted-install fallback above.
+sections below for the affected file(s) — print a one-line warning naming
+the failure and skip those sections for this run instead.
 
 This must run before either the PR Record or Copilot Record section below
 reads these files — both sections transcribe verbatim from the
@@ -1481,10 +1481,17 @@ data when the current source file doesn't exist:
   rm -f /tmp/si-ledger.json /tmp/si-verdicts.json
   cp .adversarial-plan-review/ledger.json /tmp/si-ledger.json 2>/dev/null
   cp .adversarial-plan-review/verdicts-round-1.json /tmp/si-verdicts.json 2>/dev/null
-  python3 <redact_secrets_path> /tmp/si-ledger.json /tmp/si-verdicts.json
+Only pass paths that actually exist to the redaction command below —
+`verdicts-round-1.json` legitimately does not exist whenever plan review
+curated no findings (see the empty-findings guard note two paragraphs down),
+in which case the `cp` above was a silent no-op and `/tmp/si-verdicts.json`
+was never created. Passing a nonexistent path makes redact_secrets.py exit
+non-zero even though `/tmp/si-ledger.json` redacted successfully, so include
+`/tmp/si-verdicts.json` in the command only if it exists:
+  python3 <redact_secrets_path> /tmp/si-ledger.json $([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)
 If this command exits non-zero, do not write the ledger or verdict sections
-below for the affected file(s) — warn and skip those sections for this run
-instead, mirroring the corrupted-install fallback above.
+below for the affected file(s) — print a one-line warning naming the failure
+and skip those sections for this run instead.
 
   ### ledger.json
   The full, verbatim content of /tmp/si-ledger.json (the redacted copy — not
@@ -1900,8 +1907,12 @@ Print the acceptance criteria report.
 If `--improve-review` was passed, print the improvement issue summary.
 
 If --improve-review was passed, print one line noting the context builder's
-outcome: whether .context/self-improvement.md was written successfully, or
-the "Warning: context builder failed..." message if it was not.
+outcome: whether .context/self-improvement.md was written successfully; the
+"Warning: context builder failed..." message if the background dispatch
+failed; or, if `redact_secrets.py` was missing so the context builder was
+never dispatched at all, the "Warning: ticket-pickup/scripts/redact_secrets.py
+not found; skipping self-improvement context collation." message from the
+path-resolution step above.
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase. The
 context builder and siblings 2a/2b run in the background — time them per
