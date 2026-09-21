@@ -67,6 +67,19 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     # most-specific-match ties on last activity, and re-fetching them per hit
     # with `gh issue view` is outside the siblings' command carve-out.
     assert SKILL_MD.count("--json number,title,state,labels,url,body,updatedAt") == 2
+    # ...but 20 full bodies plus raw label objects is ~130KB against this repo,
+    # which overflows the Bash tool's inline-output cap and returns a ~2KB
+    # non-JSON preview. SKILL.md's own "output isn't valid JSON" rule then
+    # aborts every gap — filing nothing and recording no recurrence. The `--jq`
+    # projection (~23KB) is the only thing standing between the flow and that,
+    # so `body` must never appear in the field list without it.
+    assert (
+        SKILL_MD.count(
+            "--jq '[.[] | {number,title,state,url,updatedAt,"
+            "labels:[.labels[].name],body:.body[:800]}]'"
+        )
+        == 2
+    )
 
 
 def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:

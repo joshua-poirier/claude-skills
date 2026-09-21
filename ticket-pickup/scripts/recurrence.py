@@ -42,7 +42,7 @@ def own_comment_bodies(comments: list[dict], actor_login: str) -> list[str]:
     identity `record_recurrence` runs as (the same one that will post the
     next comment), so only comments this tool itself posted count."""
     return [
-        c["body"]
+        c.get("body", "")
         for c in comments
         if (c.get("author") or {}).get("login") == actor_login
     ]

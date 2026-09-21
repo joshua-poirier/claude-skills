@@ -1702,13 +1702,26 @@ backslash can reopen the quoted string.
 ```bash
 gh issue list --repo Lubricate-AI/claude-skills --state all \
   --search "$(cat .context/backlog-search-<n>.txt)" \
-  --json number,title,state,labels,url,body,updatedAt --limit 20
+  --json number,title,state,labels,url,body,updatedAt --limit 20 \
+  --jq '[.[] | {number,title,state,url,updatedAt,labels:[.labels[].name],body:.body[:800]}]'
 ```
-(The file's content should read like `adversarial-review missed <issue-type
-keywords>`. `body` and `updatedAt` are in the field list because the judging
-rules below need them — body-content overlap for closed hits, last-activity
-for the most-specific-match tiebreak — and fetching them per hit with `gh
-issue view` is outside the command carve-out above.)
+(`<n>` is this candidate gap's index — the same index the filing step below
+uses for `improvement-title-<n>.txt`. The file's content should read like
+`adversarial-review missed <issue-type keywords>`. `body` and `updatedAt` are
+in the field list because the judging rules below need them — body-content
+overlap for closed hits, last-activity for the most-specific-match tiebreak —
+and fetching them per hit with `gh issue view` is outside the command
+carve-out above.
+
+The `--jq` projection is **not** cosmetic and must not be dropped: 20 full
+issue bodies plus the raw label objects is ~130KB against this repo, which
+overflows the Bash tool's inline-output cap and comes back as a ~2KB
+non-JSON preview. By the "output isn't valid JSON" rule below, that would
+retry once and then abort every gap — filing nothing and recording no
+recurrence, which is strictly worse than the blind filing this step
+replaces. Slicing the body to 800 characters and flattening `labels` to
+names brings it to ~23KB, which returns inline in full and still carries
+everything the judging rules read.)
 Judge the hits yourself (you are already the Opus sub-agent making the
 filing decision) — for **open** hits, titles are machine-uniform
 (`adversarial-review: missed <issue-type> — <brief description>`), so a
@@ -1746,8 +1759,10 @@ search exists to prevent.
 - **Closed match with a `wontfix` or `duplicate` label:** do not file.
   Instead run `recurrence.py` (below) against the matched issue and stop.
 - **Closed match without `wontfix`/`duplicate`** (e.g. closed as completed —
-  already fixed): treat as no match and skip this gap entirely; do not file
-  and do not run `recurrence.py` — a completed fix is not a coverage gap.
+  already fixed): treat as a non-match for recurrence purposes and skip this
+  gap entirely — this is **not** the "No match" bullet above, which files. Do
+  not file and do not run `recurrence.py` — a completed fix is not a coverage
+  gap.
 
 If `recurrence.py` exits non-zero, do not retry automatically and do not
 fall back to filing a new issue — its just-posted comment (if any) makes a
@@ -1789,7 +1804,11 @@ python3 <base_dir>/../../scripts/recurrence.py \
 ```
 (Resolve `<base_dir>` the same way SKILL.md resolves every other script path
 in this document — the skill's own base directory, not a path relative to
-the target repo.) This posts the recurrence comment and applies whatever
+the target repo. Keep `--tmp-dir .context` as written: `recurrence.py` names
+its own comment scratch file after the issue number alone, and sibling 2b —
+running concurrently with you — is told to pass `.context/2b` precisely so
+the two of you cannot overwrite each other's comment body between writing it
+and posting it.) This posts the recurrence comment and applies whatever
 priority promotion/reopen action is deterministically due — you make no
 judgment call here beyond having already decided the match is genuine.
 Collect this call's JSON result (`{issue, recurrence_count, action}`) and
@@ -2012,13 +2031,26 @@ unescaped trailing backslash can reopen the quoted string.
 ```bash
 gh issue list --repo Lubricate-AI/claude-skills --state all \
   --search "$(cat .context/backlog-search-2b-<n>.txt)" \
-  --json number,title,state,labels,url,body,updatedAt --limit 20
+  --json number,title,state,labels,url,body,updatedAt --limit 20 \
+  --jq '[.[] | {number,title,state,url,updatedAt,labels:[.labels[].name],body:.body[:800]}]'
 ```
-(The file's content should read like `adversarial-plan-review missed
-<issue-type keywords>`. `body` and `updatedAt` are in the field list because
-the judging rules below need them — body-content overlap for closed hits,
-last-activity for the most-specific-match tiebreak — and fetching them per
-hit with `gh issue view` is outside the command carve-out above.)
+(`<n>` is this candidate gap's index — the same index the filing step below
+uses for `improvement-title-2b-<n>.txt`. The file's content should read like
+`adversarial-plan-review missed <issue-type keywords>`. `body` and
+`updatedAt` are in the field list because the judging rules below need them —
+body-content overlap for closed hits, last-activity for the
+most-specific-match tiebreak — and fetching them per hit with `gh issue view`
+is outside the command carve-out above.
+
+The `--jq` projection is **not** cosmetic and must not be dropped: 20 full
+issue bodies plus the raw label objects is ~130KB against this repo, which
+overflows the Bash tool's inline-output cap and comes back as a ~2KB
+non-JSON preview. By the "output isn't valid JSON" rule below, that would
+retry once and then abort every gap — filing nothing and recording no
+recurrence, which is strictly worse than the blind filing this step
+replaces. Slicing the body to 800 characters and flattening `labels` to
+names brings it to ~23KB, which returns inline in full and still carries
+everything the judging rules read.)
 Judge the hits yourself (you are already the Opus sub-agent making the
 filing decision) — for **open** hits, titles are machine-uniform
 (`adversarial-plan-review: missed <issue-type> — <brief description>`), so a
@@ -2056,8 +2088,10 @@ search exists to prevent.
 - **Closed match with a `wontfix` or `duplicate` label:** do not file.
   Instead run `recurrence.py` (below) against the matched issue and stop.
 - **Closed match without `wontfix`/`duplicate`** (e.g. closed as completed —
-  already fixed): treat as no match and skip this gap entirely; do not file
-  and do not run `recurrence.py` — a completed fix is not a coverage gap.
+  already fixed): treat as a non-match for recurrence purposes and skip this
+  gap entirely — this is **not** the "No match" bullet above, which files. Do
+  not file and do not run `recurrence.py` — a completed fix is not a coverage
+  gap.
 
 If `recurrence.py` exits non-zero, do not retry automatically and do not
 fall back to filing a new issue — its just-posted comment (if any) makes a
