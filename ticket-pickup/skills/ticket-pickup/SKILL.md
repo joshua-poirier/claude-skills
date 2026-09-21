@@ -1662,9 +1662,10 @@ Otherwise, use these sections of `.context/self-improvement.md`:
   - **Implementation Record** — the base branch and `git diff --stat`. For any
     finer diff detail you need, run local `git` yourself (e.g.
     `git diff "<pr_base>"...HEAD -- <path>`) — during this analysis phase, this
-    is the only command you may run beyond reading the file. (Filing issues
-    later via `gh issue create --body-file`, per the unchanged filing steps
-    below, is a separate phase and is unaffected by this restriction.)
+    is the only command you may run beyond reading the file. (The backlog
+    search (`gh issue list`), the recurrence recording (`recurrence.py`), and
+    filing via `gh issue create --body-file` — all per the filing steps below —
+    are a separate phase and are unaffected by this restriction.)
 
 Identify issues raised in those PR comments that were NOT caught by
 /adversarial-review.
@@ -1675,8 +1676,150 @@ been flagged **from the plan alone, before any code existed** belongs to sibling
 2b (plan-review improvement) — do NOT file such findings here; skip them. When in
 doubt about whether a finding is plan-alone-catchable, prefer to skip it here.
 
-Only proceed to file issues for gaps that are clearly reproducible — do not file
-for one-off reviewer judgment calls or style preferences.
+Only carry forward gaps that are clearly reproducible — drop one-off reviewer
+judgment calls and style preferences here, **before** the backlog search below,
+not after it. A gap that fails this bar must not be searched for, must not have
+a recurrence recorded against it, and must not be filed: recording a recurrence
+comments on a live issue and, at two recurrences, promotes its priority — so a
+style preference that happens to match a backlog anchor would mutate that issue
+with no automated undo, which is precisely the noise regrowth this whole step
+exists to stop.
+
+Before filing anything, search the backlog for an existing match — searching
+`--state all`, not just open issues, is required: the 2026-09-20 triage
+closed 170 issues into 13 consolidation anchors shaped differently from the
+anecdotes they absorbed, and an open-only search would refile them on the
+next run.
+
+For each candidate coverage gap, use the Write tool — never a Bash
+`printf`/`echo` — to put the search keywords verbatim in
+`.context/backlog-search-<n>.txt`, then run the search with that file's
+content passed by command substitution, which bash treats as opaque data.
+The keywords come from the same externally-influenced PR-comment text that
+`--title` below refuses to interpolate, and this is a real command line: a
+bare `$` still triggers variable expansion and an unescaped trailing
+backslash can reopen the quoted string.
+```bash
+gh issue list --repo Lubricate-AI/claude-skills --state all \
+  --search "$(cat .context/backlog-search-<n>.txt)" \
+  --json number,title,state,labels,url,body,updatedAt --limit 20 \
+  --jq '[.[] | {number,title,state,url,updatedAt,labels:[.labels[].name],body:.body[:800]}]'
+```
+(`<n>` is this candidate gap's index — the same index the filing step below
+uses for `improvement-title-<n>.txt`. The file's content should read like
+`adversarial-review missed <issue-type keywords>`. `body` and `updatedAt` are
+in the field list because the judging rules below need them — body-content
+overlap for closed hits, last-activity for the most-specific-match tiebreak —
+and fetching them per hit with `gh issue view` is outside the command
+carve-out above.
+
+The `--jq` projection is **not** cosmetic and must not be dropped: 20 full
+issue bodies plus the raw label objects is ~130KB against this repo, which
+overflows the Bash tool's inline-output cap and comes back as a ~2KB
+non-JSON preview. By the "output isn't valid JSON" rule below, that would
+retry once and then abort every gap — filing nothing and recording no
+recurrence, which is strictly worse than the blind filing this step
+replaces. Slicing the body to 800 characters and flattening `labels` to
+names brings it to ~23KB, which returns inline in full and still carries
+everything the judging rules read.)
+Judge the hits yourself (you are already the Opus sub-agent making the
+filing decision) — for **open** hits, titles are machine-uniform
+(`adversarial-review: missed <issue-type> — <brief description>`), so a
+same-pattern title is a useful signal, but confirm the underlying gap
+actually matches before treating it as a hit; a shared issue-type with a
+different root cause is not a match. For **closed** hits, title pattern is a
+weak signal: the 2026-09-20 triage's 13 consolidation anchors absorbed
+anecdotes into differently-shaped titles (e.g. an anchor titled "Reviewer
+prompts should link related findings" absorbing several `adversarial-review:
+missed completeness — ...` anecdotes) — weight body-content/keyword overlap
+more heavily than title shape when judging a closed hit, and explicitly
+consider whether it's a consolidation anchor that already absorbed this gap.
+
+If the `gh issue list` search command itself fails (non-zero exit) or its
+output isn't valid JSON, do not treat that the same as "no match": retry the
+search once, and if it fails again, stop for this gap — do not file and do
+not run `recurrence.py` — and surface the error (the gap description and the
+command's stderr) in the run output for manual follow-up. Silently falling
+through to "no match" would refile the exact duplicates the `--state all`
+search exists to prevent.
+
+- **No match:** proceed to file a new issue (below).
+- **Multiple genuine matches for one gap:** record the recurrence against
+  the single most specific match (most recently active on a tie) and list
+  the other matches in this run's final summary output — do not comment on
+  more than one issue per gap, and do not try to name the other matches
+  inside the recurrence comment itself: `recurrence.py` builds that body
+  from a fixed template with no free-text slot, so there is nowhere to put
+  them (a closed hit without `wontfix`/`duplicate` is never a
+  candidate here — see the "Closed match without wontfix/duplicate" bullet
+  below; it is excluded from the match pool entirely, not merely
+  deprioritized).
+- **Open match:** do not file. Instead run `recurrence.py` (below) against
+  the matched issue and stop — do not also file a new issue for this gap.
+- **Closed match with a `wontfix` or `duplicate` label:** do not file.
+  Instead run `recurrence.py` (below) against the matched issue and stop.
+- **Closed match without `wontfix`/`duplicate`** (e.g. closed as completed —
+  already fixed): treat as a non-match for recurrence purposes and skip this
+  gap entirely — this is **not** the "No match" bullet above, which files. Do
+  not file and do not run `recurrence.py` — a completed fix is not a coverage
+  gap.
+
+If `recurrence.py` exits non-zero, do not retry automatically and do not
+fall back to filing a new issue — its just-posted comment (if any) makes a
+retry's own count over-count. Surface the matched issue number and the
+script's error JSON in the run output for manual reconciliation.
+
+**If a match later turns out to be wrong** (the judged "genuine match" was
+actually unrelated): this is a live, shared-repo mutation with no automated
+undo, so recovery is manual — delete the recurrence comment (identified by
+the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
+change, and — if `recurrence.py` reopened it — re-add the `wontfix` or
+`duplicate` label it stripped **and then** re-close the issue. Re-adding the
+decline label is not optional: a closed issue with no decline label is the one
+state `recurrence.py` treats as permanently out of scope, so skipping that step
+means no future run can ever record a recurrence against that issue again.
+
+**Recurrence handling.** For an open or wontfix/duplicate-closed match, run
+`recurrence.py` (below), which posts the recurrence comment and applies
+whatever priority/reopen action is due. Both `--pr-url` and `--source-url`
+can carry externally-influenced content (e.g. a URL derived from PR/comment
+metadata), and this is a real bash command line you are about to execute —
+double-quoting alone does not stop
+`$(...)`/backtick command substitution or an embedded `"` from breaking out
+of the quoted argument. Do not interpolate either value directly. Instead,
+mirror the pattern already used for `--title`/`--body` above: use the Write
+tool — never a Bash `printf`/`echo` command — to write each value verbatim to
+`.context/recurrence-pr-url-<n>.txt` and `.context/recurrence-source-url-<n>.txt`
+(`<n>` is this gap's index, exactly as for `improvement-title-<n>.txt` below —
+sibling 2b runs **concurrently** with you and writes its own `-2b-<n>`-suffixed
+copies, so an unindexed shared filename would let one sibling `cat` the other's
+value and post it to the wrong issue, with no automated undo),
+then pass each file's content via command substitution, which bash treats as
+opaque data with no further quote/metacharacter parsing of what it contains:
+```bash
+python3 <base_dir>/../../scripts/recurrence.py \
+  --issue <matched issue number> --repo Lubricate-AI/claude-skills \
+  --pr-url "$(cat .context/recurrence-pr-url-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-<n>.txt)" \
+  --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
+```
+(Resolve `<base_dir>` the same way SKILL.md resolves every other script path
+in this document — the skill's own base directory, not a path relative to
+the target repo. Keep `--tmp-dir .context` as written: `recurrence.py` names
+its own comment scratch file after the issue number alone, and sibling 2b —
+running concurrently with you — is told to pass `.context/2b` precisely so
+the two of you cannot overwrite each other's comment body between writing it
+and posting it.) This posts the recurrence comment and applies whatever
+priority promotion/reopen action is deterministically due — you make no
+judgment call here beyond having already decided the match is genuine.
+Collect this call's JSON result (`{issue, recurrence_count, action}`) and
+list it in this run's final summary as "recurrences recorded", the same
+place newly-filed issues are already listed — so a mutation against an
+existing issue is visible on the day it happens, not just discoverable by
+searching that issue's own comment history later.
+
+Reaching this point already means the backlog search above found no match —
+that is what makes the "doesn't duplicate existing functionality" checklist
+line honest; do not file if the search was skipped for any reason.
 
 For each genuine coverage gap, file a GitHub issue on Lubricate-AI/claude-skills
 using the skill_improvement issue template. The gh CLI does not apply YAML form
@@ -1751,10 +1894,25 @@ reintroduce. Then pass the file's content via command substitution, which bash
 treats as opaque data with no further quote/metacharacter parsing of what it
 contains:
 
-File the issue with (both title and body passed by file, not interpolated):
+File the issue with (both title and body passed by file, not interpolated).
+The four `component: reviewer-{generalist,security,architecture,iac}` labels
+already exist in Lubricate-AI/claude-skills (verified against `gh label list`).
+Map the `Reviewer:` value used in the body to a component label:
+`generalist` → `component: reviewer-generalist`, `security` → `component:
+reviewer-security`, `architecture` → `component: reviewer-architecture`,
+`iac` → `component: reviewer-iac`, `iac-ci` → `component: reviewer-iac` (no
+separate `reviewer-iac-ci` label exists; #226 was hand-groomed this way — do
+not create one). If the `Reviewer:` value doesn't match any of these (a new
+reviewer domain, a typo, a compound value), file with `enhancement` and
+`priority: medium` only — omit the `--label` for `component:` and note the
+unmapped value in the run output, since guessing a label that doesn't exist
+makes `gh issue create` fail outright.
+
   gh issue create --repo Lubricate-AI/claude-skills \
     --title "$(cat .context/improvement-title-<n>.txt)" \
     --label "enhancement" \
+    --label "priority: medium" \
+    --label "<mapped component: label>" \
     --body-file .context/improvement-issue-<n>.md
 
 Print the URL of each issue filed.
@@ -1805,8 +1963,10 @@ gap):
 Implementation Record's `git diff --stat` for an overview, and run local
 `git diff "<pr_base>"...HEAD -- <path>` yourself for any file where you need
 finer detail — this is the only command beyond reading the file you may run
-during analysis (filing issues later via `gh issue create --body-file` is a
-separate, unaffected phase). Look for deviations from the plan that a
+during analysis. (The backlog search (`gh issue list`), the recurrence
+recording (`recurrence.py`), and filing via `gh issue create --body-file` —
+all per the filing steps below — are a separate phase and are unaffected by
+this restriction.) Look for deviations from the plan that a
 better-specified plan review should have anticipated.
 
 **Signal B — plan-attributable PR findings (recall).** From the PR Record and
@@ -1843,9 +2003,157 @@ not file it here. When a finding is genuinely ambiguous between the two —
 plausible either way — sibling 2b defers to sibling 2a: skip filing it here
 rather than risk a duplicate.
 
-Only proceed to file issues for gaps that are clearly reproducible — do not
-file for one-off reviewer judgment calls or style preferences (this applies to
-signals A and B in addition to the explicit signal-C filing bar above).
+Only carry forward gaps that are clearly reproducible — drop one-off reviewer
+judgment calls and style preferences here, **before** the backlog search below,
+not after it (this applies to signals A and B in addition to the explicit
+signal-C filing bar above). A gap that fails this bar must not be searched for,
+must not have a recurrence recorded against it, and must not be filed:
+recording a recurrence comments on a live issue and, at two recurrences,
+promotes its priority — so a style preference that happens to match a backlog
+anchor would mutate that issue with no automated undo, which is precisely the
+noise regrowth this whole step exists to stop.
+
+Before filing anything, search the backlog for an existing match — searching
+`--state all`, not just open issues, is required: the 2026-09-20 triage
+closed 170 issues into 13 consolidation anchors shaped differently from the
+anecdotes they absorbed, and an open-only search would refile them on the
+next run.
+
+For each candidate coverage gap, use the Write tool — never a Bash
+`printf`/`echo` — to put the search keywords verbatim in
+`.context/backlog-search-2b-<n>.txt` (the `-2b-<n>` suffix for the same
+concurrency reason as the recurrence files below), then run the search with
+that file's content passed by command substitution, which bash treats as
+opaque data. The keywords come from the same externally-influenced
+verdict-rationale text that `--title` below refuses to interpolate, and this
+is a real command line: a bare `$` still triggers variable expansion and an
+unescaped trailing backslash can reopen the quoted string.
+```bash
+gh issue list --repo Lubricate-AI/claude-skills --state all \
+  --search "$(cat .context/backlog-search-2b-<n>.txt)" \
+  --json number,title,state,labels,url,body,updatedAt --limit 20 \
+  --jq '[.[] | {number,title,state,url,updatedAt,labels:[.labels[].name],body:.body[:800]}]'
+```
+(`<n>` is this candidate gap's index — the same index the filing step below
+uses for `improvement-title-2b-<n>.txt`. The file's content should read like
+`adversarial-plan-review missed <issue-type keywords>`. `body` and
+`updatedAt` are in the field list because the judging rules below need them —
+body-content overlap for closed hits, last-activity for the
+most-specific-match tiebreak — and fetching them per hit with `gh issue view`
+is outside the command carve-out above.
+
+The `--jq` projection is **not** cosmetic and must not be dropped: 20 full
+issue bodies plus the raw label objects is ~130KB against this repo, which
+overflows the Bash tool's inline-output cap and comes back as a ~2KB
+non-JSON preview. By the "output isn't valid JSON" rule below, that would
+retry once and then abort every gap — filing nothing and recording no
+recurrence, which is strictly worse than the blind filing this step
+replaces. Slicing the body to 800 characters and flattening `labels` to
+names brings it to ~23KB, which returns inline in full and still carries
+everything the judging rules read.)
+Judge the hits yourself (you are already the Opus sub-agent making the
+filing decision) — for **open** hits, titles are machine-uniform
+(`adversarial-plan-review: missed <issue-type> — <brief description>`), so a
+same-pattern title is a useful signal, but confirm the underlying gap
+actually matches before treating it as a hit; a shared issue-type with a
+different root cause is not a match. For **closed** hits, title pattern is a
+weak signal: the 2026-09-20 triage's 13 consolidation anchors absorbed
+anecdotes into differently-shaped titles (e.g. an anchor titled "Reviewer
+prompts should link related findings" absorbing several `adversarial-review:
+missed completeness — ...` anecdotes) — weight body-content/keyword overlap
+more heavily than title shape when judging a closed hit, and explicitly
+consider whether it's a consolidation anchor that already absorbed this gap.
+
+If the `gh issue list` search command itself fails (non-zero exit) or its
+output isn't valid JSON, do not treat that the same as "no match": retry the
+search once, and if it fails again, stop for this gap — do not file and do
+not run `recurrence.py` — and surface the error (the gap description and the
+command's stderr) in the run output for manual follow-up. Silently falling
+through to "no match" would refile the exact duplicates the `--state all`
+search exists to prevent.
+
+- **No match:** proceed to file a new issue (below).
+- **Multiple genuine matches for one gap:** record the recurrence against
+  the single most specific match (most recently active on a tie) and list
+  the other matches in this run's final summary output — do not comment on
+  more than one issue per gap, and do not try to name the other matches
+  inside the recurrence comment itself: `recurrence.py` builds that body
+  from a fixed template with no free-text slot, so there is nowhere to put
+  them (a closed hit without `wontfix`/`duplicate` is never a
+  candidate here — see the "Closed match without wontfix/duplicate" bullet
+  below; it is excluded from the match pool entirely, not merely
+  deprioritized).
+- **Open match:** do not file. Instead run `recurrence.py` (below) against
+  the matched issue and stop — do not also file a new issue for this gap.
+- **Closed match with a `wontfix` or `duplicate` label:** do not file.
+  Instead run `recurrence.py` (below) against the matched issue and stop.
+- **Closed match without `wontfix`/`duplicate`** (e.g. closed as completed —
+  already fixed): treat as a non-match for recurrence purposes and skip this
+  gap entirely — this is **not** the "No match" bullet above, which files. Do
+  not file and do not run `recurrence.py` — a completed fix is not a coverage
+  gap.
+
+If `recurrence.py` exits non-zero, do not retry automatically and do not
+fall back to filing a new issue — its just-posted comment (if any) makes a
+retry's own count over-count. Surface the matched issue number and the
+script's error JSON in the run output for manual reconciliation.
+
+**If a match later turns out to be wrong** (the judged "genuine match" was
+actually unrelated): this is a live, shared-repo mutation with no automated
+undo, so recovery is manual — delete the recurrence comment (identified by
+the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
+change, and — if `recurrence.py` reopened it — re-add the `wontfix` or
+`duplicate` label it stripped **and then** re-close the issue. Re-adding the
+decline label is not optional: a closed issue with no decline label is the one
+state `recurrence.py` treats as permanently out of scope, so skipping that step
+means no future run can ever record a recurrence against that issue again.
+
+**Recurrence handling.** For an open or wontfix/duplicate-closed match, run
+`recurrence.py` (below), which posts the recurrence comment and applies
+whatever priority/reopen action is due. Both `--pr-url` and `--source-url`
+can carry externally-influenced content — `--source-url` here may be
+ledger/verdict JSON content or raw git-diff text,
+which is more likely than a plain URL to contain `$()`, backticks, or
+embedded quotes — and this is a real bash command line you are about to
+execute, so double-quoting alone does not stop command substitution or an
+embedded `"` from breaking out of the quoted argument. Do not interpolate
+either value directly. Instead, mirror the pattern already used for
+`--title`/`--body` above (and by sibling 2a's identical recurrence.py
+invocation): use the Write tool — never a Bash `printf`/`echo` command — to
+write each value verbatim to `.context/recurrence-pr-url-2b-<n>.txt` and
+`.context/recurrence-source-url-2b-<n>.txt` (the `-2b-<n>` suffix matches
+`improvement-title-2b-<n>.txt` below and is required, not cosmetic: sibling 2a
+runs **concurrently** with you and writes its own `-<n>`-suffixed copies, so a
+shared unindexed filename would let 2a `cat` your value — plausibly raw
+ledger/diff text — and post it to the wrong issue, with no automated undo),
+then pass each file's content via
+command substitution, which bash treats as opaque data with no further
+quote/metacharacter parsing of what it contains:
+```bash
+python3 <base_dir>/../../scripts/recurrence.py \
+  --issue <matched issue number> --repo Lubricate-AI/claude-skills \
+  --pr-url "$(cat .context/recurrence-pr-url-2b-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-2b-<n>.txt)" \
+  --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context/2b
+```
+(`--tmp-dir .context/2b`, not `.context`, for the same concurrency reason:
+`recurrence.py` names its own comment scratch file after the issue number
+alone, so if you and sibling 2a record against the same consolidation anchor
+at the same time, a shared tmp dir lets one overwrite the other's comment body
+between write and post. The script creates the directory if it is missing.)
+(Resolve `<base_dir>` the same way SKILL.md resolves every other script path
+in this document — the skill's own base directory, not a path relative to
+the target repo.) This posts the recurrence comment and applies whatever
+priority promotion/reopen action is deterministically due — you make no
+judgment call here beyond having already decided the match is genuine.
+Collect this call's JSON result (`{issue, recurrence_count, action}`) and
+list it in this run's final summary as "recurrences recorded", the same
+place newly-filed issues are already listed — so a mutation against an
+existing issue is visible on the day it happens, not just discoverable by
+searching that issue's own comment history later.
+
+Reaching this point already means the backlog search above found no match —
+that is what makes the "doesn't duplicate existing functionality" checklist
+line honest; do not file if the search was skipped for any reason.
 
 For each genuine coverage gap, file a GitHub issue on Lubricate-AI/claude-skills
 using the skill_improvement issue template, adapted for `adversarial-plan-review`.
@@ -1932,10 +2240,25 @@ a Bash-based write would reintroduce. Then pass the file's content via
 command substitution, which bash treats as opaque data with no further
 quote/metacharacter parsing of what it contains:
 
-File the issue with (both title and body passed by file, not interpolated):
+File the issue with (both title and body passed by file, not interpolated).
+The six `component: reviewer-{completeness,feasibility,alternatives,scope,risk,triage}`
+labels already exist in Lubricate-AI/claude-skills (verified against `gh label
+list`). Map the `Reviewer:` value used in the body to a component
+label: `triage` → `component: reviewer-triage`, `completeness` → `component:
+reviewer-completeness`, `feasibility` → `component: reviewer-feasibility`,
+`alternatives` → `component: reviewer-alternatives`, `scope` → `component:
+reviewer-scope`, `risk` → `component: reviewer-risk`. If the
+`Reviewer:` value doesn't match any of these (a new reviewer domain, a
+typo, a compound value), file with `enhancement` and `priority: medium`
+only — omit the `--label` for `component:` and note the unmapped value in
+the run output, since guessing a label that doesn't exist makes `gh issue
+create` fail outright.
+
   gh issue create --repo Lubricate-AI/claude-skills \
     --title "$(cat .context/improvement-title-2b-<n>.txt)" \
     --label "enhancement" \
+    --label "priority: medium" \
+    --label "<mapped component: label>" \
     --body-file .context/improvement-issue-2b-<n>.md
 
 Print the URL of each issue filed.

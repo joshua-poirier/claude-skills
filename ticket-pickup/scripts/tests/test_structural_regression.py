@@ -9,6 +9,7 @@ behavior trips a test even if the narrower unit tests still pass."""
 
 import pathlib
 
+import recurrence
 from classify_profile import PROFILES
 from test_self_improvement_cap_filter import CAP_FILTER
 
@@ -47,3 +48,93 @@ def test_skill_md_still_bounds_self_improvement_artifact_by_count() -> None:
     test_self_improvement_cap_filter.py's verbatim copy to the live prompt,
     so the two cannot drift apart silently."""
     assert CAP_FILTER in SKILL_MD
+
+
+def test_improve_review_siblings_search_backlog_before_filing() -> None:
+    """Ticket #474: siblings 2a/2b must search the backlog (--state all)
+    before filing, and their filing commands must carry priority: medium —
+    otherwise every coverage gap gets refiled as a fresh duplicate on every
+    --improve-review run (the exact regrowth the 2026-09-20 170-issue triage
+    was meant to stop)."""
+    assert (
+        SKILL_MD.count("gh issue list --repo Lubricate-AI/claude-skills --state all")
+        == 2
+    )
+    assert SKILL_MD.count('--label "priority: medium"') == 2
+    assert "recurrence.py" in SKILL_MD
+    # `body` and `updatedAt` are load-bearing, not decoration: the judging
+    # rules weight body-content overlap for closed hits and break
+    # most-specific-match ties on last activity, and re-fetching them per hit
+    # with `gh issue view` is outside the siblings' command carve-out.
+    assert SKILL_MD.count("--json number,title,state,labels,url,body,updatedAt") == 2
+    # ...but 20 full bodies plus raw label objects is ~130KB against this repo,
+    # which overflows the Bash tool's inline-output cap and returns a ~2KB
+    # non-JSON preview. SKILL.md's own "output isn't valid JSON" rule then
+    # aborts every gap — filing nothing and recording no recurrence. The `--jq`
+    # projection (~23KB) is the only thing standing between the flow and that,
+    # so `body` must never appear in the field list without it.
+    assert (
+        SKILL_MD.count(
+            "--jq '[.[] | {number,title,state,url,updatedAt,"
+            "labels:[.labels[].name],body:.body[:800]}]'"
+        )
+        == 2
+    )
+
+
+def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
+    """SKILL.md's prose is the only caller of recurrence.py, so a flag rename
+    that updates build_parser() but not the prose breaks the live
+    --improve-review flow with a fully green suite. Derive the expected flags
+    from the parser itself rather than restating them, so the two cannot
+    drift."""
+    # `option_strings` filter assumes every required argument stays a flag; a
+    # required *positional* would silently drop out of this set. recurrence.py
+    # has none and has no reason to grow one, but that is the assumption.
+    required = {
+        action.option_strings[0]
+        for action in recurrence.build_parser()._actions
+        if action.required and action.option_strings
+    }
+    assert required
+    blocks = [
+        chunk.split("```")[0] for chunk in SKILL_MD.split("scripts/recurrence.py")[1:]
+    ]
+    assert len(blocks) == 2, "expected one invocation block in each of siblings 2a/2b"
+    for block in blocks:
+        assert required <= set(block.split()), sorted(required - set(block.split()))
+
+
+def test_reproducibility_bar_precedes_the_backlog_search_in_both_siblings() -> None:
+    """The "clearly reproducible only" bar used to gate the single mutation
+    these siblings could make (`gh issue create`). The backlog search added by
+    #474 introduced an earlier one — an open match records a recurrence
+    comment and, at two recurrences, promotes the issue's priority. If the bar
+    drifts back below the search, a one-off style preference that happens to
+    match a backlog anchor mutates a live issue with no automated undo."""
+    # Split per sibling first. Comparing two flat document-order lists would
+    # let a bar hoisted out of 2b and into 2a's section still satisfy the
+    # pairwise comparison, which is the one drift that matters least but is
+    # also the easiest to rule out.
+    sections = SKILL_MD.split("### Sibling 2b")
+    assert len(sections) == 2
+    for section in sections:
+        bar = section.find("Only carry forward gaps that are clearly reproducible")
+        search = section.find("Before filing anything, search the backlog")
+        assert bar != -1 and search != -1
+        assert bar < search
+
+
+def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
+    """Siblings 2a and 2b run concurrently and both shell out to recurrence.py.
+    Unindexed, un-namespaced temp filenames would let one sibling `cat` the
+    other's --pr-url/--source-url value and post it against the wrong issue on
+    a public tracker, with no automated undo."""
+    for stem in ("recurrence-pr-url", "recurrence-source-url", "backlog-search"):
+        assert SKILL_MD.count(f".context/{stem}-<n>.txt") == 2
+        assert SKILL_MD.count(f".context/{stem}-2b-<n>.txt") == 2
+        assert f".context/{stem}.txt" not in SKILL_MD
+    # recurrence.py names its own comment scratch file after the issue number
+    # alone, so the two siblings must not share a --tmp-dir either.
+    assert SKILL_MD.count("--tmp-dir .context\n") == 1
+    assert SKILL_MD.count("--tmp-dir .context/2b") == 2

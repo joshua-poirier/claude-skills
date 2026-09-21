@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "run_id": "20260921T033110",
+  "ts": "2026-09-21T03:51:05Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/georgetown/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 3,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 18,
+      "by_severity": {
+        "critical": 0,
+        "high": 5,
+        "medium": 9,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 17,
+      "modified": 1,
+      "rejected": 0,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 386,
+      "threshold": 300,
+      "allow_large": true,
+      "gated": false,
+      "overridden": true,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

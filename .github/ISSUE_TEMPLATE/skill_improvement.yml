@@ -1,6 +1,6 @@
 name: Skill Improvement
 description: Suggest improvements to an existing skill
-labels: ["enhancement"]
+labels: ["enhancement", "priority: medium"]
 body:
   - type: input
     id: skill_name
