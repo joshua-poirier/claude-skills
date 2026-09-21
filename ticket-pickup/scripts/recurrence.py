@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -30,6 +31,8 @@ def decide_action(*, new_count: int, is_closed: bool, has_decline_label: bool) -
     reopens at priority: medium on the second (one recurrence after a
     decline is noise; two means the triage call was wrong) — deliberately
     medium, not high, since reopening is a re-triage, not a promotion.
+    Closed without a decline label: always "none", regardless of count —
+    out of scope for both promotion and reopening.
     Otherwise (open issues): promote medium -> high once 2 recurrence
     comments exist. Never promotes past high — auto-promotion to critical
     is a human call (ticket's explicit out-of-scope)."""
@@ -55,8 +58,6 @@ def _default_run_shell(cmd: list[str]) -> str:
     contract) — duplicated rather than imported for the same reason
     breakdown.py duplicates dag.py's: no cross-script import convention in
     this scripts tree."""
-    import subprocess  # nosec B404
-
     try:
         result = subprocess.run(  # nosec B603 B607
             cmd,
@@ -67,11 +68,15 @@ def _default_run_shell(cmd: list[str]) -> str:
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s") from exc
+        raise RuntimeError(
+            f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s"
+        ) from exc
     except OSError as exc:
         raise RuntimeError(f"Command {cmd} could not be run: {exc}") from exc
     if result.returncode != 0:
-        raise RuntimeError(f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}")
+        raise RuntimeError(
+            f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
     return result.stdout
 
 
@@ -98,7 +103,18 @@ def record_recurrence(
     # or double-promote. Upgrade path if that ever matters: an
     # optimistic-concurrency check (re-fetch and compare comment count
     # immediately before mutating) rather than a lock."""
-    raw = run_shell(["gh", "issue", "view", str(issue), "--repo", repo, "--json", "state,labels,comments"])
+    raw = run_shell(
+        [
+            "gh",
+            "issue",
+            "view",
+            str(issue),
+            "--repo",
+            repo,
+            "--json",
+            "state,labels,comments",
+        ]
+    )
     data = json.loads(raw)
     bodies = [c["body"] for c in data.get("comments", [])]
     labels = {label_obj["name"] for label_obj in data.get("labels", [])}
@@ -108,24 +124,43 @@ def record_recurrence(
     # out below instead of a hardcoded "priority: medium", so an issue that
     # is already priority: critical/low doesn't end up wearing two priority
     # labels at once.
-    current_priority = next((label for label in labels if label.startswith("priority: ")), None)
+    current_priority = next(
+        (label for label in labels if label.startswith("priority: ")), None
+    )
 
     if is_closed and not has_decline_label:
         # Closed-as-completed (or any other closed reason) is out of scope
         # for both promotion and reopening — enforced here, not just in the
         # SKILL.md prose, so a misread of the branching there can't reach
         # this far.
-        return {"issue": issue, "recurrence_count": count_recurrences(bodies), "action": "none"}
+        return {
+            "issue": issue,
+            "recurrence_count": count_recurrences(bodies),
+            "action": "none",
+        }
 
     new_count = count_recurrences(bodies) + 1
-    action = decide_action(new_count=new_count, is_closed=is_closed, has_decline_label=has_decline_label)
+    action = decide_action(
+        new_count=new_count, is_closed=is_closed, has_decline_label=has_decline_label
+    )
 
     os.makedirs(tmp_dir, exist_ok=True)
     comment_path = os.path.join(tmp_dir, f"recurrence-comment-{issue}.md")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(comment_path, flags, 0o600), "w", encoding="utf-8") as f:
         f.write(build_comment_body(pr_url=pr_url, source_url=source_url, date=date))
-    run_shell(["gh", "issue", "comment", str(issue), "--repo", repo, "--body-file", comment_path])
+    run_shell(
+        [
+            "gh",
+            "issue",
+            "comment",
+            str(issue),
+            "--repo",
+            repo,
+            "--body-file",
+            comment_path,
+        ]
+    )
 
     if action == "promote-high":
         cmd = ["gh", "issue", "edit", str(issue), "--repo", repo]

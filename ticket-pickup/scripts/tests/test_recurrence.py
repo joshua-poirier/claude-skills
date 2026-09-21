@@ -18,7 +18,9 @@ def test_count_recurrences_empty_list_is_zero() -> None:
 
 
 def test_open_issue_first_recurrence_is_none() -> None:
-    assert decide_action(new_count=1, is_closed=False, has_decline_label=False) == "none"
+    assert (
+        decide_action(new_count=1, is_closed=False, has_decline_label=False) == "none"
+    )
 
 
 def test_open_issue_second_recurrence_promotes_high() -> None:
@@ -92,7 +94,18 @@ def test_record_recurrence_open_second_match_promotes(tmp_path) -> None:
         run_shell=fake_run_shell,
     )
     assert result == {"issue": 42, "recurrence_count": 2, "action": "promote-high"}
-    assert ["gh", "issue", "edit", "42", "--repo", "Lubricate-AI/claude-skills", "--remove-label", "priority: medium", "--add-label", "priority: high"] in calls
+    assert [
+        "gh",
+        "issue",
+        "edit",
+        "42",
+        "--repo",
+        "Lubricate-AI/claude-skills",
+        "--remove-label",
+        "priority: medium",
+        "--add-label",
+        "priority: high",
+    ] in calls
 
 
 def test_record_recurrence_closed_duplicate_second_match_reopens(tmp_path) -> None:
@@ -145,10 +158,23 @@ def test_record_recurrence_open_critical_priority_swaps_correct_label(tmp_path) 
         tmp_dir=str(tmp_path),
         run_shell=fake_run_shell,
     )
-    assert ["gh", "issue", "edit", "43", "--repo", "Lubricate-AI/claude-skills", "--remove-label", "priority: critical", "--add-label", "priority: high"] in calls
+    assert [
+        "gh",
+        "issue",
+        "edit",
+        "43",
+        "--repo",
+        "Lubricate-AI/claude-skills",
+        "--remove-label",
+        "priority: critical",
+        "--add-label",
+        "priority: high",
+    ] in calls
 
 
-def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(tmp_path) -> None:
+def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(
+    tmp_path,
+) -> None:
     """A closed wontfix/duplicate issue that's already priority: low must
     not reopen carrying both priority: low and priority: medium."""
     calls = []
@@ -174,10 +200,23 @@ def test_record_recurrence_closed_low_priority_reopen_swaps_correct_label(tmp_pa
         tmp_dir=str(tmp_path),
         run_shell=fake_run_shell,
     )
-    assert ["gh", "issue", "edit", "8", "--repo", "Lubricate-AI/claude-skills", "--remove-label", "priority: low", "--add-label", "priority: medium"] in calls
+    assert [
+        "gh",
+        "issue",
+        "edit",
+        "8",
+        "--repo",
+        "Lubricate-AI/claude-skills",
+        "--remove-label",
+        "priority: low",
+        "--add-label",
+        "priority: medium",
+    ] in calls
 
 
-def test_record_recurrence_closed_without_decline_label_makes_no_mutation_calls(tmp_path) -> None:
+def test_record_recurrence_closed_without_decline_label_makes_no_mutation_calls(
+    tmp_path,
+) -> None:
     """Closed-as-completed (no wontfix/duplicate) must short-circuit before
     posting a comment or editing any label — enforced in code, not just in
     SKILL.md's branching prose."""
@@ -199,4 +238,15 @@ def test_record_recurrence_closed_without_decline_label_makes_no_mutation_calls(
         run_shell=fake_run_shell,
     )
     assert result == {"issue": 9, "recurrence_count": 0, "action": "none"}
-    assert calls == [["gh", "issue", "view", "9", "--repo", "Lubricate-AI/claude-skills", "--json", "state,labels,comments"]]
+    assert calls == [
+        [
+            "gh",
+            "issue",
+            "view",
+            "9",
+            "--repo",
+            "Lubricate-AI/claude-skills",
+            "--json",
+            "state,labels,comments",
+        ]
+    ]
