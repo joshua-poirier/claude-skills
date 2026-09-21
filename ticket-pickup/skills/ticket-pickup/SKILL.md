@@ -1675,7 +1675,6 @@ been flagged **from the plan alone, before any code existed** belongs to sibling
 2b (plan-review improvement) — do NOT file such findings here; skip them. When in
 doubt about whether a finding is plan-alone-catchable, prefer to skip it here.
 
-````markdown
 Before filing anything, search the backlog for an existing match — searching
 `--state all`, not just open issues, is required: the 2026-09-20 triage
 closed 170 issues into 13 consolidation anchors shaped differently from the
@@ -1683,7 +1682,7 @@ anecdotes they absorbed, and an open-only search would refile them on the
 next run.
 
 For each candidate coverage gap, run:
-```
+```bash
 gh issue list --repo Lubricate-AI/claude-skills --state all \
   --search "adversarial-review missed <issue-type keywords>" \
   --json number,title,state,labels,url --limit 20
@@ -1713,7 +1712,10 @@ search exists to prevent.
 - **Multiple genuine matches for one gap:** record the recurrence against
   the single most specific match (most recently active on a tie) and
   mention the other matches in that comment — do not comment on more than
-  one issue per gap.
+  one issue per gap. (a closed hit without `wontfix`/`duplicate` is never a
+  candidate here — see the "Closed match without wontfix/duplicate" bullet
+  below; it is excluded from the match pool entirely, not merely
+  deprioritized).
 - **Open match:** do not file. Instead run `recurrence.py` (below) against
   the matched issue and stop — do not also file a new issue for this gap.
 - **Closed match with a `wontfix` or `duplicate` label:** do not file.
@@ -1734,7 +1736,7 @@ the `<!-- ticket-pickup:recurrence -->` marker), revert the priority label
 change, and re-close the issue if `recurrence.py` reopened it.
 
 **Recurrence handling.** For an open or wontfix/duplicate-closed match, run:
-```
+```bash
 python3 <base_dir>/../../scripts/recurrence.py \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
   --pr-url <this run's PR URL> --source-url <link to the PR comment that surfaced this gap> \
@@ -1750,7 +1752,10 @@ list it in this run's final summary as "recurrences recorded", the same
 place newly-filed issues are already listed — so a mutation against an
 existing issue is visible on the day it happens, not just discoverable by
 searching that issue's own comment history later.
-````
+
+Reaching this point already means the backlog search above found no match —
+that is what makes the "doesn't duplicate existing functionality" checklist
+line honest; do not file if the search was skipped for any reason.
 
 Only proceed to file issues for gaps that are clearly reproducible — do not file
 for one-off reviewer judgment calls or style preferences.
@@ -1806,10 +1811,6 @@ Source: <link to the PR comment>
 
 ### Additional context
 Filed automatically by /ticket-pickup --improve-review from PR: <PR URL>
-
-Reaching this point already means the backlog search above found no match —
-that is what makes the "doesn't duplicate existing functionality" checklist
-line honest; do not file if the search was skipped for any reason.
 
 ### Checklist
 - [x] I have checked the latest version of the skill
