@@ -550,31 +550,30 @@ This phase runs in the current session.
       runs twice for the same ticket (a manual re-run, or a retried
       `/ticket-pickup` invocation), re-invoking `breakdown.py` would restart
       issue numbering at task 1 and create a duplicate set with a broken
-      `Blocked By:` chain (per `decompose()`'s own docstring, there is no
-      supported automatic resume). Check for a pre-existing sub-issues checklist
+      dependency chain (per `decompose()`'s own docstring, there is no
+      supported automatic resume). Check for pre-existing native sub-issues
       before invoking anything:
       ```bash
-      BODY="$(gh issue view <ticket> --repo <github_repo> --json body --jq '.body')" \
+      COUNT="$(gh api 'repos/<github_repo>/issues/<ticket>/sub_issues?per_page=1' --jq length)" \
         || echo GH_VIEW_FAILED
-      printf '%s\n' "$BODY" | grep -q '^## Sub-issues$' && echo ALREADY_DECOMPOSED
+      [ "${COUNT:-0}" -gt 0 ] && echo ALREADY_DECOMPOSED
       ```
       If `GH_VIEW_FAILED` was printed, stop here — an unverifiable guard is
       treated as "already decomposed", never as "safe to create".
 
-      This detects a prior **fully successful** decompose only. A prior
-      partial-failure (step 7g) usually leaves no checklist — either it stopped
-      before `append_checklist()` ran, or `append_checklist()` itself is what
-      failed — so this guard will not fire; 7g's manual-reconciliation contract
-      is the only protection in that case, and the operator is expected to have
-      honored it before re-running.
+      This also catches most prior partial-failures (step 7g), since each
+      issue is linked as a sub-issue right after it is created. It misses an
+      issue whose create succeeded but whose linking failed; 7g's
+      manual-reconciliation contract covers that case, and the operator is
+      expected to have honored it before re-running.
 
       If `ALREADY_DECOMPOSED` was printed, stop here — do not invoke
       `breakdown.py`. The step (d) line was already printed at this point; the
       error below supersedes it. Report:
       ```
-      Error: ticket #<ticket> already has a '## Sub-issues' checklist — refusing
-      to re-invoke breakdown.py (re-running would create a duplicate issue set
-      with a broken Blocked By: chain). Reconcile manually.
+      Error: ticket #<ticket> already has sub-issues — refusing to re-invoke
+      breakdown.py (re-running would create a duplicate issue set with a
+      broken dependency chain). Reconcile manually.
       ```
       Otherwise, invoke `breakdown.py`'s full pipeline to actually create the
       sub-issues, passing the parsed data plus this run's already-known context
@@ -639,7 +638,7 @@ This phase runs in the current session.
       stop here — do not invoke epic-pickup against an incomplete sub-issue set,
       and do not retry automatically (per `breakdown.py`'s own `decompose()`
       docstring, there is no supported automatic resume: re-invoking risks
-      duplicate issues with a broken `Blocked By:` chain). Report exactly what
+      duplicate issues with a broken dependency chain). Report exactly what
       was returned:
       ```
       Error: breakdown.py could not fully decompose ticket #<ticket>.
@@ -655,8 +654,8 @@ This phase runs in the current session.
       it validates the gate block's task numbers, never the plan file. So make
       the last line conditional rather than asserting existence either way:
       - `issues` non-empty — `Reconcile the issues above on GitHub before
-        retrying; re-running as-is would duplicate them with a broken Blocked
-        By: chain.`
+        retrying; re-running as-is would duplicate them with a broken
+        dependency chain.`
       - `issues` empty — `Nothing was created. Fix the cause named above and
         re-run.`
 
