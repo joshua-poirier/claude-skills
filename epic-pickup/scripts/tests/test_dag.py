@@ -5,7 +5,9 @@ from dag import (
     Child,
     CycleError,
     build_dag,
+    children_from_sub_issues,
     fetch_issue,
+    fetch_sub_issues,
     linearize,
     main,
     parse_blocked_by,
@@ -323,6 +325,98 @@ def _issue_json(number: int, title: str, body: str) -> str:
     return json.dumps({"title": title, "body": body})
 
 
+def _fake_gh(
+    epic_body: str,
+    child_bodies: dict[int, str] | None = None,
+    sub_issues: list[dict] | None = None,
+    blocked_by: dict[int, list[int]] | None = None,
+) -> MagicMock:
+    """A run_shell fake that answers by command, not call order: issue view
+    (epic is #1), the epic's native sub-issues, and each issue's native
+    blocked_by links (default: none)."""
+    import json
+
+    child_bodies = child_bodies or {}
+    blocked_by = blocked_by or {}
+
+    def run(cmd: list[str]) -> str:
+        if cmd[:3] == ["gh", "issue", "view"]:
+            n = int(cmd[3])
+            return _issue_json(n, "Epic", epic_body if n == 1 else child_bodies[n])
+        assert cmd[:4] == ["gh", "api", "--paginate", "--slurp"], cmd
+        path = cmd[4]
+        if path.endswith("/sub_issues"):
+            return json.dumps([sub_issues or []])
+        if path.endswith("/dependencies/blocked_by"):
+            n = int(path.split("/issues/")[1].split("/")[0])
+            return json.dumps([[{"number": d} for d in blocked_by.get(n, [])]])
+        raise AssertionError(f"unexpected command {cmd}")
+
+    return MagicMock(side_effect=run)
+
+
+def _sub(number: int, title: str, body: str = "") -> dict:
+    return {"number": number, "title": title, "body": body}
+
+
+def test_children_from_sub_issues_keeps_order_and_title_label():
+    result = children_from_sub_issues(
+        [_sub(11, "T2 — second"), _sub(10, "T1 — first"), _sub(12, "6a Retry")]
+    )
+    assert result == [
+        Child(number=11, label="T2", position=0),
+        Child(number=10, label="T1", position=1),
+        Child(number=12, label=None, position=2),
+    ]
+
+
+def test_build_dag_native_links_beat_blocked_by_line():
+    dag = build_dag(
+        _epic_body(),
+        {10: "", 11: "Blocked By: #10", 12: "Blocked By: #10"},
+        native_edges={10: [], 11: [], 12: [11]},
+    )
+    assert dag.edges == {10: [], 11: [10], 12: [11]}
+
+
+def test_linearize_uses_native_sub_issues_and_dependencies_without_checklist():
+    """The epic #129 case: no checklist in the body, children attached as
+    native sub-issues, order expressed only via native blocked_by links."""
+    run_shell = _fake_gh(
+        "Epic prose, no checklist.",
+        sub_issues=[_sub(12, "6c"), _sub(10, "6a"), _sub(11, "6b")],
+        blocked_by={11: [10], 12: [11]},
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {"status": "success", "order": [10, 11, 12], "warnings": []}
+
+
+def test_linearize_appends_checklist_only_children_after_native_ones():
+    run_shell = _fake_gh(
+        "- [ ] #10 T1 — first\n- [ ] #13 T4 — legacy\n",
+        child_bodies={13: "Blocked By: #10"},
+        sub_issues=[_sub(10, "T1 — first")],
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {"status": "success", "order": [10, 13], "warnings": []}
+    viewed = [c.args[0][3] for c in run_shell.call_args_list if c.args[0][1] == "issue"]
+    assert viewed == ["1", "13"]
+
+
+def test_fetch_sub_issues_flattens_slurped_pages():
+    import json
+
+    pages = [[_sub(10, "T1")], [_sub(11, "T2")]]
+    run_shell = MagicMock(return_value=json.dumps(pages))
+    assert fetch_sub_issues(1, "owner/repo", run_shell) == [
+        _sub(10, "T1"),
+        _sub(11, "T2"),
+    ]
+    run_shell.assert_called_once_with(
+        ["gh", "api", "--paginate", "--slurp", "repos/owner/repo/issues/1/sub_issues"]
+    )
+
+
 def test_fetch_issue_calls_gh_and_parses_json():
     run_shell = MagicMock(return_value=_issue_json(10, "T1", "some body"))
     result = fetch_issue(10, "owner/repo", run_shell)
@@ -333,33 +427,24 @@ def test_fetch_issue_calls_gh_and_parses_json():
 
 
 def test_linearize_returns_success_with_order_and_warnings():
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"}
     )
     result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
     assert result == {"status": "success", "order": [10, 11, 12], "warnings": []}
 
 
 def test_linearize_filters_to_tickets_subset_preserving_topo_order():
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
     )
     result = linearize(epic=1, repo="owner/repo", tickets="10,12", run_shell=run_shell)
     assert result == {"status": "success", "order": [10, 12], "warnings": []}
 
 
 def test_linearize_fails_on_closure_violation():
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
     )
     result = linearize(epic=1, repo="owner/repo", tickets="11", run_shell=run_shell)
     assert result["status"] == "failed"
@@ -367,23 +452,16 @@ def test_linearize_fails_on_closure_violation():
 
 
 def test_linearize_fails_on_unresolvable_tickets_entry():
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "no deps", 11: "no deps", 12: "no deps"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
-    )
+    run_shell = _fake_gh(_epic_body(), {10: "no deps", 11: "no deps", 12: "no deps"})
     result = linearize(epic=1, repo="owner/repo", tickets="10,999", run_shell=run_shell)
     assert result["status"] == "failed"
     assert "999" in result["error"]
 
 
 def test_linearize_fails_on_cycle():
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "Blocked By: #12", 11: "Blocked By: #10", 12: "Blocked By: #11"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    run_shell = _fake_gh(
+        _epic_body(),
+        {10: "Blocked By: #12", 11: "Blocked By: #10", 12: "Blocked By: #11"},
     )
     result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
     assert result["status"] == "failed"
@@ -397,11 +475,8 @@ def test_linearize_surfaces_shell_errors_as_failed():
 
 
 def test_main_prints_one_json_line_and_returns_0_on_success(monkeypatch, capsys):
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"}
     )
     monkeypatch.setattr("dag._default_run_shell", run_shell)
     rc = main(["--epic", "1", "--repo", "owner/repo"])
@@ -433,11 +508,8 @@ def test_main_prints_one_json_line_and_returns_1_on_failure(monkeypatch, capsys)
 
 
 def test_main_accepts_tickets_flag(monkeypatch, capsys):
-    epic_json = _issue_json(1, "Epic", _epic_body())
-    child_bodies = {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
-    run_shell = MagicMock(
-        side_effect=[epic_json]
-        + [_issue_json(n, f"T{n}", b) for n, b in child_bodies.items()]
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #10"}
     )
     monkeypatch.setattr("dag._default_run_shell", run_shell)
     rc = main(["--epic", "1", "--repo", "owner/repo", "--tickets", "10,12"])

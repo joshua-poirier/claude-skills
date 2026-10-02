@@ -7,12 +7,11 @@ import sys as _sys
 import breakdown
 import pytest
 from breakdown import (
-    append_checklist,
-    build_checklist_line,
     create_issue,
     decide,
     decompose,
     extract_task_section,
+    link_issue,
 )
 
 
@@ -210,8 +209,8 @@ def test_cli_decide_prints_decision(tmp_path: pathlib.Path) -> None:
     plan_path/repo/tmp_dir/ticket_number and shells out to gh via
     _default_run_shell, which a subprocess-boundary CLI test can't safely
     fake (it would need live `gh` and would create real GitHub issues).
-    The decompose/checklist path is covered by the in-process
-    test_main_decompose_payload_creates_issues_and_appends_checklist
+    The decompose path is covered by the in-process
+    test_main_decompose_payload_creates_and_links_issues
     below, which monkeypatches breakdown._default_run_shell."""
     payload = json.dumps(
         {
@@ -342,18 +341,18 @@ _DECOMPOSE_TASKS = [
     {"task": "Task 2: Second Component", "estimated_loc": 120, "files": ["b.py"]},
 ]
 
+# Per task: gh issue create, id lookup, sub-issue POST, (task 2+) blocked_by POST.
+_TASK1_GH = ["https://github.com/acme/repo/issues/10\n", "1010\n", "{}"]
+_TASK2_GH = ["https://github.com/acme/repo/issues/11\n", "1011\n", "{}", "{}"]
+
 
 def test_decompose_creates_issues_chained_in_plan_order(tmp_path):
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            "https://github.com/acme/repo/issues/11\n",
-        ]
-    )
+    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
     result = decompose(
         tasks=_DECOMPOSE_TASKS,
         plan_text=_DECOMPOSE_PLAN,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
@@ -366,10 +365,69 @@ def test_decompose_creates_issues_chained_in_plan_order(tmp_path):
     }
     first_body = (tmp_path / "issue-body-1.md").read_text()
     second_body = (tmp_path / "issue-body-2.md").read_text()
-    assert "Blocked By: none" in first_body
-    assert "Body of task 1." in first_body
-    assert "Blocked By: #10" in second_body
-    assert "Body of task 2." in second_body
+    assert first_body.startswith("### Task 1: First Component")
+    assert second_body.startswith("### Task 2: Second Component")
+    assert "Blocked By" not in first_body + second_body
+    api_calls = [cmd[2:] for cmd in run_shell.calls if cmd[1] == "api"]
+    assert api_calls == [
+        ["repos/acme/repo/issues/10", "--jq", ".id"],
+        [
+            "-X",
+            "POST",
+            "repos/acme/repo/issues/466/sub_issues",
+            "-F",
+            "sub_issue_id=1010",
+        ],
+        ["repos/acme/repo/issues/11", "--jq", ".id"],
+        [
+            "-X",
+            "POST",
+            "repos/acme/repo/issues/466/sub_issues",
+            "-F",
+            "sub_issue_id=1011",
+        ],
+        [
+            "-X",
+            "POST",
+            "repos/acme/repo/issues/11/dependencies/blocked_by",
+            "-F",
+            "issue_id=1010",
+        ],
+    ]
+
+
+def test_decompose_reports_issue_whose_linking_failed(tmp_path):
+    """An issue created on GitHub but not yet linked to the parent must
+    still be reported -- otherwise it is a silent orphan."""
+    run_shell = _fake_run_shell(_TASK1_GH[:1] + [RuntimeError("gh: 404")])
+    result = decompose(
+        tasks=_DECOMPOSE_TASKS,
+        plan_text=_DECOMPOSE_PLAN,
+        repo="acme/repo",
+        parent=466,
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result == {
+        "status": "partial-failure",
+        "issues": [{"number": 10, "url": "https://github.com/acme/repo/issues/10"}],
+        "error": "gh: 404",
+    }
+
+
+def test_link_issue_skips_blocked_by_for_first_task():
+    run_shell = _fake_run_shell(["1010\n", "{}"])
+    assert (
+        link_issue(
+            repo="acme/repo",
+            parent=466,
+            number=10,
+            blocked_by_id=None,
+            run_shell=run_shell,
+        )
+        == 1010
+    )
+    assert len(run_shell.calls) == 2
 
 
 def test_decompose_reports_created_issues_when_file_write_raises_oserror(tmp_path):
@@ -380,11 +438,12 @@ def test_decompose_reports_created_issues_when_file_write_raises_oserror(tmp_pat
     issue already created for task 1 rather than losing it to a too-narrow
     except clause."""
     (tmp_path / "issue-body-2.md").mkdir()
-    run_shell = _fake_run_shell(["https://github.com/acme/repo/issues/10\n"])
+    run_shell = _fake_run_shell(_TASK1_GH)
     result = decompose(
         tasks=_DECOMPOSE_TASKS,
         plan_text=_DECOMPOSE_PLAN,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
@@ -396,16 +455,12 @@ def test_decompose_reports_created_issues_when_file_write_raises_oserror(tmp_pat
 
 
 def test_decompose_stops_on_first_gh_failure_and_reports_created_so_far(tmp_path):
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            RuntimeError("gh: rate limited"),
-        ]
-    )
+    run_shell = _fake_run_shell(_TASK1_GH + [RuntimeError("gh: rate limited")])
     result = decompose(
         tasks=_DECOMPOSE_TASKS,
         plan_text=_DECOMPOSE_PLAN,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
@@ -414,45 +469,7 @@ def test_decompose_stops_on_first_gh_failure_and_reports_created_so_far(tmp_path
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
     ]
     assert "rate limited" in result["error"]
-    assert len(run_shell.calls) == 2
-
-
-def test_build_checklist_line_matches_dag_py_convention():
-    issue = {"number": 42, "url": "https://github.com/acme/repo/issues/42"}
-    task = {"task": "Task 1: First Component", "estimated_loc": 100, "files": []}
-    line = build_checklist_line(issue, task, 1)
-    assert line == "- [ ] #42 T1 First Component"
-
-
-def test_append_checklist_preserves_existing_body_and_appends_section(tmp_path):
-    """The body file lives in a TemporaryDirectory that's cleaned up before
-    append_checklist() returns, so the fake run_shell must capture the file's
-    contents at call time rather than the test reading it back afterward."""
-    captured: dict[str, str] = {}
-
-    def run_shell(cmd):
-        if cmd[:3] == ["gh", "issue", "view"]:
-            return '{"body": "Existing ticket body.\\n"}'
-        assert cmd[:3] == ["gh", "issue", "edit"]
-        body_file = cmd[cmd.index("--body-file") + 1]
-        captured["body"] = pathlib.Path(body_file).read_text()
-        return ""
-
-    issues = [
-        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
-        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
-    ]
-    append_checklist(
-        ticket_number=466,
-        repo="acme/repo",
-        issues=issues,
-        tasks=_DECOMPOSE_TASKS,
-        run_shell=run_shell,
-    )
-    new_body = captured["body"]
-    assert "Existing ticket body." in new_body
-    assert "- [ ] #10 T1 First Component" in new_body
-    assert "- [ ] #11 T2 Second Component" in new_body
+    assert len(run_shell.calls) == 4
 
 
 def test_create_issue_includes_raw_output_when_number_unparseable(tmp_path):
@@ -477,6 +494,7 @@ def test_decompose_rejects_non_contiguous_task_order_without_creating_anything(
         tasks=reordered_tasks,
         plan_text=_DECOMPOSE_PLAN,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
@@ -503,6 +521,7 @@ def test_decompose_validates_every_task_before_creating_any_issue(tmp_path):
         tasks=gapped_tasks,
         plan_text=plan,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
@@ -522,6 +541,7 @@ def test_decompose_creates_nothing_when_a_later_task_section_is_missing(tmp_path
         tasks=_DECOMPOSE_TASKS,
         plan_text=plan,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
@@ -530,19 +550,10 @@ def test_decompose_creates_nothing_when_a_later_task_section_is_missing(tmp_path
     assert run_shell.calls == []
 
 
-def test_main_decompose_payload_creates_issues_and_appends_checklist(
-    tmp_path, monkeypatch
-):
+def test_main_decompose_payload_creates_and_links_issues(tmp_path, monkeypatch):
     plan_path = tmp_path / "plan.md"
     plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            "https://github.com/acme/repo/issues/11\n",
-            '{"body": "Existing ticket body.\\n"}',
-            "",
-        ]
-    )
+    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
     monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
     payload = json.dumps(
         {
@@ -565,7 +576,8 @@ def test_main_decompose_payload_creates_issues_and_appends_checklist(
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
     ]
-    assert len(run_shell.calls) == 4
+    assert len(run_shell.calls) == 7
+    assert not any(cmd[:3] == ["gh", "issue", "edit"] for cmd in run_shell.calls)
 
 
 def test_main_override_payload_makes_zero_gh_calls(monkeypatch):
@@ -586,55 +598,10 @@ def test_main_override_payload_makes_zero_gh_calls(monkeypatch):
     assert run_shell.calls == []
 
 
-def test_main_reports_created_issues_when_append_checklist_fails(tmp_path, monkeypatch):
+def test_main_partial_decompose_reports_created_issues(tmp_path, monkeypatch):
     plan_path = tmp_path / "plan.md"
     plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            "https://github.com/acme/repo/issues/11\n",
-            RuntimeError("gh: rate limited"),
-        ]
-    )
-    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
-    payload = json.dumps(
-        {
-            "tasks": _DECOMPOSE_TASKS,
-            "threshold": 300,
-            "plan_path": str(plan_path),
-            "repo": "acme/repo",
-            "tmp_dir": str(tmp_path),
-            "ticket_number": 466,
-        }
-    )
-    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
-    captured = io.StringIO()
-    monkeypatch.setattr("sys.stdout", captured)
-    exit_code = breakdown.main([])
-    assert exit_code == 1
-    result = json.loads(captured.getvalue())
-    assert result["status"] == "partial-failure"
-    assert result["issues"] == [
-        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
-        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
-    ]
-    assert "rate limited" in result["error"]
-
-
-def test_main_partial_decompose_never_touches_the_parent_ticket(tmp_path, monkeypatch):
-    """Ticket requirement: a failed decompose must not create further issues
-    AND must not touch the original ticket's checklist. The suppression rests
-    entirely on main()'s `if result["status"] == "created"` guard; every other
-    main() test drives a fully successful decompose, so loosening that guard
-    to a best-effort append would otherwise break nothing."""
-    plan_path = tmp_path / "plan.md"
-    plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            RuntimeError("gh: rate limited"),
-        ]
-    )
+    run_shell = _fake_run_shell(_TASK1_GH + [RuntimeError("gh: rate limited")])
     monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
     payload = json.dumps(
         {
@@ -656,58 +623,12 @@ def test_main_partial_decompose_never_touches_the_parent_ticket(tmp_path, monkey
     assert result["issues"] == [
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
     ]
-    assert len(run_shell.calls) == 2
-    assert not any(cmd[:3] == ["gh", "issue", "edit"] for cmd in run_shell.calls)
-    assert not any(cmd[:3] == ["gh", "issue", "view"] for cmd in run_shell.calls)
-
-
-def test_main_reports_created_issues_when_checklist_json_malformed(
-    tmp_path, monkeypatch
-):
-    """append_checklist()'s json.loads(...)["body"] can raise JSONDecodeError
-    on a malformed `gh issue view` response -- not a RuntimeError. main()'s
-    except clause around append_checklist() must catch that too, or the
-    already-created issues vanish into the generic never-crash backstop."""
-    plan_path = tmp_path / "plan.md"
-    plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            "https://github.com/acme/repo/issues/11\n",
-            "not valid json",
-        ]
-    )
-    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
-    payload = json.dumps(
-        {
-            "tasks": _DECOMPOSE_TASKS,
-            "threshold": 300,
-            "plan_path": str(plan_path),
-            "repo": "acme/repo",
-            "tmp_dir": str(tmp_path),
-            "ticket_number": 466,
-        }
-    )
-    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
-    captured = io.StringIO()
-    monkeypatch.setattr("sys.stdout", captured)
-    exit_code = breakdown.main([])
-    assert exit_code == 1
-    result = json.loads(captured.getvalue())
-    assert result["status"] == "partial-failure"
-    assert result["issues"] == [
-        {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
-        {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
-    ]
-    assert "checklist append failed" in result["error"]
+    assert len(run_shell.calls) == 4
 
 
 def _load_dag():
     """Import epic-pickup's dag.py so the format contract is asserted against
-    its REAL parsers, not a literal string we also wrote. breakdown.py
-    duplicates dag.py's parsing assumptions by design (see its docstrings);
-    string-equality assertions cannot catch a drift in those assumptions --
-    that is exactly how the Blocked-By shadowing bug got in."""
+    its REAL parsers, not a literal string we also wrote."""
     import importlib.util
 
     repo_root = pathlib.Path(__file__).resolve().parents[3]
@@ -719,64 +640,25 @@ def _load_dag():
     return module
 
 
-def test_decompose_bodies_round_trip_through_dag_parse_blocked_by(tmp_path):
+def test_issue_title_label_round_trips_through_dag(tmp_path):
+    """dag.py resolves Waves-table "T<n>" references from sub-issue titles."""
     dag = _load_dag()
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            "https://github.com/acme/repo/issues/11\n",
-        ]
-    )
+    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
     decompose(
         tasks=_DECOMPOSE_TASKS,
         plan_text=_DECOMPOSE_PLAN,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )
-    first_body = (tmp_path / "issue-body-1.md").read_text()
-    second_body = (tmp_path / "issue-body-2.md").read_text()
-    assert dag.parse_blocked_by(first_body) == []
-    assert dag.parse_blocked_by(second_body) == [10]
-
-
-def test_blocked_by_line_is_not_shadowed_by_prose_in_the_plan_section(tmp_path):
-    """dag.py's parse_blocked_by() uses .search(), which takes the LEFTMOST
-    match. A plan section carrying its own 'Blocked By:' line (the idiomatic
-    dependency convention in this repo -- real ticket bodies end with one)
-    must not shadow the generated chain line."""
-    dag = _load_dag()
-    plan = (
-        "# Some Plan\n\n### Task 1: First Component\n\nBody of task 1.\n\n"
-        "### Task 2: Second Component\n\nBody of task 2.\n\nBlocked By: #999\n"
+    titles = [
+        cmd[cmd.index("--title") + 1] for cmd in run_shell.calls if "--title" in cmd
+    ]
+    children = dag.children_from_sub_issues(
+        [{"number": n, "title": t} for n, t in zip([10, 11], titles, strict=True)]
     )
-    run_shell = _fake_run_shell(
-        [
-            "https://github.com/acme/repo/issues/10\n",
-            "https://github.com/acme/repo/issues/11\n",
-        ]
-    )
-    decompose(
-        tasks=_DECOMPOSE_TASKS,
-        plan_text=plan,
-        repo="acme/repo",
-        tmp_dir=str(tmp_path),
-        run_shell=run_shell,
-    )
-    second_body = (tmp_path / "issue-body-2.md").read_text()
-    assert "Blocked By: #999" in second_body
-    assert dag.parse_blocked_by(second_body) == [10]
-
-
-def test_checklist_line_round_trips_through_dag_parse_children():
-    dag = _load_dag()
-    issue = {"number": 42, "url": "https://github.com/acme/repo/issues/42"}
-    task = {"task": "Task 1: First Component", "estimated_loc": 100, "files": []}
-    line = build_checklist_line(issue, task, 1)
-    children = dag.parse_children(f"Some epic body.\n\n{line}\n")
-    assert len(children) == 1
-    assert children[0].number == 42
-    assert children[0].label == "T1"
+    assert [c.label for c in children] == ["T1", "T2"]
 
 
 def test_decompose_rejects_malformed_task_string_without_creating_anything(tmp_path):
@@ -785,6 +667,7 @@ def test_decompose_rejects_malformed_task_string_without_creating_anything(tmp_p
         tasks=[{"task": "First Component", "estimated_loc": 100, "files": []}],
         plan_text=_DECOMPOSE_PLAN,
         repo="acme/repo",
+        parent=466,
         tmp_dir=str(tmp_path),
         run_shell=run_shell,
     )

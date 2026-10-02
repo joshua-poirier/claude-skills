@@ -5,7 +5,7 @@ description: Sequential, DAG-projected epic implementation — reads an epic, de
 
 ## Overview
 
-Thin orchestrator loop. Reads an epic's children into a dependency DAG, projects it onto one linear order, and runs `ticket-pickup:ticket-pickup` per node sequentially so the epic yields a single stacked PR chain — each ticket's PR based on the previous ticket's branch. Intended for unattended overnight runs.
+Thin orchestrator loop. Reads an epic's children into a dependency DAG — from the epic's native GitHub sub-issues and their "blocked by" dependencies, falling back to `- [ ] #NNN` checklist lines in the epic body and `Blocked By:` lines in child bodies for epics that predate native links — projects it onto one linear order, and runs `ticket-pickup:ticket-pickup` per node sequentially so the epic yields a single stacked PR chain — each ticket's PR based on the previous ticket's branch. Intended for unattended overnight runs.
 
 **Depends on:** `epic-pickup/scripts/dag.py` (T4, #449), `epic-pickup/scripts/epic_state.py` (T5, #447), `ticket-pickup:ticket-pickup`'s `--base <ref>` flag (T6, #444).
 
@@ -102,7 +102,7 @@ Parse the single printed JSON line.
   <error, verbatim from dag.py>
   ```
   Stop here.
-- If `"status": "success"`: hold `order` (a list of ticket numbers) for the rest of this run. If `warnings` is non-empty, print each one prefixed `Warning:` before continuing (Blocked-By/Waves-table disagreements — informational, not halting). If `order` is empty, halt:
+- If `"status": "success"`: hold `order` (a list of ticket numbers) for the rest of this run. If `warnings` is non-empty, print each one prefixed `Warning:` before continuing (dependency-link or Blocked-By vs Waves-table disagreements — informational, not halting). If `order` is empty, halt:
   ```
   Halt: no tickets to implement for epic #<epic> (derived order is empty). Check the epic's children or the --tickets selection.
   ```

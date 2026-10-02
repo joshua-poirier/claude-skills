@@ -1,6 +1,8 @@
-"""Deterministic DAG-derivation step for /epic-pickup: parses an epic's
-children into a dependency graph (via each child's own "Blocked By:" line
-and/or the epic's "## Wave / dependency structure" table), topologically
+"""Deterministic DAG-derivation step for /epic-pickup: reads an epic's
+children into a dependency graph (native GitHub sub-issues and "blocked by"
+issue dependencies first; falling back to `- [ ] #NNN` checklist lines,
+each child's own "Blocked By:" line, and/or the epic's "## Wave /
+dependency structure" table for epics that predate native links), topologically
 sorts them into one linear order, and validates that a --tickets subset
 selection is closed under dependency. A fixed parsing/graph algorithm with
 no model judgment, so — like ticket-pickup/scripts/ticket_read.py (T4,
@@ -51,6 +53,19 @@ def parse_children(epic_body: str) -> list[Child]:
         label_match = _LABEL_RE.match(rest)
         label = label_match.group(1) if label_match else None
         children.append(Child(number=number, label=label, position=position))
+    return children
+
+
+def children_from_sub_issues(sub_issues: list[dict[str, Any]]) -> list[Child]:
+    """Children from the epic's native GitHub sub-issues, in the order the
+    API lists them (the parent's sub-issue order) — that order is the
+    position tie-break. `label` is the title's leading token, e.g. "T1" from
+    breakdown.py's "T1 — ..." titles."""
+    children: list[Child] = []
+    for position, issue in enumerate(sub_issues):
+        label_match = _LABEL_RE.match(issue["title"].strip())
+        label = label_match.group(1) if label_match else None
+        children.append(Child(number=issue["number"], label=label, position=position))
     return children
 
 
@@ -167,16 +182,24 @@ class DagResult:
     warnings: list[str] = field(default_factory=list[str])
 
 
-def build_dag(epic_body: str, child_bodies: dict[int, str]) -> DagResult:
-    """Combine parse_children/parse_blocked_by/parse_waves_table per this
-    epic's resolved precedence: a child's own Blocked-By line is
-    authoritative; the Waves table is a fallback edge source used only
-    when no Blocked-By line exists, and is the sole wave-number source;
-    a disagreement between the two is a warning, not a halt. Sub-issue
-    labels are assumed unique within the epic checklist (guaranteed by
-    epic-pickup's own checklist format); on a duplicate label, the
-    last-listed child wins for Waves-table label matching."""
-    children = parse_children(epic_body)
+def build_dag(
+    epic_body: str,
+    child_bodies: dict[int, str],
+    children: list[Child] | None = None,
+    native_edges: dict[int, list[int]] | None = None,
+) -> DagResult:
+    """Combine the edge sources per this precedence: a child's native
+    GitHub "blocked by" links are authoritative; with none, its own
+    Blocked-By line is; with neither, the Waves table is the fallback edge
+    source. The Waves table is also the sole wave-number source; a
+    disagreement between it and the chosen source is a warning, not a halt.
+    An empty native list means "no links", not "confirmed zero deps", so it
+    falls through to the text sources. `children` defaults to the epic
+    body's checklist (parse_children). Labels are assumed unique; on a
+    duplicate, the last-listed child wins for Waves-table label matching."""
+    if children is None:
+        children = parse_children(epic_body)
+    native_edges = native_edges or {}
     label_to_number = {c.label: c.number for c in children if c.label}
     waves = parse_waves_table(epic_body, label_to_number)
 
@@ -189,16 +212,22 @@ def build_dag(epic_body: str, child_bodies: dict[int, str]) -> DagResult:
         position[child.number] = child.position
         wave[child.number] = waves.get(child.number, (0, []))[0]
 
-        blocked_by = parse_blocked_by(child_bodies.get(child.number, ""))
+        native = native_edges.get(child.number)
+        if native:
+            declared: list[int] | None = native
+            source = "dependency links"
+        else:
+            declared = parse_blocked_by(child_bodies.get(child.number, ""))
+            source = "Blocked By line"
         table_deps = waves.get(child.number)
 
-        if blocked_by is not None:
-            resolved = blocked_by
-            if table_deps is not None and set(table_deps[1]) != set(blocked_by):
+        if declared is not None:
+            resolved = declared
+            if table_deps is not None and set(table_deps[1]) != set(declared):
                 warnings.append(
-                    f"#{child.number}: Blocked By line {sorted(blocked_by)} and "
+                    f"#{child.number}: {source} {sorted(declared)} and "
                     f"Waves-table Depends-on {sorted(table_deps[1])} disagree — "
-                    "using the Blocked By line."
+                    f"using the {source}."
                 )
         elif table_deps is not None:
             resolved = table_deps[1]
@@ -304,6 +333,26 @@ def fetch_issue(
     return json.loads(output)
 
 
+def _gh_api_list(path: str, run_shell: Callable[[list[str]], str]) -> list[Any]:
+    """GET a paginated list endpoint; --slurp wraps the pages in one outer
+    array, flattened here."""
+    output = run_shell(["gh", "api", "--paginate", "--slurp", path])
+    return [item for page in json.loads(output) for item in page]
+
+
+def fetch_sub_issues(
+    number: int, repo: str, run_shell: Callable[[list[str]], str]
+) -> list[dict[str, Any]]:
+    return _gh_api_list(f"repos/{repo}/issues/{number}/sub_issues", run_shell)
+
+
+def fetch_blocked_by(
+    number: int, repo: str, run_shell: Callable[[list[str]], str]
+) -> list[int]:
+    path = f"repos/{repo}/issues/{number}/dependencies/blocked_by"
+    return [issue["number"] for issue in _gh_api_list(path, run_shell)]
+
+
 def linearize(
     epic: int,
     repo: str,
@@ -350,14 +399,26 @@ def linearize(
             }
 
         epic_issue = fetch_issue(epic, repo, run_shell)
-        children = parse_children(epic_issue["body"])
-        child_bodies: dict[int, str] = {}
-        for child in children:
+        epic_body = epic_issue["body"] or ""
+        sub_issues = fetch_sub_issues(epic, repo, run_shell)
+        children = children_from_sub_issues(sub_issues)
+        child_bodies = {s["number"]: s["body"] or "" for s in sub_issues}
+        # Checklist children not (yet) linked as native sub-issues — older
+        # epics, or a mix of both — are appended after the native ones.
+        for child in parse_children(epic_body):
+            if child.number in child_bodies:
+                continue
             print(f"fetching #{child.number}", file=sys.stderr)
-            child_bodies[child.number] = fetch_issue(child.number, repo, run_shell)[
-                "body"
-            ]
-        dag = build_dag(epic_issue["body"], child_bodies)
+            child_bodies[child.number] = (
+                fetch_issue(child.number, repo, run_shell)["body"] or ""
+            )
+            children.append(
+                Child(number=child.number, label=child.label, position=len(children))
+            )
+        native_edges = {
+            c.number: fetch_blocked_by(c.number, repo, run_shell) for c in children
+        }
+        dag = build_dag(epic_body, child_bodies, children, native_edges)
 
         selected = set(parsed_tickets) if parsed_tickets is not None else set(dag.edges)
         unresolvable = selected - set(dag.edges)

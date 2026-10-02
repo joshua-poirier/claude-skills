@@ -5,11 +5,12 @@ Decides whether a plan gated by adversarial-plan-review's Step 6 change-size
 gate should be split into per-task sub-issues ("decompose") or re-run as one
 monolithic task via --allow-large ("override"), slices a single
 `### Task N: ...` section verbatim out of an already-written implementation
-plan, and — on "decompose" — creates one GitHub issue per task, chained via
-`Blocked By:`, plus a `## Sub-issues` checklist on the parent ticket.
+plan, and — on "decompose" — creates one GitHub issue per task, each linked
+to the parent ticket as a native sub-issue and chained to the previous task
+via a native "blocked by" dependency (what epic-pickup's dag.py reads).
 
-decide()/extract_task_section() are pure; create_issue(), decompose(), and
-append_checklist() are the side-effecting half and DO shell out to `gh`,
+decide()/extract_task_section() are pure; create_issue(), link_issue(), and
+decompose() are the side-effecting half and DO shell out to `gh`,
 so there is no dry-run path through this module: a "decompose" payload
 creates real issues. main()'s output is three-shaped — `{"decision":
 "override"}` when nothing was created, `{"status": "created" |
@@ -29,7 +30,6 @@ import os
 import re
 import subprocess  # nosec B404
 import sys
-import tempfile
 from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
@@ -208,31 +208,74 @@ def create_issue(
     }
 
 
+def link_issue(
+    *,
+    repo: str,
+    parent: int,
+    number: int,
+    blocked_by_id: int | None,
+    run_shell: Callable[[list[str]], str],
+) -> int:
+    """Attach #number to #parent as a native sub-issue and, when
+    blocked_by_id is given, mark it blocked by that issue. Both endpoints take
+    the issue's database id, not its #number, so this looks it up first and
+    returns it for the next link in the chain."""
+    issue_id = int(
+        run_shell(["gh", "api", f"repos/{repo}/issues/{number}", "--jq", ".id"])
+    )
+    run_shell(
+        [
+            "gh",
+            "api",
+            "-X",
+            "POST",
+            f"repos/{repo}/issues/{parent}/sub_issues",
+            "-F",
+            f"sub_issue_id={issue_id}",
+        ]
+    )
+    if blocked_by_id is not None:
+        run_shell(
+            [
+                "gh",
+                "api",
+                "-X",
+                "POST",
+                f"repos/{repo}/issues/{number}/dependencies/blocked_by",
+                "-F",
+                f"issue_id={blocked_by_id}",
+            ]
+        )
+    return issue_id
+
+
 def decompose(
     *,
     tasks: list[TaskEstimate],
     plan_text: str,
     repo: str,
+    parent: int,
     tmp_dir: str,
     run_shell: Callable[[list[str]], str] = _default_run_shell,
 ) -> dict[str, Any]:
-    """Create one GitHub issue per task, in plan order, chained via
-    'Blocked By: #<prev>' (matching dag.py's parse_blocked_by() format;
-    task 1 gets 'Blocked By: none'). Stops immediately on the first
-    failure -- does not create further issues -- and reports exactly which
-    issues already exist so nothing is silently orphaned.
+    """Create one GitHub issue per task, in plan order, each linked to
+    #parent as a native sub-issue and blocked by the previous task's issue
+    (task 1 has no blocker). Stops immediately on the first failure --
+    does not create further issues -- and reports exactly which issues
+    already exist so nothing is silently orphaned. An issue whose create
+    succeeded but whose linking failed is still reported in `issues`.
 
     Caller contract: on 'partial-failure', reconcile manually -- there is NO
     supported automatic resume. Re-invoking with the same tasks/plan_text
-    restarts at task 1 and creates duplicates with a broken Blocked-By chain,
+    restarts at task 1 and creates duplicates with a broken dependency chain,
     and re-invoking with `tasks` sliced down to the unfinished ones is
     refused outright: the pre-pass below requires tasks[i-1] to be `Task i`,
     so a sliced list fails its ordering check and returns 'partial-failure'
     with an empty `issues` -- which reads as "nothing was created" while the
     first run's issues sit on GitHub. Even if it were accepted it would be
-    wrong twice: the resumed batch's first task would get 'Blocked By: none',
-    severing the chain, and append_checklist would relabel it T1, colliding
-    with the real T1. Reconciliation must also look past `issues`: if `gh
+    wrong twice: the resumed batch's first task would get no blocker,
+    severing the chain, and would be titled T1, colliding with the real T1.
+    Reconciliation must also look past `issues`: if `gh
     issue create` POSTed successfully and then timed out or was killed, the
     issue exists on GitHub but its URL was never returned, so it appears in
     neither `issues` nor `error` -- check the repo for a `T<n> — ...` titled
@@ -269,28 +312,27 @@ def decompose(
             return {"status": "partial-failure", "issues": [], "error": str(exc)}
 
     created: list[dict[str, Any]] = []
-    prev_number: int | None = None
+    prev_id: int | None = None
     for i, (task, section) in enumerate(zip(tasks, sections, strict=True), start=1):
-        blocked_by_line = (
-            f"Blocked By: #{prev_number}"
-            if prev_number is not None
-            else "Blocked By: none"
-        )
-        # Blocked-By goes FIRST, ahead of the plan prose, because dag.py's
-        # parse_blocked_by() uses _BLOCKED_BY_RE.search() and therefore takes
-        # the LEFTMOST "Blocked by:" line in the body. Putting the generated
-        # line first makes it the one dag.py finds even when the plan's own
-        # prose carries a "Blocked by:" line of its own. Do not reorder.
-        body = f"{blocked_by_line}\n\n{section.rstrip()}\n"
+        # The "T<i> — " title prefix is the label dag.py resolves Waves-table
+        # references against.
         title = f"T{i} — {_task_desc(task)}"
         print(f"creating issue for task {i}/{len(tasks)}: {title}", file=sys.stderr)
         try:
             issue = create_issue(
                 repo=repo,
                 title=title,
-                body=body,
+                body=f"{section.rstrip()}\n",
                 tmp_dir=tmp_dir,
                 index=i,
+                run_shell=run_shell,
+            )
+            created.append(issue)
+            prev_id = link_issue(
+                repo=repo,
+                parent=parent,
+                number=issue["number"],
+                blocked_by_id=prev_id,
                 run_shell=run_shell,
             )
         except Exception as exc:  # noqa: BLE001 — any post-creation failure must
@@ -298,72 +340,7 @@ def decompose(
             # exception list is exactly what leaked create_issue's OSError
             # (os.makedirs/open) before.
             return {"status": "partial-failure", "issues": created, "error": str(exc)}
-        created.append(issue)
-        prev_number = issue["number"]
     return {"status": "created", "issues": created}
-
-
-def build_checklist_line(issue: dict[str, Any], task: TaskEstimate, index: int) -> str:
-    """'- [ ] #42 T1 First Component' -- matches dag.py's parse_children()
-    regex (^- \\[[ xX]\\][ \\t]*#(\\d+)[ \\t]*(.*)$) and its label convention
-    (leading [A-Za-z]{1,4}\\d+ token, e.g. 'T1')."""
-    return f"- [ ] #{issue['number']} T{index} {_task_desc(task)}"
-
-
-def append_checklist(
-    *,
-    ticket_number: int,
-    repo: str,
-    issues: list[dict[str, Any]],
-    tasks: list[TaskEstimate],
-    run_shell: Callable[[list[str]], str] = _default_run_shell,
-) -> None:
-    """Fetch the ticket's current body and append a checklist section
-    (one build_checklist_line() per created issue, in plan order), then
-    gh issue edit. Only call after every issue in `issues` was created
-    successfully -- never partial.
-
-    Read-modify-write: this reads the current body, appends in memory, and
-    writes the whole body back unconditionally -- a human or concurrent
-    automation editing the ticket between the two calls has its edit
-    silently discarded. Accepted risk: decompose runs once per ticket,
-    single-operator; revisit with an updatedAt precondition check if
-    concurrent edits become a real occurrence.
-
-    The append is unconditional, so calling this twice against one ticket
-    leaves two `## Sub-issues` sections and dag.py's parse_children() —
-    which scans checklist lines regardless of heading — then sees both sets.
-    Deliberately not de-duplicated by stripping the previous section: after
-    the manual reconciliation decompose()'s contract requires, the previous
-    section is the only record of the earlier run's issues, and this call
-    knows nothing about them, so stripping it would erase them from the
-    ticket. A second section is a recoverable failure that leaves every
-    issue number visible; a silently truncated one is not."""
-    output = run_shell(
-        ["gh", "issue", "view", str(ticket_number), "--repo", repo, "--json", "body"]
-    )
-    body = json.loads(output)["body"] or ""
-    lines = [
-        build_checklist_line(issue, task, i)
-        for i, (issue, task) in enumerate(zip(issues, tasks, strict=True), start=1)
-    ]
-    new_body = body.rstrip("\n") + "\n\n## Sub-issues\n" + "\n".join(lines) + "\n"
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        body_path = os.path.join(tmp_dir, "checklist-body.md")
-        with open(body_path, "w", encoding="utf-8") as f:
-            f.write(new_body)
-        run_shell(
-            [
-                "gh",
-                "issue",
-                "edit",
-                str(ticket_number),
-                "--repo",
-                repo,
-                "--body-file",
-                body_path,
-            ]
-        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -376,12 +353,9 @@ def main(argv: list[str] | None = None) -> int:
 
     `decision == "override"` prints `{"decision":
     "override"}` exactly as T1 did -- no gh calls, no need for the
-    decompose-only payload keys. `decision == "decompose"` calls decompose()
-    and, only once every issue was created successfully, append_checklist();
-    a failure in EITHER step returns the issues already created rather than
-    falling through to the generic never-crash backstop below -- an
-    append_checklist() failure after a fully successful decompose() must not
-    make the created issues disappear from the caller's view."""
+    decompose-only payload keys. `decision == "decompose"` calls decompose(),
+    which reports the issues already created on any failure rather than
+    falling through to the generic never-crash backstop below."""
     try:
         payload: dict[str, Any] = json.load(sys.stdin)
         tasks = payload["tasks"]
@@ -398,28 +372,10 @@ def main(argv: list[str] | None = None) -> int:
             tasks=tasks,
             plan_text=plan_text,
             repo=payload["repo"],
+            parent=payload["ticket_number"],
             tmp_dir=payload["tmp_dir"],
             run_shell=_default_run_shell,
         )
-        if result["status"] == "created":
-            try:
-                append_checklist(
-                    ticket_number=payload["ticket_number"],
-                    repo=payload["repo"],
-                    issues=result["issues"],
-                    tasks=tasks,
-                    run_shell=_default_run_shell,
-                )
-            except Exception as exc:  # noqa: BLE001 — any post-decompose failure
-                # (e.g. json.JSONDecodeError/KeyError on malformed `gh issue
-                # view` output) must still surface the issues already
-                # created on GitHub rather than falling through to the
-                # generic backstop below, which has no `issues` key.
-                result = {
-                    "status": "partial-failure",
-                    "issues": result["issues"],
-                    "error": f"checklist append failed: {exc}",
-                }
         print(json.dumps(result))
         return 0 if result["status"] == "created" else 1
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors loop_tier.main

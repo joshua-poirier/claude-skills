@@ -34,7 +34,7 @@ body:
     id: child_issues
     attributes:
       label: Planned child issues
-      description: List planned issues using `- [ ] #issue-number Description` format (optional — can be updated later).
+      description: Optional. Prefer attaching children as GitHub sub-issues, ordered with "blocked by" dependencies — /epic-pickup reads those directly. A `- [ ] #issue-number Description` list here still works as a fallback.
       placeholder: |
         - [ ] #42 Add logging to skill runner
         - [ ] #43 Update cognition wiki
