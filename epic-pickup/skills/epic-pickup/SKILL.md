@@ -257,12 +257,11 @@ If this prints anything, halt — do not check out over uncommitted changes (als
 Halt: working tree is not clean (dirty paths: <paths, comma-separated, from git status --porcelain>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
 ```
 
-If `<base>` is `"main"` (this is the first node), fetch and fast-forward local `main` to `origin/main`'s tip before checking it out — otherwise this node could stack on a stale local `main`:
+If `<base>` is `"main"` (this is the first node), fetch and detach at `origin/main`'s tip. Do not check out local `main`. Git lets a branch be checked out in only one worktree, and `main` is usually checked out in the primary clone, so `git checkout main` fails in every other worktree (Conductor workspaces included). Local `main` is not needed anyway: `gh issue develop --base main` below creates the node branch from the remote `main`, and the detached HEAD ends when that branch is checked out:
 
 ```bash
 git fetch origin main
-git checkout main
-git merge --ff-only origin/main
+git checkout --detach origin/main
 ```
 
 For every subsequent node, `<base>` is the previous node's own just-created local branch — no fetch is needed; check it out directly:
@@ -271,10 +270,10 @@ For every subsequent node, `<base>` is the previous node's own just-created loca
 git checkout "<base>"
 ```
 
-Either way, if the checkout (or, for the first node, the fetch/merge) fails, halt — the base branch is missing, unreachable, or local `main` has diverged from `origin/main` (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
+Either way, if the checkout (or, for the first node, the fetch) fails, halt — the base branch is missing or unreachable (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
 
 ```
-Halt: could not check out base branch <base> for node #<N> (git checkout/fetch/merge failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
+Halt: could not check out base branch <base> for node #<N> (git checkout/fetch failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
 ```
 
 `<base>` is now checked out, but nothing has created this node's own branch yet —
