@@ -821,6 +821,16 @@ run is unattended: do not present that skill's options menu and do not wait
 for a reply — skip straight to executing "2. Push and Create Pull Request"
 as a pre-made choice, exactly as if the user had already answered.
 
+Pass `finishing-a-development-branch` the PR body requirement up front (or
+apply it afterwards with `gh pr edit --body-file`): the body must carry
+`Closes #<ticket>` for the ticket the PR fully implements — never `Refs`,
+which does not close it (use `Refs` only for related tickets that must stay
+open). When this is a stacked node (`<pr_base>` is not `origin/main`), add one
+line right after it: "Note: `Closes` only fires when the PR merges into the
+default branch." Merging a stacked PR into the node below it silently disables
+the keyword; see `/epic-pickup` Step 6 for the merge order and reconcile
+check.
+
 Wait for the background archive command to finish after implementation
 completes, then retrieve its stdout via the background-output tool using the
 noted shell id and parse the JSON line the same way `main()`'s output is
