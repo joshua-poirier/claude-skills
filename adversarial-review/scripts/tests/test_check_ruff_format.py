@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import check_ruff_format as crf
@@ -865,3 +866,14 @@ def test_venv_only_ruff_reaches_invocation(tmp_path: Path, monkeypatch):
     )
     assert seen[0][0] == str(venv_ruff)
     assert len(gaps) == 1
+
+
+def test_ruff_argv_skips_git_tracked_venv_ruff(tmp_path: Path, monkeypatch):
+    """A .venv ruff committed to the branch under review must not be executed."""
+    monkeypatch.setattr(crf.shutil, "which", _which_only({}))
+    venv_ruff = tmp_path / ".venv" / "bin" / "ruff"
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".venv/bin/ruff"], cwd=tmp_path, check=True)
+    assert crf._ruff_argv(tmp_path) == ["ruff"]  # tracked -> skipped, nothing else

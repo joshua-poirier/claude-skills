@@ -102,18 +102,38 @@ def _changed_python_anchors(diff_payload: "DiffPayload") -> dict[str, int]:
     return anchors
 
 
+def _is_git_tracked(path: Path, repo_root: Path) -> bool:
+    """True iff git tracks `path`. A venv binary is never committed legitimately,
+    so a tracked one came from the branch under review and must not be executed.
+    Outside a git repo (or if git is unavailable) this is False."""
+    try:
+        return (
+            subprocess.run(  # nosec B603 B607
+                ["git", "ls-files", "--error-unmatch", "--", str(path)],
+                cwd=str(repo_root),
+                capture_output=True,
+                timeout=10,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def _ruff_argv(repo_root: Path) -> list[str]:
     """Argv prefix to invoke ruff: PATH, then the repo's .venv, then `uv run`.
 
-    Falls back to bare ``ruff`` when nothing resolves; `_invoke_ruff` then hits
-    OSError and returns None, so "ruff genuinely unavailable" stays silent.
+    A git-tracked .venv ruff is skipped (it is branch-controlled code, not the
+    operator's own install). Falls back to bare ``ruff`` when nothing resolves;
+    `_invoke_ruff` then hits OSError and returns None, so "ruff genuinely
+    unavailable" stays silent.
     """
     on_path = shutil.which("ruff")
     if on_path:
         return [on_path]
     for rel in (".venv/bin/ruff", ".venv/Scripts/ruff.exe"):
         venv_ruff = repo_root / rel
-        if venv_ruff.is_file():
+        if venv_ruff.is_file() and not _is_git_tracked(venv_ruff, repo_root):
             return [str(venv_ruff)]
     if shutil.which("uv"):
         # Best-effort: --frozen/--no-sync never install or lock, so this only
