@@ -281,17 +281,20 @@ def topo_order(dag: DagResult) -> list[int]:
     return order
 
 
-def validate_closure(dag: DagResult, selected: set[int]) -> list[str]:
+def validate_closure(
+    dag: DagResult, selected: set[int], closed: set[int] | None = None
+) -> list[str]:
     """Returns halt-worthy error messages — empty when `selected` is closed
     under dependency. Message wording matches the ticket's spec exactly.
-    Dependencies outside the epic (not a key in dag.edges) are exempt —
-    only in-epic dependencies gate closure. Checks direct (one-hop)
+    Dependencies outside the epic (not a key in dag.edges) and dependencies
+    in `closed` (already-satisfied blockers) are exempt — only open in-epic
+    dependencies gate closure. Checks direct (one-hop)
     dependencies only; after adding a dependency reported as missing,
     re-run validate_closure to surface any further (transitive) gaps."""
     errors: list[str] = []
     for ticket in sorted(selected):
         for dep in dag.edges.get(ticket, []):
-            if dep in dag.edges and dep not in selected:
+            if dep in dag.edges and dep not in selected and dep not in (closed or ()):
                 errors.append(
                     f"#{ticket} is blocked by #{dep}, which isn't in --tickets. "
                     f"Add it or drop #{ticket}."
@@ -351,6 +354,21 @@ def fetch_blocked_by(
 ) -> list[int]:
     path = f"repos/{repo}/issues/{number}/dependencies/blocked_by"
     return [issue["number"] for issue in _gh_api_list(path, run_shell)]
+
+
+def fetch_closed(
+    numbers: set[int], repo: str, run_shell: Callable[[list[str]], str]
+) -> set[int]:
+    return {
+        n
+        for n in sorted(numbers)
+        if json.loads(
+            run_shell(
+                ["gh", "issue", "view", str(n), "--repo", repo, "--json", "state"]
+            )
+        )["state"]
+        == "CLOSED"
+    }
 
 
 def linearize(
@@ -429,7 +447,16 @@ def linearize(
                 f"{sorted(unresolvable)}",
             }
 
-        closure_errors = validate_closure(dag, selected)
+        # A blocker that's already closed is satisfied, so it needn't be in
+        # --tickets. Only looked up when a dep is actually missing.
+        missing = {
+            d
+            for t in selected
+            for d in dag.edges[t]
+            if d in dag.edges and d not in selected
+        }
+        closed = fetch_closed(missing, repo, run_shell)
+        closure_errors = validate_closure(dag, selected, closed)
         if closure_errors:
             return {"status": "failed", "error": "; ".join(closure_errors)}
 

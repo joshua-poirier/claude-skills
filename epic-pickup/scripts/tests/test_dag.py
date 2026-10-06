@@ -330,6 +330,7 @@ def _fake_gh(
     child_bodies: dict[int, str] | None = None,
     sub_issues: list[dict] | None = None,
     blocked_by: dict[int, list[int]] | None = None,
+    closed: set[int] | None = None,
 ) -> MagicMock:
     """A run_shell fake that answers by command, not call order: issue view
     (epic is #1), the epic's native sub-issues, and each issue's native
@@ -342,6 +343,10 @@ def _fake_gh(
     def run(cmd: list[str]) -> str:
         if cmd[:3] == ["gh", "issue", "view"]:
             n = int(cmd[3])
+            if cmd[-1] == "state":
+                return json.dumps(
+                    {"state": "CLOSED" if n in (closed or ()) else "OPEN"}
+                )
             return _issue_json(n, "Epic", epic_body if n == 1 else child_bodies[n])
         assert cmd[:4] == ["gh", "api", "--paginate", "--slurp"], cmd
         path = cmd[4]
@@ -449,6 +454,21 @@ def test_linearize_fails_on_closure_violation():
     result = linearize(epic=1, repo="owner/repo", tickets="11", run_shell=run_shell)
     assert result["status"] == "failed"
     assert "#11 is blocked by #10" in result["error"]
+
+
+def test_linearize_exempts_closed_blocker_not_in_tickets():
+    run_shell = _fake_gh(
+        _epic_body(),
+        {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"},
+        closed={10},
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets="11,12", run_shell=run_shell)
+    assert result == {"status": "success", "order": [11, 12], "warnings": []}
+
+
+def test_validate_closure_exempts_closed_dependency():
+    dag = build_dag(_epic_body(), {10: "", 11: "Blocked By: #10", 12: ""})
+    assert validate_closure(dag, {11}, closed={10}) == []
 
 
 def test_linearize_fails_on_unresolvable_tickets_entry():
