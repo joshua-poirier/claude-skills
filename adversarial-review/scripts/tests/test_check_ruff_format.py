@@ -1,6 +1,8 @@
+import subprocess
 from pathlib import Path
 
 import check_ruff_format as crf
+import pytest
 from check_ruff_format import (
     check_ruff_format,
     detect_ruff_format_gate,
@@ -753,3 +755,150 @@ def test_autofix_logs_fixed_files(tmp_path: Path, monkeypatch, caplog):
 # path is exercised during Step 2.5 (make lint-ruff-check lint-ruff-format) and
 # Step 8.3 (make lint) as part of the dogfooding gate. If a real-binary test is
 # desired in future, confirm CI always has ruff available before adding it.
+
+
+# ---------------------------------------------------------------------------
+# _ruff_argv resolution (issue #349)
+# ---------------------------------------------------------------------------
+
+
+def _which_only(found: dict[str, str]):
+    return lambda name: found.get(name)
+
+
+def test_ruff_argv_prefers_path(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"ruff": "/usr/bin/ruff"}))
+    assert crf._ruff_argv(tmp_path) == ["/usr/bin/ruff"]
+
+
+_UV_ARGV = ["uv", "run", "--frozen", "--no-sync", "ruff"]
+
+
+@pytest.mark.parametrize("rel", [".venv/bin/ruff", ".venv/Scripts/ruff.exe"])
+def test_ruff_argv_falls_back_to_venv(tmp_path: Path, monkeypatch, rel: str):
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    venv_ruff = tmp_path / rel
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    assert crf._ruff_argv(tmp_path) == [str(venv_ruff)]  # venv beats uv
+
+
+def test_ruff_argv_falls_back_to_uv_run(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    assert crf._ruff_argv(tmp_path) == _UV_ARGV  # non-mutating: no sync, no lock
+
+
+def test_uv_rung_failed_spawn_yields_no_gaps(tmp_path: Path, monkeypatch, caplog):
+    """uv resolves but the project has no ruff: `uv run` exits 2 'Failed to spawn'.
+    The existing parser maps nonzero-without-'Would reformat:' to None -> []."""
+    _enable_gate(tmp_path)
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    seen = []
+
+    def _fake_invoke(args, repo_root):
+        seen.append(args)
+
+        class R:
+            returncode = 2
+            stdout = ""
+            stderr = "error: Failed to spawn: `ruff`\n"
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "a.py")]), repo_root=str(tmp_path)
+    )
+    assert seen[0][:5] == _UV_ARGV
+    assert gaps == []
+    assert "Failed to spawn" in caplog.text  # inconclusive exit leaves a trace
+
+
+def test_run_ruff_format_fix_uses_resolved_argv(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(crf.shutil, "which", _which_only({}))
+    venv_ruff = tmp_path / ".venv" / "bin" / "ruff"
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    seen = []
+
+    def _fake_invoke(args, repo_root):
+        seen.append(args)
+        return None
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    crf._run_ruff_format_fix(["a.py"], tmp_path)
+    assert seen[0][0] == str(venv_ruff)
+
+
+def test_invoke_ruff_logs_when_unrunnable(tmp_path: Path, caplog):
+    """Gate configured but ruff unrunnable must leave a log trace (still None)."""
+    with caplog.at_level("WARNING", logger=crf.logger.name):
+        assert crf._invoke_ruff(["ruff-not-here-349"], tmp_path) is None
+    assert "ruff-not-here-349" in caplog.text
+
+
+def test_ruff_argv_bare_when_nothing_resolves(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(crf.shutil, "which", _which_only({}))
+    assert crf._ruff_argv(tmp_path) == ["ruff"]  # OSError -> None downstream
+
+
+def test_venv_only_ruff_reaches_invocation(tmp_path: Path, monkeypatch):
+    """End to end: the issue's scenario — ruff only in .venv — must invoke it."""
+    _enable_gate(tmp_path)
+    monkeypatch.setattr(crf.shutil, "which", _which_only({}))
+    venv_ruff = tmp_path / ".venv" / "bin" / "ruff"
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    seen = []
+
+    def _fake_invoke(args, repo_root):
+        seen.append(args)
+
+        class R:
+            returncode = 1
+            stdout = "Would reformat: a.py\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(crf, "_invoke_ruff", _fake_invoke)
+    gaps = check_ruff_format(
+        _payload([_mk_py(tmp_path, "a.py")]), repo_root=str(tmp_path)
+    )
+    assert seen[0][0] == str(venv_ruff)
+    assert len(gaps) == 1
+
+
+def test_ruff_argv_skips_git_tracked_venv_ruff(tmp_path: Path, monkeypatch):
+    """A .venv ruff committed to the branch under review must not be executed."""
+    monkeypatch.setattr(crf.shutil, "which", _which_only({}))
+    venv_ruff = tmp_path / ".venv" / "bin" / "ruff"
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".venv/bin/ruff"], cwd=tmp_path, check=True)
+    assert crf._ruff_argv(tmp_path) == ["ruff"]  # tracked -> skipped, nothing else
+
+
+def test_ruff_argv_skips_uv_rung_when_venv_ruff_is_tracked(tmp_path: Path, monkeypatch):
+    """`uv run` prepends .venv/bin to PATH, so it would execute a tracked venv ruff."""
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    venv_ruff = tmp_path / ".venv" / "bin" / "ruff"
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".venv/bin/ruff"], cwd=tmp_path, check=True)
+    assert crf._ruff_argv(tmp_path) == ["ruff"]
+
+
+def test_ruff_argv_skips_venv_ruff_behind_tracked_symlink(tmp_path: Path, monkeypatch):
+    """A tracked `.venv -> tools` symlink hides tools/bin/ruff from path-based
+    `git ls-files`; the whole venv must still be treated as branch-controlled."""
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    (tmp_path / "tools" / "bin").mkdir(parents=True)
+    (tmp_path / "tools" / "bin" / "ruff").write_text("")
+    (tmp_path / ".venv").symlink_to("tools")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".venv", "tools"], cwd=tmp_path, check=True)
+    assert (tmp_path / ".venv" / "bin" / "ruff").is_file()
+    assert crf._ruff_argv(tmp_path) == ["ruff"]

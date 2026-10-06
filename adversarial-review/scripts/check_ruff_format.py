@@ -1,5 +1,6 @@
 import logging
 import re
+import shutil
 import subprocess  # nosec B404
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -101,6 +102,50 @@ def _changed_python_anchors(diff_payload: "DiffPayload") -> dict[str, int]:
     return anchors
 
 
+def _venv_is_git_tracked(repo_root: Path) -> bool:
+    """True iff git tracks anything at or under `.venv`. A venv is never committed
+    legitimately, so a tracked one (including a tracked `.venv` symlink, which makes
+    `git ls-files <.venv/bin/ruff>` fail with "beyond a symbolic link") came from the
+    branch under review and its ruff must not be executed. Fails open (False) outside
+    a git repo, if git is unavailable, or if git times out."""
+    try:
+        out = subprocess.run(  # nosec B603 B607
+            ["git", "ls-files", "--", ".venv"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return bool(out.strip())
+
+
+def _ruff_argv(repo_root: Path) -> list[str]:
+    """Argv prefix to invoke ruff: PATH, then the repo's .venv, then `uv run`.
+
+    If git tracks anything under .venv, both the .venv rung and the `uv run` rung
+    are skipped (uv would execute that venv's ruff): it is branch-controlled code,
+    not the operator's own install. Falls back to bare ``ruff`` when nothing
+    resolves; `_invoke_ruff` then hits OSError, logs a warning and returns None.
+    """
+    on_path = shutil.which("ruff")
+    if on_path:
+        return [on_path]
+    if _venv_is_git_tracked(repo_root):
+        return ["ruff"]
+    for rel in (".venv/bin/ruff", ".venv/Scripts/ruff.exe"):
+        venv_ruff = repo_root / rel
+        if venv_ruff.is_file():
+            return [str(venv_ruff)]
+    if shutil.which("uv"):
+        # Best-effort: --frozen/--no-sync never install or lock packages (uv may
+        # still create an empty .venv); this only finds a ruff already present in
+        # the project environment.
+        return ["uv", "run", "--frozen", "--no-sync", "ruff"]
+    return ["ruff"]
+
+
 def _invoke_ruff(args: list[str], repo_root: Path):
     """Run a ruff command in repo_root. Returns the CompletedProcess, or None if
     the binary is unavailable or the call times out (caller treats None as
@@ -113,7 +158,8 @@ def _invoke_ruff(args: list[str], repo_root: Path):
             text=True,
             timeout=60,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("ruff format check skipped: %s failed: %r", args[0], exc)
         return None
 
 
@@ -122,7 +168,8 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
 
     Returns []   when every file is already formatted (exit 0).
     Returns None when ruff could not be run or its result is unattributable:
-                 - Binary missing or TimeoutExpired (OSError / TimeoutExpired).
+                 - No ruff resolvable (not on PATH, no .venv ruff, no uv) or
+                   TimeoutExpired.
                  - Exit 1 with no parseable 'Would reformat' lines (e.g. ruff
                    printed an unexpected message format — conservative: do not
                    invent findings).
@@ -142,7 +189,7 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
                  no gap dicts for this batch.
     """
     base = ["format", "--check", "--force-exclude", "--", *files]
-    result = _invoke_ruff(["ruff", *base], repo_root)
+    result = _invoke_ruff([*_ruff_argv(repo_root), *base], repo_root)
     if result is None:
         return None
     if result.returncode == 0:
@@ -154,8 +201,13 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
         if m:
             reformatted.append(m.group(1).strip())
     if not reformatted:
-        # Nonzero exit but nothing attributable (e.g. ruff config error). Be
-        # conservative: do not invent findings.
+        # Nonzero exit but nothing attributable (e.g. ruff config error, or uv
+        # unable to spawn ruff). Be conservative: do not invent findings.
+        logger.warning(
+            "ruff format check inconclusive: exit %s: %s",
+            result.returncode,
+            (result.stderr or "").strip()[:200],
+        )
         return None
     return reformatted
 
@@ -176,7 +228,7 @@ def _run_ruff_format_fix(files: list[str], repo_root: Path) -> bool:
     which files were actually fixed.
     """
     base = ["format", "--force-exclude", "--", *files]
-    result = _invoke_ruff(["ruff", *base], repo_root)
+    result = _invoke_ruff([*_ruff_argv(repo_root), *base], repo_root)
     return result is not None and result.returncode == 0
 
 
