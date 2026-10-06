@@ -889,3 +889,16 @@ def test_ruff_argv_skips_uv_rung_when_venv_ruff_is_tracked(tmp_path: Path, monke
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-f", ".venv/bin/ruff"], cwd=tmp_path, check=True)
     assert crf._ruff_argv(tmp_path) == ["ruff"]
+
+
+def test_ruff_argv_skips_venv_ruff_behind_tracked_symlink(tmp_path: Path, monkeypatch):
+    """A tracked `.venv -> tools` symlink hides tools/bin/ruff from path-based
+    `git ls-files`; the whole venv must still be treated as branch-controlled."""
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    (tmp_path / "tools" / "bin").mkdir(parents=True)
+    (tmp_path / "tools" / "bin" / "ruff").write_text("")
+    (tmp_path / ".venv").symlink_to("tools")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".venv", "tools"], cwd=tmp_path, check=True)
+    assert (tmp_path / ".venv" / "bin" / "ruff").is_file()
+    assert crf._ruff_argv(tmp_path) == ["ruff"]

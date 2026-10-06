@@ -102,45 +102,43 @@ def _changed_python_anchors(diff_payload: "DiffPayload") -> dict[str, int]:
     return anchors
 
 
-def _is_git_tracked(path: Path, repo_root: Path) -> bool:
-    """True iff git tracks `path`. A venv binary is never committed legitimately,
-    so a tracked one came from the branch under review and must not be executed.
-    Outside a git repo (or if git is unavailable) this is False."""
+def _venv_is_git_tracked(repo_root: Path) -> bool:
+    """True iff git tracks anything at or under `.venv`. A venv is never committed
+    legitimately, so a tracked one (including a tracked `.venv` symlink, which makes
+    `git ls-files <.venv/bin/ruff>` fail with "beyond a symbolic link") came from the
+    branch under review and its ruff must not be executed. Fails open (False) outside
+    a git repo, if git is unavailable, or if git times out."""
     try:
-        return (
-            subprocess.run(  # nosec B603 B607
-                ["git", "ls-files", "--error-unmatch", "--", str(path)],
-                cwd=str(repo_root),
-                capture_output=True,
-                timeout=10,
-            ).returncode
-            == 0
-        )
+        out = subprocess.run(  # nosec B603 B607
+            ["git", "ls-files", "--", ".venv"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return False
+    return bool(out.strip())
 
 
 def _ruff_argv(repo_root: Path) -> list[str]:
     """Argv prefix to invoke ruff: PATH, then the repo's .venv, then `uv run`.
 
-    A git-tracked .venv ruff is skipped, and so is the `uv run` rung (uv would
-    execute it): it is branch-controlled code, not the operator's own install.
-    Falls back to bare ``ruff`` when nothing resolves; `_invoke_ruff` then hits
-    OSError, logs a warning and returns None.
+    If git tracks anything under .venv, both the .venv rung and the `uv run` rung
+    are skipped (uv would execute that venv's ruff): it is branch-controlled code,
+    not the operator's own install. Falls back to bare ``ruff`` when nothing
+    resolves; `_invoke_ruff` then hits OSError, logs a warning and returns None.
     """
     on_path = shutil.which("ruff")
     if on_path:
         return [on_path]
-    tracked_venv = False
+    if _venv_is_git_tracked(repo_root):
+        return ["ruff"]
     for rel in (".venv/bin/ruff", ".venv/Scripts/ruff.exe"):
         venv_ruff = repo_root / rel
-        if not venv_ruff.is_file():
-            continue
-        if _is_git_tracked(venv_ruff, repo_root):
-            tracked_venv = True  # `uv run` would execute it too: skip that rung
-            continue
-        return [str(venv_ruff)]
-    if not tracked_venv and shutil.which("uv"):
+        if venv_ruff.is_file():
+            return [str(venv_ruff)]
+    if shutil.which("uv"):
         # Best-effort: --frozen/--no-sync never install or lock packages (uv may
         # still create an empty .venv); this only finds a ruff already present in
         # the project environment.
