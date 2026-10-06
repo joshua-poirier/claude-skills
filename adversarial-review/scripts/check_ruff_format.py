@@ -116,7 +116,8 @@ def _ruff_argv(repo_root: Path) -> list[str]:
         if venv_ruff.is_file():
             return [str(venv_ruff)]
     if shutil.which("uv"):
-        # Best-effort: --frozen/--no-sync never install or lock; see Architecture.
+        # Best-effort: --frozen/--no-sync never install or lock, so this only
+        # finds a ruff already installed outside <repo_root>/.venv.
         return ["uv", "run", "--frozen", "--no-sync", "ruff"]
     return ["ruff"]
 
