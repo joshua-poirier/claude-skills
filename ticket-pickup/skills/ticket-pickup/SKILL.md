@@ -825,7 +825,7 @@ Pass `finishing-a-development-branch` the PR body requirement up front (or
 apply it afterwards with `gh pr edit --body-file`): the body must carry
 `Closes #<ticket>` for the ticket the PR fully implements — never `Refs`,
 which does not close it (use `Refs` only for related tickets that must stay
-open). When `<pr_base>` is not the default branch (a stacked node), add one
+open). When this is a stacked node (`<pr_base>` is not `origin/main`), add one
 line right after it: "Note: `Closes` only fires when the PR merges into the
 default branch." Merging a stacked PR into the node below it silently disables
 the keyword; see `/epic-pickup` Step 6 for the merge order and reconcile

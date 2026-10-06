@@ -426,22 +426,24 @@ Then print:
 
 Review in order starting at #<N1>. Closing keywords (`closes #N`) only fire
 when a PR merges into the default branch, so merge bottom-up (the PR whose
-base is `main` first, then the next one up) with the repo's "Automatically
-delete head branches" setting on (needs repo admin), so GitHub retargets each
-next PR to `main`. If that setting is off, run
+base is the default branch first, then the next one up) with the repo's
+"Automatically delete head branches" setting on (needs repo admin), so GitHub
+retargets each next PR to the default branch. If that setting is off, run
 `gh pr edit <n> --base <default-branch>` before merging each next PR. Never
 delete a branch while another open PR still targets it and its own PR has not
 merged: GitHub closes the dependent PR instead of retargeting it. Merging a
 mid-stack PR into its base silently disables its keyword; after the stack has
-merged, run the reconcile check in epic-pickup SKILL.md Step 6 (the "Reconcile
-check" snippet after this block). Merging the
-final node closes epic #<epic> (if its ticket body says so and the node merges
-into the default branch).
+merged, run the reconcile check printed below. Merging the final node closes
+epic #<epic> (if its ticket body says so and the node merges into the default
+branch).
 ```
+
+After the block, print the reconcile snippet below with the placeholders
+replaced by this stack's PR URLs.
 
 Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.
 
-Reconcile check (run by the operator after the stack has merged): for each PR in
+Reconcile check (printed for the operator to run after the stack has merged): for each PR in
 the stack, list tickets named by a closing keyword in its body that are still
 open. This reads the PR body, not `closingIssuesReferences`, which GitHub may
 leave empty for a PR merged into a non-default base — empty there is not
