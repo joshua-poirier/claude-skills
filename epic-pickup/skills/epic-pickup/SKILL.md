@@ -424,16 +424,17 @@ Then print:
 - #<N2> → <branch2> (<pr_url2>)
   ...
 
-Review top-down starting at #<N1>. Closing keywords (`closes #N`) only fire
+Review in order starting at #<N1>. Closing keywords (`closes #N`) only fire
 when a PR merges into the default branch, so merge bottom-up (the PR whose
 base is `main` first, then the next one up) with the repo's "Automatically
 delete head branches" setting on (needs repo admin), so GitHub retargets each
 next PR to `main`. If that setting is off, run
-`gh pr edit <n> --base <default-branch>` before merging each next PR (or use
-`gh pr merge --delete-branch`). Never delete the base branch of an open PR
-before that PR's own base has merged: GitHub closes the PR instead of
-retargeting it. Merging a mid-stack PR into its base silently disables its
-keyword; run the reconcile check below after the stack has merged. Merging the
+`gh pr edit <n> --base <default-branch>` before merging each next PR. Never
+delete a branch while another open PR still targets it and its own PR has not
+merged: GitHub closes the dependent PR instead of retargeting it. Merging a
+mid-stack PR into its base silently disables its keyword; after the stack has
+merged, run the reconcile check in epic-pickup SKILL.md Step 6 (the "Reconcile
+check" snippet after this block). Merging the
 final node closes epic #<epic> (if its ticket body says so and the node merges
 into the default branch).
 ```
@@ -460,5 +461,4 @@ done
 ```
 
 No output means nothing to reconcile; a `gh` error means verify manually.
-Cross-repo references (`owner/repo#N`) are not checked. The
-check only lists — closing the tickets is left to the operator.
+Cross-repo references (`owner/repo#N`) are not checked. The check only lists — closing the tickets is left to the operator.
