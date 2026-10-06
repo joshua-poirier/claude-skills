@@ -1,5 +1,6 @@
 import logging
 import re
+import shutil
 import subprocess  # nosec B404
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -101,6 +102,25 @@ def _changed_python_anchors(diff_payload: "DiffPayload") -> dict[str, int]:
     return anchors
 
 
+def _ruff_argv(repo_root: Path) -> list[str]:
+    """Argv prefix to invoke ruff: PATH, then the repo's .venv, then `uv run`.
+
+    Falls back to bare ``ruff`` when nothing resolves; `_invoke_ruff` then hits
+    OSError and returns None, so "ruff genuinely unavailable" stays silent.
+    """
+    on_path = shutil.which("ruff")
+    if on_path:
+        return [on_path]
+    for rel in (".venv/bin/ruff", ".venv/Scripts/ruff.exe"):
+        venv_ruff = repo_root / rel
+        if venv_ruff.is_file():
+            return [str(venv_ruff)]
+    if shutil.which("uv"):
+        # Best-effort: --frozen/--no-sync never install or lock; see Architecture.
+        return ["uv", "run", "--frozen", "--no-sync", "ruff"]
+    return ["ruff"]
+
+
 def _invoke_ruff(args: list[str], repo_root: Path):
     """Run a ruff command in repo_root. Returns the CompletedProcess, or None if
     the binary is unavailable or the call times out (caller treats None as
@@ -113,7 +133,8 @@ def _invoke_ruff(args: list[str], repo_root: Path):
             text=True,
             timeout=60,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("ruff format check skipped: %s failed: %r", args[0], exc)
         return None
 
 
@@ -122,7 +143,8 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
 
     Returns []   when every file is already formatted (exit 0).
     Returns None when ruff could not be run or its result is unattributable:
-                 - Binary missing or TimeoutExpired (OSError / TimeoutExpired).
+                 - No ruff resolvable (not on PATH, no .venv ruff, no uv) or
+                   TimeoutExpired.
                  - Exit 1 with no parseable 'Would reformat' lines (e.g. ruff
                    printed an unexpected message format — conservative: do not
                    invent findings).
@@ -142,7 +164,7 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
                  no gap dicts for this batch.
     """
     base = ["format", "--check", "--force-exclude", "--", *files]
-    result = _invoke_ruff(["ruff", *base], repo_root)
+    result = _invoke_ruff([*_ruff_argv(repo_root), *base], repo_root)
     if result is None:
         return None
     if result.returncode == 0:
@@ -176,7 +198,7 @@ def _run_ruff_format_fix(files: list[str], repo_root: Path) -> bool:
     which files were actually fixed.
     """
     base = ["format", "--force-exclude", "--", *files]
-    result = _invoke_ruff(["ruff", *base], repo_root)
+    result = _invoke_ruff([*_ruff_argv(repo_root), *base], repo_root)
     return result is not None and result.returncode == 0
 
 
