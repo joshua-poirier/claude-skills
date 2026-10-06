@@ -448,7 +448,7 @@ evidence the ticket closed.
 ```bash
 for pr in <pr_number1> <pr_number2> ...; do
   gh pr view "$pr" --json body -q .body \
-    | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+' \
+    | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+' \
     | while read -r n; do
         [ "$(gh issue view "$n" --json state -q .state)" = OPEN ] && echo "still open: #$n (PR #$pr)"
       done
