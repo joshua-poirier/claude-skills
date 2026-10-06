@@ -428,13 +428,14 @@ Review top-down starting at #<N1>. Closing keywords (`closes #N`) only fire
 when a PR merges into the default branch, so merge bottom-up (the PR whose
 base is `main` first, then the next one up) with the repo's "Automatically
 delete head branches" setting on (needs repo admin), so GitHub retargets each
-next PR to `main`. If that setting is off, run `gh pr edit <n> --base main`
-before merging each next PR (or use `gh pr merge --delete-branch`). Never
-manually delete a branch that is still the base of an open PR: GitHub closes
-those PRs instead of retargeting them. Merging a mid-stack PR into its base
-silently disables its keyword; run the reconcile check below after the stack
-has merged. Merging the final node closes epic #<epic> (if its ticket body
-says so).
+next PR to `main`. If that setting is off, run
+`gh pr edit <n> --base <default-branch>` before merging each next PR (or use
+`gh pr merge --delete-branch`). Never delete the base branch of an open PR
+before that PR's own base has merged: GitHub closes the PR instead of
+retargeting it. Merging a mid-stack PR into its base silently disables its
+keyword; run the reconcile check below after the stack has merged. Merging the
+final node closes epic #<epic> (if its ticket body says so and the node merges
+into the default branch).
 ```
 
 Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.
@@ -446,14 +447,18 @@ leave empty for a PR merged into a non-default base — empty there is not
 evidence the ticket closed.
 
 ```bash
-for pr in <pr_number1> <pr_number2> ...; do
+for pr in <pr_url_or_number1> <pr_url_or_number2> ...; do
   gh pr view "$pr" --json body -q .body \
-    | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+' \
+    | grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' \
+    | grep -oE '[0-9]+$' | sort -u \
     | while read -r n; do
-        [ "$(gh issue view "$n" --json state -q .state)" = OPEN ] && echo "still open: #$n (PR #$pr)"
+        if [ "$(gh issue view "$n" --json state -q .state)" = OPEN ]; then
+          echo "still open: #$n ($pr)"
+        fi
       done
 done
 ```
 
-No output means nothing to reconcile; a `gh` error means verify manually. The
+No output means nothing to reconcile; a `gh` error means verify manually.
+Cross-repo references (`owner/repo#N`) are not checked. The
 check only lists — closing the tickets is left to the operator.
