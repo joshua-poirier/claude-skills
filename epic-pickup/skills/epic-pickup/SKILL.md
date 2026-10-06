@@ -424,9 +424,36 @@ Then print:
 - #<N2> → <branch2> (<pr_url2>)
   ...
 
-Review top-down starting at #<N1>; merging each PR retargets the next one
-down the stack. Merging the final node closes epic #<epic> (if its ticket
-body says so).
+Review top-down starting at #<N1>. Closing keywords (`closes #N`) only fire
+when a PR merges into the default branch, so merge bottom-up (the PR whose
+base is `main` first, then the next one up) with the repo's "Automatically
+delete head branches" setting on (needs repo admin), so GitHub retargets each
+next PR to `main`. If that setting is off, run `gh pr edit <n> --base main`
+before merging each next PR (or use `gh pr merge --delete-branch`). Never
+manually delete a branch that is still the base of an open PR: GitHub closes
+those PRs instead of retargeting them. Merging a mid-stack PR into its base
+silently disables its keyword; run the reconcile check below after the stack
+has merged. Merging the final node closes epic #<epic> (if its ticket body
+says so).
 ```
 
 Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.
+
+Reconcile check (run by the operator after the stack has merged): for each PR in
+the stack, list tickets named by a closing keyword in its body that are still
+open. This reads the PR body, not `closingIssuesReferences`, which GitHub may
+leave empty for a PR merged into a non-default base — empty there is not
+evidence the ticket closed.
+
+```bash
+for pr in <pr_number1> <pr_number2> ...; do
+  gh pr view "$pr" --json body -q .body \
+    | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+' | grep -oE '[0-9]+' \
+    | while read -r n; do
+        [ "$(gh issue view "$n" --json state -q .state)" = OPEN ] && echo "still open: #$n (PR #$pr)"
+      done
+done
+```
+
+No output means nothing to reconcile; a `gh` error means verify manually. The
+check only lists — closing the tickets is left to the operator.
