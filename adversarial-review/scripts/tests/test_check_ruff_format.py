@@ -788,7 +788,7 @@ def test_ruff_argv_falls_back_to_uv_run(tmp_path: Path, monkeypatch):
     assert crf._ruff_argv(tmp_path) == _UV_ARGV  # non-mutating: no sync, no lock
 
 
-def test_uv_rung_failed_spawn_yields_no_gaps(tmp_path: Path, monkeypatch):
+def test_uv_rung_failed_spawn_yields_no_gaps(tmp_path: Path, monkeypatch, caplog):
     """uv resolves but the project has no ruff: `uv run` exits 2 'Failed to spawn'.
     The existing parser maps nonzero-without-'Would reformat:' to None -> []."""
     _enable_gate(tmp_path)
@@ -811,6 +811,7 @@ def test_uv_rung_failed_spawn_yields_no_gaps(tmp_path: Path, monkeypatch):
     )
     assert seen[0][:5] == _UV_ARGV
     assert gaps == []
+    assert "Failed to spawn" in caplog.text  # inconclusive exit leaves a trace
 
 
 def test_run_ruff_format_fix_uses_resolved_argv(tmp_path: Path, monkeypatch):
@@ -877,3 +878,14 @@ def test_ruff_argv_skips_git_tracked_venv_ruff(tmp_path: Path, monkeypatch):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-f", ".venv/bin/ruff"], cwd=tmp_path, check=True)
     assert crf._ruff_argv(tmp_path) == ["ruff"]  # tracked -> skipped, nothing else
+
+
+def test_ruff_argv_skips_uv_rung_when_venv_ruff_is_tracked(tmp_path: Path, monkeypatch):
+    """`uv run` prepends .venv/bin to PATH, so it would execute a tracked venv ruff."""
+    monkeypatch.setattr(crf.shutil, "which", _which_only({"uv": "/usr/bin/uv"}))
+    venv_ruff = tmp_path / ".venv" / "bin" / "ruff"
+    venv_ruff.parent.mkdir(parents=True)
+    venv_ruff.write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-f", ".venv/bin/ruff"], cwd=tmp_path, check=True)
+    assert crf._ruff_argv(tmp_path) == ["ruff"]

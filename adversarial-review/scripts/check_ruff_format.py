@@ -123,21 +123,27 @@ def _is_git_tracked(path: Path, repo_root: Path) -> bool:
 def _ruff_argv(repo_root: Path) -> list[str]:
     """Argv prefix to invoke ruff: PATH, then the repo's .venv, then `uv run`.
 
-    A git-tracked .venv ruff is skipped (it is branch-controlled code, not the
-    operator's own install). Falls back to bare ``ruff`` when nothing resolves;
-    `_invoke_ruff` then hits OSError and returns None, so "ruff genuinely
-    unavailable" stays silent.
+    A git-tracked .venv ruff is skipped, and so is the `uv run` rung (uv would
+    execute it): it is branch-controlled code, not the operator's own install.
+    Falls back to bare ``ruff`` when nothing resolves; `_invoke_ruff` then hits
+    OSError, logs a warning and returns None.
     """
     on_path = shutil.which("ruff")
     if on_path:
         return [on_path]
+    tracked_venv = False
     for rel in (".venv/bin/ruff", ".venv/Scripts/ruff.exe"):
         venv_ruff = repo_root / rel
-        if venv_ruff.is_file() and not _is_git_tracked(venv_ruff, repo_root):
-            return [str(venv_ruff)]
-    if shutil.which("uv"):
-        # Best-effort: --frozen/--no-sync never install or lock, so this only
-        # finds a ruff already installed outside <repo_root>/.venv.
+        if not venv_ruff.is_file():
+            continue
+        if _is_git_tracked(venv_ruff, repo_root):
+            tracked_venv = True  # `uv run` would execute it too: skip that rung
+            continue
+        return [str(venv_ruff)]
+    if not tracked_venv and shutil.which("uv"):
+        # Best-effort: --frozen/--no-sync never install or lock packages (uv may
+        # still create an empty .venv); this only finds a ruff already present in
+        # the project environment.
         return ["uv", "run", "--frozen", "--no-sync", "ruff"]
     return ["ruff"]
 
@@ -197,8 +203,13 @@ def _run_ruff_format_check(files: list[str], repo_root: Path) -> list[str] | Non
         if m:
             reformatted.append(m.group(1).strip())
     if not reformatted:
-        # Nonzero exit but nothing attributable (e.g. ruff config error). Be
-        # conservative: do not invent findings.
+        # Nonzero exit but nothing attributable (e.g. ruff config error, or uv
+        # unable to spawn ruff). Be conservative: do not invent findings.
+        logger.warning(
+            "ruff format check inconclusive: exit %s: %s",
+            result.returncode,
+            (result.stderr or "").strip()[:200],
+        )
         return None
     return reformatted
 
