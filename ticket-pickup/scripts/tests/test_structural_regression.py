@@ -68,6 +68,20 @@ def test_skill_md_still_redacts_untrusted_text_via_extracted_script() -> None:
     assert "Write the following to /tmp/redact-secrets.py" not in SKILL_MD
 
 
+def test_phase5_prompt_requires_foreground_review() -> None:
+    """Ticket #489: the Phase 5 loop sub-agent backgrounded its reviewer and
+    ended its turn with an interim "still running" reply, which Phase 5
+    records as a false `aborted`. The prompt must keep demanding foreground
+    dispatch. `index` raises if a marker is renamed, and searching for the end
+    marker from `start` guarantees the slice is the prompt, not an inverted
+    or empty range."""
+    start = SKILL_MD.index("Run the following loop until an exit condition is met.")
+    end = SKILL_MD.index("Report exactly one of:", start)
+    prompt = SKILL_MD[start:end]
+    assert "FOREGROUND" in prompt
+    assert "never with `run_in_background`" in prompt
+
+
 def test_improve_review_siblings_search_backlog_before_filing() -> None:
     """Ticket #474: siblings 2a/2b must search the backlog (--state all)
     before filing, and their filing commands must carry priority: medium —

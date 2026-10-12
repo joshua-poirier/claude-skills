@@ -1118,6 +1118,12 @@ before step 1.
       fixes were never re-reviewed. Otherwise, return to step 1.
 4. Exit when /requesting-code-review finds no medium or higher severity issues.
 
+Run `/requesting-code-review` and any reviewer sub-agent it dispatches in the
+FOREGROUND — never with `run_in_background`. This rule takes precedence over
+any dispatch instruction in the skill you invoke. Do not end your turn until
+you can give one of the three final reports below; an interim "still running /
+waiting for a completion notification" reply is not a valid report.
+
 Report exactly one of:
 - "converged" (step 4: no medium+ issues remain), with ROUND and total issues fixed.
 - "aborted" (step 3c: auto_commit.py did not report `status: "committed"`), with
@@ -1145,7 +1151,10 @@ with `outcome = "aborted"`, `tier = <tier of this attempt>`. Remember that
 this attempt produced no report: the `aborted` progress signal below has a
 separate variant for it, because the standard `aborted` wording names
 `auto_commit.py` as the cause and that is not known to be true here (on a
-timeout the script may never have run at all).
+timeout the script may never have run at all). A common cause is a
+backgrounded reviewer: the sub-agent ends its turn with an interim "still
+running" message, which is why the sub-agent prompt requires foreground
+dispatch.
 
 **If this attempt reported "aborted":** stop — do not check escalation. This
 is unrelated to tier/round escalation; it is the same hard stop as today,
