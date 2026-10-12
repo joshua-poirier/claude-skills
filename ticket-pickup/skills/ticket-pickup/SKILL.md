@@ -1298,6 +1298,19 @@ Report:
 **Overall:** Ready to merge / Needs attention — <one sentence>
 ```
 
+Before dispatching the context builder, resolve the redaction script's
+absolute path the same way Phase 5 resolves `auto_commit.py`:
+`<base_dir>/../../scripts/redact_secrets.py`. Use the Read tool to confirm
+the file exists — if missing, this is a corrupted install; skip the context
+builder and both siblings for this run and warn (surface this in the Phase 6
+final-checks summary shown to the user, not just logged internally):
+```
+Warning: ticket-pickup/scripts/redact_secrets.py not found; skipping self-improvement context collation. See ticket-pickup/scripts/README.md for setup.
+```
+Substitute the resolved absolute path for every `<redact_secrets_path>`
+placeholder in the prompt below — the sub-agent has no skill
+base-directory context of its own.
+
 ### Acceptance test persistence [Sonnet sub-agent + controller checks — foreground, always, best-effort]
 
 Runs after the acceptance criteria check returns, consuming its report. It
@@ -1416,19 +1429,6 @@ by the normal PR review flow; `git revert <sha>` removes it. This step runs
 strictly before any improve-review dispatch, so nothing else in this run pushes
 concurrently, and the committed file appears in the `git diff --stat` the
 context builder collates.
-
-Before dispatching the context builder, resolve the redaction script's
-absolute path the same way Phase 5 resolves `auto_commit.py`:
-`<base_dir>/../../scripts/redact_secrets.py`. Use the Read tool to confirm
-the file exists — if missing, this is a corrupted install; skip the context
-builder and both siblings for this run and warn (surface this in the Phase 6
-final-checks summary shown to the user, not just logged internally):
-```
-Warning: ticket-pickup/scripts/redact_secrets.py not found; skipping self-improvement context collation. See ticket-pickup/scripts/README.md for setup.
-```
-Substitute the resolved absolute path for every `<redact_secrets_path>`
-placeholder in the prompt below — the sub-agent has no skill
-base-directory context of its own.
 
 ### Context builder [Sonnet sub-agent — background, only if `--improve-review`]
 
