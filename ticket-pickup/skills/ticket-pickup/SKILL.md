@@ -1329,7 +1329,9 @@ Substitute the literal `<ticket>` and the `Met` rows, pasted verbatim from the
 assessment report, into the prompt — the sub-agent has no session context.
 (`<auto_commit_path>`, resolved in Phase 5, is used by the controller steps
 below, not by the sub-agent.) Before dispatch, record a baseline: `git status
---porcelain` and `git diff --cached --name-only`. Bound the dispatch by a
+--porcelain`, `git diff --cached --name-only`, a hash of `git diff HEAD`, and a
+hash of `git config --list --show-origin` plus the contents of the hooks
+directory (`git rev-parse --git-path hooks`). Bound the dispatch by a
 10-minute overall wall-clock cap. Dispatch a foreground sub-agent using model
 **sonnet**:
 
@@ -1359,12 +1361,20 @@ reads, no dependence on wall-clock time, test order, or running services, and
 writes only under a temp dir. List every other criterion as "not encoded" with
 a one-line reason. If none is expressible, write nothing and say so.
 
-First confirm the runner's normal collection finds the file (e.g. pytest
+Before collecting or running anything, search the new file for any of:
+subprocess, os.system, os.popen, os.exec, os.spawn, socket, requests, urllib,
+http.client, ctypes, importlib, __import__, shutil, os.environ, os.getenv (or
+the language's equivalents). On any hit, delete the file and report "not
+committed" (non-hermetic). Nothing from the file may be imported or executed
+outside the scrubbed environment below, collection included.
+
+Then confirm the runner's normal collection finds the file (e.g. pytest
 --collect-only -q lists it); if not, delete it and report "skipped — not
 collected by test runner". Then run only the new file, non-interactively, with
-a 60-second limit, twice (the second run in a fresh process), under a scrubbed
-environment: env -i with only PATH and a HOME pointing at a temp dir. You may
-fix a bug in the test once; never change implementation code. If either run
+a 60-second limit, twice (the second run in a fresh process). Collection and
+both runs use the same scrubbed environment: env -i with only PATH and a HOME
+pointing at a temp dir, under the same 60-second limit. You may fix a bug in
+the test once; never change implementation code. If either run
 fails, times out, or hits a runner/environment error, delete the file and
 report "not committed" with the cause: assertion failure, timeout, or
 environment error.
@@ -1380,18 +1390,27 @@ delegated. For any outcome other than `committed`, no unverified
 `test_issue_<ticket>_acceptance.*` may remain on disk or in the index (step 1
 cleanup applies):
 
-1. If no file was reported, delete any `test_issue_<ticket>_acceptance.*`
-   that is untracked and absent from the baseline. Stop.
+1. Validate the reported path before touching it: the basename must match
+   `^test_issue_<ticket>_acceptance\.[A-Za-z0-9]+$`, the path must resolve
+   inside the repo root, and it must be an untracked regular file (not a
+   symlink). A path that fails is never deleted, staged, or committed; report
+   `not committed` (invalid reported path). If no valid file was reported,
+   delete any `test_issue_<ticket>_acceptance.*` that is untracked and absent
+   from the baseline. Stop.
 2. The delta of `git status --porcelain` from the baseline must be the
-   reported test file only. Otherwise revert or unstage just the extra paths
-   the sub-agent newly touched (never paths already dirty at baseline; never
-   `git checkout .` or `git clean`), delete the test file, and report `not
-   committed`. If the target path was already dirty at baseline, report
-   `skipped: target path has uncommitted changes` and touch nothing.
-3. Static denylist check, best-effort and not a sandbox: if the file contains
-   `subprocess`, `os.system`, `socket`, `requests`, `urllib`, `os.environ`,
-   or `os.getenv` (or the language's equivalents), delete it and report `not
-   committed`.
+   reported test file only, and the `git diff HEAD` hash and the git
+   config/hooks hash must equal the baseline (this catches edits to files
+   that were already dirty, and to ignored files under `.git/`, which the
+   porcelain delta cannot see). Otherwise revert or unstage just the extra
+   paths the sub-agent newly touched (never paths already dirty at baseline;
+   never `git checkout .` or `git clean`), delete the test file, and report
+   `not committed`; a hash mismatch cannot be reverted safely, so also print
+   which hash changed for manual review. If the target path was already dirty
+   at baseline, report `skipped: target path has uncommitted changes` and
+   touch nothing.
+3. Static denylist re-check with the same token list as the sub-agent prompt,
+   best-effort and not a sandbox: if the file contains any of them, delete it
+   and report `not committed`.
 4. `git add -- <file>`; `git diff --cached --name-only` must list exactly that
    file, since `auto_commit.py` commits whatever is staged. Otherwise `git
    restore --staged` the extras and report `not committed`.
@@ -1406,6 +1425,14 @@ cleanup applies):
    report `not committed`. On `failed` at stage `push`, keep the local commit,
    print the JSON verbatim, do not retry, and note that later phases must not
    assume local HEAD equals the PR head.
+
+Residual risk, stated plainly: `env -i` is not a sandbox. Absolute paths and
+the network remain reachable to a test that evades the substring check, and a
+committed test later runs in CI and on contributors' machines. This step
+therefore narrows the exposure (pre-execution check, scrubbed environment,
+controller re-check, single-file commit reviewed in the PR) but does not remove
+it; there is no opt-out flag, so use `/ticket-pickup` only on repositories
+whose issue authors you trust.
 
 The final outcome token follows this table:
 
