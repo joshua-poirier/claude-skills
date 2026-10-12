@@ -33,6 +33,16 @@ def test_generalist_subsection_content() -> None:
         ">=3.14",
     ):
         assert needle in body, needle
+    # `>3.13` admits 3.13.x (PEP 440), so it must not be in the do-not-flag row.
+    assert "`>3.13`, which admits 3.13.x" in body
+    assert "`>=3.14`, `>=3.14.0`, `>=3.15`" in body
+
+
+def test_generalist_rule1_exception_registered() -> None:
+    text = GENERALIST.read_text(encoding="utf-8")
+    assert "**Exception — Python floor lookup:**" in text
+    rule1 = text.index("**Exception — Python floor lookup:**")
+    assert rule1 < text.index(HEADING)
 
 
 def test_generalist_subsection_placed_between_neighbours() -> None:
@@ -48,3 +58,4 @@ def test_post_apply_rules_mention_pep758() -> None:
     rules = text.split("## Rules", 1)[1].split("\n## ", 1)[0]
     assert "PEP 758" in rules
     assert "requires-python" in rules
+    assert "except A, B as e:" in rules

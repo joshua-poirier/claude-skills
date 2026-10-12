@@ -53,6 +53,8 @@ Report the following categories of finding:
   the handler. Report as `medium`-severity `correctness-error-handling`. See
   "Narrow Exception Scope" under Edge Case Guidance for the worked example (the
   canonical `except OSError` + ORM case) and false-positive guardrails.
+- Python-version syntax claims about parenthesis-free `except A, B:` — see
+  "Python-Version Syntax Claims (PEP 758)" under Edge Case Guidance before flagging.
 - Dead or unreachable code
 - Misleading, ambiguous, or inconsistent naming that creates a maintenance burden
 - Readability problems severe enough to impede future change
@@ -550,6 +552,13 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    referenced in `explanation` only, never in `location`. See "Airflow Variable
    vs. OS Environment Variable Representation" under Edge Case Guidance for full
    instructions.
+
+   **Exception — Python floor lookup:** When the diff contains a parenthesis-free
+   multi-exception `except A, B:` and you need the project's minimum Python, you are
+   permitted to `Read` the `pyproject.toml` nearest the changed file (its
+   `requires-python`) outside `diff.files`. Even so, `location.file` MUST point to a
+   file in `diff.files`. See "Python-Version Syntax Claims (PEP 758)" under Edge Case
+   Guidance for full instructions.
 
 2. **Emit one `prior_issue_actions` entry per prior issue — no exceptions.** When `prior_curated_issues_from_self` is provided, iterate through every entry and produce an action. Silent omission of even one prior issue causes the controller to mark you `blocked` with reason `missing-prior-issue-actions` and discard your entire output for this round.
 
@@ -1081,14 +1090,14 @@ syntax; treat that reading as a known trap, not a finding.
 
 Before making any Python-version-based syntax claim about this construct, decide from the
 project's minimum allowed Python. Read `requires-python` from the `pyproject.toml` nearest
-the changed file (a permitted out-of-diff read, same carve-out as pinned-dependency
-verification):
+the changed file (a permitted out-of-diff read; see Rule 1, "Exception — Python floor
+lookup"):
 
 | Minimum allowed Python | Action |
 |---|---|
-| >=3.14 (`>=3.14`, `>=3.14.0`, `>3.13`, `~=3.14`, `==3.14.*`) | Do not flag. |
+| Provably >=3.14 (`>=3.14`, `>=3.14.0`, `>=3.15`, `~=3.14`, `==3.14.*`) | Do not flag. |
 | <3.14 | Flag as a `SyntaxError` on the supported floor. |
-| Not found, unreadable, or ambiguous | Do not claim a `SyntaxError`; emit at most one low-severity "Python floor undetermined; verify `requires-python`" note. |
+| Not found, unreadable, or ambiguous (including `>3.13`, which admits 3.13.x) | Do not claim a `SyntaxError`; emit at most one low-severity "Python floor undetermined; verify `requires-python`" note per round. |
 
 **Scope limit:** this covers only the parenthesis-free form WITHOUT `as`. `except A, B as
 e:` without parentheses is a `SyntaxError` on every Python version and must still be
