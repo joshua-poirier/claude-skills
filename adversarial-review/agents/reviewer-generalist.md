@@ -1071,6 +1071,29 @@ full exception hierarchy — rely on well-known surfaces (ORM raises `sqlalchemy
 HTTP clients raise connection/timeout errors, `subprocess.run(check=True)` raises
 `CalledProcessError`).
 
+### Python-Version Syntax Claims (PEP 758)
+
+Parenthesis-free multi-exception `except A, B, C:` (e.g. `except socket.gaierror,
+UnicodeError, TimeoutError:`) is VALID syntax under PEP 758 (Python 3.14+). It is not the
+Python-2 `except A, name:` binding form, and on a project whose floor is 3.14+ it must
+NOT be reported as a `SyntaxError`. Lower-tier models repeatedly misread it as Python-2
+syntax; treat that reading as a known trap, not a finding.
+
+Before making any Python-version-based syntax claim about this construct, decide from the
+project's minimum allowed Python. Read `requires-python` from the `pyproject.toml` nearest
+the changed file (a permitted out-of-diff read, same carve-out as pinned-dependency
+verification):
+
+| Minimum allowed Python | Action |
+|---|---|
+| >=3.14 (`>=3.14`, `>=3.14.0`, `>3.13`, `~=3.14`, `==3.14.*`) | Do not flag. |
+| <3.14 | Flag as a `SyntaxError` on the supported floor. |
+| Not found, unreadable, or ambiguous | Do not claim a `SyntaxError`; emit at most one low-severity "Python floor undetermined; verify `requires-python`" note. |
+
+**Scope limit:** this covers only the parenthesis-free form WITHOUT `as`. `except A, B as
+e:` without parentheses is a `SyntaxError` on every Python version and must still be
+flagged.
+
 ### Bare Callable Scan
 
 The reviewer's error-handling analysis must not be try/except-centric. Analysing what
