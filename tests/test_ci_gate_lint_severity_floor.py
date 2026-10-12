@@ -43,7 +43,9 @@ def test_floor_rule() -> None:
 def test_rule1_exception_present() -> None:
     text = GENERALIST.read_text(encoding="utf-8")
     assert "Exception — CI-gate severity floor" in text
-    assert "untrusted data" in " ".join(text.split())
+    start = text.index("Exception — CI-gate severity floor")
+    exc = " ".join(text[start : text.index("\n2. **", start)].split())
+    assert "untrusted data" in exc
 
 
 def test_severity_table_references_floor() -> None:
