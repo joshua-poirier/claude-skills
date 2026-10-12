@@ -2,6 +2,7 @@ import subprocess  # nosec B404
 import textwrap
 from pathlib import Path
 
+import pytest
 from run_verification import (
     build_verification_finding,
     detect_verification_commands,
@@ -334,6 +335,29 @@ def test_inconclusive_when_uv_run_cannot_spawn_tool(tmp_path):
     )
     assert results[0]["status"] == "inconclusive"
     assert "binary not found" in results[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    "argv,stdout,stderr",
+    [
+        # A real test failure that merely mentions the phrase still blocks.
+        (
+            ["uv", "run", "pytest", "-q"],
+            "E   RuntimeError: Failed to spawn worker\n1 failed",
+            "",
+        ),
+        # The uv-run guard: a `make lint` whose sub-tool can't spawn still blocks.
+        (["make", "lint"], "", "error: Failed to spawn: `ruff`"),
+    ],
+)
+def test_spawn_phrase_does_not_mask_real_failure(tmp_path, argv, stdout, stderr):
+    cmd = {"kind": "test", "cmd": argv, "source": "x", "pinned_version": None}
+    results = run_verification(
+        tmp_path,
+        [cmd],
+        runner=lambda c, cwd, timeout: _FakeProc(2, stdout, stderr),
+    )
+    assert results[0]["status"] == "failed"
 
 
 def test_inconclusive_on_terraform_version_mismatch(tmp_path):

@@ -46,8 +46,10 @@ _RECOGNISED_TOOLS = ("ruff", "pytest", "uv", "make", "terraform")
 _MISSING_VENV_MARKERS = ("no virtual environment", "no `.venv`", "no .venv")
 
 # `uv run` emits this when the tool is not installed in the project env — the
-# uv-wrapped equivalent of FileNotFoundError, so also inconclusive.
-_UV_SPAWN_FAILURE_MARKER = "failed to spawn"
+# uv-wrapped equivalent of FileNotFoundError, so also inconclusive. Anchored to
+# uv's own stderr error line so a real failure that merely mentions the phrase
+# (e.g. a test asserting "Failed to spawn worker") still blocks.
+_UV_SPAWN_FAILURE_RE = re.compile(r"^error: failed to spawn:", re.I | re.M)
 
 _OUTPUT_TAIL_LINES = 60
 _OUTPUT_TAIL_LINE_CHARS = 200
@@ -470,7 +472,9 @@ def run_verification(
         elif any(marker in combined_lower for marker in _MISSING_VENV_MARKERS):
             status = "inconclusive"
             reason = "missing venv — run 'make install' or 'uv sync --dev' first"
-        elif cmd[:2] == ["uv", "run"] and _UV_SPAWN_FAILURE_MARKER in combined_lower:
+        elif cmd[:2] == ["uv", "run"] and _UV_SPAWN_FAILURE_RE.search(
+            proc.stderr or ""
+        ):
             status = "inconclusive"
             reason = f"binary not found via uv run: {' '.join(cmd)}"
         else:
