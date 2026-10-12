@@ -45,6 +45,12 @@ _RECOGNISED_TOOLS = ("ruff", "pytest", "uv", "make", "terraform")
 # test/lint failure, so it must classify as inconclusive rather than failed.
 _MISSING_VENV_MARKERS = ("no virtual environment", "no `.venv`", "no .venv")
 
+# `uv run` emits this when the tool is not installed in the project env — the
+# uv-wrapped equivalent of FileNotFoundError, so also inconclusive. Anchored to
+# uv's own stderr error line so a real failure that merely mentions the phrase
+# (e.g. a test asserting "Failed to spawn worker") still blocks.
+_UV_SPAWN_FAILURE_RE = re.compile(r"^error: failed to spawn:", re.I | re.M)
+
 _OUTPUT_TAIL_LINES = 60
 _OUTPUT_TAIL_LINE_CHARS = 200
 _DEFAULT_TIMEOUT = 600
@@ -95,6 +101,54 @@ def _makefile_targets_with_recipes(repo_root: Path) -> dict[str, str]:
     if current is not None:
         targets[current] = "\n".join(recipe)
     return targets
+
+
+def _makefile_prereqs(repo_root: Path) -> dict[str, list[str]]:
+    """Map each Makefile target name to its prerequisites (accumulated).
+
+    Uses the same header regex as ``_makefile_targets_with_recipes`` (so
+    ``.PHONY``, ``%`` and multi-target headers are not matched). ``#`` comments,
+    ``$(...)`` variables, ``|`` and stray ``\\`` tokens are dropped; backslash-
+    continued lines are not joined (a split list can only under-match).
+    """
+    text = _read_text(repo_root / "Makefile")
+    if text is None:
+        return {}
+    header_re = re.compile(r"^(?P<name>[A-Za-z0-9_-]+):(?P<rest>.*)")
+    prereqs: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        m = header_re.match(line)
+        if m:
+            tokens = m.group("rest").split("#", 1)[0].split()
+            prereqs.setdefault(m.group("name"), []).extend(
+                t for t in tokens if t not in ("|", "\\") and "$" not in t
+            )
+    return prereqs
+
+
+def _target_invokes_known_tool(
+    name: str,
+    recipes: dict[str, str],
+    prereqs: dict[str, list[str]],
+    depth: int = 2,
+) -> bool:
+    """True if ``name``'s recipe invokes a recognised tool.
+
+    A target with an *empty* recipe (a pure aggregate such as ``lint: a b``) is
+    followed into its prerequisites, up to ``depth`` levels — the bound also
+    terminates prerequisite cycles. A non-empty recipe is judged on its own and
+    never falls through, so the build-rule/comment-bypass guards in
+    ``_recipe_invokes_known_tool`` still hold.
+    """
+    recipe = recipes.get(name)
+    if recipe is None:
+        return False
+    if recipe:
+        return _recipe_invokes_known_tool(recipe)
+    return depth > 0 and any(
+        _target_invokes_known_tool(p, recipes, prereqs, depth - 1)
+        for p in prereqs.get(name, [])
+    )
 
 
 def _recipe_invokes_known_tool(recipe: str) -> bool:
@@ -168,8 +222,11 @@ def detect_verification_commands(repo_root: Path) -> list[dict]:
 
     commands: list[dict] = []
 
-    # lint: Makefile `lint:` target, else pyproject [tool.ruff].
-    if "lint" in make_targets and _recipe_invokes_known_tool(make_targets["lint"]):
+    # lint: Makefile `lint:` target (aggregate targets follow their prerequisites),
+    # else pyproject [tool.ruff]. `test:` deliberately does not: test aggregates
+    # are far more often deploy/db-shaped (`test: deploy-staging`), so the blast
+    # radius of running an unrecognised prerequisite is larger there.
+    if _target_invokes_known_tool("lint", make_targets, _makefile_prereqs(repo_root)):
         commands.append(
             {
                 "kind": "lint",
@@ -179,10 +236,15 @@ def detect_verification_commands(repo_root: Path) -> list[dict]:
             }
         )
     elif "ruff" in tool_table:
+        # In a uv-managed repo ruff lives in .venv, not on PATH. --frozen/--no-sync
+        # (as in check_ruff_format.py) so the gate never installs or relocks.
+        cmd = ["ruff", "check", "."]
+        if (repo_root / "uv.lock").exists():
+            cmd = ["uv", "run", "--frozen", "--no-sync", *cmd]
         commands.append(
             {
                 "kind": "lint",
-                "cmd": ["ruff", "check", "."],
+                "cmd": cmd,
                 "source": "pyproject",
                 "pinned_version": None,
             }
@@ -360,9 +422,10 @@ def run_verification(
     - ``passed``       — returncode 0.
     - ``failed``       — ran to completion, non-zero, not attributable to a
       missing venv (a real, attributable failure that blocks convergence).
-    - ``inconclusive`` — binary missing (``FileNotFoundError``/``OSError``),
-      timed out (``TimeoutExpired``), or a missing-venv diagnostic. Reported but
-      never blocking, so the loop can always terminate. Never raises.
+    - ``inconclusive`` — binary missing (``FileNotFoundError``/``OSError``, or
+      ``uv run`` reporting "Failed to spawn"), timed out (``TimeoutExpired``),
+      or a missing-venv diagnostic. Reported but never blocking, so the loop
+      can always terminate. Never raises.
 
     Each result carries ``duration_seconds`` (wall time; ``0.0`` when the command
     was not executed).
@@ -409,6 +472,11 @@ def run_verification(
         elif any(marker in combined_lower for marker in _MISSING_VENV_MARKERS):
             status = "inconclusive"
             reason = "missing venv — run 'make install' or 'uv sync --dev' first"
+        elif cmd[:2] == ["uv", "run"] and _UV_SPAWN_FAILURE_RE.search(
+            proc.stderr or ""
+        ):
+            status = "inconclusive"
+            reason = f"binary not found via uv run: {' '.join(cmd)}"
         else:
             status, reason = "failed", None
 

@@ -39,8 +39,8 @@ actually configured.
 
 | Detected entrypoint | Command run |
 |---|---|
-| Makefile `lint:` / `test:` target (recipe invokes a known tool) | `make lint` / `make test` |
-| `pyproject.toml` `[tool.ruff]` (no `make lint`) | `ruff check .` |
+| Makefile `lint:` / `test:` target (recipe invokes a known tool; an empty-recipe `lint:` aggregate qualifies if a prerequisite, up to two levels deep, does) | `make lint` / `make test` |
+| `pyproject.toml` `[tool.ruff]` (no `make lint`) | `ruff check .` (`uv run --frozen --no-sync ruff check .` when `uv.lock` exists) |
 | `pyproject.toml` `[tool.pytest.ini_options]` (no `make test`) | `uv run pytest -q` |
 | `*.tf` `required_version` + a `*.tftest.hcl` | `terraform test` |
 
