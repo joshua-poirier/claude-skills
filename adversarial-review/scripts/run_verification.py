@@ -45,6 +45,10 @@ _RECOGNISED_TOOLS = ("ruff", "pytest", "uv", "make", "terraform")
 # test/lint failure, so it must classify as inconclusive rather than failed.
 _MISSING_VENV_MARKERS = ("no virtual environment", "no `.venv`", "no .venv")
 
+# `uv run` emits this when the tool is not installed in the project env — the
+# uv-wrapped equivalent of FileNotFoundError, so also inconclusive.
+_UV_SPAWN_FAILURE_MARKER = "failed to spawn"
+
 _OUTPUT_TAIL_LINES = 60
 _OUTPUT_TAIL_LINE_CHARS = 200
 _DEFAULT_TIMEOUT = 600
@@ -217,8 +221,9 @@ def detect_verification_commands(repo_root: Path) -> list[dict]:
     commands: list[dict] = []
 
     # lint: Makefile `lint:` target (aggregate targets follow their prerequisites),
-    # else pyproject [tool.ruff]. `test:` deliberately does not follow
-    # prerequisites — they could run side-effecting targets (deploy, db-reset).
+    # else pyproject [tool.ruff]. `test:` deliberately does not: test aggregates
+    # are far more often deploy/db-shaped (`test: deploy-staging`), so the blast
+    # radius of running an unrecognised prerequisite is larger there.
     if _target_invokes_known_tool("lint", make_targets, _makefile_prereqs(repo_root)):
         commands.append(
             {
@@ -229,10 +234,11 @@ def detect_verification_commands(repo_root: Path) -> list[dict]:
             }
         )
     elif "ruff" in tool_table:
-        # In a uv-managed repo ruff lives in .venv, not on PATH.
+        # In a uv-managed repo ruff lives in .venv, not on PATH. --frozen/--no-sync
+        # (as in check_ruff_format.py) so the gate never installs or relocks.
         cmd = ["ruff", "check", "."]
         if (repo_root / "uv.lock").exists():
-            cmd = ["uv", "run", *cmd]
+            cmd = ["uv", "run", "--frozen", "--no-sync", *cmd]
         commands.append(
             {
                 "kind": "lint",
@@ -414,9 +420,10 @@ def run_verification(
     - ``passed``       — returncode 0.
     - ``failed``       — ran to completion, non-zero, not attributable to a
       missing venv (a real, attributable failure that blocks convergence).
-    - ``inconclusive`` — binary missing (``FileNotFoundError``/``OSError``),
-      timed out (``TimeoutExpired``), or a missing-venv diagnostic. Reported but
-      never blocking, so the loop can always terminate. Never raises.
+    - ``inconclusive`` — binary missing (``FileNotFoundError``/``OSError``, or
+      ``uv run`` reporting "Failed to spawn"), timed out (``TimeoutExpired``),
+      or a missing-venv diagnostic. Reported but never blocking, so the loop
+      can always terminate. Never raises.
 
     Each result carries ``duration_seconds`` (wall time; ``0.0`` when the command
     was not executed).
@@ -463,6 +470,9 @@ def run_verification(
         elif any(marker in combined_lower for marker in _MISSING_VENV_MARKERS):
             status = "inconclusive"
             reason = "missing venv — run 'make install' or 'uv sync --dev' first"
+        elif cmd[:2] == ["uv", "run"] and _UV_SPAWN_FAILURE_MARKER in combined_lower:
+            status = "inconclusive"
+            reason = f"binary not found via uv run: {' '.join(cmd)}"
         else:
             status, reason = "failed", None
 

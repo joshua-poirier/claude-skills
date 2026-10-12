@@ -207,7 +207,9 @@ def test_ruff_fallback_uses_uv_run_when_uv_lock_present(tmp_path):
     _write(tmp_path / "pyproject.toml", "[tool.ruff]\nline-length = 100\n")
     _write(tmp_path / "uv.lock", "version = 1\n")
     lint = [c for c in detect_verification_commands(tmp_path) if c["kind"] == "lint"]
-    assert [c["cmd"] for c in lint] == [["uv", "run", "ruff", "check", "."]]
+    assert [c["cmd"] for c in lint] == [
+        ["uv", "run", "--frozen", "--no-sync", "ruff", "check", "."]
+    ]
 
 
 def test_ruff_fallback_is_bare_without_uv_lock(tmp_path):
@@ -313,6 +315,25 @@ def test_inconclusive_on_missing_venv(tmp_path):
     )
     assert results[0]["status"] == "inconclusive"
     assert "venv" in results[0]["reason"].lower()
+
+
+def test_inconclusive_when_uv_run_cannot_spawn_tool(tmp_path):
+    # `uv run` with the tool absent from the env: uv-wrapped FileNotFoundError.
+    cmd = {
+        "kind": "lint",
+        "cmd": ["uv", "run", "--frozen", "--no-sync", "ruff", "check", "."],
+        "source": "pyproject",
+        "pinned_version": None,
+    }
+    results = run_verification(
+        tmp_path,
+        [cmd],
+        runner=lambda c, cwd, timeout: _FakeProc(
+            2, "", "error: Failed to spawn: `ruff`\n  Caused by: No such file"
+        ),
+    )
+    assert results[0]["status"] == "inconclusive"
+    assert "binary not found" in results[0]["reason"]
 
 
 def test_inconclusive_on_terraform_version_mismatch(tmp_path):
