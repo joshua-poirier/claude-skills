@@ -353,7 +353,7 @@ Use the `architecture_docs` array returned by Step 6a (already in context) — d
 Apply the following token extraction grammar to the full text of all architecture docs:
 
 **Accept** (prefer backtick-quoted spans first, then bare tokens):
-- Glob patterns containing `**`, `*`, or `?`
+- Glob patterns containing `**`, `*`, or `?` that pass the generic-glob rule below
 - Directory paths with 2 or more segments ending in `/`
 - Relative file paths with 2 or more segments ending in a known extension: `.py .ts .tsx .js .jsx .go .rs .java .rb .kt .swift .cpp .c .h .hpp .scala .sql .yml .yaml .toml .json`
 
@@ -361,6 +361,10 @@ Apply the following token extraction grammar to the full text of all architectur
 - Tokens containing `://`
 - Tokens starting with `/`
 - Single-segment names (no path separator)
+- Generic glob tokens: a doc-derived token containing `*` or `?` with fewer than 2 leading wildcard-free path segments. A leading `./` is stripped before counting; a segment is wildcard-free only if it contains none of `* ? [ {`. The segment count is the normative test; the rationale is background only: shallow globs tend to match most changed files, so `architecture.scope_genuinely_matched` is always true and the scope filter does nothing. This is a heuristic (`src/app/**` still passes); `architecture.path_globs` restores any legitimately shallow scope. Glob detection uses `*`/`?` only, the same set as the Accept bullet, so a token with only `[` or `{` (e.g. `app/[id]/page.tsx`) is a literal file path outside this rule. The rule runs on raw tokens, before Normalize.
+  - Rejected: `*`, `*/*`, `**/*.py`, `**/auth/**`, `packages/*`, `packages/**`, `services/*`, `pack*/foo/**`, `docs/*.md`
+  - Accepted: `docs/adr/**`, `packages/config/src/substra_config/**`, `./packages/config/**`
+  - A rejected token is dropped and not added to the map. Emit one debug trace line, `[context-builder] Step 7: rejected generic glob token(s): <tok1>, <tok2>`; if the rejections left the map empty, append ` — scope map empty, architecture will be skipped; set architecture.path_globs to restore coverage`.
 
 **Normalize:** for each accepted token, if it ends in `/` and contains no `*`, append `**` (e.g. `packages/observability/` becomes `packages/observability/**`). A bare directory reference is what doc authors mean by "look at code under this package," but the controller's `fnmatch.fnmatch(file_path, pattern)` filter (see "Architecture diff filtering" in `review-loop-controller/SKILL.md`) does literal matching — without this normalization, `packages/observability/` never matches `packages/observability/src/foo.py`, so the architecture reviewer falls back to a full-diff best-effort review with `architecture.scope_genuinely_matched = false` instead of receiving a properly scoped diff. Glob tokens (already containing `*`) and file-path tokens (not ending in `/`) pass through unchanged.
 
