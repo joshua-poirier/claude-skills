@@ -132,6 +132,90 @@ def test_realistic_makefile_with_prereqs_and_comments(tmp_path):
     assert lint[0]["cmd"] == ["make", "lint"]
 
 
+def _makefile_lint(tmp_path, makefile: str):
+    _write(tmp_path / "Makefile", makefile)
+    return [
+        c
+        for c in detect_verification_commands(tmp_path)
+        if c["kind"] == "lint" and c["source"] == "makefile"
+    ]
+
+
+def test_aggregate_lint_target_follows_prerequisites(tmp_path):
+    # #487: `lint:` has no recipe of its own; its prerequisite runs the tool.
+    lint = _makefile_lint(
+        tmp_path,
+        "lint: lint-ruff-check lint-yaml\n"
+        "lint-ruff-check:\n\tuv run ruff check $(SRC)\n"
+        "lint-yaml:\n\tuv run yamllint .\n",
+    )
+    assert [c["cmd"] for c in lint] == [["make", "lint"]]
+
+
+def test_aggregate_lint_target_follows_two_levels(tmp_path):
+    lint = _makefile_lint(
+        tmp_path,
+        "lint: lint-python ## all\n"
+        "lint-python: lint-ruff-check\n"
+        "lint-ruff-check:\n\truff check .\n",
+    )
+    assert [c["cmd"] for c in lint] == [["make", "lint"]]
+
+
+def test_aggregate_lint_target_depth_ceiling(tmp_path):
+    # Three prerequisite levels is past the ceiling — documented limit.
+    assert not _makefile_lint(
+        tmp_path,
+        "lint: a\na: b\nb: c\nc:\n\truff check .\n",
+    )
+
+
+def test_aggregate_lint_prerequisites_absent_or_build_only(tmp_path):
+    assert not _makefile_lint(tmp_path, "lint: missing\n")
+    assert not _makefile_lint(tmp_path, "lint: build\nbuild:\n\t$(CC) -o out main.o\n")
+
+
+def test_nonempty_lint_recipe_does_not_fall_through_to_prerequisites(tmp_path):
+    assert not _makefile_lint(
+        tmp_path,
+        "lint: lint-ruff\n\t@echo done\nlint-ruff:\n\tuv run ruff check .\n",
+    )
+
+
+def test_aggregate_lint_prerequisite_cycle_terminates(tmp_path):
+    assert not _makefile_lint(tmp_path, "lint: a\na: lint\n")
+
+
+def test_aggregate_lint_split_rule_and_phony(tmp_path):
+    # Prerequisites accumulate across repeated rule lines; .PHONY is not a target.
+    lint = _makefile_lint(
+        tmp_path,
+        ".PHONY: lint a b\nlint: a\nlint: b\na:\n\t$(CC) -c a.c\nb:\n\truff check .\n",
+    )
+    assert [c["cmd"] for c in lint] == [["make", "lint"]]
+
+
+def test_empty_recipe_test_target_still_not_followed(tmp_path):
+    # Only `lint` follows prerequisites: `test: deploy integration` could run
+    # side-effecting prerequisites in the gate.
+    _write(tmp_path / "Makefile", "test: integration\nintegration:\n\tpytest\n")
+    cmds = detect_verification_commands(tmp_path)
+    assert not [c for c in cmds if c["kind"] == "test"]
+
+
+def test_ruff_fallback_uses_uv_run_when_uv_lock_present(tmp_path):
+    _write(tmp_path / "pyproject.toml", "[tool.ruff]\nline-length = 100\n")
+    _write(tmp_path / "uv.lock", "version = 1\n")
+    lint = [c for c in detect_verification_commands(tmp_path) if c["kind"] == "lint"]
+    assert [c["cmd"] for c in lint] == [["uv", "run", "ruff", "check", "."]]
+
+
+def test_ruff_fallback_is_bare_without_uv_lock(tmp_path):
+    _write(tmp_path / "pyproject.toml", "[tool.ruff]\nline-length = 100\n")
+    lint = [c for c in detect_verification_commands(tmp_path) if c["kind"] == "lint"]
+    assert [c["cmd"] for c in lint] == [["ruff", "check", "."]]
+
+
 # --- Task 2: execution + classification ----------------------------------
 
 
