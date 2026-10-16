@@ -107,3 +107,113 @@ def test_awk_filter_falls_back_to_first_when_none_valid() -> None:
 
 def test_awk_filter_empty_input_prints_nothing_meaningful() -> None:
     assert _pick([]).strip() == ""
+
+
+# --- behavioral tests of the guard block itself (git repo + stubbed gh) ---
+
+_BLOCK = re.search(
+    r"^BAD=\"\$\(git branch --show-current\)\".*?"
+    r"^echo \"Node #<N>: branch .*? ready off <base>\"$",
+    EARLY,
+    re.MULTILINE | re.DOTALL,
+)
+_GH_STUB = """#!/bin/bash
+case "$1 $2" in
+  "issue view") printf '%s\\n' "E2.6h — Kill table → finish" ;;
+  "issue develop")
+    [ -n "$GH_FAIL" ] && exit 1
+    while [ $# -gt 0 ]; do [ "$1" = --name ] && name="$2"; shift; done
+    git checkout -q -b "$name" ;;
+esac
+"""
+
+
+def _run_guard(
+    tmp_path: pathlib.Path,
+    *,
+    extra_commit: bool,
+    base_ref: bool = True,
+    branch: str = "455-kill-→-x",
+    gh_fails: bool = False,
+):
+    assert _BLOCK, "guard block missing from Step 5"
+    script = (
+        _BLOCK.group(0)
+        .replace("<N>", "455")
+        .replace("<base>", "main")
+        .replace("<github_repo>", "o/r")
+        .replace("<M>", "0")
+        .replace("<total>", "1")
+        .replace("<epic>", "9")
+        .replace("<remaining tickets, comma-separated>", "455")
+    )
+    # Hermetic: no ambient git config (commit signing, hooks) or inherited GIT_* vars.
+    base_env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+
+    def run(*a: str) -> None:
+        subprocess.run(
+            [*git, *a], cwd=tmp_path, env=base_env, check=True, capture_output=True
+        )
+
+    run("init", "-q", "-b", "main")
+    run("commit", "-q", "--allow-empty", "-m", "base")
+    if base_ref:
+        run("update-ref", "refs/remotes/origin/main", "HEAD")
+    run("checkout", "-q", "-b", branch)
+    if extra_commit:
+        run("commit", "-q", "--allow-empty", "-m", "work")
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(_GH_STUB)
+    gh.chmod(0o755)
+    env = {**base_env, "PATH": f"{gh.parent}:{os.environ['PATH']}"}
+    if gh_fails:
+        env["GH_FAIL"] = "1"
+    proc = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    cur = subprocess.run(
+        ["git", "branch", "--show-current"],
+        cwd=tmp_path,
+        env=base_env,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    return proc, cur
+
+
+def test_guard_recreates_fresh_bad_branch_with_ascii_name(tmp_path) -> None:
+    proc, cur = _run_guard(tmp_path, extra_commit=False)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert ALLOWLIST.match(cur) and cur.startswith("455-") and "→" not in cur
+
+
+def test_guard_halts_when_bad_branch_has_commits(tmp_path) -> None:
+    proc, cur = _run_guard(tmp_path, extra_commit=True)
+    assert proc.returncode == 1
+    assert "already has commits" in proc.stdout and "Do not rename" in proc.stdout
+    assert cur == "455-kill-→-x"  # not recreated or renamed
+
+
+def test_guard_halts_when_commit_count_cannot_be_determined(tmp_path) -> None:
+    proc, cur = _run_guard(tmp_path, extra_commit=False, base_ref=False)
+    assert proc.returncode == 1 and "already has commits" in proc.stdout
+    assert cur == "455-kill-→-x"
+
+
+def test_guard_halts_when_recreate_fails(tmp_path) -> None:
+    proc, cur = _run_guard(tmp_path, extra_commit=False, gh_fails=True)
+    assert proc.returncode == 1 and "could not recreate" in proc.stdout
+    assert "Do not rename" in proc.stdout
+    assert cur == "455-kill-→-x"
+
+
+def test_guard_leaves_valid_branch_alone(tmp_path) -> None:
+    proc, cur = _run_guard(tmp_path, extra_commit=True, branch="455-ok-slug")
+    assert proc.returncode == 0 and cur == "455-ok-slug"
+    assert "ready off main" in proc.stdout
