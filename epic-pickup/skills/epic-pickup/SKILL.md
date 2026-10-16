@@ -291,7 +291,12 @@ against an already-linked issue fails identically every time without this
 check, permanently stalling the epic on every future resume:
 
 ```bash
-EXISTING_BRANCH="$(gh issue develop "<N>" --repo "<github_repo>" --list 2>/dev/null | head -1 | cut -f1)"
+LINKED="$(gh issue develop "<N>" --repo "<github_repo>" --list 2>/dev/null | cut -f1)"
+EXISTING_BRANCH="$(printf '%s\n' "$LINKED" | LC_ALL=C grep -E -m1 '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' || printf '%s\n' "$LINKED" | head -1)"
+# Prefers the first linked branch that passes the ref-name allowlist, so a resume after the
+# recreate below picks the valid branch rather than the abandoned bad one. With none valid it
+# falls back to the first linked branch; the check below then recreates it if fresh or halts
+# if it carries work.
 if [ -n "$EXISTING_BRANCH" ]; then
   # ponytail: doesn't verify the existing branch's base -- gh issue develop
   # --list doesn't expose it; the halt message below asks the operator to
@@ -324,8 +329,51 @@ case "$(git branch --show-current)" in
     exit 1
     ;;
 esac
+```
+
+Then apply the ref-name allowlist to that branch now, before `ticket-pickup` runs.
+`gh issue develop` derives the branch name from the issue title, and a title with
+non-ASCII characters (e.g. `→`) yields a name that passes the `<N>-*` check above
+but fails the allowlist — which the check before `mark-complete` below would
+otherwise only catch after the node has finished and opened its PR. `LC_ALL=C`
+makes the bracket class byte-based so non-ASCII bytes fail it.
+
+If the name fails and the branch is fresh (`git rev-list --count` of
+`<base_ref>..$BAD` is `0`; `<base_ref>` is `origin/main` when `<base>` is `main`,
+else `<base>`), recreate it with an explicit ASCII slug instead of halting. If it
+already has commits (a resume of a node that ran under the bad name), halt
+instead — the work and any PR live on that branch. **Renaming a PR's head branch
+closes the PR**, so never rename it; recreate it:
+
+```bash
+BAD="$(git branch --show-current)"
+if ! printf '%s' "$BAD" | LC_ALL=C grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$'; then
+  BASE_REF="<base>"; [ "<base>" = main ] && BASE_REF="origin/main"
+  if [ "$(git rev-list --count "$BASE_REF..$BAD" 2>/dev/null || echo 1)" != 0 ]; then
+    echo "Halt: branch $BAD for node #<N> fails the ref-name allowlist ^[A-Za-z0-9_][A-Za-z0-9._/-]*\$ but already has commits, so it was not recreated. Do not rename it — renaming a PR's head branch closes the PR. Recreate the branch under an ASCII name and open a replacement PR. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
+    rm -rf .context/epic-pickup/epic-<epic>.lock
+    exit 1
+  fi
+  TITLE="$(gh issue view "<N>" --repo "<github_repo>" --json title -q .title)"
+  SLUG="$(printf '%s' "$TITLE" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-50 | sed 's/-$//')"
+  NAME="<N>-${SLUG:-node}"
+  if gh issue develop "<N>" --repo "<github_repo>" --name "$NAME" --base "<base>" --checkout \
+    && printf '%s' "$NAME" | LC_ALL=C grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' \
+    && [ "$(git branch --show-current)" = "$NAME" ]; then
+    echo "Node #<N>: branch $BAD had a non-ASCII/disallowed name; recreated as $NAME ($BAD stays linked/on the remote, not deleted)."
+  else
+    echo "Halt: could not recreate branch $BAD for node #<N> as $NAME (gh issue view/develop failed, or $NAME already exists or is invalid). The working tree may still be on $BAD; $BAD stays linked/on the remote (not deleted). Recover manually: gh issue develop \"<N>\" --repo \"<github_repo>\" --name \"<N>-<ascii-slug>\" --base \"<base>\" --checkout. Do not rename $BAD — renaming a PR's head branch closes the PR. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
+    rm -rf .context/epic-pickup/epic-<epic>.lock
+    exit 1
+  fi
+fi
 echo "Node #<N>: branch $(git branch --show-current) ready off <base>"
 ```
+
+The slug is `[a-z0-9-]`, at most 50 characters with no leading or trailing `-`, or
+the literal `node` when the title has no ASCII letters or digits — so `$NAME`
+is safe to interpolate. The allowlist check before `mark-complete` below stays as
+a backstop.
 
 Before invoking the ticket, capture the current set of run directories for this ticket number as a baseline — this guards against a stale `run.json` from an unrelated earlier invocation being mistaken for this node's result if the Skill-tool call below fails before creating a new run dir:
 
