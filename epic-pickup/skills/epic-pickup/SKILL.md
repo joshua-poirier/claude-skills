@@ -291,7 +291,7 @@ against an already-linked issue fails identically every time without this
 check, permanently stalling the epic on every future resume:
 
 ```bash
-EXISTING_BRANCH="$(gh issue develop "<N>" --repo "<github_repo>" --list 2>/dev/null | awk 'NR==1{print $1}')"
+EXISTING_BRANCH="$(gh issue develop "<N>" --repo "<github_repo>" --list 2>/dev/null | head -1 | cut -f1)"
 if [ -n "$EXISTING_BRANCH" ]; then
   # ponytail: doesn't verify the existing branch's base -- gh issue develop
   # --list doesn't expose it; the halt message below asks the operator to
