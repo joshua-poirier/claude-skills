@@ -113,7 +113,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 
 | Value | Meaning |
 |---|---|
-| `maintainability-dead-code` | Unreachable or unused code |
+| `maintainability-dead-code` | Unreachable or unused code, or a runtime dependency newly declared in a manifest that nothing imports or invokes |
 | `maintainability-naming` | Misleading, ambiguous, or inconsistent naming |
 | `maintainability-complexity` | Function/method is too complex (high cyclomatic complexity) |
 | `maintainability-duplication` | Copy-paste duplication that should be extracted |

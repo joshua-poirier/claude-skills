@@ -117,8 +117,8 @@ Report the following categories of finding:
 - **Documented branch with no test** — when production code the diff adds or changes
   documents a distinct branch or invariant (docstring/comment/README enumerates cases,
   or an explicit `if x is None:` fallback), and the diff adds or modifies at least one
-  test file that targets the changed module (imports it, or shares its stem —
-  `grid.py`/`test_grid.py`) but none of them exercises that branch, flag `low` (maps to
+  test file that targets the changed module (imports it or a symbol it defines, including
+  via a package re-export, or shares its stem — `grid.py`/`test_grid.py`) but none of them exercises that branch, flag `low` (maps to
   `maintainability-missing-test`, assigned by the meta-critic; do not emit a category
   field), anchored to the changed branch line in the production hunk. Diff-local: do not grep outside `diff.files`, but before concluding "untested"
   read the full body of each test file already in `diff.files` (the "diff-file full-body
@@ -149,8 +149,11 @@ Report the following categories of finding:
   Rule 1 exception), while that governing manifest is itself in `diff.files`: flag `low` (maps to
   `dependency-missing-declaration`, assigned by the meta-critic; do not emit a category
   field), anchored to the doc line, and say in `explanation` that this is the
-  docs-vs-manifest direction, not an import gap. Diff-local: if the governing manifest
-  is not in `diff.files`, skip. Match normalised names and known import-name variants
+  docs-vs-manifest direction, not an import gap. Find the governing manifest with the
+  existence-only `Glob` the "diff-file full-body read" exception permits. Diff-local: if
+  the governing manifest is not in `diff.files` (a nearer one exists outside the diff),
+  skip; if it is a workspace root (`[tool.uv.workspace]`, `package.json` `workspaces`,
+  Cargo `[workspace]`), skip. Match normalised names and known import-name variants
   (`pillow`→`PIL`, `pyyaml`→`yaml`) as above. Do NOT flag OS binaries (`make`, `git`,
   `docker`, `gdal`), packaging/dev tooling (`pip`, `setuptools`, `wheel`, `build`,
   `twine`, `pre-commit`, any `pipx install`/`uv tool install`/`npm install -g`),
@@ -565,7 +568,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
    **Exception — manifest-usage lookup:** For the declared-but-unused dependency check, you are permitted one `Grep` for import/invocation sites of a dependency newly added in the diff's manifest hunks. `location.file` MUST stay the manifest file in `diff.files`; any out-of-diff path appears in `explanation` only. Pre-existing dependencies are never audited.
 
-   **Exception — diff-file full-body read:** For the documented-branch-with-no-test and documented-but-undeclared dependency checks, you are permitted to `Read` the full body (beyond the hunk) of test files and manifest files already present in `diff.files` — no other paths. `location.file` MUST still point to a file in `diff.files` and its lines to a diff hunk; out-of-hunk lines are referenced in `explanation` only.
+   **Exception — diff-file full-body read:** For the documented-branch-with-no-test and documented-but-undeclared dependency checks, you are permitted to `Read` the full body (beyond the hunk) of test files and manifest files already present in `diff.files` — no other paths. The documented-but-undeclared check may additionally run one existence-only `Glob` for same-ecosystem manifest filenames in the doc's ancestor directories (up to the repo root) to find its governing manifest — paths only, never read. `location.file` MUST still point to a file in `diff.files` and its lines to a diff hunk; out-of-hunk lines are referenced in `explanation` only.
 
    **Exception — headline acceptance-test verification:** When the diff adds or
    modifies a headline acceptance/integration test that maps to a stated acceptance

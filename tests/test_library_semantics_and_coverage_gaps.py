@@ -63,6 +63,7 @@ def test_documented_but_undeclared_bullet_is_narrow() -> None:
     assert "own package" in bullet
     assert "same ecosystem" in bullet  # only the governing manifest counts
     assert "packaging/dev tooling" in bullet
+    assert "workspace root" in bullet
 
 
 def test_documented_branch_bullet_guardrails() -> None:
@@ -106,7 +107,11 @@ def test_rule1_exceptions() -> None:
     end = rules.index("**Exception —", start + len(PINNED_EXC))
     assert "context7" in rules[start:end], "pinned exception must permit context7"
     assert MANIFEST_EXC in rules
-    assert "**Exception — diff-file full-body read:**" in rules
+    full_body = rules.split("**Exception — diff-file full-body read:**")[1].split(
+        "**Exception —"
+    )[0]
+    assert "already present in `diff.files`" in full_body  # scope limit
+    assert "existence-only `Glob`" in full_body
 
 
 def test_missing_test_slug_meaning_covers_documented_branch() -> None:
