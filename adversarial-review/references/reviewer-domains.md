@@ -113,11 +113,11 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 
 | Value | Meaning |
 |---|---|
-| `maintainability-dead-code` | Unreachable or unused code |
+| `maintainability-dead-code` | Unreachable or unused code, or a runtime dependency newly declared in a manifest that nothing imports or invokes |
 | `maintainability-naming` | Misleading, ambiguous, or inconsistent naming |
 | `maintainability-complexity` | Function/method is too complex (high cyclomatic complexity) |
 | `maintainability-duplication` | Copy-paste duplication that should be extracted |
-| `maintainability-missing-test` | Obvious behaviour change with no accompanying test |
+| `maintainability-missing-test` | Obvious behaviour change, or a documented branch/invariant, with no accompanying test |
 | `maintainability-convention-drift` | New construct uses a different base class, decorator, or style than the established pattern used by sibling constructs of the same kind elsewhere in the repo |
 | `maintainability-acceptance-test-gated-off` | A headline acceptance/integration test that maps to a stated acceptance criterion is gated behind a skip condition or env-var flag (e.g. `pytest.mark.skipif`, `SUBSTRA_*_INTEGRATION_TESTS`) that **no CI job ever satisfies**, so the test can only ever be SKIPPED in CI and a green pipeline never exercises the acceptance behaviour |
 | `maintainability-acceptance-test-unasserted` | A test that maps to a stated acceptance criterion runs but contains **no positive assertion** on the named behaviour (smoke-only `SELECT 1`, no-exception run), so a passing test proves nothing about the acceptance criterion |
@@ -185,7 +185,7 @@ These slugs apply to cross-boundary issues where a Terraform `.tf` file and a `.
 
 | Value | Meaning |
 |---|---|
-| `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments |
+| `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments; or a package named in a docs/README/Makefile install or import line that its governing same-ecosystem manifest (itself in the diff) does not declare |
 
 ---
 
