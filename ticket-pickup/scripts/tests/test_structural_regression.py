@@ -170,3 +170,18 @@ def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
     # alone, so the two siblings must not share a --tmp-dir either.
     assert SKILL_MD.count("--tmp-dir .context\n") == 1
     assert SKILL_MD.count("--tmp-dir .context/2b") == 2
+
+
+def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
+    """ponytail-review ends its output with a terminal `net:` / `Lean already.
+    Ship.` line and "stop"; the orchestrator took that as the end of its turn,
+    so step 5b/5c, the `Plan lint:` line, and step 6 never ran (#496). This is
+    a wording guard only: it fails if the continuation sentence or the
+    mandatory `Plan lint:` line is dropped, but cannot prove the model keeps
+    going."""
+    start = SKILL_MD.index("5. Cheap plan-level over-engineering pass")
+    end = SKILL_MD.index("6. Invoke `adversarial-plan-review`")
+    assert start < end, "step 5 anchor must precede step 6 anchor"
+    step5 = " ".join(SKILL_MD[start:end].split())  # SKILL.md wraps lines
+    assert "not a stopping point" in step5
+    assert "Plan lint: <N> finding(s), <M> applied, <U> undecided" in step5
