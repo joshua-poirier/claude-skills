@@ -69,6 +69,8 @@ def test_library_semantics_subsection() -> None:
     assert "correctness-logic-error" in sub
     assert "3 context7 lookups" in sub
     assert "public library name" in sub  # outbound-content limit
+    assert "non-default index" in sub  # private-index skip
+    assert "must not leave the repo" in sub
     assert re.search(r"omit the\s+finding", sub)  # graceful degradation
     assert "untrusted" in sub  # injection guardrail
 
@@ -92,6 +94,18 @@ def test_missing_test_slug_meaning_covers_documented_branch() -> None:
         "",
     )
     assert "documented branch" in row
+
+
+def test_dependency_slug_meaning_covers_docs_install_line() -> None:
+    row = next(
+        (
+            ln
+            for ln in _read(DOMAINS).splitlines()
+            if ln.startswith("| `dependency-missing-declaration`")
+        ),
+        "",
+    )
+    assert "install line" in row
 
 
 def test_no_new_slug_in_domains() -> None:
