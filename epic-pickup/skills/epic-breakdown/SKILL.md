@@ -90,8 +90,14 @@ its context, so a sprawling design costs tokens on every ticket.
 
 ## Step 4 — Write the design into the epic body
 
-Build the new epic body in `.context/epic-breakdown/epic-<epic>-body.md`
-(create the directory if needed):
+Keep drafts out of git:
+
+```bash
+mkdir -p .context/epic-breakdown
+grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
+```
+
+Build the new epic body in `.context/epic-breakdown/epic-<epic>-body.md`:
 
 - Keep the existing body. Fill in any empty epic-template fields
   (Goal / objective, Motivation, Success criteria, Out of scope) from the
