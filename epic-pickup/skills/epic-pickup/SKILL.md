@@ -155,7 +155,7 @@ python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> load
   epic body or --tickets changed) or delete .context/epic-pickup/epic-<epic>.json
   to restart from scratch.
   ```
-  If they match, resume: reuse the existing state as-is (do not re-init).
+  If they match, resume: reuse the existing state as-is (do not re-init). If its `completed` map is non-empty, also run the "Drift check against main" section below over the completed nodes and print its report before continuing to Step 5. It is informational and never changes resume behaviour.
 
 ---
 
@@ -438,8 +438,9 @@ epic #<epic> (if its ticket body says so and the node merges into the default
 branch).
 ```
 
-After the block, print the reconcile snippet below with the placeholders
-replaced by this stack's PR URLs.
+After the block, run the "Drift check against main" section below over every
+node in `order` and print its report, then print the reconcile snippet below
+with the placeholders replaced by this stack's PR URLs.
 
 Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.
 
@@ -464,3 +465,41 @@ done
 
 No output means nothing to reconcile; a `gh` error means verify manually.
 Cross-repo references (`owner/repo#N`) are not checked. The check only lists — closing the tickets is left to the operator.
+
+---
+
+## Drift check against main
+
+GitHub computes a PR's mergeability only against that PR's own base, so only the bottom PR of a stack is ever compared with `main`. If `main` moves after the stack forks (for example, another epic merges), every PR can still read CLEAN while nodes above the bottom no longer merge. This check compares every node branch directly against `origin/main`. It is read-only and uses no GitHub API.
+
+Run it from Step 4 (on resume, over the completed nodes) and Step 6 (over every node in `order`). Take the branches from `epic_state.py load`'s `completed` map in `order` sequence, and substitute them for the `<branches>` line, one name per line. Names are data, never shell syntax: write only names that match the allowlist below, and write the line `-` in place of any other name (it fails the in-loop check and is reported as an invalid branch name). A check that cannot run counts as `unknown`, never as clean:
+
+```bash
+n=0; c=0; f=0
+if git fetch origin; then
+  while IFS= read -r b; do
+    n=$((n+1))
+    printf '%s' "$b" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' \
+      || { echo "check failed: $b (invalid branch name)"; f=$((f+1)); continue; }
+    ref="refs/remotes/origin/$b"; git rev-parse --verify -q "$ref" >/dev/null || ref="refs/heads/$b"
+    git rev-parse --verify -q "$ref" >/dev/null \
+      || { echo "check failed: $b (branch not found)"; f=$((f+1)); continue; }
+    out="$(git merge-tree --write-tree --name-only refs/remotes/origin/main "$ref" 2>/dev/null)"; rc=$?
+    if [ "$rc" -eq 1 ]; then c=$((c+1)); echo "drift: $b"; printf '%s\n' "$out" | sed -n '2,/^$/p'
+    elif [ "$rc" -ne 0 ]; then f=$((f+1)); echo "check failed: $b (exit $rc; needs git >= 2.38 and an existing branch)"; fi
+  done <<'-- end of branches --'
+<branches>
+-- end of branches --
+  if [ "$c" -gt 0 ]; then echo "Drift: $c/$n node branch(es) conflict with origin/main ($f unchecked)"
+  elif [ "$f" -gt 0 ]; then echo "Drift: unknown — $f/$n check(s) failed"
+  else echo "Drift: none — all $n node branch(es) merge cleanly into origin/main."; fi
+else echo "Drift: unknown — could not fetch origin"; fi
+```
+
+- `merge-tree` exits 0 for a clean merge and 1 for conflicts (line 1 of its output is the tree OID, then the conflicted file names up to the first blank line). It also exits 1 for an unknown ref, so the loop verifies the ref exists first. Any other exit is an error (e.g. git < 2.38).
+- The ref checked is `origin/<branch>` when it exists after the fetch, else the local branch. A branch found in neither is a failed check.
+- Branch names come from the state file, so they reach the shell only as quoted-heredoc data (never parsed as syntax), are re-validated in the loop against the same allowlist Step 5 requires before `mark-complete`, and are quoted at every use.
+- The check never halts the run. It mutates no working tree, local branch, or state file: the fetch updates only `refs/remotes/origin/*`, and `merge-tree` writes only loose objects. If every node is already complete on resume, Step 4 and Step 6 both run it; it is read-only, so the repeat is accepted.
+- A clean result covers textual conflicts only. Semantic conflicts (a renamed function, a changed signature, duplicate test names) surface only in a build or test run.
+
+When the final line reports conflicts, also print this cascade procedure. It is opt-in: print it, never run it. From a clean tree, merge `origin/main` into the bottom branch, then each branch into the next in `order`. At each step, resolve conflicts, run the project's checks, and push (plain push, no force, so PR history and review comments survive). Stop if a conflict is not resolved.
