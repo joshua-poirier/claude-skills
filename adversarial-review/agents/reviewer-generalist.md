@@ -550,9 +550,12 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    scope of the "Reference-doc internal consistency" check, you are permitted to read the
    full body of that file beyond the diff hunk (skip deleted files; use the new path for a
    renamed one), and to `Read` a sibling `.md` doc only when the changed doc names it as the
-   authority for an item. A sibling path must be relative (resolved against the changed
-   doc's directory), contain no `..`, not be absolute or start with `~`, end in `.md`, not be
-   a dotfile, and resolve inside the repo root after symlink resolution. Read one hop only
+   authority or source for an item or quantity. A sibling path must be relative, contain no
+   `..`, not be absolute or start with `~`, end in `.md` (strip any `#fragment` first), have
+   no path segment beginning with `.`, and resolve inside the repo root after symlink
+   resolution. Resolve it against the changed doc's directory first, then against each
+   ancestor directory up to the repo root, and use the first that exists (this covers
+   plugin-root and repo-root citations such as `references/x.md`). Read one hop only
    (never follow citations found inside a sibling), at most 3 siblings per round; a
    missing, unreadable, or over-cap sibling means skip that comparison silently with no
    finding. Even so, `location.file` MUST point to a file in `diff.files` — sibling content is
