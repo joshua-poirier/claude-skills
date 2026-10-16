@@ -61,6 +61,8 @@ def test_documented_but_undeclared_bullet_is_narrow() -> None:
     assert "full body" in bullet  # declared outside the hunk is still declared
     assert "stdlib modules" in bullet
     assert "own package" in bullet
+    assert "same ecosystem" in bullet  # only the governing manifest counts
+    assert "packaging/dev tooling" in bullet
 
 
 def test_documented_branch_bullet_guardrails() -> None:
@@ -69,6 +71,17 @@ def test_documented_branch_bullet_guardrails() -> None:
     assert "maintainability-missing-test" in bullet
     assert "full body" in bullet  # a test outside the hunk counts
     assert "missing-test-security-branch" in bullet  # security guards handed off
+    assert "targets the changed module" in bullet  # unrelated test files don't count
+
+
+def test_declared_but_unused_bullet_guardrails() -> None:
+    scope = _h2(_read(GENERALIST), "Scope")
+    bullet = scope.split("**Declared-but-unused dependency**")[1].split("\n- ")[0]
+    assert "maintainability-dead-code" in bullet
+    assert "newly added" in bullet
+    assert "manifest-usage lookup" in bullet
+    for exclusion in ("optional extras", "CLI tools", "backend/driver packages"):
+        assert exclusion in bullet
 
 
 def test_library_semantics_subsection() -> None:

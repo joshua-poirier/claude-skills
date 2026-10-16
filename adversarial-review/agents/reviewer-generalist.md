@@ -117,12 +117,14 @@ Report the following categories of finding:
 - **Documented branch with no test** — when production code the diff adds or changes
   documents a distinct branch or invariant (docstring/comment/README enumerates cases,
   or an explicit `if x is None:` fallback), and the diff adds or modifies at least one
-  test file but none of them exercises that branch, flag `low` (maps to
+  test file that targets the changed module (imports it, or shares its stem —
+  `grid.py`/`test_grid.py`) but none of them exercises that branch, flag `low` (maps to
   `maintainability-missing-test`, assigned by the meta-critic; do not emit a category
-  field). Diff-local: do not grep outside `diff.files`, but before concluding "untested"
+  field), anchored to the changed branch line in the production hunk. Diff-local: do not grep outside `diff.files`, but before concluding "untested"
   read the full body of each test file already in `diff.files` (the "diff-file full-body
   read" Rule 1 exception) — a test outside the hunk counts. Do NOT flag: diffs that add or
-  modify no test file (where tests live cannot be told from the diff); unchanged
+  modify no test file targeting the changed module (where its tests live cannot be told
+  from the diff); unchanged
   branches (only changed/added branches count); trivial guards; private helpers whose
   branch is covered through a public-API test in the diff; security-critical guards
   (allowlists, `S_ISREG`/`S_ISLNK`, containment checks) — owned by `reviewer-security`
@@ -135,21 +137,26 @@ Report the following categories of finding:
   exception (one `Grep`, that dependency only); before concluding "unused", try the
   normalised name and known import-name variants (`pillow`→`PIL`, `pyyaml`→`yaml`).
   Pre-existing dependencies get no repo-wide audit. Do NOT flag dev/test/lint groups,
-  optional extras, build-system requires, CLI tools, `types-*` stubs, or entry-point
-  plugins. The import-without-declaration direction stays with `dependency_gaps`.
+  optional extras, build-system requires, CLI tools, `types-*` stubs, entry-point
+  plugins, or backend/driver packages loaded by another library (`openpyxl` behind
+  `pandas.read_excel`, `tzdata`). The import-without-declaration direction stays with `dependency_gaps`.
 - **Documented-but-undeclared dependency** — a docs/README/Makefile hunk in `diff.files`
   with an explicit install or import line (`pip install X`, `uv add X`, `npm install X`,
-  `import X`) for a package that no manifest in `diff.files` declares anywhere in its
-  full body (not just its hunk — use the "diff-file full-body read" Rule 1 exception),
-  while the diff does add or change a manifest: flag `low` (maps to
+  `import X`) for a package that the governing manifest — the nearest manifest of the
+  same ecosystem as the line (`pip`/`uv`/`import` → `pyproject.toml`, `npm` →
+  `package.json`, `cargo` → `Cargo.toml`) for the doc's directory — does not declare
+  anywhere in its full body (not just its hunk — use the "diff-file full-body read"
+  Rule 1 exception), while that governing manifest is itself in `diff.files`: flag `low` (maps to
   `dependency-missing-declaration`, assigned by the meta-critic; do not emit a category
   field), anchored to the doc line, and say in `explanation` that this is the
-  docs-vs-manifest direction, not an import gap. Diff-local: only manifests in
-  `diff.files` count. Match normalised names and known import-name variants
+  docs-vs-manifest direction, not an import gap. Diff-local: if the governing manifest
+  is not in `diff.files`, skip. Match normalised names and known import-name variants
   (`pillow`→`PIL`, `pyyaml`→`yaml`) as above. Do NOT flag OS binaries (`make`, `git`,
-  `docker`, `gdal`), optional-extra mentions, the project's own package (`[project].name`
-  / `package.json` `name`), stdlib modules, an `import X` whose package name can't be
-  determined, or a diff that touches no manifest.
+  `docker`, `gdal`), packaging/dev tooling (`pip`, `setuptools`, `wheel`, `build`,
+  `twine`, `pre-commit`, any `pipx install`/`uv tool install`/`npm install -g`),
+  optional-extra mentions, the project's own package (`[project].name` /
+  `package.json` `name`), stdlib modules, or an `import X` whose package name can't be
+  determined.
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
   kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
