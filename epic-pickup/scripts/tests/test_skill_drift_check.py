@@ -68,7 +68,7 @@ def _make_repo(tmp_path: pathlib.Path, with_origin: bool = True) -> pathlib.Path
 
 
 def _run(repo: pathlib.Path, branches: str) -> str:
-    script = SNIPPET.replace("<branches>", branches)
+    script = SNIPPET.replace("<branches>", "\n".join(branches.split()))
     res = subprocess.run(
         ["bash", "-c", script], cwd=repo, env=ENV, capture_output=True, text=True
     )
@@ -106,6 +106,14 @@ def test_invalid_branch_name_is_skipped_unchecked(tmp_path: pathlib.Path) -> Non
     out = _run(_make_repo(tmp_path), "--upload-pack=x")
     assert "invalid branch name" in out
     assert "Drift: unknown" in out
+
+
+def test_branch_names_are_data_not_shell_syntax(tmp_path: pathlib.Path) -> None:
+    marker = tmp_path / "pwned"
+    repo = _make_repo(tmp_path)
+    script = SNIPPET.replace("<branches>", f"x;touch {marker}\n$(touch {marker})")
+    subprocess.run(["bash", "-c", script], cwd=repo, env=ENV, capture_output=True)
+    assert not marker.exists()
 
 
 def test_no_origin_is_unknown(tmp_path: pathlib.Path) -> None:

@@ -472,12 +472,12 @@ Cross-repo references (`owner/repo#N`) are not checked. The check only lists —
 
 GitHub computes a PR's mergeability only against that PR's own base, so only the bottom PR of a stack is ever compared with `main`. If `main` moves after the stack forks (for example, another epic merges), every PR can still read CLEAN while nodes above the bottom no longer merge. This check compares every node branch directly against `origin/main`. It is read-only and uses no GitHub API.
 
-Run it from Step 4 (on resume, over the completed nodes) and Step 6 (over every node in `order`). Take the branches from `epic_state.py load`'s `completed` map in `order` sequence, and substitute them for `<branches>` as a space-separated list. A check that cannot run counts as `unknown`, never as clean:
+Run it from Step 4 (on resume, over the completed nodes) and Step 6 (over every node in `order`). Take the branches from `epic_state.py load`'s `completed` map in `order` sequence, and substitute them for the `<branches>` line, one name per line. Names are data, never shell syntax: write only names that match the allowlist below, and write the line `-` in place of any other name (it fails the in-loop check and is reported as an invalid branch name). A check that cannot run counts as `unknown`, never as clean:
 
 ```bash
 n=0; c=0; f=0
 if git fetch origin; then
-  for b in <branches>; do
+  while IFS= read -r b; do
     n=$((n+1))
     printf '%s' "$b" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' \
       || { echo "check failed: $b (invalid branch name)"; f=$((f+1)); continue; }
@@ -487,7 +487,9 @@ if git fetch origin; then
     out="$(git merge-tree --write-tree --name-only refs/remotes/origin/main "$ref" 2>/dev/null)"; rc=$?
     if [ "$rc" -eq 1 ]; then c=$((c+1)); echo "drift: $b"; printf '%s\n' "$out" | sed -n '2,/^$/p'
     elif [ "$rc" -ne 0 ]; then f=$((f+1)); echo "check failed: $b (exit $rc; needs git >= 2.38 and an existing branch)"; fi
-  done
+  done <<'-- end of branches --'
+<branches>
+-- end of branches --
   if [ "$c" -gt 0 ]; then echo "Drift: $c/$n node branch(es) conflict with origin/main ($f unchecked)"
   elif [ "$f" -gt 0 ]; then echo "Drift: unknown — $f/$n check(s) failed"
   else echo "Drift: none — all $n node branch(es) merge cleanly into origin/main."; fi
@@ -496,7 +498,7 @@ else echo "Drift: unknown — could not fetch origin"; fi
 
 - `merge-tree` exits 0 for a clean merge and 1 for conflicts (line 1 of its output is the tree OID, then the conflicted file names up to the first blank line). It also exits 1 for an unknown ref, so the loop verifies the ref exists first. Any other exit is an error (e.g. git < 2.38).
 - The ref checked is `origin/<branch>` when it exists after the fetch, else the local branch. A branch found in neither is a failed check.
-- Branch names come from the state file, so they are re-validated in the loop against the same allowlist Step 5 requires before `mark-complete`, and are quoted at every use.
+- Branch names come from the state file, so they reach the shell only as quoted-heredoc data (never parsed as syntax), are re-validated in the loop against the same allowlist Step 5 requires before `mark-complete`, and are quoted at every use.
 - The check never halts the run. It mutates no working tree, local branch, or state file: the fetch updates only `refs/remotes/origin/*`, and `merge-tree` writes only loose objects. If every node is already complete on resume, Step 4 and Step 6 both run it; it is read-only, so the repeat is accepted.
 - A clean result covers textual conflicts only. Semantic conflicts (a renamed function, a changed signature, duplicate test names) surface only in a build or test run.
 
