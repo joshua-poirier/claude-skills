@@ -50,16 +50,30 @@ def validate(tickets: Any) -> list[str]:
             continue
         if key in seen:
             errors.append(f"duplicate key {key}")
-        for field in ("title", "body"):
-            if not isinstance(t.get(field), str) or not t[field].strip():
+        # GitHub's caps; checked here so an oversize ticket fails before any create.
+        for field, cap in (("title", 256), ("body", 65536)):
+            value = t.get(field)
+            if not isinstance(value, str) or not value.strip():
                 errors.append(f"{key}: missing {field}")
-        for name in ("labels", "blocked_by"):
-            if not _is_str_list(t.get(name, [])):
-                errors.append(f"{key}: {name} must be a list of strings")
-        if _is_str_list(t.get("blocked_by", [])):
-            for blocker in cast(list[str], t.get("blocked_by", [])):
-                if blocker not in seen:
-                    errors.append(f"{key}: blocker {blocker} must be listed before it")
+            elif len(value) > cap:
+                errors.append(f"{key}: {field} exceeds {cap} characters")
+        # dag.py labels each child by its title's leading token.
+        label = dag._LABEL_RE.match(str(t.get("title", "")))  # pyright: ignore[reportPrivateUsage]
+        if not label or label.group(1) != key:
+            errors.append(f"{key}: title must start with its key, e.g. '{key} — ...'")
+        if not _is_str_list(t.get("labels", [])):
+            errors.append(f"{key}: labels must be a list of strings")
+        blockers = t.get("blocked_by", [])
+        if not _is_str_list(blockers):
+            errors.append(f"{key}: blocked_by must be a list of strings")
+        elif len(set(blockers)) != len(blockers):
+            errors.append(f"{key}: duplicate blocker")
+        else:
+            errors += [
+                f"{key}: blocker {b} must be listed before it"
+                for b in blockers
+                if b not in seen
+            ]
         seen.add(key)
     return errors
 
@@ -129,7 +143,9 @@ def create_tickets(
                         f"issue_id={ids[blocker]}",
                     ]
                 )
-    except (RuntimeError, ValueError) as exc:
+    except Exception as exc:  # any failure after a create must report `created`
+        if not created:
+            return {"status": "failed", "error": str(exc)}
         return {"status": "partial-failure", "issues": created, "error": str(exc)}
     return {"status": "created", "issues": created}
 
@@ -139,7 +155,7 @@ def main(stdin: str | None = None) -> int:
     try:
         payload = json.loads(sys.stdin.read() if stdin is None else stdin)
         repo, epic = payload["repo"], payload["epic"]
-        if not isinstance(repo, str) or not _REPO_RE.match(repo):
+        if not isinstance(repo, str) or not _REPO_RE.fullmatch(repo):
             raise ValueError(f"invalid repo: {repo!r}")
         if not isinstance(epic, int) or isinstance(epic, bool) or epic <= 0:
             raise ValueError(f"invalid epic: {epic!r}")

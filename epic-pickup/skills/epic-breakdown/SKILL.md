@@ -57,6 +57,9 @@ gh api "repos/<github_repo>/issues/<epic>/sub_issues" --jq length
   ```
   Halt: epic #<epic> already has <count> sub-issues. Run /epic-pickup --epic <epic>, or remove/reconcile the existing children by hand first.
   ```
+- If the body has `- [ ] #N` / `- [x] #N` checklist lines, halt the same way.
+  `dag.py` merges those into the children, so `/epic-pickup` would run them
+  alongside the new tickets.
 
 Then explore the codebase areas the epic touches, enough to ground the design
 in real files, existing helpers and conventions (CLAUDE.md, READMEs, nearby
@@ -90,11 +93,12 @@ its context, so a sprawling design costs tokens on every ticket.
 
 ## Step 4 — Write the design into the epic body
 
-Keep drafts out of git:
+Keep drafts out of git without touching tracked files (a modified `.gitignore`
+would trip `/epic-pickup`'s clean-tree gate):
 
 ```bash
 mkdir -p .context/epic-breakdown
-grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
+git check-ignore -q .context/ || printf '\n.context/\n' >> "$(git rev-parse --git-path info/exclude)"
 ```
 
 Build the new epic body in `.context/epic-breakdown/epic-<epic>-body.md`:
@@ -192,9 +196,10 @@ and adds one "blocked by" link per blocker. It prints one JSON line:
   file, and re-run.
 - `"status": "partial-failure"`: print the `error` and every entry in
   `issues` (key, number, url). Those issues exist, but the last one may be
-  missing its sub-issue or blocker links. **Do not re-run**; the script would
-  refuse anyway, since sub-issues now exist. Tell the user to finish the
-  links by hand (or delete the created issues and re-run), then stop.
+  missing its sub-issue or blocker links. **Do not re-run**: the script only
+  refuses once a sub-issue is attached, so a re-run can duplicate issues.
+  Tell the user to finish the links by hand (or delete *every* created issue
+  and re-run), then stop.
 
 ---
 

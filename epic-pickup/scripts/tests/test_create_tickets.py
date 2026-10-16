@@ -55,6 +55,9 @@ def test_validate_accepts_dag_with_independent_and_multi_blocker_tickets():
         ([_ticket("T1", ["T1"])], "blocker T1 must be listed before"),
         ([{**_ticket("T1"), "body": " "}], "T1: missing body"),
         ([{**_ticket("T1"), "labels": "bug"}], "labels must be a list"),
+        ([_ticket("T1"), _ticket("T2", ["T1", "T1"])], "T2: duplicate blocker"),
+        ([{**_ticket("T1"), "title": "Add retry — T1"}], "must start with its key"),
+        ([{**_ticket("T1"), "body": "x" * 65537}], "body exceeds 65536"),
     ],
 )
 def test_validate_rejects(tickets: list[Any], fragment: str):
@@ -106,6 +109,19 @@ def test_partial_failure_reports_issues_created_so_far():
     assert "boom" in result["error"]
 
 
+def test_failure_before_anything_is_created_is_failed():
+    gh = FakeGh(fail_on="issue create")
+    result = create_tickets(REPO, 5, [_ticket("T1")], gh)
+    assert result == {"status": "failed", "error": result["error"]}
+
+
+def test_failed_sub_issue_attach_reports_the_unattached_issue():
+    gh = FakeGh(fail_on="sub_issue_id=")
+    result = create_tickets(REPO, 5, [_ticket("T1"), _ticket("T2")], gh)
+    assert result["status"] == "partial-failure"
+    assert [i["number"] for i in result["issues"]] == [11]
+
+
 @pytest.mark.parametrize(
     "stdin",
     [
@@ -118,3 +134,8 @@ def test_partial_failure_reports_issues_created_so_far():
 def test_main_always_prints_one_json_line(stdin: str, capsys: Any):
     assert main(stdin) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "failed"
+
+
+def test_main_rejects_repo_with_trailing_newline(capsys: Any):
+    main(json.dumps({"repo": "o/r\n", "epic": 5, "tickets": [_ticket("T1")]}))
+    assert "invalid repo" in json.loads(capsys.readouterr().out)["error"]
