@@ -185,7 +185,7 @@ These slugs apply to cross-boundary issues where a Terraform `.tf` file and a `.
 
 | Value | Meaning |
 |---|---|
-| `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments; or a package named in a docs/README/Makefile install line that no manifest in the diff declares |
+| `dependency-missing-declaration` | Package imported in Python source absent from any dependency section in the nearest `pyproject.toml`, causing `ModuleNotFoundError` in non-workspace environments; or a package named in a docs/README/Makefile install or import line that no manifest in the diff declares |
 
 ---
 

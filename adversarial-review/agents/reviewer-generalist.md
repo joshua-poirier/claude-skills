@@ -119,10 +119,14 @@ Report the following categories of finding:
   or an explicit `if x is None:` fallback), and the diff adds or modifies at least one
   test file but none of them exercises that branch, flag `low` (maps to
   `maintainability-missing-test`, assigned by the meta-critic; do not emit a category
-  field). Diff-local: do not grep outside `diff.files`. Do NOT flag: diffs that add or
+  field). Diff-local: do not grep outside `diff.files`, but before concluding "untested"
+  read the full body of each test file already in `diff.files` (the "diff-file full-body
+  read" Rule 1 exception) — a test outside the hunk counts. Do NOT flag: diffs that add or
   modify no test file (where tests live cannot be told from the diff); unchanged
   branches (only changed/added branches count); trivial guards; private helpers whose
-  branch is covered through a public-API test in the diff.
+  branch is covered through a public-API test in the diff; security-critical guards
+  (allowlists, `S_ISREG`/`S_ISLNK`, containment checks) — owned by `reviewer-security`
+  (`missing-test-security-branch`).
 - **Declared-but-unused dependency** — a runtime dependency newly added in a manifest
   hunk in `diff.files` (`[project.dependencies]`, `package.json` `dependencies`,
   `Cargo.toml` `[dependencies]`) that no source file imports or invokes: flag `low`
@@ -135,13 +139,17 @@ Report the following categories of finding:
   plugins. The import-without-declaration direction stays with `dependency_gaps`.
 - **Documented-but-undeclared dependency** — a docs/README/Makefile hunk in `diff.files`
   with an explicit install or import line (`pip install X`, `uv add X`, `npm install X`,
-  `import X`) for a package that no manifest hunk in `diff.files` declares, while the
-  diff does add or change a manifest: flag `low` (maps to `dependency-missing-declaration`,
-  assigned by the meta-critic; do not emit a category field), anchored to the doc line,
-  and say in `explanation` that this is the docs-vs-manifest direction, not an import
-  gap. Diff-local: only manifests in `diff.files` count. Do NOT flag OS binaries
-  (`make`, `git`, `docker`, `gdal`), optional-extra mentions, or a diff that touches no
-  manifest.
+  `import X`) for a package that no manifest in `diff.files` declares anywhere in its
+  full body (not just its hunk — use the "diff-file full-body read" Rule 1 exception),
+  while the diff does add or change a manifest: flag `low` (maps to
+  `dependency-missing-declaration`, assigned by the meta-critic; do not emit a category
+  field), anchored to the doc line, and say in `explanation` that this is the
+  docs-vs-manifest direction, not an import gap. Diff-local: only manifests in
+  `diff.files` count. Match normalised names and known import-name variants
+  (`pillow`→`PIL`, `pyyaml`→`yaml`) as above. Do NOT flag OS binaries (`make`, `git`,
+  `docker`, `gdal`), optional-extra mentions, the project's own package (`[project].name`
+  / `package.json` `name`), stdlib modules, an `import X` whose package name can't be
+  determined, or a diff that touches no manifest.
 - **Convention drift** — when the diff introduces a new top-level Python construct of a known
   kind (enum subclass or data model — dataclass decorator or BaseModel subclass), grep the repo for sibling instances of the
   *same* construct kind. If the new construct uses a different base class or decorator than
@@ -549,6 +557,8 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
    **Exception — pinned-dependency API signature verification:** When verifying a call against its pinned/installed dependency, you are permitted to read the lockfile, `pyproject.toml`, and (best-effort) the installed package source outside the diff. Even so, `location.file` MUST point to a file in `diff.files` — the installed-source path is referenced in `explanation` only, never in `location`. See "Pinned-Dependency API Signature Verification" under Edge Case Guidance for full instructions. Library-semantics lookups may additionally read the symbol's docs via `context7` (query limited to the public library name and public symbol name — never diff lines, file paths, or first-party identifiers); `location` still stays in `diff.files`.
 
    **Exception — manifest-usage lookup:** For the declared-but-unused dependency check, you are permitted one `Grep` for import/invocation sites of a dependency newly added in the diff's manifest hunks. `location.file` MUST stay the manifest file in `diff.files`; any out-of-diff path appears in `explanation` only. Pre-existing dependencies are never audited.
+
+   **Exception — diff-file full-body read:** For the documented-branch-with-no-test and documented-but-undeclared dependency checks, you are permitted to `Read` the full body (beyond the hunk) of test files and manifest files already present in `diff.files` — no other paths. `location.file` MUST still point to a file in `diff.files` and its lines to a diff hunk; out-of-hunk lines are referenced in `explanation` only.
 
    **Exception — headline acceptance-test verification:** When the diff adds or
    modifies a headline acceptance/integration test that maps to a stated acceptance

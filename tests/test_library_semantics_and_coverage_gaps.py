@@ -58,6 +58,17 @@ def test_documented_but_undeclared_bullet_is_narrow() -> None:
     assert "pip install X" in bullet
     assert "OS binaries" in bullet
     assert "dependency-missing-declaration" in bullet
+    assert "full body" in bullet  # declared outside the hunk is still declared
+    assert "stdlib modules" in bullet
+    assert "own package" in bullet
+
+
+def test_documented_branch_bullet_guardrails() -> None:
+    scope = _h2(_read(GENERALIST), "Scope")
+    bullet = scope.split("**Documented branch with no test**")[1].split("\n- ")[0]
+    assert "maintainability-missing-test" in bullet
+    assert "full body" in bullet  # a test outside the hunk counts
+    assert "missing-test-security-branch" in bullet  # security guards handed off
 
 
 def test_library_semantics_subsection() -> None:
@@ -82,6 +93,7 @@ def test_rule1_exceptions() -> None:
     end = rules.index("**Exception —", start + len(PINNED_EXC))
     assert "context7" in rules[start:end], "pinned exception must permit context7"
     assert MANIFEST_EXC in rules
+    assert "**Exception — diff-file full-body read:**" in rules
 
 
 def test_missing_test_slug_meaning_covers_documented_branch() -> None:
@@ -105,7 +117,7 @@ def test_dependency_slug_meaning_covers_docs_install_line() -> None:
         ),
         "",
     )
-    assert "install line" in row
+    assert "install or import line" in row
 
 
 def test_no_new_slug_in_domains() -> None:
