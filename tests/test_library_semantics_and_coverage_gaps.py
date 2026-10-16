@@ -1,0 +1,100 @@
+"""Content guard: generalist library-semantics, test-gap and manifest bullets (#130).
+
+The generalist reviewer must (a) verify third-party symbol *semantics* against docs
+(installed-source docstring, then context7), (b) flag a documented branch no test in the
+diff exercises, and (c) flag declared-but-unused and documented-but-undeclared
+dependencies. The checks live in a prompt spec, so this test pins the guidance. All
+findings reuse existing root-cause slugs (assigned by meta-critic); no new slug.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+GENERALIST = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-generalist.md"
+DOMAINS = REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md"
+
+SUBSECTION = "Library Semantics Verification (context7)"
+PINNED_EXC = "**Exception — pinned-dependency API signature verification:**"
+MANIFEST_EXC = "**Exception — manifest-usage lookup:**"
+
+
+def _read(path: Path) -> str:
+    assert path.is_file(), f"expected file missing: {path}"
+    return path.read_text(encoding="utf-8")
+
+
+def _h2(text: str, heading: str) -> str:
+    for part in re.split(r"(?m)^## ", text):
+        if part.lower().startswith(heading.lower()):
+            return part
+    return ""
+
+
+def _h3(text: str, heading: str) -> str:
+    for part in re.split(r"(?m)^### ", text):
+        if part.lower().startswith(heading.lower()):
+            return re.split(r"(?m)^(?:## |---\s*$)", part)[0]
+    return ""
+
+
+def test_scope_has_the_four_new_bullets() -> None:
+    scope = _h2(_read(GENERALIST), "Scope")
+    assert scope, "## Scope section not found"
+    for needle in (
+        r"\*\*Library semantics\*\*",
+        r"\*\*Documented branch with no test\*\*",
+        r"\*\*Declared-but-unused dependency\*\*",
+        r"\*\*Documented-but-undeclared dependency\*\*",
+    ):
+        assert re.search(needle, scope), f"Scope missing bullet {needle}"
+
+
+def test_documented_but_undeclared_bullet_is_narrow() -> None:
+    scope = _h2(_read(GENERALIST), "Scope")
+    bullet = scope.split("**Documented-but-undeclared dependency**")[1].split("\n- ")[0]
+    assert "pip install X" in bullet
+    assert "OS binaries" in bullet
+    assert "dependency-missing-declaration" in bullet
+
+
+def test_library_semantics_subsection() -> None:
+    sub = _h3(_read(GENERALIST), SUBSECTION)
+    assert sub, f"### {SUBSECTION} subsection not found"
+    assert "context7" in sub
+    assert "nodatavals" in sub
+    assert "`medium`" in sub
+    assert "correctness-logic-error" in sub
+    assert "3 context7 lookups" in sub
+    assert "public library name" in sub  # outbound-content limit
+    assert re.search(r"omit the\s+finding", sub)  # graceful degradation
+    assert "untrusted" in sub  # injection guardrail
+
+
+def test_rule1_exceptions() -> None:
+    rules = _h2(_read(GENERALIST), "Rules")
+    assert rules, "## Rules section not found"
+    start = rules.index(PINNED_EXC)
+    end = rules.index("**Exception —", start + len(PINNED_EXC))
+    assert "context7" in rules[start:end], "pinned exception must permit context7"
+    assert MANIFEST_EXC in rules
+
+
+def test_missing_test_slug_meaning_covers_documented_branch() -> None:
+    row = next(
+        (
+            ln
+            for ln in _read(DOMAINS).splitlines()
+            if ln.startswith("| `maintainability-missing-test`")
+        ),
+        "",
+    )
+    assert "documented branch" in row
+
+
+def test_no_new_slug_in_domains() -> None:
+    domains = _read(DOMAINS)
+    for slug in ("library-semantics", "test-coverage-gap", "unused-dependency"):
+        assert slug not in domains
