@@ -398,7 +398,14 @@ This phase runs in the current session.
       .context/implementation-plan.md`; exit code 1 is expected) and invoke
       `ponytail:ponytail-review` against it. Drop `stdlib:`/`native:`
       findings from the result — they rarely fit plan prose.
-   b. If no findings remain after that filtering (including the
+
+      ponytail-review's output, including its closing `net: -<N> lines
+      possible.` or `Lean already. Ship.` line, is an input to 5b/5c, not the
+      end of the turn. Its "stop" is **not a stopping point** for this
+      workflow: continue to 5b in the same turn.
+   b. When ponytail-review returns, continue here immediately. If it errored
+      or returned nothing, treat that as no findings and add a one-line
+      failure note. If no findings remain after that filtering (including the
       `Lean already. Ship.` case), set `N=0`, `M=0`, `U=0`, print
       `Plan lint: <N> finding(s), <M> applied, <U> undecided`, and go to
       step 6.
@@ -414,6 +421,10 @@ This phase runs in the current session.
       Tally `N` (findings evaluated), `M` (applied), and `U` (undecided).
       Print `Plan lint: <N> finding(s), <M> applied, <U> undecided`.
       Runs in-session — no sub-agent dispatch, no telemetry.
+
+      The `Plan lint:` line is mandatory on every path through step 5 and is
+      what step 6 starts after; if it has not been printed, step 5 is not
+      finished.
 6. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
    as a comma-joined `--reviewers` flag, and `--allow-large` if it was passed
    to this invocation of `/ticket-pickup`:

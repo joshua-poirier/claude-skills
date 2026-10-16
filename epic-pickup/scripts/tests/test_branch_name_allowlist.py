@@ -8,7 +8,7 @@ opened its PR, and renaming the head branch then closes that PR. Step 5 must
 check early and recreate the branch with an ASCII slug.
 
 The static tests pin where the check sits in SKILL.md; the behavioral tests run
-the slug pipeline and the ``EXISTING_BRANCH`` awk filter exactly as written in
+the slug pipeline and the ``EXISTING_BRANCH`` filter exactly as written in
 SKILL.md (extracted, not copied) so a wrong snippet cannot pass on strings alone.
 """
 
@@ -47,12 +47,14 @@ def _slug(title: str) -> str:
 
 
 def _pick(branches: list[str]) -> str:
-    m = re.search(r"LC_ALL=C awk '([^']*ok[^']*)'", EARLY)
-    assert m, "EXISTING_BRANCH awk filter missing from Step 5"
+    m = re.search(r"^\s*(EXISTING_BRANCH=.*)$", EARLY, re.MULTILINE)
+    assert m, "EXISTING_BRANCH line missing from Step 5"
     return _sh(
-        'printf "%s\\n" "$@" | LC_ALL=C awk "$AWK"',
+        'LINKED="$(printf "%s\\n" "$@")"; '
+        + m.group(1)
+        + '; printf "%s\\n" "$EXISTING_BRANCH"',
         *branches,
-        env={"PATH": os.environ["PATH"], "AWK": m.group(1)},
+        env={"PATH": os.environ["PATH"]},
     )
 
 
@@ -73,7 +75,7 @@ def test_halt_message_says_renaming_closes_the_pr() -> None:
 
 def test_existing_branch_lookup_filters_by_allowlist() -> None:
     block = EARLY[EARLY.index("EXISTING_BRANCH=") :].splitlines()[0]
-    assert "awk" in block and "LC_ALL=C" in block
+    assert "grep -E" in block and "LC_ALL=C" in block
 
 
 def test_slug_of_non_ascii_title_is_allowlist_valid() -> None:
@@ -97,15 +99,15 @@ def test_slug_truncates_without_trailing_hyphen() -> None:
     assert not slug.endswith("-") and not slug.startswith("-")
 
 
-def test_awk_filter_prefers_first_allowlisted_branch() -> None:
+def test_pick_filter_prefers_first_allowlisted_branch() -> None:
     assert _pick(["455-kill-→-x", "455-kill-x", "455-other"]) == "455-kill-x\n"
 
 
-def test_awk_filter_falls_back_to_first_when_none_valid() -> None:
+def test_pick_filter_falls_back_to_first_when_none_valid() -> None:
     assert _pick(["455-a→", "455-b→"]) == "455-a→\n"
 
 
-def test_awk_filter_empty_input_prints_nothing_meaningful() -> None:
+def test_pick_filter_empty_input_prints_nothing_meaningful() -> None:
     assert _pick([]).strip() == ""
 
 
