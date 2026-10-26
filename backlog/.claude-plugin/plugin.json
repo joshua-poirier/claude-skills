@@ -1,0 +1,13 @@
+{
+  "name": "backlog",
+  "description": "Backlog hygiene skills — /backlog-labels syncs bug/enhancement/independent/priority labels across open tickets",
+  "version": "1.81.1",
+  "author": {
+    "name": "Lubricate-AI"
+  },
+  "homepage": "https://github.com/Lubricate-AI/claude-skills",
+  "repository": "https://github.com/Lubricate-AI/claude-skills",
+  "license": "MIT",
+  "keywords": ["backlog", "labels", "triage", "github"],
+  "skills": "./skills/"
+}

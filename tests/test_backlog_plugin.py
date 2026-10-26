@@ -1,0 +1,28 @@
+"""backlog plugin is scaffolded, registered, and its skill is discoverable (#508)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SKILL = REPO_ROOT / "backlog" / "skills" / "backlog-labels" / "SKILL.md"
+
+
+def test_marketplace_registers_backlog() -> None:
+    market = json.loads((REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text())
+    entry = next((p for p in market["plugins"] if p["name"] == "backlog"), None)
+    assert entry is not None, "backlog missing from marketplace.json"
+    assert entry["source"] == "./backlog"
+
+
+def test_skill_frontmatter_name_is_backlog_labels() -> None:
+    assert SKILL.is_file(), f"missing {SKILL}"
+    assert "\nname: backlog-labels\n" in SKILL.read_text(encoding="utf-8")
+
+
+def test_skill_pins_safety_contract() -> None:
+    text = SKILL.read_text(encoding="utf-8")
+    for needle in ("--limit 1000", "-label:epic", "--add-label", "--remove-label"):
+        assert needle in text, needle
+    assert "gh label create" not in text
