@@ -26,3 +26,32 @@ def test_skill_pins_safety_contract() -> None:
     for needle in ("--limit 1000", "-label:epic", "--add-label", "--remove-label"):
         assert needle in text, needle
     assert "gh label create" not in text
+
+
+GROOM = REPO_ROOT / "backlog" / "skills" / "backlog-groom" / "SKILL.md"
+
+
+def test_groom_pins_safety_contract() -> None:
+    text = GROOM.read_text(encoding="utf-8")
+    assert "\nname: backlog-groom\n" in text
+    for needle in (
+        "--limit 1000",
+        "-label:epic",
+        "-label:initiative",
+        "in flight",
+        "Report only — rerun with --close",
+        "Needs human review",
+        "code-only comparison",
+    ):
+        assert needle in text, needle
+    # the close invocation may appear only in the --close step
+    assert 'gh issue close "<N>"' not in text.split("## Step 8")[0]
+    assert 'gh issue close "<N>"' in text
+
+
+def test_groom_registered_in_plugin_metadata() -> None:
+    for path in (
+        REPO_ROOT / ".claude-plugin" / "marketplace.json",
+        REPO_ROOT / "backlog" / ".claude-plugin" / "plugin.json",
+    ):
+        assert "groom" in path.read_text(encoding="utf-8"), path
