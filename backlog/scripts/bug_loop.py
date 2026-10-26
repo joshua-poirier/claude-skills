@@ -367,6 +367,9 @@ def main(argv: list[str]) -> int:
     except (BlockerLookupError, DirtyTreeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    except (json.JSONDecodeError, OSError) as exc:  # bad gh output, missing gh/claude
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(f"stopped: {reason}")
     return 2 if reason == "usage-unknown" else 0
 

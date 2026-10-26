@@ -334,6 +334,8 @@ def patch_main(
         ("usage-unknown", 2),
         (BlockerLookupError("x"), 1),
         (DirtyTreeError("x"), 1),
+        (json.JSONDecodeError("bad", "", 0), 1),
+        (FileNotFoundError("gh"), 1),
         (subprocess.CalledProcessError(1, ["git", "fetch"], stderr="nope"), 1),
         (KeyboardInterrupt(), 130),
     ],
