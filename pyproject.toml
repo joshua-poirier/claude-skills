@@ -105,6 +105,7 @@ version_variables = [
     "cognition/.claude-plugin/plugin.json:version",
     "ticket-pickup/.claude-plugin/plugin.json:version",
     "epic-pickup/.claude-plugin/plugin.json:version",
+    "backlog/.claude-plugin/plugin.json:version",
 ]
 branch = "main"
 hvcs = "github"

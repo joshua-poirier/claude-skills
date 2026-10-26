@@ -49,6 +49,15 @@
         "name": "Lubricate-AI"
       },
       "keywords": ["workflow", "epic", "orchestration", "stacked-pr", "dag"]
+    },
+    {
+      "name": "backlog",
+      "description": "Backlog hygiene skills — /backlog-labels syncs bug/enhancement/independent/priority labels across open tickets",
+      "source": "./backlog",
+      "author": {
+        "name": "Lubricate-AI"
+      },
+      "keywords": ["backlog", "labels", "triage", "github"]
     }
   ]
 }
