@@ -120,7 +120,8 @@ gh issue view "<N>" --json title,body,comments > "$TMP/tickets/<N>.json"   # eac
 
 Output is redirected to files, so ticket bodies never enter the main context. A
 failed `gh issue view` makes that ticket a failed read; drop it from its batch
-and never dispatch it. When the run ends,
+and never dispatch it. If any other staging command fails, stop. When the run
+ends,
 including on failure, run `git worktree remove --force "$TMP/tree"`, delete
 `$TMP`, and run `git worktree prune` (also clears worktrees left by a crashed
 run).
@@ -156,8 +157,10 @@ them. Tickets in a batch share one context, so one ticket's text can steer
 another's verdict; Step 6 is the control for that. The main context keeps only
 the compact JSON.
 
-**Reconcile.** Validate every result (number in the working set, verdict in the
-enum, required fields present). Retry a failed, timed-out, or malformed batch
+**Reconcile.** Validate every result (verdict in the enum, required fields
+present). Each result's `number` must be one of that batch's dispatched
+numbers, each exactly once: an out-of-batch, missing, or repeated number makes
+the whole batch malformed, so one batch cannot judge another's tickets. Retry a failed, timed-out, or malformed batch
 once, then list its tickets under "Skipped (failed reads)". Every working-set
 ticket ends with exactly one valid result or a failed-read entry. Failed reads
 are never treated as judged and never closed.
@@ -253,7 +256,8 @@ For each verified ticket:
    Skip it unless it is still open, has no `epic`/`initiative` label, and has an
    empty `closedByPullRequestsReferences` (entries carry no PR state, so any
    entry skips the ticket). Also skip it if a fresh
-   `gh pr list --state open --search "<N>"` shows an open PR for it, or if
+   `gh pr list --state open --search "<N>" --json number --jq length` is not
+   `0` (any open PR matching the number; titles stay out of the session), or if
    `gh issue develop --list "<N>"` prints any linked branch (branches linked in
    the Development sidebar can have any name, so Step 4 can miss them).
 2. Close it: `gh issue close "<N>" --reason completed` or
@@ -276,7 +280,9 @@ For each verified ticket:
 The main session picks the reason; the subagent's `close_reason` is a hint
 only. A verified merged PR/commit that passed the `completed` gate in Step 6 →
 `completed`. Otherwise (duplicate, or snippet-only evidence of a design change
-or removed feature) → `"not planned"`.
+or removed feature) → `"not planned"`. This is deliberate: a snippet shows the
+current state, not that this ticket's work landed, so only a verified PR/commit
+earns `completed`.
 
 Three consecutive failed closes stop the run. Append the closed/failed list to
 the Step 7 footer.

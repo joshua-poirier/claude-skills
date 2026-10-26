@@ -29,7 +29,8 @@ Return only a JSON array, one object per ticket in your batch:
 - `claim`: one sentence on what the ticket says is wrong or wanted.
 - `obsolete` needs either `file` (path relative to `$TMP/tree/`) + `line` + a
   verbatim `snippet` (at most 20 consecutive lines starting at `line`), or a
-  fixing `pr`/`commit` found in `log.txt`.
+  fixing `pr`/`commit` found in `log.txt` (for a merge commit, cite its PR
+  number instead).
 - `duplicate` needs `surviving`, a ticket number from the open index in your
   prompt.
 - `needs-update`: the problem still exists but the ticket text is wrong.
