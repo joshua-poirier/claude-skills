@@ -48,7 +48,7 @@ def test_groom_pins_safety_contract() -> None:
         "Fail closed",
         "at most 25 per run",
         "closedByPullRequestsReferences",
-        "tool layer",
+        "coarse mitigation",
         "Never post\n   the subagent's free-text `evidence`",
         "untrusted data",
         "git ls-tree -r --name-only",
