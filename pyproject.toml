@@ -65,6 +65,7 @@ testpaths = [
     "adversarial-plan-review/scripts/tests",
     "ticket-pickup/scripts/tests",
     "epic-pickup/scripts/tests",
+    "backlog/scripts/tests",
     "tests",
 ]
 markers = [
@@ -72,7 +73,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts", "ticket-pickup/scripts", "epic-pickup/scripts"]
+source = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts", "ticket-pickup/scripts", "epic-pickup/scripts", "backlog/scripts"]
 
 [tool.coverage.report]
 omit = [
@@ -94,7 +95,7 @@ exclude_lines = [
 ]
 
 [tool.bandit]
-targets = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts", "ticket-pickup/scripts", "epic-pickup/scripts"]
+targets = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts", "ticket-pickup/scripts", "epic-pickup/scripts", "backlog/scripts"]
 skips = ["B101"]
 
 [tool.semantic_release]
