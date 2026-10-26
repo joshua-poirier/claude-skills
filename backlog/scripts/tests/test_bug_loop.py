@@ -384,6 +384,7 @@ def patch_subprocess(
     porcelain: str = "",
     checkout_rc: int = 0,
     claude: Any = None,
+    pr_view: str = "",
 ) -> list[list[str]]:
     calls: list[list[str]] = []
 
@@ -393,6 +394,8 @@ def patch_subprocess(
             return subprocess.CompletedProcess(args, 0, porcelain, "")
         if args[:2] == ["git", "checkout"]:
             return subprocess.CompletedProcess(args, checkout_rc, "", "branch exists")
+        if args[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(args, 0 if pr_view else 1, pr_view, "")
         if args[0] == "claude":
             if isinstance(claude, BaseException):
                 raise claude
@@ -416,6 +419,25 @@ def test_run_ticket_success(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ["git", "fetch", "origin"] in calls
     claude = next(c for c in calls if c[0] == "claude")
     assert claude[2] == "/ticket-pickup --ticket 7 --base origin/main"
+
+
+def test_run_ticket_pr_url_falls_back_to_branch_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out = json.dumps({"type": "result", "is_error": False, "result": "done"})
+    calls = patch_subprocess(
+        monkeypatch,
+        claude=subprocess.CompletedProcess([], 0, out, ""),
+        pr_view="https://github.com/o/r/pull/9\n",
+    )
+    assert run_ticket(7, 45).pr_url == "https://github.com/o/r/pull/9"
+    assert ["gh", "pr", "view", "bug-loop/7", "--json", "url", "-q", ".url"] in calls
+
+
+def test_run_ticket_no_pr_anywhere_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = json.dumps({"type": "result", "is_error": False, "result": "done"})
+    patch_subprocess(monkeypatch, claude=subprocess.CompletedProcess([], 0, out, ""))
+    assert run_ticket(7, 45).pr_url is None
 
 
 def test_run_ticket_nonzero_exit_is_failure(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -240,6 +240,15 @@ def _tree_dirty() -> bool:
     )
 
 
+def _pr_url_for_branch(branch: str) -> str | None:
+    view = subprocess.run(  # nosec B603 B607
+        ["gh", "pr", "view", branch, "--json", "url", "-q", ".url"],
+        capture_output=True,
+        text=True,
+    )
+    return view.stdout.strip() or None if view.returncode == 0 else None
+
+
 def run_ticket(n: int, timeout_min: int) -> RunResult:
     _git("fetch", "origin", check=True)
     if _tree_dirty():
@@ -268,6 +277,8 @@ def run_ticket(n: int, timeout_min: int) -> RunResult:
             partial = partial.decode(errors="replace")
         return RunResult(False, None, partial or "")
     ok, pr_url = parse_result(proc.stdout)
+    # The agent's final text need not mention the PR; ask GitHub for the branch's.
+    pr_url = pr_url or _pr_url_for_branch(f"bug-loop/{n}")
     return RunResult(ok and proc.returncode == 0, pr_url, proc.stdout)
 
 

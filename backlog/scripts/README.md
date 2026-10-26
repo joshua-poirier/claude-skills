@@ -39,7 +39,8 @@ without that label this filter is skipped. Ranking is `priority: critical` >
    changes, then `git checkout -b bug-loop/<N> --no-track origin/main`. Every
    bug branches from `origin/main`, never from the previous iteration's branch.
 2. `claude -p "/ticket-pickup --ticket N --base origin/main" --output-format stream-json --verbose`
-3. Read the remaining allowance from that run's own output, print
+3. Find the PR URL (from the run's final message, else `gh pr view bug-loop/<N>`),
+   read the remaining allowance from that run's own output, print
    `#N ok|FAILED pr=<url|n/a> remaining=<pct>%`, and stop if remaining is at or
    below `--session-limit`.
 
