@@ -26,12 +26,11 @@ Any other argument: fail with `Error: unknown argument "<arg>" (supported: --app
 ## Step 2 — Resolve repo and discover labels
 
 ```bash
-gh auth status
 gh repo view --json nameWithOwner -q .nameWithOwner
 gh label list --limit 1000 --json name,description
 ```
 
-Abort if `gh auth status`, `gh repo view`, or `gh label list` fails (also abort
+Abort if `gh repo view` or `gh label list` fails (also abort
 if any Step 3 listing fails).
 
 Managed labels are `bug`, `enhancement`, `independent`, and every label
@@ -61,13 +60,12 @@ Excluding epics in the query means their bodies and comments are never fetched:
 ```bash
 gh issue list --state open --limit 1000 --search "-label:epic -label:initiative" --json number,title,labels
 gh issue list --state open --limit 1000 --json number -q '[.[].number]'
-gh issue list --state open --limit 1000 --label epic --json number -q length
-gh issue list --state open --limit 1000 --label initiative --json number -q length
+gh issue list --state open --limit 1000 --search "label:epic,initiative" --json number -q length
 ```
 
 The first is the **working set** (`--limit 1000` — the default of 30 silently
 truncates). The second is only the set of open issue numbers, used for
-dependency checks. The last two are counts only and feed the "skipped" total.
+dependency checks. The last is a count only (a ticket carrying both labels counts once) and feeds the "skipped" total.
 As defence in depth, also drop any working-set ticket whose labels include
 `epic` or `initiative`.
 
@@ -90,15 +88,18 @@ that ticket and count it as a failed read.
 - **Priority:** exactly one `priority: *` label, judged against the label
   descriptions from Step 2. A ticket with several keeps one and drops the rest.
 - **independent:** present iff the ticket can ship without another open
-  ticket — no "blocked by" / "depends on" / "after #N" reference to an issue in
-  the open-number set, and no reliance on unmerged work. Reliance on unmerged
+  ticket. Add it only on a positive check (no "blocked by" / "depends on" / "after #N" reference to an issue in
+  the open-number set, no reliance on unmerged work, and a native blocked_by
+  count of 0). Remove it only on explicit evidence of an open blocker; an
+  ambiguous ticket keeps whatever it has. Reliance on unmerged
   work is judged from ticket and comment text only (no PR or branch lookup);
   say so in the reason when it drove the call. Also check native blocking:
   ```bash
   gh api "repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by" -q '[.[] | select(.state=="open")] | length'
   ```
-  A non-zero count means not independent. If that call fails, rely on the body
-  text and say so in the reason.
+  A non-zero count means an open blocker. If that call fails, rely on the body
+  text and say so in the reason; without the native check, do not add
+  `independent` (removal still needs explicit text evidence).
 - **Idempotence:** change a label only when the current state is wrong
   (missing, duplicated, or clearly contradicted by explicit ticket text). When
   the existing label is defensible, keep it — never change a label only
@@ -142,7 +143,8 @@ gh issue edit "<N>" --repo "<owner>/<repo>" --add-label "<label>" --remove-label
 
 Repeat the flags per label; omit a flag whose list is empty. A failed call is
 recorded and the run continues; after 3 consecutive failed edits, stop and list
-the unprocessed tickets.
+the unprocessed tickets. Tickets left unprocessed by that stop count under
+`<u> unprocessed` in the Step 7 summary.
 
 ---
 
@@ -153,8 +155,11 @@ backlog-labels complete (<dry run | applied>).
 Labels added:     <n>
 Labels removed:   <n>
 Unchanged:        <n> ticket(s)
-Skipped:          <n> ticket(s) (<e> epic, <i> initiative, <r> failed read, <f> failed edit)
+Skipped:          <n> ticket(s) (<e> epic/initiative, <r> failed read, <f> failed edit, <u> unprocessed)
 Missing labels:   <names, or "none">
 ```
 
-In dry-run mode, "added" and "removed" are proposed counts.
+In dry-run mode, "added" and "removed" are proposed counts. When applying,
+they count only successful edits (a failed edit contributes nothing to them and
+is counted under `<f>`). "Unchanged" is the working set minus failed reads minus
+tickets with proposed changes.

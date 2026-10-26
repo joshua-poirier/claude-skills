@@ -16,6 +16,13 @@ def test_marketplace_registers_backlog() -> None:
     assert entry["source"] == "./backlog"
 
 
-def test_skill_frontmatter_name_matches_directory() -> None:
+def test_skill_frontmatter_name_is_backlog_labels() -> None:
     assert SKILL.is_file(), f"missing {SKILL}"
     assert "\nname: backlog-labels\n" in SKILL.read_text(encoding="utf-8")
+
+
+def test_skill_pins_safety_contract() -> None:
+    text = SKILL.read_text(encoding="utf-8")
+    for needle in ("--limit 1000", "-label:epic", "--add-label", "--remove-label"):
+        assert needle in text, needle
+    assert "gh label create" not in text
