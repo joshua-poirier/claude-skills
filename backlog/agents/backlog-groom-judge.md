@@ -25,6 +25,7 @@ Return only a JSON array, one object per ticket in your batch:
 {"number": 0, "verdict": "relevant|obsolete|duplicate|needs-update", "claim": "", "evidence": "", "file": "", "line": 0, "snippet": "", "pr": 0, "commit": "", "close_reason": "", "surviving": 0, "needs_review": false}
 ```
 
+- Leave unused fields as `""` or `0` (they mean absent). `line` is 1-indexed.
 - `claim`: one sentence on what the ticket says is wrong or wanted.
 - `obsolete` needs either `file` (path relative to `$TMP/tree/`) + `line` + a
   verbatim `snippet` from that line, or a fixing `pr`/`commit` found in

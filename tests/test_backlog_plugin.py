@@ -56,6 +56,8 @@ def test_groom_pins_safety_contract() -> None:
         "modified during judging",
         'gh issue develop --list "<N>"',
         "plainly describe the same problem",
+        'git show "origin/<default>:<file>"',
+        "mergeCommit.oid",
     ):
         assert needle in text, needle
     # the close invocation may appear only in the --close step
