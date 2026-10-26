@@ -52,12 +52,12 @@
     },
     {
       "name": "backlog",
-      "description": "Backlog hygiene skills — /backlog-labels syncs bug/enhancement/independent/priority labels across open tickets",
+      "description": "Backlog hygiene skills — /backlog-labels syncs bug/enhancement/independent/priority labels across open tickets; /backlog-groom reports (and with --close, closes) tickets that are obsolete or duplicate",
       "source": "./backlog",
       "author": {
         "name": "Lubricate-AI"
       },
-      "keywords": ["backlog", "labels", "triage", "github"]
+      "keywords": ["backlog", "labels", "triage", "github", "groom"]
     }
   ]
 }

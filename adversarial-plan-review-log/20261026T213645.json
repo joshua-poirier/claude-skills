@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "run_id": "20261026T213645",
+  "ts": "2026-10-26T21:44:42Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/florence-v2/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 20,
+      "by_severity": {
+        "critical": 0,
+        "high": 4,
+        "medium": 9,
+        "low": 7,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 15,
+      "modified": 4,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 160,
+      "threshold": 300,
+      "allow_large": false,
+      "gated": false,
+      "overridden": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
