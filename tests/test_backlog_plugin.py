@@ -60,8 +60,11 @@ def test_groom_pins_safety_contract() -> None:
         'git show "origin/<default>:<file>"',
         "mergeCommit.oid",
         'gh issue reopen "<N>"',
+        "no body text reaches this session",
     ):
         assert needle in flat, needle
+    # the integrity check must also cover retried batches
+    assert text.index("**Reconcile.**") < text.index("**Integrity check.**")
     # the close invocation may appear only in the --close step
     assert 'gh issue close "<N>"' not in text.split("## Step 8")[0]
     assert 'gh issue close "<N>"' in text
@@ -79,7 +82,7 @@ def test_groom_registered_in_plugin_metadata() -> None:
         REPO_ROOT / ".claude-plugin" / "marketplace.json",
         REPO_ROOT / "backlog" / ".claude-plugin" / "plugin.json",
     ):
-        assert "groom" in path.read_text(encoding="utf-8"), path
+        assert "/backlog-groom" in path.read_text(encoding="utf-8"), path
 
 
 def test_groom_comments_only_after_close() -> None:
