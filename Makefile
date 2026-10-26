@@ -1,6 +1,6 @@
 VENV_PATH ?= .venv
-SOURCE_PATH ?= cognition adversarial-review/scripts adversarial-plan-review/scripts ticket-pickup/scripts epic-pickup/scripts
-TEST_PATH ?= cognition/scripts/tests adversarial-review/scripts/tests adversarial-plan-review/scripts/tests ticket-pickup/scripts/tests epic-pickup/scripts/tests tests
+SOURCE_PATH ?= cognition adversarial-review/scripts adversarial-plan-review/scripts ticket-pickup/scripts epic-pickup/scripts backlog/scripts
+TEST_PATH ?= cognition/scripts/tests adversarial-review/scripts/tests adversarial-plan-review/scripts/tests ticket-pickup/scripts/tests epic-pickup/scripts/tests backlog/scripts/tests tests
 
 .PHONY: help install lint lint-python lint-ruff-check lint-ruff-format lint-spellcheck lint-yaml lint-security type-checking format test test-unit coverage
 
