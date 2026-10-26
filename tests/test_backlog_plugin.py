@@ -52,11 +52,22 @@ def test_groom_pins_safety_contract() -> None:
         "Never post\n   the subagent's free-text `evidence`",
         "untrusted data",
         "git ls-tree -r --name-only",
+        'subagent_type: "backlog:backlog-groom-judge"',
+        "modified during judging",
+        'gh issue develop --list "<N>"',
+        "plainly describe the same problem",
     ):
         assert needle in text, needle
     # the close invocation may appear only in the --close step
     assert 'gh issue close "<N>"' not in text.split("## Step 8")[0]
     assert 'gh issue close "<N>"' in text
+
+
+def test_groom_judge_has_no_shell() -> None:
+    judge = REPO_ROOT / "backlog" / "agents" / "backlog-groom-judge.md"
+    text = judge.read_text(encoding="utf-8")
+    assert "\nname: backlog-groom-judge\n" in text
+    assert "\ntools: Read, Grep, Glob\n" in text
 
 
 def test_groom_registered_in_plugin_metadata() -> None:
