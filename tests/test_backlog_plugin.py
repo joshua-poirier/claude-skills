@@ -44,12 +44,13 @@ def test_groom_pins_safety_contract() -> None:
         "code-only comparison",
     ):
         assert needle in text, needle
+    flat = " ".join(text.split())  # needles survive re-wrapping
     for needle in (
         "Fail closed",
         "at most 25 per run",
         "closedByPullRequestsReferences",
         "coarse mitigation",
-        "Never post\n   the subagent's free-text `evidence`",
+        "Never post the subagent's free-text `evidence`",
         "untrusted data",
         "git ls-tree -r --name-only",
         'subagent_type: "backlog:backlog-groom-judge"',
@@ -58,8 +59,9 @@ def test_groom_pins_safety_contract() -> None:
         "plainly describe the same problem",
         'git show "origin/<default>:<file>"',
         "mergeCommit.oid",
+        'gh issue reopen "<N>"',
     ):
-        assert needle in text, needle
+        assert needle in flat, needle
     # the close invocation may appear only in the --close step
     assert 'gh issue close "<N>"' not in text.split("## Step 8")[0]
     assert 'gh issue close "<N>"' in text
