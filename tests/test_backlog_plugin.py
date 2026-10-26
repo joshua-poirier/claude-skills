@@ -44,6 +44,16 @@ def test_groom_pins_safety_contract() -> None:
         "code-only comparison",
     ):
         assert needle in text, needle
+    for needle in (
+        "Fail closed",
+        "at most 25 per run",
+        "closedByPullRequestsReferences",
+        "tool layer",
+        "Never post\n   the subagent's free-text `evidence`",
+        "untrusted data",
+        "git ls-tree -r --name-only",
+    ):
+        assert needle in text, needle
     # the close invocation may appear only in the --close step
     assert 'gh issue close "<N>"' not in text.split("## Step 8")[0]
     assert 'gh issue close "<N>"' in text
@@ -55,3 +65,8 @@ def test_groom_registered_in_plugin_metadata() -> None:
         REPO_ROOT / "backlog" / ".claude-plugin" / "plugin.json",
     ):
         assert "groom" in path.read_text(encoding="utf-8"), path
+
+
+def test_groom_comments_only_after_close() -> None:
+    step8 = GROOM.read_text(encoding="utf-8").split("## Step 8")[1]
+    assert step8.index('gh issue close "<N>"') < step8.index('gh issue comment "<N>"')
