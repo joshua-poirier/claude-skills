@@ -70,6 +70,17 @@ def test_never_blocks_and_leaves_phase6_status_alone():
     assert "best-effort" in block
     assert "phase6" in block
     assert "Warning: web check failed; continuing." in block
+    # a git diff failure must warn, not read as "no UI files"
+    assert '...HEAD) || echo "Warning: web check failed; continuing."' in block
+
+
+def test_run_continues_after_skill_returns():
+    block = _block()
+    invoke = block.index("invoke the `web-check` skill via the `Skill` tool")
+    assert block.index("is not the end of this run", invoke) > invoke
+    step6 = _text(EPIC)[_text(EPIC).index("## Step 6") :]
+    invoke = step6.index("Invoke the `web-check` skill via the `Skill` tool")
+    assert step6.index("is not the end of this run", invoke) > invoke
 
 
 def test_fail_leads_terminal_summary_and_criterion_not_met():
