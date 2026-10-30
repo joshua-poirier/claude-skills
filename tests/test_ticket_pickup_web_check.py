@@ -86,3 +86,7 @@ def test_epic_pickup_runs_one_stack_tip_check():
     assert ".claude/skills/web-check/SKILL.md" in step6
     assert "epic-<epic>.web-check" in step6
     assert "one time" in step6
+    # guards before the checkout: branch allowlist and a clean tree
+    checkout = step6.index('git checkout "<tip_branch>"')
+    assert step6.index("ref-name allowlist") < checkout
+    assert step6.index("git status --porcelain") < checkout

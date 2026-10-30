@@ -518,9 +518,10 @@ Then run the stack-tip web check, one time per stack. Nodes already got the chec
 
 1. The epic body names no check task. The convention is a line `Web check: #<N>`:
    ```bash
-   gh issue view <epic> --repo <github_repo> --json body -q .body | tr -d '\r' | sed -nE 's/^[Ww]eb check: *#([0-9]+).*/\1/p' | head -1
+   body=$(gh issue view <epic> --repo <github_repo> --json body -q .body) || echo "Warning: stack-tip web check failed; continuing."
+   printf '%s\n' "$body" | tr -d '\r' | sed -nE 's/^[Ww]eb check: *#([0-9]+).*/\1/p' | head -1
    ```
-   (empty output — reason `epic names no check task`; the check task is a manual-check issue that references the epic, not one of its children, so it is not a node.)
+   (empty output — reason `epic names no check task`; the check task is a manual-check issue that references the epic, not one of its children, so it is not a node. If the `gh` call itself fails, the warning prints, `$body` is empty, and the check is skipped.)
 2. `.claude/skills/web-check/SKILL.md` does not exist — reason `no web-check skill in this repo`.
 3. `.context/epic-pickup/epic-<epic>.web-check` exists — reason `already passed` (delete the file to run it again).
 4. Any node in `order` is missing from the `completed` map — reason `stack incomplete`.
