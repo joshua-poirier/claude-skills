@@ -304,3 +304,32 @@ def test_validate_record_accepts_integrity_violation_outcome() -> None:
         },
     )
     validate_record(record)  # must not raise
+
+
+def test_validate_record_accepts_skipped_small_for_plan_review() -> None:
+    detail = {
+        "plan_path": "/abs/plan.md",
+        "reviewers_configured": ["completeness"],
+        "skipped_reviewers": [],
+        "triage_findings": 0,
+        "agent_dispatches": 1,
+        "issue_counts": {
+            "total": 0,
+            "by_severity": {
+                "critical": 0,
+                "high": 0,
+                "medium": 0,
+                "low": 0,
+                "info": 0,
+            },
+        },
+        "verdicts": None,
+    }
+    record = build_record(
+        run_id="20260604T143022",
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome="skipped-small",
+        detail=detail,
+    )
+    validate_record(record)  # must not raise

@@ -42,6 +42,7 @@ _VALID_OUTCOMES = {
         "dry-run",
         "decompose-required",
         "integrity-violation",
+        "skipped-small",
     },
 }
 
