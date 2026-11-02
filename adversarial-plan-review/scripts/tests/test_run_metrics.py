@@ -333,3 +333,40 @@ def test_validate_record_accepts_skipped_small_for_plan_review() -> None:
         detail=detail,
     )
     validate_record(record)  # must not raise
+
+
+def test_validate_record_accepts_verdict_detail() -> None:
+    record = build_record(
+        run_id="20261102T202118",
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome="revised",
+        detail={
+            "verdict_detail": [{"issue_id": "APR-1-001"}],
+            "unsupported_rejections": 0,
+        },
+    )
+    validate_record(record)  # must not raise
+
+
+def test_validate_record_accepts_null_unsupported_rejections() -> None:
+    record = build_record(
+        run_id="20261102T202118",
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome="revised",
+        detail={"verdict_detail": [], "unsupported_rejections": None},
+    )
+    validate_record(record)  # must not raise
+
+
+def test_validate_record_rejects_non_list_verdict_detail() -> None:
+    record = build_record(
+        run_id="20261102T202118",
+        plugin="adversarial-plan-review",
+        mode="apply",
+        outcome="revised",
+        detail={"verdict_detail": "nope"},
+    )
+    with pytest.raises(ValueError, match="verdict_detail"):
+        validate_record(record)

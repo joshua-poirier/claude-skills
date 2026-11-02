@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "run_id": "20261102T202133",
+  "ts": "2026-11-02T20:36:02Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/san-salvador/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 3,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 12,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 6,
+        "low": 6,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 11,
+      "modified": 1,
+      "rejected": 0,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 251,
+      "threshold": 300,
+      "allow_large": false,
+      "gated": false,
+      "overridden": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

@@ -9,8 +9,12 @@ from run_state import (
     SCHEMA_VERSION,
     find_resumable_run,
     init_run,
+    main,
+    record_acceptance,
     record_artifact_hash,
     record_loop_decision,
+    record_plan_lint,
+    record_scope_drift,
     update_base_sha,
     update_phase,
 )
@@ -716,3 +720,115 @@ def test_cli_record_loop_decision_invalid_outcome_fails_soft(
     )
     assert result.returncode != 0
     assert json.loads(result.stdout)["status"] == "failed"
+
+
+def test_record_scope_drift_stores_count_and_preserves_phase_state(
+    tmp_path: pathlib.Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 521, 517, "abc123")
+    update_phase(str(run_dir), "phase6", "success")
+    record = record_scope_drift(str(run_dir), 3)
+    assert record["scope_drift"] == {"undeclared": 3}
+    assert record["phase_state"] == {"phase6": "success"}
+
+
+def test_cli_record_scope_drift(tmp_path: pathlib.Path) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path, ["record-scope-drift", "--run-dir", "run", "--undeclared", "2"]
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["scope_drift"] == {"undeclared": 2}
+
+
+def test_record_plan_lint_stores_count_and_leaves_phase_state(
+    tmp_path: pathlib.Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 523, 517, "abc123")
+    update_phase(str(run_dir), "phase1", "success")
+    record = record_plan_lint(str(run_dir), 2)
+    assert record["plan_lint"] == {"findings": 2}
+    assert record["phase_state"] == {"phase1": "success"}
+    assert record["ticket"] == 523
+    assert record_plan_lint(str(run_dir), 0)["plan_lint"] == {"findings": 0}
+
+
+def test_record_plan_lint_rejects_negative_count(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 523, None, "abc123")
+    with pytest.raises(ValueError):
+        record_plan_lint(str(run_dir), -1)
+
+
+def test_cli_record_plan_lint(tmp_path: pathlib.Path) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path, ["record-plan-lint", "--run-dir", "run", "--findings", "2"]
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["plan_lint"] == {"findings": 2}
+
+
+def test_cli_record_plan_lint_missing_run_json_fails_without_creating_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(
+        tmp_path, ["record-plan-lint", "--run-dir", "run", "--findings", "1"]
+    )
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["status"] == "failed"
+    assert not (tmp_path / "run" / "run.json").exists()
+
+
+def test_record_acceptance_keeps_phase6(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 520, None, _BASE_SHA)
+    update_phase(str(run_dir), "phase6", "success")
+    argv = [
+        "record-acceptance",
+        "--run-dir",
+        str(run_dir),
+        "--met",
+        "3",
+        "--verified-met",
+        "2",
+    ]
+    assert main(argv) == 0
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["acceptance"] == {"met": 3, "verified_met": 2}
+    assert record["phase_state"]["phase6"] == "success"
+
+
+def test_record_acceptance_rejects_verified_above_met(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 520, None, _BASE_SHA)
+    with pytest.raises(ValueError, match="verified_met"):
+        record_acceptance(str(run_dir), met=1, verified_met=2)

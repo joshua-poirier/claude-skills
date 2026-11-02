@@ -724,6 +724,15 @@ Phase 4 / 4 — plan reviser applying accepted findings…
 
 This signal is reached only when Phase 4 runs — it is naturally skipped on the `--dry-run` exit and on the empty-findings guard (both of which stop before this point), so no conditional is needed.
 
+Snapshot the plan for the evidence check below (plan-reviser edits the file in place, so the pre-revision text must be captured now). Run:
+
+```bash
+mkdir -p .adversarial-plan-review && rm -f .adversarial-plan-review/plan-pre-revision.md .adversarial-plan-review/verdicts-for-validation.json .adversarial-plan-review/ticket-body.txt
+cp '<plan_path>' .adversarial-plan-review/plan-pre-revision.md
+```
+
+Substitute `<plan_path>` single-quoted, escaping any embedded `'` as `'\''` so `$(...)`, backticks and `"` in the path are not expanded. If `cp` exits non-zero, mark the evidence check as failed (see "### Evidence check on rejected verdicts") and still dispatch plan-reviser. When `ticket_context` is non-null, also write `ticket_context.body` verbatim to `.adversarial-plan-review/ticket-body.txt` with the Write tool (never a shell command — the body is untrusted text).
+
 Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
 Dispatch `adversarial-plan-review:plan-reviser` as a **foreground** agent using model `models_resolved.plan_reviser` (pass explicitly as the Agent tool's `model` parameter — the agent's frontmatter no longer declares a model).
@@ -740,6 +749,10 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
     "path": "<plan_path>",
     "content": "<plan.content>",
     "round": 1
+  },
+  "ticket_context": {
+    "title": "<ticket_context.title>",
+    "body": "<ticket_context.body>"
   },
   "findings": [
     {
@@ -763,6 +776,8 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
 }
 ```
 
+Omit `ticket_context` entirely when it is null (no `--ticket`, or the fetch failed); plan-reviser then must not use `ticket-quote` evidence.
+
 Construct `findings` from `ledger.json` records — include only the fields shown above (from `id` through `location`). Do not pass controller-only fields (`canonical_key`, `excerpt_fingerprint`, `status`, `first_seen_round`, `last_seen_round`).
 
 Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
@@ -783,6 +798,24 @@ Review the plan-reviser output and re-run to complete the revision.
 ```
 
 Do not proceed if any verdict is missing.
+
+### Evidence check on rejected verdicts
+
+Warn-only: this check never blocks the run or re-dispatches plan-reviser. If the snapshot `cp` above failed, or plan-reviser's return value had no parseable `verdicts` array, skip straight to the failure handling below.
+
+Write `{"verdicts": [...]}` — the `verdicts` array parsed from plan-reviser's **return value**, the same one the summary below is printed from — to `.adversarial-plan-review/verdicts-for-validation.json` with the Write tool. Then resolve the target repo root and run the validator. Substitute `<skill_base_dir>` as in "## Emit run metrics"; `<target_repo_root>` is the output of `git rev-parse --show-toplevel` in the reviewed repo (not the plugin root). Single-quote every substituted path, escaping embedded `'` as `'\''`. Include `--ticket-body` only when `ticket-body.txt` was written:
+
+```bash
+python3 '<skill_base_dir>/../../scripts/validate_verdicts.py' --verdicts .adversarial-plan-review/verdicts-for-validation.json --plan .adversarial-plan-review/plan-pre-revision.md [--ticket-body .adversarial-plan-review/ticket-body.txt] --repo-root '<target_repo_root>'
+```
+
+Parse the single JSON line and hold `verdict_detail` and `unsupported_rejections` for "## Emit run metrics". If `unsupported_rejections > 0`, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
+
+```
+Warning: <N> rejected verdict(s) without supporting evidence: <issue ids>
+```
+
+If the command exits non-zero (exit code 2 included) or its output is not parseable, print `Warning: could not validate verdict evidence; continuing.` and hold `verdict_detail = []`, `unsupported_rejections = null`.
 
 ### Print verdict summary
 
@@ -830,6 +863,10 @@ Assemble the `detail` object from values already computed this run:
   `critical/high/medium/low/info` across curated issues (all `0` when none)
 - `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
   plan-reviser verdict counts when Phase 4 ran; otherwise `null`
+- `verdict_detail`, `unsupported_rejections`: on `revised` with a successful
+  evidence check, the validator's `verdict_detail` list and its
+  `unsupported_rejections` count; on `revised` where the evidence check failed,
+  `[]` and `null`; on every other outcome, `[]` and `0`
 - `gate`: `{ estimated_loc_total, threshold, allow_large, skip_below, gated, overridden, skipped, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`; the one exception is `integrity-violation` fired at either of the two Step 6 estimator guard checks above (before-dispatch or after-return), where the gate hasn't been computed yet — absent/`null` there. `integrity-violation` fired at any of the other four guard sites is unaffected, since Step 6 always completes before those run)
 - `models_resolved` = the `models_resolved` object from `run.json`
 - `config_warnings` = the `config_warnings` list computed in Step 4's
@@ -886,20 +923,25 @@ run.
 
 - **Empty findings guard** (in Phase 3, "Empty findings guard"): after printing
   `No findings this run. Plan looks good.`, emit with `outcome = "no-findings"`,
-  `verdicts = null`, `issue_counts.total = 0` (all severities 0), then stop.
+  `verdicts = null`, `issue_counts.total = 0` (all severities 0),
+  `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
 - **`--dry-run` exit point**: after printing the dry-run message, emit with
   `outcome = "dry-run"`, `mode = "dry-run"`, `verdicts = null`, `issue_counts`
-  from the curated ledger, then stop.
+  from the curated ledger, `verdict_detail = []`, `unsupported_rejections = 0`,
+  then stop.
 - **Step 6 gate** (in Step 6, "If gated: `decompose-required` terminal state"): after printing the
   `## Change-Size Gate — decompose-required` block, emit with `outcome = "decompose-required"`,
-  `verdicts = null`, `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, then stop.
+  `verdicts = null`, `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
 - **Step 6 skip** (in Step 6, "If skipped: `skipped-small` terminal state"): after printing the
   `Plan review skipped:` line, emit with `outcome = "skipped-small"`, `verdicts = null`,
-  `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, then stop.
+  `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
 - **Phase 4 completion**: after printing the `## Plan Revision Summary`, emit
-  with `outcome = "revised"`, `verdicts` from the verdict counts, then stop.
+  with `outcome = "revised"`, `verdicts` from the verdict counts,
+  `verdict_detail` and `unsupported_rejections` from the evidence check (`[]` /
+  `null` if it failed), then stop.
 - **Working-tree integrity violation** (any of the five guard sites): after
   printing the `Error: working-tree integrity violation...` block, emit with
   `outcome = "integrity-violation"`, `verdicts = null`, `issue_counts.total = 0`
-  (all severities `0`), `detail.violated_agent` and `detail.integrity_reasons`
+  (all severities `0`), `verdict_detail = []`, `unsupported_rejections = 0`,
+  `detail.violated_agent` and `detail.integrity_reasons`
   set per "## Working-tree integrity guard" above, then stop.

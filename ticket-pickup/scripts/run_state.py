@@ -153,6 +153,42 @@ def record_loop_decision(
     return record
 
 
+def record_scope_drift(run_dir: str, undeclared: int) -> dict[str, Any]:
+    """Record the count of files changed outside the plan's declared set under
+    `scope_drift`. A separate key from `phase_state`, so /epic-pickup's read of
+    phase_state.phase6 is unaffected."""
+    record = _read_run(run_dir)
+    record["scope_drift"] = {"undeclared": undeclared}
+    _write_run(run_dir, record)
+    return record
+
+
+def record_plan_lint(run_dir: str, findings: int) -> dict[str, Any]:
+    """Record Phase 2 step 5.0's remaining plan-structure finding count under
+    the top-level `plan_lint` key. Never touches `phase_state` — /epic-pickup
+    reads phase_state.phase6 as its node-success gate. A re-run overwrites."""
+    if findings < 0:
+        raise ValueError(f"findings must be >= 0, got {findings}")
+    record = _read_run(run_dir)
+    record["plan_lint"] = {"findings": findings}
+    _write_run(run_dir, record)
+    return record
+
+
+def record_acceptance(run_dir: str, met: int, verified_met: int) -> dict[str, Any]:
+    """Record Phase 6's probe-verified acceptance counts under `acceptance`.
+    Never touches phase_state: /epic-pickup keeps reading phase6 as its
+    node-success gate, which still means only "the report was returned"."""
+    if not 0 <= verified_met <= met:
+        raise ValueError(
+            f"verified_met must be within 0..met, got {verified_met} of {met}"
+        )
+    record = _read_run(run_dir)
+    record["acceptance"] = {"met": met, "verified_met": verified_met}
+    _write_run(run_dir, record)
+    return record
+
+
 _REQUIRED_RESUME_ARTIFACTS = ("ticket.md", "implementation-plan.md")
 
 
@@ -272,6 +308,19 @@ def main(argv: list[str] | None = None) -> int:
     p_loop.add_argument("--rounds", required=True, type=int)
     p_loop.add_argument("--outcome", required=True)
 
+    p_drift = sub.add_parser("record-scope-drift")
+    p_drift.add_argument("--run-dir", required=True)
+    p_drift.add_argument("--undeclared", required=True, type=int)
+
+    p_lint = sub.add_parser("record-plan-lint")
+    p_lint.add_argument("--run-dir", required=True)
+    p_lint.add_argument("--findings", required=True, type=int)
+
+    p_acc = sub.add_parser("record-acceptance")
+    p_acc.add_argument("--run-dir", required=True)
+    p_acc.add_argument("--met", required=True, type=int)
+    p_acc.add_argument("--verified-met", required=True, type=int)
+
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
     p_find.add_argument("--ticket", required=True, type=int)
@@ -294,6 +343,12 @@ def main(argv: list[str] | None = None) -> int:
             result = record_loop_decision(
                 args.run_dir, args.tier, args.trigger, args.rounds, args.outcome
             )
+        elif args.command == "record-scope-drift":
+            result = record_scope_drift(args.run_dir, args.undeclared)
+        elif args.command == "record-plan-lint":
+            result = record_plan_lint(args.run_dir, args.findings)
+        elif args.command == "record-acceptance":
+            result = record_acceptance(args.run_dir, args.met, args.verified_met)
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
             result = (

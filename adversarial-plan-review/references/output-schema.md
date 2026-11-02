@@ -108,7 +108,8 @@ The object below shows all possible fields. `implementer_notes` and `revised_con
       "verdict": "accepted | modified | rejected | deferred",
       "implementer_notes": "string — apply mode only; required when verdict is accepted or modified; 1-2 sentences describing what was changed in the plan file",
       "revised_content": "string — dry-run mode only; required when verdict is accepted or modified; the full rewritten plan section or task text",
-      "justification": "string — required when verdict is rejected or deferred"
+      "justification": "string — required when verdict is rejected or deferred",
+      "evidence": "object — required when verdict is rejected; optional when deferred. {\"kind\": \"plan-quote | ticket-quote | repo-ref\", \"value\": \"verbatim excerpt, or path / path:line for repo-ref\"}"
     }
   ],
   "revision_summary": "string — overall narrative of what changed and why"
@@ -121,6 +122,7 @@ The object below shows all possible fields. `implementer_notes` and `revised_con
 - `implementer_notes` is required when `verdict` is `accepted` or `modified` and `run.mode` is `apply`; omit otherwise.
 - `revised_content` is required when `verdict` is `accepted` or `modified` and `run.mode` is `dry-run`; omit otherwise.
 - `justification` is required when `verdict` is `rejected` or `deferred`; optional otherwise.
+- `evidence` is required on `rejected` and may be present on `deferred`. The controller validates it after Phase 4 and only warns — it never blocks or re-dispatches. `plan-quote` must be a verbatim substring of the pre-revision plan (the input `plan.content`, never text re-read after an Edit); `ticket-quote` a verbatim substring of the ticket body (only when ticket context was supplied); `repo-ref` an existing relative path at the repo root (`path` or `path:line[-line]`). Quote matching is whitespace-insensitive.
 - Copy `root_cause_category` and `title` verbatim from the curated issue — do not rephrase.
 - The plan-reviser writes the full §3 output object (including `revision_summary`) to `.adversarial-plan-review/verdicts-round-{N}.json`.
 - When no open findings are provided, emit `{"verdicts": [], "revision_summary": "No findings to evaluate this round."}` — `revision_summary` is always required.
@@ -265,6 +267,16 @@ plugin.
       "by_severity": {"critical": 1, "high": 2, "medium": 1, "low": 1, "info": 0}
     },
     "verdicts": {"accepted": 3, "modified": 1, "rejected": 1, "deferred": 0},
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20260604T143022-004",
+        "verdict": "rejected",
+        "root_cause_category": "scope-gold-plating",
+        "justification": "...(capped 300 chars)",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
     "models_resolved": {
       "estimator": "haiku",
       "triage": "haiku",
@@ -285,6 +297,13 @@ plugin.
 **Field notes:**
 
 - `tokens` is reserved (always `null` in schema_version 1).
+- `verdict_detail` has one entry per `rejected`/`deferred` verdict; it is `[]`
+  (and `unsupported_rejections` is `0`) when Phase 4 did not run.
+  `unsupported_rejections` counts `rejected` verdicts whose `evidence` failed
+  validation, and is `null` if the validator itself failed (distinguishing
+  "not validated" from "zero unsupported"). `justification` is persisted
+  verbatim (capped at 300 chars) into the committed log, so reviser
+  justifications must not contain credentials or hostnames.
 - `agent_dispatches` = estimator (1) + triage (1) + N specialist reviewers +
   meta-critic (1) + plan-reviser (1). The estimator runs unconditionally
   before Phase 1 on every invocation, so its dispatch is counted on every

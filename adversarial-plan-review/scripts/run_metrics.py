@@ -12,7 +12,7 @@ import json
 import pathlib
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 SCHEMA_VERSION = "1"
 
@@ -45,6 +45,40 @@ _VALID_OUTCOMES = {
         "skipped-small",
     },
 }
+
+
+def load_guidance_slugs(path: str | pathlib.Path) -> list[str]:
+    """Return the slugs listed under `## Slugs` in guidance-sections.md.
+
+    Raises ValueError if the heading is missing or lists no slugs, so a
+    renamed heading or broken list fails loudly instead of yielding [].
+    """
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    _, sep, body = text.partition("\n## Slugs\n")
+    slugs = re.findall(r"(?m)^- `([a-z0-9]+(?:-[a-z0-9]+)*)`$", body)
+    if not sep or not slugs:
+        raise ValueError(f"no slugs found under '## Slugs' in {path}")
+    return slugs
+
+
+def count_guidance_sections(
+    entries: list[dict[str, Any]], known_slugs: list[str]
+) -> dict[str, int]:
+    """Histogram ledger entries by their guidance_section tag.
+
+    Entries without the field are skipped. A value that is not a string in
+    known_slugs or "general" counts under "unknown", so the histogram can
+    never grow stray keys or fail validation.
+    """
+    known = {*known_slugs, "general"}
+    counts: dict[str, int] = {}
+    for entry in entries:
+        if "guidance_section" not in entry:
+            continue
+        value = entry["guidance_section"]
+        key = value if isinstance(value, str) and value in known else "unknown"
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def _utc_now_iso() -> str:
@@ -149,6 +183,28 @@ def validate_record(record: dict[str, Any]) -> None:
 
     if not isinstance(record["detail"], dict):
         raise ValueError("run-metrics record detail must be an object")
+    if "verdict_detail" in record["detail"] and not isinstance(
+        record["detail"]["verdict_detail"], list
+    ):
+        raise ValueError("run-metrics record detail.verdict_detail must be a list")
+
+    detail = cast(dict[str, Any], record["detail"])
+    sections = detail.get("guidance_sections")
+    if "guidance_sections" in detail and not (
+        isinstance(sections, dict)
+        and all(
+            isinstance(k, str)
+            and k
+            and isinstance(v, int)
+            and not isinstance(v, bool)
+            and v >= 0
+            for k, v in cast(dict[Any, Any], sections).items()
+        )
+    ):
+        raise ValueError(
+            "run-metrics record detail.guidance_sections must map non-empty "
+            "slugs to non-negative integers"
+        )
 
     tokens = record["tokens"]
     if tokens is not None and not isinstance(tokens, dict):

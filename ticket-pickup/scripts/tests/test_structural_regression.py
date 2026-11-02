@@ -185,3 +185,60 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
     step5 = " ".join(SKILL_MD[start:end].split())  # SKILL.md wraps lines
     assert "not a stopping point" in step5
     assert "Plan lint: <N> finding(s), <M> applied, <U> undecided" in step5
+
+
+def test_skill_md_documents_tokens_block_and_timestamps() -> None:
+    assert "  Tokens:\n" in SKILL_MD
+    assert "Tokens: unavailable (<reason>)" in SKILL_MD
+    assert "--started-at" in SKILL_MD and "--ended-at" in SKILL_MD
+
+
+def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
+    """Ticket #521: Phase 3 must run scope_drift.py after the PR is opened
+    (after the phase3archive run-state block) and before Phase 4, record the
+    count fail-soft, and surface the result in the Phase 6 prompt and the
+    terminal summary."""
+    for needle in (
+        "scope_drift.py",
+        "Scope drift: none",
+        "Scope drift: <N> undeclared file(s): <list>",
+        "Scope drift:    <none | N undeclared file(s) | unavailable>",
+        "Warning: scope drift check failed; continuing.",
+        "Files changed outside the plan:",
+    ):
+        assert needle in SKILL_MD, needle
+    archive = SKILL_MD.index("--phase phase3archive")
+    heading = SKILL_MD.index("### Scope drift check")
+    assert archive < heading < SKILL_MD.index("## Phase 4 —")
+    assert (
+        "record-scope-drift --run-dir"
+        in SKILL_MD[heading : SKILL_MD.index("## Phase 4 —")]
+    )
+    assert (
+        '|| echo "Warning: run_state record-scope-drift failed (continuing)"'
+        in SKILL_MD
+    )
+
+def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
+    """Step 5.0 (#523) must run the deterministic plan_lint.py before the
+    ponytail pass, record the count, and name the skipped-line fallback."""
+    text = " ".join(SKILL_MD.split())
+    line = text.index("Plan lint (structure): <N> finding(s), <M> fixed")
+    assert line < text.index("5. Cheap plan-level over-engineering pass")
+    assert "plan_lint.py" in text
+    assert "record-plan-lint --run-dir" in text
+    assert "Plan lint (structure): skipped" in text
+
+
+def test_phase6_downgrades_unverified_met_rows_and_records_acceptance() -> None:
+    """Ticket #520: a Met row must be re-run by verify_probes.py; without a
+    passing probe it renders `Partial (unverified: ...)`, and the counts land
+    in run.json via record-acceptance (never in phase_state.phase6)."""
+    assert (
+        '"pattern-present" | "pattern-absent" | "file-exists" | "test-passes"'
+        in SKILL_MD
+    )
+    assert "<base_dir>/../../scripts/verify_probes.py" in SKILL_MD
+    assert "Partial (unverified: no probe)" in SKILL_MD
+    assert 'record-acceptance --run-dir ".context/runs/$RUN_ID"' in SKILL_MD
+    assert "PROBES_BEGIN" in SKILL_MD
