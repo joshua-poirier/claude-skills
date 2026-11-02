@@ -92,6 +92,8 @@ def tokens(
         sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
         if not sid:
             return _null("CLAUDE_CODE_SESSION_ID unset")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):  # used in a path, a glob, an rglob
+            return _null("invalid CLAUDE_CODE_SESSION_ID")
         base = (
             pathlib.Path(projects_dir)
             if projects_dir

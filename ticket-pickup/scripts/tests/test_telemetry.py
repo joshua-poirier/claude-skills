@@ -359,6 +359,16 @@ def test_tokens_dedups_by_message_id_and_attributes_by_window(
     }
 
 
+@pytest.mark.parametrize("bad", ["../x", "/abs", "a/b", "*", ".."])
+def test_tokens_rejects_session_id_that_is_not_a_plain_identifier(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", bad)
+    r = tokens(str(tmp_path / "run"))
+    assert r["tokens"] is None
+    assert "invalid CLAUDE_CODE_SESSION_ID" in r["reason"]
+
+
 def test_tokens_without_session_id_returns_null_with_reason(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
