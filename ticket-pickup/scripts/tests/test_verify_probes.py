@@ -101,7 +101,7 @@ def test_test_passes_pass_fail_and_timeout(
     )  # exact-match allowlist: no token regex to trip on '@' or spaces
     monkeypatch.setattr(vp, "_TIMEOUT_S", 1)
     for name, body in (
-        ("test_ok.py", "pass"),
+        ("test_ok.py", "print('== 1 passed in 0.01s ==')"),
         ("test_bad.py", "raise SystemExit(1)"),
         ("test_slow.py", "import time; time.sleep(5)"),
     ):
@@ -133,6 +133,32 @@ def test_test_passes_pass_fail_and_timeout(
         budget_s=0,
     )
     assert over[0]["detail"] == "verification budget exhausted"
+
+
+def test_test_passes_rejects_skipped_and_xfailed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = [sys.executable, "-m", "pytest"]
+    monkeypatch.setattr(vp, "_RUNNERS", {tuple(runner)})
+    (tmp_path / "test_x.py").write_text(
+        "import pytest\n"
+        "def test_ok(): pass\n"
+        "@pytest.mark.skip\n"
+        "def test_skip(): pass\n"
+        "@pytest.mark.xfail\n"
+        "def test_xfail(): assert False\n"
+        "def test_runtime_skip(): pytest.skip('no')\n"
+    )
+
+    def verdict(t: str) -> str:
+        probe = {"class": "test-passes", "test": t, "runner": runner}
+        return _one(tmp_path, **probe)["verdict"]
+
+    assert [
+        verdict(f"test_x.py::{n}")
+        for n in ("test_ok", "test_skip", "test_xfail", "test_runtime_skip")
+    ] == ["pass", "fail", "fail", "fail"]
+    assert verdict("test_x.py") == "fail"  # mixed run: a skip taints the whole id
 
 
 def test_pattern_absent_does_not_pass_on_file_over_1mb(tmp_path: pathlib.Path) -> None:

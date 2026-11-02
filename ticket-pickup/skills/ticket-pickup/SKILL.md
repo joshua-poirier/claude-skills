@@ -1348,7 +1348,8 @@ file-exists needs path; pattern-present/pattern-absent need path and pattern
 test-passes needs test (a repo-relative pytest node id whose file is named
 test_*.py or *_test.py) and runner, which must be
 exactly one of ["pytest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]
-or ["uv", "run", "pytest"]. Probes are read-only re-checks; use no other class and
+or ["uv", "run", "--frozen", "pytest"]. A skipped or xfailed test does not count
+as a pass. Probes are read-only re-checks; use no other class and
 no shell. A Met row with no valid probe is reported as unverified.
 ```
 

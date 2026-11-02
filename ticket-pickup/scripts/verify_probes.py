@@ -23,12 +23,16 @@ _RUNNERS = {
     ("pytest",),
     ("python3", "-m", "pytest"),
     ("python", "-m", "pytest"),
-    ("uv", "run", "pytest"),
+    ("uv", "run", "--frozen", "pytest"),  # --frozen: never rewrite uv.lock
 }
 _TIMEOUT_S = 60  # per test-passes probe
 _PATTERN_TIMEOUT_S = 10  # per regex search
 _BUDGET_S = 90  # whole run, so the controller's 2-minute Bash default is never hit
 _TEST_FILE = re.compile(r"(?:.*/)?(?:test_[^/]*|[^/]*_test)\.py")
+# pytest exits 0 when the selected tests were only skipped/xfailed, so a pass also
+# needs a final summary line reporting passes and nothing that did not really pass.
+_PASSED = re.compile(r"\b\d+ passed\b")
+_NOT_PASSED = re.compile(r"\b(?:failed|skipped|xfailed|xpassed|deselected|errors?)\b")
 # Regex worker exit codes: 0 found, 3 not found, 4 file over 1 MB (not scanned in
 # full, so "not found" would be a false negative); anything else is an error.
 _GREP = (
@@ -53,10 +57,9 @@ def _resolve(root: pathlib.Path, rel: Any) -> pathlib.Path:
 
 def _spawn(
     argv: list[str], root: pathlib.Path, cap: float, deadline: float
-) -> int | str:
-    """Exit code, or a fail detail when the budget or the timeout ran out. The child
-    gets its own process group so a timeout also kills grandchildren (uv, npm, ...);
-    output is discarded because only the exit code is used."""
+) -> tuple[int, str] | str:
+    """(exit code, stdout), or a fail detail when the budget or the timeout ran out.
+    The child gets its own process group so a timeout also kills grandchildren."""
     limit = min(cap, deadline - time.monotonic())
     if limit <= 0:
         return "verification budget exhausted"
@@ -67,17 +70,20 @@ def _spawn(
             shell=False,
             start_new_session=True,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
         )
     except OSError as exc:
         return f"runner could not start: {exc.strerror}"
     try:
-        return proc.wait(timeout=limit)
+        out, _ = proc.communicate(timeout=limit)
+        return proc.returncode, out
     except subprocess.TimeoutExpired:
         with suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
+        proc.communicate()
         return f"timed out after {limit:.0f}s"
 
 
@@ -99,10 +105,17 @@ def _run_test(
         raise ValueError("test id must name a test_*.py or *_test.py file")
     if not _resolve(root, file_part).is_file():  # rejects symlinks and outside paths
         return "fail", "test file not found"
-    code = _spawn([*runner, test], root, _TIMEOUT_S, deadline)
-    if isinstance(code, str):
-        return "fail", code
-    return ("pass" if code == 0 else "fail"), f"exit {code}"
+    res = _spawn([*runner, test], root, _TIMEOUT_S, deadline)
+    if isinstance(res, str):
+        return "fail", res
+    code, out = res
+    lines = out.strip().splitlines()
+    summary = lines[-1].strip(" =") if lines else ""
+    if code != 0:
+        return "fail", f"exit {code}"
+    if not _PASSED.search(summary) or _NOT_PASSED.search(summary):
+        return "fail", f"not a clean pass: {summary or 'no summary'}"
+    return "pass", summary
 
 
 def _check(
@@ -125,14 +138,15 @@ def _check(
         pattern, re.MULTILINE
     )  # re.error is caught by verify(); compiling never backtracks
     # Killable worker: stdlib re has no timeout, so a bad pattern would hang us.
-    code = _spawn(
-        [sys.executable, "-c", _GREP, pattern, str(path)],
+    res = _spawn(
+        [sys.executable, "-I", "-c", _GREP, pattern, str(path)],
         root,
         _PATTERN_TIMEOUT_S,
         deadline,
     )
-    if isinstance(code, str):
-        return "fail", code
+    if isinstance(res, str):
+        return "fail", res
+    code = res[0]
     if code == 4:
         return "fail", "file larger than 1 MB; pattern check not run"
     if code not in (0, 3):
