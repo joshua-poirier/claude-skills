@@ -185,3 +185,9 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
     step5 = " ".join(SKILL_MD[start:end].split())  # SKILL.md wraps lines
     assert "not a stopping point" in step5
     assert "Plan lint: <N> finding(s), <M> applied, <U> undecided" in step5
+
+
+def test_skill_md_documents_tokens_block_and_timestamps() -> None:
+    assert "  Tokens:\n" in SKILL_MD
+    assert "Tokens: unavailable (<reason>)" in SKILL_MD
+    assert "--started-at" in SKILL_MD and "--ended-at" in SKILL_MD
