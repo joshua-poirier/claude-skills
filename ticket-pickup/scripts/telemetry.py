@@ -3,13 +3,22 @@ and reports run totals. The schema stores only identifiers and byte counts,
 never prompt/output text, so credentials and raw ticket/PR content cannot
 appear in the metrics file."""
 
+import datetime
 import json
+import os
 import pathlib
+import re
 from typing import Any
 
 _METRICS_FILENAME = "metrics.jsonl"
 _VALID_STATUSES = {"success", "failure", "timeout"}
 _ARTIFACT_FILENAMES = ("ticket.md", "implementation-plan.md", "self-improvement.md")
+_USAGE_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
 
 
 def record_call(
@@ -21,12 +30,16 @@ def record_call(
     prompt_bytes: int,
     output_bytes: int,
     status: str,
+    started_at: str | None = None,
+    ended_at: str | None = None,
 ) -> dict[str, Any]:
     """Append one sub-agent call record as a JSON line under run_dir/metrics.jsonl.
 
     Callers pass only byte counts, never prompt/output text — this is what
     keeps credentials, raw ticket/PR content, and full prompts structurally
-    out of the metrics file (see output-schema note in the module docstring)."""
+    out of the metrics file (see output-schema note in the module docstring).
+    started_at/ended_at (ISO-8601 with offset) are omitted from the record
+    when not passed; tokens() uses them to window transcript usage."""
     if status not in _VALID_STATUSES:
         raise ValueError(
             f"status must be one of {sorted(_VALID_STATUSES)}, got {status!r}"
@@ -40,11 +53,117 @@ def record_call(
         "output_bytes": output_bytes,
         "status": status,
     }
+    if started_at is not None:
+        record["started_at"] = started_at
+    if ended_at is not None:
+        record["ended_at"] = ended_at
     path = pathlib.Path(run_dir)
     path.mkdir(parents=True, exist_ok=True)
     with (path / _METRICS_FILENAME).open("a") as f:
         f.write(json.dumps(record) + "\n")
     return record
+
+
+def _ts(s: str) -> datetime.datetime:
+    dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    if dt.tzinfo is None:  # naive vs aware datetimes cannot be compared
+        raise ValueError(f"timestamp has no UTC offset: {s!r}")
+    return dt
+
+
+def _null(reason: str) -> dict[str, Any]:
+    return {"tokens": None, "reason": reason}
+
+
+def _zero() -> dict[str, int]:
+    return dict.fromkeys(_USAGE_KEYS, 0)
+
+
+def tokens(
+    run_dir: str, projects_dir: str | None = None, cwd: str | None = None
+) -> dict[str, Any]:
+    """Sum Claude Code transcript usage (main session plus sub-agent files)
+    per record_call window, deduplicated by message.id (first occurrence
+    wins). Overlapping windows (backgrounded dispatches): first matching
+    record wins — ponytail: no proportional split, upgrade only if overlap
+    skews a decision. total = attributed + unattributed. Never raises; any
+    failure is {"tokens": None, "reason": ...}."""
+    try:
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if not sid:
+            return _null("CLAUDE_CODE_SESSION_ID unset")
+        base = (
+            pathlib.Path(projects_dir)
+            if projects_dir
+            else pathlib.Path.home() / ".claude" / "projects"
+        )
+        slug = re.sub(r"[^A-Za-z0-9]", "-", cwd or os.getcwd())
+        main = base / slug / f"{sid}.jsonl"
+        if not main.exists():  # telemetry's cwd may not be the session launch dir
+            main = next(base.glob(f"*/{sid}.jsonl"), main)
+        if not main.exists():
+            return _null(f"transcript not found: {main}")
+        metrics = pathlib.Path(run_dir) / _METRICS_FILENAME
+        rows: list[Any] = []
+        if metrics.exists():
+            for ln in metrics.read_text().splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    rows.append(json.loads(ln))
+                except json.JSONDecodeError:
+                    rows.append(None)  # corrupt line: counted as untimed
+        if not rows:
+            return _null("no metrics.jsonl records")
+        windows: list[tuple[datetime.datetime, datetime.datetime, str, str]] = []
+        for r in rows:
+            try:
+                windows.append(
+                    (_ts(r["started_at"]), _ts(r["ended_at"]), r["phase"], r["purpose"])
+                )
+            except (KeyError, ValueError, TypeError, AttributeError):
+                pass  # untimed/bad record: its usage lands in unattributed
+        out: dict[str, Any] = {
+            "total": _zero(),
+            "by_phase": {},
+            "by_purpose": {},
+            "unattributed": _zero(),
+            "untimed_calls": len(rows) - len(windows),
+        }
+        seen: set[str] = set()
+        for f in [main, *sorted((main.parent / sid).rglob("*.jsonl"))]:
+            with f.open() as fh:
+                for line in fh:
+                    try:
+                        d = json.loads(line)
+                        m: dict[str, Any] = d.get("message") or {}
+                        mid: Any = m.get("id")
+                        if d.get("type") != "assistant" or not mid or mid in seen:
+                            continue
+                        when = _ts(d["timestamp"])
+                        usage: dict[str, Any] = m.get("usage") or {}
+                        counts = [int(usage.get(k) or 0) for k in _USAGE_KEYS]
+                        hit = next((w for w in windows if w[0] <= when <= w[1]), None)
+                    except (KeyError, ValueError, TypeError, AttributeError):
+                        continue  # one bad line never nulls the report
+                    seen.add(mid)
+                    buckets = (
+                        [out["unattributed"]]
+                        if hit is None
+                        else [
+                            out["by_phase"].setdefault(hit[2], _zero()),
+                            out["by_purpose"].setdefault(hit[3], _zero()),
+                        ]
+                    )
+                    for k, n in zip(_USAGE_KEYS, counts, strict=True):
+                        out["total"][k] += n
+                        for b in buckets:
+                            b[k] += n
+        if not any(out["total"].values()):  # no usage found / transcript format changed
+            return _null("no assistant usage records found in transcript")
+        return out
+    except Exception as exc:  # noqa: BLE001 — fail soft, telemetry is never a gate
+        return _null(f"{type(exc).__name__}: {exc}")
 
 
 def summarize(run_dir: str, context_dir: str = ".context") -> dict[str, Any]:
@@ -80,6 +199,7 @@ def summarize(run_dir: str, context_dir: str = ".context") -> dict[str, Any]:
         "call_count": call_count,
         "failure_count": failure_count,
         "working_set_bytes": working_set_bytes,
+        "tokens": tokens(run_dir),
     }
 
 
@@ -98,10 +218,15 @@ def main(argv: list[str] | None = None) -> int:
     p_call.add_argument("--prompt-bytes", required=True, type=int)
     p_call.add_argument("--output-bytes", required=True, type=int)
     p_call.add_argument("--status", required=True)
+    p_call.add_argument("--started-at")
+    p_call.add_argument("--ended-at")
 
     p_summary = sub.add_parser("summarize")
     p_summary.add_argument("--run-dir", required=True)
     p_summary.add_argument("--context-dir", default=".context")
+
+    p_tokens = sub.add_parser("tokens")
+    p_tokens.add_argument("--run-dir", required=True)
 
     args = parser.parse_args(argv)
 
@@ -116,9 +241,13 @@ def main(argv: list[str] | None = None) -> int:
                 args.prompt_bytes,
                 args.output_bytes,
                 args.status,
+                args.started_at,
+                args.ended_at,
             )
-        else:
+        elif args.command == "summarize":
             result = summarize(args.run_dir, args.context_dir)
+        else:
+            result = tokens(args.run_dir)
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors auto_commit.main
         outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
         print(json.dumps(outcome))

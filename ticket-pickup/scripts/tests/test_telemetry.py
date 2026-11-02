@@ -3,8 +3,10 @@ import pathlib
 import subprocess
 import sys
 
-from telemetry import record_call, summarize
+import pytest
+from telemetry import record_call, summarize, tokens
 
+_COUNT_KEYS = ("call_count", "failure_count", "working_set_bytes")
 _ARTIFACT_FILENAMES = ("ticket.md", "implementation-plan.md", "self-improvement.md")
 
 
@@ -61,7 +63,16 @@ def test_record_call_schema_has_no_content_fields(tmp_path: pathlib.Path) -> Non
     satisfied by never having a text-content field to leak into, not by a
     redaction pass. A future field addition must update this test."""
     record = record_call(
-        str(tmp_path / "run"), "phase1", "ticket-read", "haiku", 1.0, 10, 10, "success"
+        str(tmp_path / "run"),
+        "phase1",
+        "ticket-read",
+        "haiku",
+        1.0,
+        10,
+        10,
+        "success",
+        started_at="2026-01-01T00:00:00Z",
+        ended_at="2026-01-01T00:00:01Z",
     )
     assert set(record.keys()) == {
         "phase",
@@ -71,19 +82,23 @@ def test_record_call_schema_has_no_content_fields(tmp_path: pathlib.Path) -> Non
         "prompt_bytes",
         "output_bytes",
         "status",
+        "started_at",
+        "ended_at",
     }
 
 
 def test_summarize_counts_calls_and_sums_artifact_sizes_on_disk(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     run_dir = tmp_path / "run"
     context_dir = tmp_path / "context"
     context_dir.mkdir()
     record_call(str(run_dir), "phase1", "ticket-read", "haiku", 1.0, 10, 10, "success")
     record_call(str(run_dir), "phase3", "archive", "haiku", 2.0, 20, 20, "failure")
     (context_dir / "ticket.md").write_text("x" * 100)
-    assert summarize(str(run_dir), str(context_dir)) == {
+    r = summarize(str(run_dir), str(context_dir))
+    assert {k: r[k] for k in _COUNT_KEYS} == {
         "call_count": 2,
         "failure_count": 1,
         "working_set_bytes": 100,
@@ -91,14 +106,14 @@ def test_summarize_counts_calls_and_sums_artifact_sizes_on_disk(
 
 
 def test_summarize_missing_run_dir_and_context_dir_returns_zeroes(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The missing/failed-call case: a run that never recorded anything (e.g.
     telemetry was unavailable for the whole run) must not raise — the
     terminal summary always has a number to print."""
-    assert summarize(
-        str(tmp_path / "never-created"), str(tmp_path / "never-created-ctx")
-    ) == {
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    r = summarize(str(tmp_path / "never-created"), str(tmp_path / "never-created-ctx"))
+    assert {k: r[k] for k in _COUNT_KEYS} == {
         "call_count": 0,
         "failure_count": 0,
         "working_set_bytes": 0,
@@ -218,11 +233,307 @@ def test_cli_record_call_invalid_status_fails_soft(tmp_path: pathlib.Path) -> No
     assert "error" in outcome
 
 
-def test_cli_summarize_on_missing_run_dir(tmp_path: pathlib.Path) -> None:
+def test_cli_summarize_on_missing_run_dir(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     result = _run_cli(tmp_path, ["summarize", "--run-dir", "never-created"])
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout) == {
+    out = json.loads(result.stdout)
+    assert {k: out[k] for k in _COUNT_KEYS} == {
         "call_count": 0,
         "failure_count": 0,
         "working_set_bytes": 0,
     }
+
+
+_ZERO = {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+}
+
+
+def _assistant(ts: str, mid: str, **usage: int) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": ts,
+            "message": {"id": mid, "usage": {**_ZERO, **usage}},
+        }
+    )
+
+
+def _setup_transcripts(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[pathlib.Path, pathlib.Path]:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid")
+    projects = tmp_path / "projects"
+    slug_dir = projects / "-work-repo"
+    (slug_dir / "sid" / "subagents").mkdir(parents=True)
+    (slug_dir / "sid.jsonl").write_text(
+        "\n".join(
+            [
+                _assistant(
+                    "2026-01-01T00:00:01.000Z", "a", input_tokens=10, output_tokens=1
+                ),
+                # duplicate message.id: counted once
+                _assistant(
+                    "2026-01-01T00:00:01.500Z", "a", input_tokens=10, output_tokens=1
+                ),
+                _assistant(
+                    "2026-01-01T00:00:12.000Z",
+                    "b",
+                    output_tokens=5,
+                    cache_read_input_tokens=7,
+                ),
+                # outside every window
+                _assistant("2026-01-01T00:01:00.000Z", "c", input_tokens=100),
+                json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:01.000Z"}),
+            ]
+        )
+    )
+    (slug_dir / "sid" / "subagents" / "agent-x.jsonl").write_text(
+        _assistant("2026-01-01T00:00:02.000Z", "d", cache_creation_input_tokens=3)
+    )
+    run_dir = tmp_path / "run"
+    record_call(
+        str(run_dir),
+        "phase4",
+        "adversarial-review-shim",
+        "haiku",
+        5.0,
+        1,
+        1,
+        "success",
+        started_at="2026-01-01T00:00:00Z",
+        ended_at="2026-01-01T00:00:05Z",
+    )
+    record_call(
+        str(run_dir),
+        "phase5",
+        "loop-review",
+        "sonnet",
+        5.0,
+        1,
+        1,
+        "success",
+        started_at="2026-01-01T00:00:10Z",
+        ended_at="2026-01-01T00:00:15Z",
+    )
+    return projects, run_dir
+
+
+def test_tokens_dedups_by_message_id_and_attributes_by_window(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["by_phase"]["phase4"] == {
+        **_ZERO,
+        "input_tokens": 10,
+        "output_tokens": 1,
+        "cache_creation_input_tokens": 3,
+    }
+    assert r["by_phase"]["phase5"] == {
+        **_ZERO,
+        "output_tokens": 5,
+        "cache_read_input_tokens": 7,
+    }
+    assert r["by_purpose"]["loop-review"] == r["by_phase"]["phase5"]
+    assert r["unattributed"] == {**_ZERO, "input_tokens": 100}
+    assert r["total"] == {
+        "input_tokens": 110,
+        "output_tokens": 6,
+        "cache_creation_input_tokens": 3,
+        "cache_read_input_tokens": 7,
+    }
+
+
+def test_tokens_without_session_id_returns_null_with_reason(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    r = tokens(str(tmp_path / "run"))
+    assert r["tokens"] is None
+    assert "CLAUDE_CODE_SESSION_ID" in r["reason"]
+
+
+def test_tokens_missing_transcript_returns_null(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    r = tokens(str(run_dir), projects_dir=str(tmp_path / "nope"), cwd="/work/repo")
+    assert r["tokens"] is None
+    assert "transcript not found" in r["reason"]
+
+
+def test_tokens_finds_transcript_by_session_id_when_cwd_slug_differs(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/somewhere/else")
+    assert r["total"]["input_tokens"] == 110
+
+
+def test_tokens_untimed_or_bad_timestamp_records_fall_into_unattributed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    # old-style record without timestamps, and one with unparseable values
+    record_call(str(run_dir), "phase6", "x", "sonnet", 1.0, 1, 1, "success")
+    record_call(
+        str(run_dir),
+        "phase7",
+        "y",
+        "sonnet",
+        1.0,
+        1,
+        1,
+        "success",
+        started_at="garbage",
+        ended_at="x",
+    )
+    # naive (offset-less) window and a corrupt trailing line are also untimed
+    record_call(
+        str(run_dir),
+        "phase8",
+        "z",
+        "sonnet",
+        1.0,
+        1,
+        1,
+        "success",
+        started_at="2026-01-01T00:00:00",
+        ended_at="2026-01-01T00:00:05",
+    )
+    with (run_dir / "metrics.jsonl").open("a") as fh:
+        fh.write('{"status": "fail')
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["untimed_calls"] == 4
+    assert "phase6" not in r["by_phase"]
+    assert "phase7" not in r["by_phase"]
+    assert r["total"]["input_tokens"] == 110
+
+
+def test_tokens_skips_malformed_lines_but_keeps_the_rest(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    main = projects / "-work-repo" / "sid.jsonl"
+    no_ts = json.dumps(
+        {"type": "assistant", "message": {"id": "e", "usage": {"input_tokens": 1}}}
+    )
+    bad_usage = json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {"id": "f", "usage": "oops"},
+        }
+    )
+    main.write_text(main.read_text() + "\n" + no_ts + "\n" + bad_usage + "\nnot json")
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["total"]["input_tokens"] == 110
+
+
+def test_tokens_unrecognised_usage_shape_returns_null(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    (projects / "-work-repo" / "sid" / "subagents" / "agent-x.jsonl").unlink()
+    renamed = json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {"id": "a", "usage": {"in": 5}},
+        }
+    )
+    (projects / "-work-repo" / "sid.jsonl").write_text(renamed)
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["tokens"] is None
+
+
+def test_summarize_handles_mixed_old_and_new_records(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    run_dir = tmp_path / "run"
+    record_call(str(run_dir), "phase1", "a", "haiku", 1.0, 1, 1, "success")
+    record_call(
+        str(run_dir),
+        "phase4",
+        "b",
+        "haiku",
+        1.0,
+        1,
+        1,
+        "failure",
+        started_at="2026-01-01T00:00:00Z",
+        ended_at="2026-01-01T00:00:01Z",
+    )
+    r = summarize(str(run_dir), str(tmp_path / "ctx"))
+    assert (r["call_count"], r["failure_count"]) == (2, 1)
+    assert r["tokens"]["tokens"] is None
+
+
+def test_cli_record_call_writes_started_at_and_ended_at(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(
+        tmp_path,
+        [
+            "record-call",
+            *("--run-dir", "run", "--phase", "phase1", "--purpose", "x"),
+            *("--model", "haiku", "--elapsed-s", "1"),
+            *("--prompt-bytes", "1", "--output-bytes", "1", "--status", "success"),
+            *("--started-at", "2026-01-01T00:00:00Z"),
+            *("--ended-at", "2026-01-01T00:00:01Z"),
+        ],
+    )
+    rec = json.loads(result.stdout)
+    assert result.returncode == 0
+    assert (rec["started_at"], rec["ended_at"]) == (
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:00:01Z",
+    )
+
+
+def test_cli_tokens_prints_one_json_line_with_the_four_keys(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Path.home() -> tmp_path; the session-id glob finds the transcript
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid")
+    d = tmp_path / ".claude" / "projects" / "-any"
+    d.mkdir(parents=True)
+    (d / "sid.jsonl").write_text(
+        _assistant("2026-01-01T00:00:01.000Z", "a", input_tokens=1)
+    )
+    record_call(
+        str(tmp_path / "run"),
+        "phase4",
+        "x",
+        "haiku",
+        1.0,
+        1,
+        1,
+        "success",
+        started_at="2026-01-01T00:00:00Z",
+        ended_at="2026-01-01T00:00:05Z",
+    )
+    result = _run_cli(tmp_path, ["tokens", "--run-dir", "run"])
+    out = json.loads(result.stdout)
+    assert result.returncode == 0
+    assert len(result.stdout.splitlines()) == 1
+    assert {"total", "by_phase", "by_purpose", "unattributed"} <= out.keys()
+    assert out["by_phase"]["phase4"]["input_tokens"] == 1
+
+
+def test_cli_tokens_without_session_id_prints_null_with_reason(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    out = json.loads(_run_cli(tmp_path, ["tokens", "--run-dir", "run"]).stdout)
+    assert out["tokens"] is None
+    assert "CLAUDE_CODE_SESSION_ID" in out["reason"]
