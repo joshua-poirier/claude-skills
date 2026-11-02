@@ -83,10 +83,11 @@ def tokens(
     run_dir: str, projects_dir: str | None = None, cwd: str | None = None
 ) -> dict[str, Any]:
     """Sum Claude Code transcript usage (main session plus sub-agent files)
-    per record_call window, deduplicated by message.id (first occurrence
-    wins). Overlapping windows (backgrounded dispatches): first matching
-    record wins — ponytail: no proportional split, upgrade only if overlap
-    skews a decision. total = attributed + unattributed. Records before the
+    per record_call window, deduplicated by message.id (per-counter max
+    across the id's records, attributed by its earliest timestamp).
+    Overlapping windows (backgrounded dispatches): first matching record wins
+    — ponytail: no proportional split, upgrade only if overlap skews a
+    decision. total = attributed + unattributed. Records before the
     run's start (the UTC timestamp prefix of the run dir name, i.e. RUN_ID)
     are skipped, so earlier activity in the same session — e.g. a prior
     /epic-pickup node — is not billed to this run; no bound when the name
@@ -142,7 +143,11 @@ def tokens(
             "unattributed": _zero(),
             "untimed_calls": len(rows) - len(windows),
         }
-        seen: set[str] = set()
+        # message.id -> (earliest timestamp, per-counter max). A streamed
+        # response is written once per content block under one id, and only
+        # the later records carry the full output_tokens — first-wins dedup
+        # undercounts output by ~half on real transcripts.
+        by_id: dict[Any, tuple[datetime.datetime, list[int]]] = {}
         for f in [main, *sorted((main.parent / sid).rglob("*.jsonl"))]:
             with f.open(encoding="utf-8", errors="replace") as fh:
                 for line in fh:
@@ -150,29 +155,36 @@ def tokens(
                         d = json.loads(line)
                         m: dict[str, Any] = d.get("message") or {}
                         mid: Any = m.get("id")
-                        if d.get("type") != "assistant" or not mid or mid in seen:
+                        if d.get("type") != "assistant" or not mid:
                             continue
                         when = _ts(d["timestamp"])
-                        if run_start is not None and when < run_start:
-                            continue  # earlier session activity, not this run
                         usage: dict[str, Any] = m.get("usage") or {}
                         counts = [int(usage.get(k) or 0) for k in _USAGE_KEYS]
-                        hit = next((w for w in windows if w[0] <= when <= w[1]), None)
+                        prev = by_id.get(mid)
                     except (KeyError, ValueError, TypeError, AttributeError):
                         continue  # one bad line never nulls the report
-                    seen.add(mid)
-                    buckets = (
-                        [out["unattributed"]]
-                        if hit is None
-                        else [
-                            out["by_phase"].setdefault(hit[2], _zero()),
-                            out["by_purpose"].setdefault(hit[3], _zero()),
+                    if prev is not None:
+                        when = min(when, prev[0])
+                        counts = [
+                            max(a, b) for a, b in zip(prev[1], counts, strict=True)
                         ]
-                    )
-                    for k, n in zip(_USAGE_KEYS, counts, strict=True):
-                        out["total"][k] += n
-                        for b in buckets:
-                            b[k] += n
+                    by_id[mid] = (when, counts)
+        for when, counts in by_id.values():
+            if run_start is not None and when < run_start:
+                continue  # earlier session activity, not this run
+            hit = next((w for w in windows if w[0] <= when <= w[1]), None)
+            buckets = (
+                [out["unattributed"]]
+                if hit is None
+                else [
+                    out["by_phase"].setdefault(hit[2], _zero()),
+                    out["by_purpose"].setdefault(hit[3], _zero()),
+                ]
+            )
+            for k, n in zip(_USAGE_KEYS, counts, strict=True):
+                out["total"][k] += n
+                for b in buckets:
+                    b[k] += n
         if not any(out["total"].values()):  # no usage found / transcript format changed
             return _null("no assistant usage records found in transcript")
         return out

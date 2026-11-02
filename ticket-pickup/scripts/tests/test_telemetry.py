@@ -359,6 +359,26 @@ def test_tokens_dedups_by_message_id_and_attributes_by_window(
     }
 
 
+def test_tokens_streamed_duplicate_takes_max_usage_at_earliest_timestamp(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # one streamed response: early record has partial output_tokens, the later
+    # one (inside phase5's window) has the full count
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    main = projects / "-work-repo" / "sid.jsonl"
+    main.write_text(
+        main.read_text()
+        + "\n"
+        + _assistant("2026-01-01T00:00:03.000Z", "e", output_tokens=2)
+        + "\n"
+        + _assistant("2026-01-01T00:00:11.000Z", "e", output_tokens=50)
+    )
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["by_phase"]["phase4"]["output_tokens"] == 51
+    assert r["by_phase"]["phase5"]["output_tokens"] == 5
+    assert r["total"]["output_tokens"] == 56
+
+
 def test_tokens_skips_session_records_before_the_run_start(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
