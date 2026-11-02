@@ -159,7 +159,12 @@ def tokens(
                             continue
                         when = _ts(d["timestamp"])
                         usage: dict[str, Any] = m.get("usage") or {}
-                        counts = [int(usage.get(k) or 0) for k in _USAGE_KEYS]
+                        # top-level usage omits server-side advisor calls; the
+                        # iterations list (when present) covers them too
+                        its: list[Any] = usage.get("iterations") or [usage]
+                        counts = [
+                            sum(int(i.get(k) or 0) for i in its) for k in _USAGE_KEYS
+                        ]
                         prev = by_id.get(mid)
                     except (KeyError, ValueError, TypeError, AttributeError):
                         continue  # one bad line never nulls the report

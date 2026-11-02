@@ -379,6 +379,34 @@ def test_tokens_streamed_duplicate_takes_max_usage_at_earliest_timestamp(
     assert r["total"]["output_tokens"] == 56
 
 
+def test_tokens_sums_usage_iterations_to_include_advisor_calls(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # top-level usage covers only the "message" iterations, not advisor_message
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    main = projects / "-work-repo" / "sid.jsonl"
+    rec = {
+        "type": "assistant",
+        "timestamp": "2026-01-01T00:00:13.000Z",
+        "message": {
+            "id": "adv",
+            "usage": {
+                **_ZERO,
+                "input_tokens": 3,
+                "iterations": [
+                    {"type": "message", "input_tokens": 2},
+                    {"type": "advisor_message", "input_tokens": 400},
+                    {"type": "message", "input_tokens": 1},
+                ],
+            },
+        },
+    }
+    main.write_text(main.read_text() + "\n" + json.dumps(rec))
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["by_phase"]["phase5"]["input_tokens"] == 403
+    assert r["total"]["input_tokens"] == 513
+
+
 def test_tokens_skips_session_records_before_the_run_start(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -261,7 +261,8 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
 ```
 
 `--started-at`/`--ended-at` are ISO-8601 UTC timestamps; `tokens` attributes
-each transcript usage record to the first call whose window contains its
+each transcript usage record (summed over `usage.iterations` when present,
+so server-side advisor calls are included) to the first call whose window contains its
 timestamp; overlapping (backgrounded) windows are first-match-wins, so
 phase 6's `by_purpose` split is approximate (`by_phase` is unaffected).
 Failure and timeout paths still capture `END_AT` and pass both
