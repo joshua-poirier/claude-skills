@@ -86,8 +86,12 @@ def tokens(
     per record_call window, deduplicated by message.id (first occurrence
     wins). Overlapping windows (backgrounded dispatches): first matching
     record wins — ponytail: no proportional split, upgrade only if overlap
-    skews a decision. total = attributed + unattributed. Never raises; any
-    failure is {"tokens": None, "reason": ...}."""
+    skews a decision. total = attributed + unattributed. Records before the
+    run's start (the UTC timestamp prefix of the run dir name, i.e. RUN_ID)
+    are skipped, so earlier activity in the same session — e.g. a prior
+    /epic-pickup node — is not billed to this run; no bound when the name
+    has no such prefix. Never raises; any failure is
+    {"tokens": None, "reason": ...}."""
     try:
         sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
         if not sid:
@@ -125,6 +129,12 @@ def tokens(
                 )
             except (KeyError, ValueError, TypeError, AttributeError):
                 pass  # untimed/bad record: its usage lands in unattributed
+        try:
+            run_start: datetime.datetime | None = datetime.datetime.strptime(
+                pathlib.Path(run_dir).name[:16], "%Y%m%dT%H%M%SZ"
+            ).replace(tzinfo=datetime.UTC)
+        except ValueError:
+            run_start = None
         out: dict[str, Any] = {
             "total": _zero(),
             "by_phase": {},
@@ -143,6 +153,8 @@ def tokens(
                         if d.get("type") != "assistant" or not mid or mid in seen:
                             continue
                         when = _ts(d["timestamp"])
+                        if run_start is not None and when < run_start:
+                            continue  # earlier session activity, not this run
                         usage: dict[str, Any] = m.get("usage") or {}
                         counts = [int(usage.get(k) or 0) for k in _USAGE_KEYS]
                         hit = next((w for w in windows if w[0] <= when <= w[1]), None)

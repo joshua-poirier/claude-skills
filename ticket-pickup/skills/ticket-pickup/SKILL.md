@@ -263,9 +263,13 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
 `--started-at`/`--ended-at` are ISO-8601 UTC timestamps; `tokens` attributes
 each transcript usage record to the first call whose window contains its
 timestamp; overlapping (backgrounded) windows are first-match-wins, so
-phase 6's `by_purpose` split is approximate (`by_phase` is unaffected). Failure and timeout paths still capture `END_AT` and pass both
+phase 6's `by_purpose` split is approximate (`by_phase` is unaffected).
+Failure and timeout paths still capture `END_AT` and pass both
 flags — a record without them is counted in `untimed_calls` and its usage is
-reported as `unattributed`. `summarize` and `tokens` locate the session
+reported as `unattributed`. Transcript records timestamped before the run
+start (the UTC prefix of `RUN_ID`) are excluded from every bucket, so
+`total` and `unattributed` cover only this run, not earlier work in the same
+session such as a prior `/epic-pickup` node. `summarize` and `tokens` locate the session
 transcript through `CLAUDE_CODE_SESSION_ID`, so no cwd handling is needed.
 
 Every `record-call` invocation in Phases 4, 5, and 6 below follows

@@ -359,6 +359,28 @@ def test_tokens_dedups_by_message_id_and_attributes_by_window(
     }
 
 
+def test_tokens_skips_session_records_before_the_run_start(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a prior /epic-pickup node in the same session must not count toward this run
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    main = projects / "-work-repo" / "sid.jsonl"
+    main.write_text(
+        _assistant("2025-12-31T23:59:59.000Z", "prior", input_tokens=1000)
+        + "\n"
+        + main.read_text()
+    )
+    run_id_dir = tmp_path / "20260101T000000Z-ticket-518-123"
+    run_dir.rename(run_id_dir)
+    r = tokens(str(run_id_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["total"]["input_tokens"] == 110
+    assert r["unattributed"] == {**_ZERO, "input_tokens": 100}
+    # a run dir without a RUN_ID timestamp prefix applies no lower bound
+    run_id_dir.rename(run_dir)
+    r = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert r["total"]["input_tokens"] == 1110
+
+
 @pytest.mark.parametrize("bad", ["../x", "/abs", "a/b", "*", ".."])
 def test_tokens_rejects_session_id_that_is_not_a_plain_identifier(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, bad: str
