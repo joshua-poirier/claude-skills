@@ -858,6 +858,14 @@ python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
   || echo "Warning: run_state update-phase failed (continuing)"
 ```
 
+**Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
+
+**Progress signal:**
+```
+Implementation complete. PR opened.
+Plan archived to issue #<ticket>.
+```
+
 ### Scope drift check [mechanical, after the PR is opened]
 
 Nothing else checks that the implementation stayed inside the files the plan
@@ -901,14 +909,6 @@ acceptance agent judges what counts as scope creep. A resumed run (Phases 1-4
 skipped) holds no `undeclared` list, so treat it as unavailable there too. A
 `run.json` with no `scope_drift` key therefore means the check was unavailable
 or the run predates it.
-
-**Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
-
-**Progress signal:**
-```
-Implementation complete. PR opened.
-Plan archived to issue #<ticket>.
-```
 
 ---
 
