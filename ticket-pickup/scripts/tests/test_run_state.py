@@ -9,6 +9,8 @@ from run_state import (
     SCHEMA_VERSION,
     find_resumable_run,
     init_run,
+    main,
+    record_acceptance,
     record_artifact_hash,
     record_loop_decision,
     record_plan_lint,
@@ -804,3 +806,29 @@ def test_cli_record_plan_lint_missing_run_json_fails_without_creating_it(
     assert result.returncode != 0
     assert json.loads(result.stdout)["status"] == "failed"
     assert not (tmp_path / "run" / "run.json").exists()
+
+
+def test_record_acceptance_keeps_phase6(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 520, None, _BASE_SHA)
+    update_phase(str(run_dir), "phase6", "success")
+    argv = [
+        "record-acceptance",
+        "--run-dir",
+        str(run_dir),
+        "--met",
+        "3",
+        "--verified-met",
+        "2",
+    ]
+    assert main(argv) == 0
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["acceptance"] == {"met": 3, "verified_met": 2}
+    assert record["phase_state"]["phase6"] == "success"
+
+
+def test_record_acceptance_rejects_verified_above_met(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 520, None, _BASE_SHA)
+    with pytest.raises(ValueError, match="verified_met"):
+        record_acceptance(str(run_dir), met=1, verified_met=2)
