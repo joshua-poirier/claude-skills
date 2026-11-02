@@ -1345,7 +1345,8 @@ then a line containing only PROBES_END. Each object looks like:
 {"criterion": "<text>", "class": "pattern-present" | "pattern-absent" | "file-exists" | "test-passes", "path": "<repo-relative>", "pattern": "<regex>", "test": "<single test id>", "runner": ["<cmd>", "<arg>"]}
 file-exists needs path; pattern-present/pattern-absent need path and pattern
 (matched per line, so ^ and $ anchor at line boundaries);
-test-passes needs test (a repo-relative pytest node id) and runner, which must be
+test-passes needs test (a repo-relative pytest node id whose file is named
+test_*.py or *_test.py) and runner, which must be
 exactly one of ["pytest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]
 or ["uv", "run", "pytest"]. Probes are read-only re-checks; use no other class and
 no shell. A Met row with no valid probe is reported as unverified.

@@ -28,10 +28,13 @@ _RUNNERS = {
 _TIMEOUT_S = 60  # per test-passes probe
 _PATTERN_TIMEOUT_S = 10  # per regex search
 _BUDGET_S = 90  # whole run, so the controller's 2-minute Bash default is never hit
-# Regex worker exit codes: 0 found, 3 not found, anything else is an error.
+_TEST_FILE = re.compile(r"(?:.*/)?(?:test_[^/]*|[^/]*_test)\.py")
+# Regex worker exit codes: 0 found, 3 not found, 4 file over 1 MB (not scanned in
+# full, so "not found" would be a false negative); anything else is an error.
 _GREP = (
     "import re,sys;"
-    "t=open(sys.argv[2],encoding='utf-8',errors='replace').read(1_000_000);"
+    "t=open(sys.argv[2],encoding='utf-8',errors='replace').read(1_000_001);"
+    "len(t)>1_000_000 and sys.exit(4);"
     "sys.exit(0 if re.search(sys.argv[1],t,re.M) else 3)"
 )
 
@@ -91,6 +94,11 @@ def _run_test(
         raise ValueError("bad test id")
     if not isinstance(runner, list) or tuple(map(str, runner)) not in _RUNNERS:
         raise ValueError("runner missing or not allowed")
+    file_part = test.split("::")[0]
+    if not _TEST_FILE.fullmatch(file_part):
+        raise ValueError("test id must name a test_*.py or *_test.py file")
+    if not _resolve(root, file_part).is_file():  # rejects symlinks and outside paths
+        return "fail", "test file not found"
     code = _spawn([*runner, test], root, _TIMEOUT_S, deadline)
     if isinstance(code, str):
         return "fail", code
@@ -125,6 +133,8 @@ def _check(
     )
     if isinstance(code, str):
         return "fail", code
+    if code == 4:
+        return "fail", "file larger than 1 MB; pattern check not run"
     if code not in (0, 3):
         return "fail", "pattern check errored"
     found = code == 0

@@ -65,6 +65,8 @@ def test_patterns_are_line_anchored_and_bounded(
 def test_invalid_probes_return_verdicts(tmp_path: pathlib.Path) -> None:
     (tmp_path / "a.txt").write_text("hello")
     os.symlink(tmp_path / "a.txt", tmp_path / "link.txt")
+    (tmp_path / "test_real.py").write_text("")
+    os.symlink(tmp_path / "test_real.py", tmp_path / "test_link.py")
     cases = [
         {"class": "file-exists", "path": "../a.txt"},
         {"class": "file-exists", "path": "/etc/hosts"},
@@ -72,18 +74,20 @@ def test_invalid_probes_return_verdicts(tmp_path: pathlib.Path) -> None:
         {"class": "pattern-present", "path": "a.txt", "pattern": "("},
         {"class": "shell", "path": "a.txt"},
         {"class": "test-passes", "test": "-x", "runner": ["pytest"]},
-        {"class": "test-passes", "test": "t.py", "runner": ["curl"]},
-        {"class": "test-passes", "test": "t.py"},
-        {"class": "test-passes", "test": "t.py", "runner": ["npx", "-y", "evil"]},
+        {"class": "test-passes", "test": "test_t.py", "runner": ["curl"]},
+        {"class": "test-passes", "test": "test_t.py"},
+        {"class": "test-passes", "test": "test_t.py", "runner": ["npx", "-y", "evil"]},
         {
             "class": "test-passes",
-            "test": "t.py",
+            "test": "test_t.py",
             "runner": ["python3", "-m", "pip", "install", "x"],
         },
-        {"class": "test-passes", "test": "t.py", "runner": ["./pytest"]},
+        {"class": "test-passes", "test": "test_t.py", "runner": ["./pytest"]},
         {"class": "test-passes", "test": "/tmp/x.py", "runner": ["pytest"]},
         {"class": "test-passes", "test": "../x.py", "runner": ["pytest"]},
         {"class": "test-passes", "test": "t.py\n", "runner": ["pytest"]},
+        {"class": "test-passes", "test": "setup.py", "runner": ["pytest"]},
+        {"class": "test-passes", "test": "test_link.py", "runner": ["pytest"]},
     ]
     assert [_one(tmp_path, **c)["verdict"] for c in cases] == ["invalid"] * len(cases)
     assert vp.verify(["not-a-dict"], str(tmp_path))[0]["verdict"] == "invalid"
@@ -97,9 +101,9 @@ def test_test_passes_pass_fail_and_timeout(
     )  # exact-match allowlist: no token regex to trip on '@' or spaces
     monkeypatch.setattr(vp, "_TIMEOUT_S", 1)
     for name, body in (
-        ("ok.py", "pass"),
-        ("bad.py", "raise SystemExit(1)"),
-        ("slow.py", "import time; time.sleep(5)"),
+        ("test_ok.py", "pass"),
+        ("test_bad.py", "raise SystemExit(1)"),
+        ("test_slow.py", "import time; time.sleep(5)"),
     ):
         (tmp_path / name).write_text(body)
 
@@ -108,18 +112,20 @@ def test_test_passes_pass_fail_and_timeout(
             tmp_path, **{"class": "test-passes", "test": t, "runner": [sys.executable]}
         )
 
-    assert [run(t)["verdict"] for t in ("ok.py", "bad.py", "slow.py")] == [
+    assert [
+        run(t)["verdict"] for t in ("test_ok.py", "test_bad.py", "test_slow.py")
+    ] == [
         "pass",
         "fail",
         "fail",
     ]
-    assert "timed out" in run("slow.py")["detail"]
+    assert "timed out" in run("test_slow.py")["detail"]
     over = vp.verify(
         [
             {
                 "criterion": "c",
                 "class": "test-passes",
-                "test": "ok.py",
+                "test": "test_ok.py",
                 "runner": [sys.executable],
             }
         ],
@@ -127,6 +133,13 @@ def test_test_passes_pass_fail_and_timeout(
         budget_s=0,
     )
     assert over[0]["detail"] == "verification budget exhausted"
+
+
+def test_pattern_absent_does_not_pass_on_file_over_1mb(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "big.txt").write_text("x" * 1_000_001 + "needle")
+    for cls in ("pattern-absent", "pattern-present"):
+        r = _one(tmp_path, **{"class": cls, "path": "big.txt", "pattern": "needle"})
+        assert (r["verdict"], "1 MB" in r["detail"]) == ("fail", True)
 
 
 def test_aggregate_rows() -> None:
