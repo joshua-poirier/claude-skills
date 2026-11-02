@@ -201,6 +201,7 @@ Two files under `.adversarial-plan-review/` track mutable run state. Both are ma
   "max_rounds": "integer — round cap for this run",
   "reviewers": "array of strings — reviewer names active for this run (e.g. [\"completeness\", \"risk\"])",
   "allow_large": "boolean — true if --allow-large was passed",
+  "skip_below": "integer | null — value of --skip-below, null if not passed",
   "models_resolved": {
     "estimator": "haiku",
     "triage": "haiku",
@@ -243,15 +244,17 @@ plugin.
   "ts": "2026-06-04T14:35:10Z",
   "plugin": "adversarial-plan-review",
   "mode": "apply | dry-run",
-  "outcome": "revised | no-findings | dry-run | decompose-required | integrity-violation",
+  "outcome": "revised | no-findings | dry-run | decompose-required | integrity-violation | skipped-small",
   "tokens": null,
   "detail": {
     "gate": {
       "estimated_loc_total": 340,
       "threshold": 300,
       "allow_large": false,
+      "skip_below": null,
       "gated": true,
       "overridden": false,
+      "skipped": false,
       "estimator_failed": false
     },
     "plan_path": "/abs/plan.md",
@@ -312,10 +315,11 @@ plugin.
 - `outcome` mapping: `revised` = Phase 4 completed; `no-findings` =
   empty-findings guard; `dry-run` = `--dry-run` exit after Phase 3;
   `decompose-required` = Step 6 gate halted the run before Phase 1;
+  `skipped-small` = Step 6 skip (`--skip-below`) halted the run before Phase 1;
   `integrity-violation` = a Working-tree integrity guard trip at any of the
   five dispatch sites (claude-skills#422).
-- Emitted at all five terminal exits (empty-findings, dry-run, post-Phase-4,
-  gate-halted, integrity-violation), exactly once per run.
+- Emitted at all six terminal exits (empty-findings, dry-run, post-Phase-4,
+  gate-halted, skipped-small, integrity-violation), exactly once per run.
 - `detail.gate` is present on **every** outcome (including
   `decompose-required`), not only when gated — it always records what Step 6
   decided. Exception: `integrity-violation` fired at the Step 6 estimator
@@ -331,6 +335,9 @@ plugin.
   Phases 1-4 never ran), `reviewers_configured` is still the configured list
   from `run.json`, `skipped_reviewers` = `[]`, `triage_findings` = `0`,
   `issue_counts.total` = `0` (all severities `0`), `verdicts` = `null`.
+- On `skipped-small`, `agent_dispatches` = 1, `triage_findings` = `0`,
+  `issue_counts.total` = `0`, `verdicts` = `null` (same shape as
+  `decompose-required`).
 - `models_resolution_source` distinguishes a successful config-driven
   resolution (which may still carry per-key fallback warnings in
   `config_warnings`) from a total `resolve_model.py` failure — both otherwise

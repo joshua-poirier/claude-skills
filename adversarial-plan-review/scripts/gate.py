@@ -31,3 +31,23 @@ def evaluate_gate(
         "gated": would_gate and not allow_large,
         "overridden": would_gate and allow_large,
     }
+
+
+def evaluate_skip(
+    *,
+    estimated_loc: int | None,
+    skip_below: int | None,
+    gated: bool,
+    allow_large: bool,
+) -> bool:
+    """Decide whether Step 6 skips the review as `skipped-small`.
+
+    Fails toward reviewing: no usable estimate (None on estimator failure, or
+    <= 0 for a degenerate result), a gated plan, an explicit --allow-large, or
+    no --skip-below all mean "do not skip".
+    """
+    if gated or allow_large or skip_below is None:
+        return False
+    if estimated_loc is None or estimated_loc <= 0:
+        return False
+    return estimated_loc < skip_below

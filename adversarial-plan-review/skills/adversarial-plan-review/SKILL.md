@@ -22,10 +22,13 @@ Full orchestrator for adversarial plan review. Owns all four phases: triage, par
 | `--dry-run` | optional flag | Stop after Phase 3 (no plan edits, no file writes by reviser) |
 | `--reviewers <list>` | optional | Comma-separated subset of Phase 2 reviewers to run (e.g. `completeness,risk`) |
 | `--allow-large` | optional flag | Bypass the Step 6 size gate; still estimate and record `overridden: true` when the plan would otherwise have gated |
+| `--skip-below <loc>` | optional | Positive integer. If the Step 6 estimate is below `<loc>` LOC (estimator succeeded, plan not gated, `--allow-large` not passed), stop before Phase 1 with outcome `skipped-small` |
 
 Valid `--reviewers` values: `completeness`, `feasibility`, `alternatives`, `scope`, `risk`.
 
 If `--reviewers` is omitted, all five Phase 2 reviewers run.
+
+`--skip-below` must match `^[1-9][0-9]*$` (so `060` and `+60` are rejected, and the stored value is always a valid JSON integer); otherwise fail immediately with `Error: --skip-below must be a positive integer (e.g. --skip-below 60).` and do not continue.
 
 ---
 
@@ -42,7 +45,7 @@ test -f "<plan-file>" && test -r "<plan-file>"
 ```
 Error: plan file not found or not readable: '<plan-file>'
 Ensure the path is correct and the file is readable, then retry:
-  /adversarial-plan-review <plan-file> [--ticket N] [--dry-run] [--reviewers list] [--allow-large]
+  /adversarial-plan-review <plan-file> [--ticket N] [--dry-run] [--reviewers list] [--allow-large] [--skip-below loc]
 ```
 
 Do not attempt to continue after this failure.
@@ -157,6 +160,7 @@ Write `.adversarial-plan-review/run.json`:
   "max_rounds": 1,
   "reviewers": ["completeness", "feasibility", "alternatives", "scope", "risk"],
   "allow_large": false,
+  "skip_below": null,
   "models_resolved": {
     "estimator": "haiku",
     "triage": "haiku",
@@ -180,6 +184,7 @@ Set field values from parsed arguments:
 - `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
 - `current_round` and `max_rounds`: always `1`
 - `allow_large`: `true` if `--allow-large` was passed, else `false`
+- `skip_below`: the `--skip-below` integer if passed, else `null`
 - `models_resolved`: the object computed in "### Resolve models" above
 
 Also initialise `agent_dispatches = 0` — a session-local integer incremented by
@@ -284,7 +289,7 @@ If the agent returns no parseable JSON or errors (including a failed validation 
 Warning: estimator returned no parseable output. Proceeding without the change-size gate (fail-open).
 ```
 
-Set `estimate = null`, `gated = false`, `overridden = false`, `estimator_failed = true`. Print:
+Set `estimate = null`, `gated = false`, `overridden = false`, `skipped = false`, `estimator_failed = true`. Print:
 
 ```
 Estimate unavailable — proceeding ungated.
@@ -294,27 +299,33 @@ Skip directly to Phase 1 (the block below does not apply).
 
 ### Evaluate the gate
 
-If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 300`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below: pass `estimated_loc` and `allow_large` as a JSON object over stdin rather than substituting them into the Python source, since both values can carry attacker-influenced content (the estimate is LLM output derived from plan content, which may include untrusted ticket text). Substitute `<allow_large>` as the JSON boolean `run.json` stores it as (`true`/`false`) — `json.loads` parses it directly. Substitute `<estimated_loc_total>` as a **bare integer literal** (e.g. `340`), never the raw estimator field verbatim: the heredoc body is inert against expansion but not against its own delimiter, so a substituted value containing a line equal to `JSON` would terminate the heredoc early and hand the remainder to the shell. If the value is not a plain integer, treat it as an estimator failure per the section above.
+If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 300`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below: pass `estimated_loc` and `allow_large` as a JSON object over stdin rather than substituting them into the Python source, since both values can carry attacker-influenced content (the estimate is LLM output derived from plan content, which may include untrusted ticket text). Substitute `<allow_large>` as the JSON boolean `run.json` stores it as (`true`/`false`) — `json.loads` parses it directly. Substitute `<skip_below>` as the JSON value `run.json` stores (a bare integer or `null`). Substitute `<estimated_loc_total>` as a **bare integer literal** (e.g. `340`), never the raw estimator field verbatim: the heredoc body is inert against expansion but not against its own delimiter, so a substituted value containing a line equal to `JSON` would terminate the heredoc early and hand the remainder to the shell. If the value is not a plain integer, treat it as an estimator failure per the section above.
 
 ```bash
 python3 -c "
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-from gate import evaluate_gate
+from gate import evaluate_gate, evaluate_skip
 params = json.loads(sys.stdin.read())
 result = evaluate_gate(
     estimated_loc=params['estimated_loc'],
     threshold=300,
     allow_large=params['allow_large'],
 )
+result['skipped'] = evaluate_skip(
+    estimated_loc=params['estimated_loc'],
+    skip_below=params['skip_below'],
+    gated=result['gated'],
+    allow_large=params['allow_large'],
+)
 print(json.dumps(result))
 " <<'JSON'
-{"estimated_loc": <estimated_loc_total>, "allow_large": <allow_large>}
+{"estimated_loc": <estimated_loc_total>, "allow_large": <allow_large>, "skip_below": <skip_below>}
 JSON
 ```
 
-Parse the printed JSON for `gated` and `overridden`. Best-effort: if the command exits non-zero or prints unparseable output, treat this identically to an estimator failure — see "Estimator failure — fail open" above. Otherwise set `estimator_failed = false`.
+Parse the printed JSON for `gated`, `overridden`, and `skipped`; if the result has no boolean `skipped` key, treat `skipped` as false (fail toward reviewing). Best-effort: if the command exits non-zero or prints unparseable output, treat this identically to an estimator failure — see "Estimator failure — fail open" above. Otherwise set `estimator_failed = false`.
 
 ### If gated: `decompose-required` terminal state
 
@@ -339,7 +350,19 @@ Re-run with override: /adversarial-plan-review <plan_path> [--ticket <N>] --allo
 
 Do not run Phases 1-4. Emit run metrics per "## Emit run metrics" (outcome = `decompose-required`). Stop here.
 
-### Else: proceed
+### If skipped: `skipped-small` terminal state
+
+If `skipped` is true, print exactly:
+
+```
+Plan review skipped: estimated <estimated_loc_total> LOC is below --skip-below <skip_below>.
+```
+
+Do not run Phases 1-4. Emit run metrics per "## Emit run metrics" (outcome = `skipped-small`). Stop here.
+
+The skip trusts the estimator's LLM-derived LOC estimate, which is computed from plan content that may include untrusted ticket text. The mitigation is the caller's, not this step's: `/ticket-pickup` passes `--skip-below` only for `standard`-profile tickets, and Phases 4-6 of that workflow still review the implemented diff.
+
+### Else (neither gated nor skipped): proceed
 
 Print one line:
 
@@ -824,7 +847,7 @@ Then emit run metrics per "## Emit run metrics" (outcome = revised).
 
 ## Emit run metrics (durable log)
 
-This is a shared step invoked from all five terminal exits (see "Emit routing"
+This is a shared step invoked from all six terminal exits (see "Emit routing"
 below). It writes exactly one durable record per run to
 `adversarial-plan-review-log/<run_id>.json` (committed by default; opt out by
 gitignoring). Metrics-only; no plan content; never auto-committed.
@@ -844,7 +867,7 @@ Assemble the `detail` object from values already computed this run:
   evidence check, the validator's `verdict_detail` list and its
   `unsupported_rejections` count; on `revised` where the evidence check failed,
   `[]` and `null`; on every other outcome, `[]` and `0`
-- `gate`: `{ estimated_loc_total, threshold, allow_large, gated, overridden, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`; the one exception is `integrity-violation` fired at either of the two Step 6 estimator guard checks above (before-dispatch or after-return), where the gate hasn't been computed yet — absent/`null` there. `integrity-violation` fired at any of the other four guard sites is unaffected, since Step 6 always completes before those run)
+- `gate`: `{ estimated_loc_total, threshold, allow_large, skip_below, gated, overridden, skipped, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`; the one exception is `integrity-violation` fired at either of the two Step 6 estimator guard checks above (before-dispatch or after-return), where the gate hasn't been computed yet — absent/`null` there. `integrity-violation` fired at any of the other four guard sites is unaffected, since Step 6 always completes before those run)
 - `models_resolved` = the `models_resolved` object from `run.json`
 - `config_warnings` = the `config_warnings` list computed in Step 4's
   "### Resolve models" (`[]` if none)
@@ -860,6 +883,7 @@ Pick `outcome`:
 - `"dry-run"` — `--dry-run` exit after Phase 3
 - `"revised"` — Phase 4 completed
 - `"decompose-required"` — Step 6 gate halted the run before Phase 1
+- `"skipped-small"` — Step 6 skip halted the run before Phase 1
 - `"integrity-violation"` — a Working-tree integrity guard trip at any of the five dispatch sites (see "## Working-tree integrity guard")
 
 Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
@@ -908,6 +932,9 @@ run.
 - **Step 6 gate** (in Step 6, "If gated: `decompose-required` terminal state"): after printing the
   `## Change-Size Gate — decompose-required` block, emit with `outcome = "decompose-required"`,
   `verdicts = null`, `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
+- **Step 6 skip** (in Step 6, "If skipped: `skipped-small` terminal state"): after printing the
+  `Plan review skipped:` line, emit with `outcome = "skipped-small"`, `verdicts = null`,
+  `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
 - **Phase 4 completion**: after printing the `## Plan Revision Summary`, emit
   with `outcome = "revised"`, `verdicts` from the verdict counts,
   `verdict_detail` and `unsupported_rejections` from the evidence check (`[]` /

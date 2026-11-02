@@ -15,7 +15,7 @@ Each entry has a **Condition** (what triggers it) and an **Action** (what the pl
 ```
 Error: plan file not found or not readable: '<plan-file>'
 Ensure the path is correct and the file is readable, then retry:
-  /adversarial-plan-review <plan-file> [--ticket N] [--dry-run] [--reviewers list] [--allow-large]
+  /adversarial-plan-review <plan-file> [--ticket N] [--dry-run] [--reviewers list] [--allow-large] [--skip-below loc]
 ```
 
 Do not attempt to continue.

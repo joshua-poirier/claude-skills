@@ -1,4 +1,5 @@
-from gate import evaluate_gate
+import pytest
+from gate import evaluate_gate, evaluate_skip
 
 
 def test_below_threshold_does_not_gate() -> None:
@@ -49,3 +50,30 @@ def test_default_threshold_is_300() -> None:
     """gate.py is the single source of truth for the shipped threshold."""
     assert evaluate_gate(estimated_loc=300, allow_large=False)["gated"] is True
     assert evaluate_gate(estimated_loc=299, allow_large=False)["gated"] is False
+
+
+@pytest.mark.parametrize(
+    ("loc", "below", "gated", "allow_large", "expected"),
+    [
+        (40, 60, False, False, True),  # fires below the threshold
+        (59, 60, False, False, True),
+        (60, 60, False, False, False),  # not at the threshold
+        (61, 60, False, False, False),
+        (40, 60, False, True, False),  # --allow-large disables the skip
+        (40, 60, True, False, False),  # gated plans never skip
+        (40, None, False, False, False),  # flag absent
+        (None, 60, False, False, False),  # estimator failure: fail toward review
+        (0, 60, False, False, False),  # degenerate estimate is not a success
+    ],
+)
+def test_evaluate_skip(
+    loc: int | None,
+    below: int | None,
+    gated: bool,
+    allow_large: bool,
+    expected: bool,
+) -> None:
+    result = evaluate_skip(
+        estimated_loc=loc, skip_below=below, gated=gated, allow_large=allow_large
+    )
+    assert result is expected
