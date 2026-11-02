@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "run_id": "20261102T202339",
+  "ts": "2026-11-02T20:43:06Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/carthage/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 3,
+    "agent_dispatches": 10,
+    "issue_counts": {
+      "total": 16,
+      "by_severity": {
+        "critical": 0,
+        "high": 4,
+        "medium": 8,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 11,
+      "modified": 4,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 246,
+      "threshold": 300,
+      "allow_large": false,
+      "gated": false,
+      "overridden": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
