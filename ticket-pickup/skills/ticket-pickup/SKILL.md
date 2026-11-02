@@ -1,6 +1,6 @@
 ---
 name: ticket-pickup
-description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review] [--allow-large] [--skip-web-check].
+description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review] [--no-skip-small] [--allow-large] [--skip-web-check].
 ---
 
 ## Overview
@@ -19,6 +19,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementat
 | `--epic <N>` | optional | GitHub issue number for the parent epic |
 | `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
 | `--full-review` | optional flag | Force the full five-reviewer profile (`architecture`) in Phase 2's plan review, bypassing ticket-based classification |
+| `--no-skip-small` | optional flag | Never pass `--skip-below` to `/adversarial-plan-review` in Phase 2, so a small standard-profile plan still gets the full plan review |
 | `--allow-large` | optional flag | Passed through to `/adversarial-plan-review` in Phase 2 as `--allow-large`, bypassing its Step 6 change-size gate for this run |
 | `--base <ref>` | optional | Base ref for review/self-improvement diffs and the eventual PR — default `origin/main`. Set by `/epic-pickup` to the previous node's branch when stacking; unattended runs should pass this explicitly to pre-answer `finishing-a-development-branch`'s interactive base-confirmation prompt (Phase 3) rather than leaving it to guess `main`/`master` via `git merge-base`. |
 | `--skip-web-check` | optional flag | Skip Phase 6's `/web-check` step even when the repo has the skill and the diff touches UI code |
@@ -427,18 +428,29 @@ This phase runs in the current session.
       what step 6 starts after; if it has not been printed, step 5 is not
       finished.
 6. Invoke `adversarial-plan-review`, passing the classified `reviewers` list
-   as a comma-joined `--reviewers` flag, and `--allow-large` if it was passed
-   to this invocation of `/ticket-pickup`:
+   as a comma-joined `--reviewers` flag, `--allow-large` if it was passed
+   to this invocation of `/ticket-pickup`, and `--skip-below 60` under the
+   condition below:
    ```
-   /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined> [--allow-large]
+   /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined> [--allow-large] [--skip-below 60]
    ```
+   Pass `--skip-below 60` only when `profile == "standard"` and neither
+   `--full-review` (an existing `/ticket-pickup` flag, in the Step 1 table)
+   nor `--no-skip-small` was passed to this invocation of `/ticket-pickup`.
+   The other three profiles never pass it: that is the security floor, so
+   tickets matching risk keywords are always reviewed. 60 LOC is a starting
+   threshold; `/adversarial-plan-review` records it in `run.json` as
+   `skip_below` so it can be tuned from the logs.
    (The `architecture` profile's reviewer list is all five, which is
    `--reviewers`'s own default — passing it explicitly here keeps this step
    uniform across all four profiles rather than special-casing one of them.)
 7. Check the plan-review outcome before continuing.
 
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
-   session, so you read its output directly. If it printed a
+   session, so you read its output directly. If it printed
+   `Plan review skipped: estimated <N> LOC is below --skip-below <loc>.`, the
+   plan was deliberately not reviewed; hold `plan_review_skipped = true` and
+   continue to Phase 3 (an absent review is not a failure here). If it printed a
    `## Change-Size Gate — decompose-required` block, resolve it automatically
    via `breakdown.py` (T1 #466, T2 #467) rather than stopping — this human
    checkpoint has been automated by epic #465; the decision and its reasoning
@@ -713,9 +725,10 @@ This phase runs in the current session.
      continue to Phase 3 — the pre-automation behavior.
    - `integrity-violation` — as above: stop, do not continue to Phase 3.
    - `revised` — the plan-reviser updated `.context/implementation-plan.md` in
-     place. `no-findings` / `dry-run` — the plan was reviewed but left
-     unchanged (the plan-reviser does not run on those outcomes). Any of the
-     three: continue to Phase 3.
+     place. `no-findings` / `dry-run` / `skipped-small` — the plan was left
+     unchanged (the plan-reviser does not run on those outcomes;
+     `skipped-small` also ran no reviewers — hold `plan_review_skipped =
+     true`). Any of the four: continue to Phase 3.
    - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
      record write is best-effort and the log path is repo-root-relative, so a
      missing record does not by itself mean the gate did not fire; the primary
@@ -2546,7 +2559,7 @@ Ticket pickup complete.
 Ticket:  #<ticket>
 Epic:    #<epic or "n/a">
 Plan:    .context/implementation-plan.md
-Review profile: <profile> — <rationale>
+Review profile: <profile> — <rationale><" — plan review skipped (small)" when plan_review_skipped>
 Loop review:    <tier> — <trigger or "none">, <rounds> round(s), <outcome>
 
 Phases:
