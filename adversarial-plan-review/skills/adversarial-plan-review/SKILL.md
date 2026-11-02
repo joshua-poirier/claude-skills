@@ -360,6 +360,8 @@ Plan review skipped: estimated <estimated_loc_total> LOC is below --skip-below <
 
 Do not run Phases 1-4. Emit run metrics per "## Emit run metrics" (outcome = `skipped-small`). Stop here.
 
+The skip trusts the estimator's LLM-derived LOC estimate, which is computed from plan content that may include untrusted ticket text. The mitigation is the caller's, not this step's: `/ticket-pickup` passes `--skip-below` only for `standard`-profile tickets, and Phases 4-6 of that workflow still review the implemented diff.
+
 ### Else (neither gated nor skipped): proceed
 
 Print one line:

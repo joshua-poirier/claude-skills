@@ -61,3 +61,9 @@ def test_plan_review_skill_wires_skip_small() -> None:
     skip_block = text.index("### If skipped")
     assert skip_block < text.index("### Else (neither gated nor skipped)")
     assert text.count("skipped-small") >= 4
+
+
+def test_plan_review_skill_guards_skip_below_argument() -> None:
+    text = PLAN_REVIEW_SKILL.read_text(encoding="utf-8")
+    assert "`^[1-9][0-9]*$`" in text
+    assert "Error: --skip-below must be a positive integer" in text
