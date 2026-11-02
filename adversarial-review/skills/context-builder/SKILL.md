@@ -606,11 +606,11 @@ This step is enrichment only. If any step fails, omit the field silently and con
    ```
    Use the Read tool to confirm the file exists at that path. If not found, silently skip this step.
 2. Obtain `<repo_root>` from Step 1 (already resolved).
-3. Call `read_repo_conventions(repo_root=<repo_root>)` from that script, wrapped in try/except (same pattern as Step 9i). On exception, treat as `None`.
+3. Call `read_repo_conventions(repo_root=<repo_root>, docs=<config["conventions"]["docs"]>)` from that script (using the Step 1 `parse_config()` result), wrapped in try/except (same pattern as Step 9i). On exception, treat as `None`.
 4. If the result is `None`, omit `repo_conventions` entirely — do not set it to `{}` or `null`.
-5. If the result is a dict, set the top-level `repo_conventions` field to it: `{ "path": "CLAUDE.md", "content": "...", "truncated": false }`.
+5. If the result is a dict, set the top-level `repo_conventions` field to it: `{ "path": ["CLAUDE.md"], "content": "...", "truncated": false }` (`path` is always a list of the docs actually read).
 
-**Limitations:** Only the repo-root `CLAUDE.md` is read — nested or parent-directory `CLAUDE.md` files (e.g. per-package convention docs) are not discovered. Content is capped at 20,000 characters; `truncated: true` signals the cap was hit.
+**Limitations:** Only the listed `conventions.docs` (default `["CLAUDE.md"]`; repo-root-relative literal paths, in-repo documentation files only) are read, and each is skipped silently if missing, outside the repo, or not a documentation file (names must also match `[A-Za-z0-9._/-]{1,200}`, so spaces and non-ASCII are skipped) — nested or parent-directory `CLAUDE.md` files are not discovered unless listed. The docs are concatenated under `## <path>` headers and the whole is capped at 20,000 characters; `truncated: true` signals the cap was hit.
 
 ## Step 9k — Discover reference files for new files (optional enrichment)
 
@@ -667,7 +667,7 @@ Return the following structure to the controller. The `acceptance_criteria` fiel
   "changelog_inconsistencies": ["CHANGELOG claims `foo.bar` was removed, but git still tracks: foo/bar.py"],
   "pr_context": { "number": 470, "title": "feat: ...", "body": "## Summary\n..." },
   "ci_status": [{ "name": "test", "state": "FAILURE", "link": "...", "description": "2 failed" }],
-  "repo_conventions": { "path": "CLAUDE.md", "content": "...", "truncated": false }
+  "repo_conventions": { "path": ["CLAUDE.md"], "content": "## CLAUDE.md\n...", "truncated": false }
 }
 ```
 
@@ -701,7 +701,7 @@ The `target_conflicts` field is optional. Omit it entirely (do not set to `[]`) 
 
 The `ci_status` field is optional. Omit it entirely (do not set to `[]` or `null`) when no open PR exists for the current branch, `gh` is unavailable/unauthenticated, or the step was skipped.
 
-The `repo_conventions` field is optional. Omit it entirely (do not set to `{}` or `null`) when no repo-root `CLAUDE.md` was found or the step was skipped.
+The `repo_conventions` field is optional. Omit it entirely (do not set to `{}` or `null`) when no listed convention doc was found or the step was skipped.
 
 The `reference_files` field is optional. Omit it entirely (do not set to `[]`) when no newly added file had sibling files discovered, or the step was skipped.
 
