@@ -240,12 +240,20 @@ plugin.
       "open": 0,
       "by_status": {"accepted": 4, "modified": 1, "rejected": 1, "deferred": 1, "resolved": 0, "withdrawn": 0}
     },
-    "publish_status": "skipped:no-open-pr"
+    "publish_status": "skipped:no-open-pr",
+    "guidance_sections": {"crlf-text-mode": 2, "general": 1}
   }
 }
 ```
 
 **Field notes:**
+
+- `guidance_sections` (optional; `adversarial-review` only — the plan-review
+  controller never emits it) counts ledger issues per `guidance_section` over
+  the whole run, regardless of status. Entries without the field are not
+  counted; a value that is not a slug in `references/guidance-sections.md` or
+  `general` counts under `"unknown"`; `{}` when no entry is tagged. Computed
+  by `run_metrics.count_guidance_sections`, validated by `validate_record`.
 
 - `tokens` is reserved (always `null` in schema_version 1). A future SI may
   backfill `{input, output, cache_read, cache_creation, total}` without a

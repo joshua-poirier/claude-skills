@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -11,10 +12,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 AR = REPO_ROOT / "adversarial-review"
 sys.path.insert(0, str(AR / "scripts"))
 
-from validate_shapes import (  # noqa: E402
-    validate_meta_critic_output,
-    validate_reviewer_issue,
-)
+validate_shapes = importlib.import_module("validate_shapes")
+validate_meta_critic_output = validate_shapes.validate_meta_critic_output
+validate_reviewer_issue = validate_shapes.validate_reviewer_issue
 
 FIXTURE = json.loads(
     (REPO_ROOT / "tests" / "fixtures" / "guidance_section_roundtrip.json").read_text()
