@@ -212,3 +212,13 @@ def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
         '|| echo "Warning: run_state record-scope-drift failed (continuing)"'
         in SKILL_MD
     )
+
+def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
+    """Step 5.0 (#523) must run the deterministic plan_lint.py before the
+    ponytail pass, record the count, and name the skipped-line fallback."""
+    text = " ".join(SKILL_MD.split())
+    line = text.index("Plan lint (structure): <N> finding(s), <M> fixed")
+    assert line < text.index("5. Cheap plan-level over-engineering pass")
+    assert "plan_lint.py" in text
+    assert "record-plan-lint --run-dir" in text
+    assert "Plan lint (structure): skipped" in text

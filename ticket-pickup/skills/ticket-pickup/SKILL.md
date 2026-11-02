@@ -391,6 +391,36 @@ This phase runs in the current session.
    record the selected profile and rationale only in the terminal summary
    below, not in a run-state file. Once T2 lands, this should also be
    persisted there.
+5.0. Deterministic plan structure lint, before any reviewer or ponytail pass.
+   Resolve `plan_lint.py`'s absolute path like `classify_profile.py` in step 4:
+   `<base_dir>/../../scripts/plan_lint.py` (Read to confirm it exists). Run:
+   ```bash
+   python3 <plan_lint_path> .context/implementation-plan.md
+   ```
+   It prints one JSON line `{"tasks": N, "findings": [{"task": n, "rule":
+   "files"|"run"|"expected"|"commit"|"numbering", "message": "..."}]}`, or
+   `{"error": "..."}`. If the script is missing or the output is an `error`
+   (or unparseable), print `Plan lint (structure): skipped (<reason>)`, record
+   nothing, and go to step 5 — best-effort, never a gate.
+
+   If `findings` is non-empty, fix them in-session, with no sub-agent: add the
+   missing files line, expected output, or commit step by re-reading
+   `.context/ticket.md` and the plan, then re-run the lint. Run it at most
+   three times, with fixes between runs; after the cap, continue to step 5
+   without blocking. A finding that could only be cleared by inventing a
+   command or commit is left unfixed, and a task that is referenced elsewhere
+   is never renumbered. Hold `N` (first-run finding count) and `remaining`
+   (last run's count), and print:
+   ```
+   Plan lint (structure): <N> finding(s), <M> fixed
+   ```
+   where `M = max(0, N - remaining)`. Then record `remaining` (best-effort —
+   warn and continue on failure):
+   ```bash
+   python3 <run_state_path> record-plan-lint --run-dir ".context/runs/$RUN_ID" \
+     --findings <remaining> \
+     || echo "Warning: run_state record-plan-lint failed (continuing)"
+   ```
 5. Cheap plan-level over-engineering pass, before the far more expensive
    `adversarial-plan-review` loop below.
    a. `.context/` is gitignored, so the plan never shows up in an ordinary
