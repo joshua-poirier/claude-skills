@@ -1,7 +1,7 @@
 {
   "name": "epic-pickup",
   "description": "Sequential, DAG-projected epic implementation — reads an epic, derives its dependency order, and drives /ticket-pickup once per node into a single stacked PR chain; /epic-breakdown designs an epic and splits it into sub-issue tickets for it",
-  "version": "1.82.0",
+  "version": "1.83.0",
   "author": {
     "name": "Lubricate-AI"
   },
