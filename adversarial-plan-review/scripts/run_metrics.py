@@ -46,6 +46,20 @@ _VALID_OUTCOMES = {
 }
 
 
+def load_guidance_slugs(path: str | pathlib.Path) -> list[str]:
+    """Return the slugs listed under `## Slugs` in guidance-sections.md.
+
+    Raises ValueError if the heading is missing or lists no slugs, so a
+    renamed heading or broken list fails loudly instead of yielding [].
+    """
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    _, sep, body = text.partition("\n## Slugs\n")
+    slugs = re.findall(r"(?m)^- `([a-z0-9]+(?:-[a-z0-9]+)*)`$", body)
+    if not sep or not slugs:
+        raise ValueError(f"no slugs found under '## Slugs' in {path}")
+    return slugs
+
+
 def count_guidance_sections(
     entries: list[dict[str, Any]], known_slugs: list[str]
 ) -> dict[str, int]:

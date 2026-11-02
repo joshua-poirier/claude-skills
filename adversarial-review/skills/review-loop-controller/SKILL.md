@@ -1373,7 +1373,7 @@ Assemble the `detail` object from values already computed this run:
 - `issue_counts`: `total` = ledger length; `open` = count of `status == "open"`;
   `by_status` = counts of `accepted/modified/rejected/deferred/resolved/withdrawn`
 - `publish_status`
-- `guidance_sections`: do NOT put it in the detail JSON — the command below computes it with `run_metrics.count_guidance_sections` over every entry in `.adversarial-review/ledger.json` regardless of status, with `known_slugs` taken from the `## Slugs` bullets of `references/guidance-sections.md`. Phase C4 post-apply entries carry no `guidance_section` and are not counted. If that computation fails the key is simply omitted.
+- `guidance_sections`: do NOT put it in the detail JSON — the command below computes it with `run_metrics.count_guidance_sections` over every entry in `.adversarial-review/ledger.json` regardless of status, with `known_slugs` read by `run_metrics.load_guidance_slugs` from the `## Slugs` bullets of `references/guidance-sections.md`. Phase C4 post-apply entries carry no `guidance_section` and are not counted. If that computation fails the key is omitted and a `Warning: guidance_sections omitted: ...` line is printed to stderr; the record is still written.
 - `post_implementation_review`: `{ enabled: <bool from run.json>, runs: post_impl_review_runs }`
 
 `run_metrics.build_record` accepts an arbitrary `detail` dict (see `adversarial-review/scripts/run_metrics.py`), so every field except `guidance_sections` is a pure addition to the assembled object.
@@ -1393,16 +1393,14 @@ python3 -c "
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-import re
-from run_metrics import build_record, count_guidance_sections, write_record
+from run_metrics import build_record, count_guidance_sections, load_guidance_slugs, write_record
 detail = json.loads(sys.stdin.read())
 try:
     ledger = json.loads(Path('.adversarial-review/ledger.json').read_text())
-    doc = Path('<skill_base_dir>').parent.parent / 'references' / 'guidance-sections.md'
-    slugs = re.findall(r'(?m)^- .([a-z0-9-]+).\s*$', doc.read_text().split('\n## Slugs\n', 1)[1])
+    slugs = load_guidance_slugs(Path('<skill_base_dir>').parent.parent / 'references' / 'guidance-sections.md')
     detail['guidance_sections'] = count_guidance_sections(ledger, slugs)
-except Exception:
-    pass
+except Exception as e:
+    print(f'Warning: guidance_sections omitted: {e}', file=sys.stderr)
 rec = build_record(
     run_id='<run_id>',
     plugin='adversarial-review',

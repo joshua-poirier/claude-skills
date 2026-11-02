@@ -6,10 +6,21 @@ so a new guidance subsection cannot be added without a slug.
 
 from __future__ import annotations
 
+import importlib
 import re
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "adversarial-review" / "scripts"))
+
+load_guidance_slugs: Callable[[Path], list[str]] = importlib.import_module(
+    "run_metrics"
+).load_guidance_slugs
+
 GENERALIST = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-generalist.md"
 SLUG_LIST = REPO_ROOT / "adversarial-review" / "references" / "guidance-sections.md"
 
@@ -39,9 +50,16 @@ def _guidance_headings() -> tuple[list[str], list[str]]:
 
 
 def _listed_slugs() -> list[str]:
-    text = SLUG_LIST.read_text(encoding="utf-8")
-    body = text.split("\n## Slugs\n", 1)[1]
-    return re.findall(rf"(?m)^- `({SLUG})`$", body)
+    # Use the same parser the controller runs, so this test pins it too.
+    return load_guidance_slugs(SLUG_LIST)
+
+
+def test_load_guidance_slugs_fails_loudly(tmp_path: Path) -> None:
+    for text in ("# no slugs heading\n- `a`\n", "# x\n\n## Slugs\n\nnone\n"):
+        bad = tmp_path / "bad.md"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_guidance_slugs(bad)
 
 
 def test_heading_counts_and_slug_format() -> None:
