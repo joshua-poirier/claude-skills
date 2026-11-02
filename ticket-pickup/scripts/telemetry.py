@@ -106,7 +106,7 @@ def tokens(
         metrics = pathlib.Path(run_dir) / _METRICS_FILENAME
         rows: list[Any] = []
         if metrics.exists():
-            for ln in metrics.read_text().splitlines():
+            for ln in metrics.read_text(errors="replace").splitlines():
                 if not ln.strip():
                     continue
                 try:
@@ -132,7 +132,7 @@ def tokens(
         }
         seen: set[str] = set()
         for f in [main, *sorted((main.parent / sid).rglob("*.jsonl"))]:
-            with f.open() as fh:
+            with f.open(encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     try:
                         d = json.loads(line)

@@ -262,14 +262,16 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
 
 `--started-at`/`--ended-at` are ISO-8601 UTC timestamps; `tokens` attributes
 each transcript usage record to the first call whose window contains its
-timestamp. Failure and timeout paths still capture `END_AT` and pass both
+timestamp; overlapping (backgrounded) windows are first-match-wins, so
+phase 6's `by_purpose` split is approximate (`by_phase` is unaffected). Failure and timeout paths still capture `END_AT` and pass both
 flags — a record without them is counted in `untimed_calls` and its usage is
 reported as `unattributed`. `summarize` and `tokens` locate the session
 transcript through `CLAUDE_CODE_SESSION_ID`, so no cwd handling is needed.
 
 Every `record-call` invocation in Phases 4, 5, and 6 below follows
-this same `... || echo "Warning: ... (continuing)"` wrapped form even where
-a phase's own snippet doesn't repeat it verbatim — telemetry is
+this same `... || echo "Warning: ... (continuing)"` wrapped form, including
+`--started-at`/`--ended-at`, even where a phase's own snippet doesn't repeat
+it verbatim — telemetry is
 best-effort, mirroring the archive step's failure handling, and must
 never block or fail a phase.
 
@@ -2648,7 +2650,8 @@ this one JSON result (`summarize`). `tokens` maps `total`, each `by_phase`
 key, and `unattributed` to the `Tokens:` lines (in = `input_tokens`, out =
 `output_tokens`, cache-create = `cache_creation_input_tokens`, cache-read =
 `cache_read_input_tokens`). When it is `{"tokens": null, "reason": ...}`,
-print `Tokens: unavailable (<reason>)` in place of the `Tokens:` block. The
+print `Tokens: unavailable (<reason>)` (indented two spaces, like the `Model
+calls` line) in place of the `Tokens:` block. The
 standalone form is `python3 <telemetry_path> tokens --run-dir
 ".context/runs/$RUN_ID"`. If the `summarize` call fails (telemetry unavailable
 for the whole run), print `Telemetry: unavailable this run` instead of the

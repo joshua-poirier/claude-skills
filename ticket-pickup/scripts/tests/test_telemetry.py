@@ -7,6 +7,14 @@ import pytest
 from telemetry import record_call, summarize, tokens
 
 _COUNT_KEYS = ("call_count", "failure_count", "working_set_bytes")
+
+
+@pytest.fixture(autouse=True)
+def _no_session_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """summarize() calls tokens(); keep tests off the live session transcript."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+
+
 _ARTIFACT_FILENAMES = ("ticket.md", "implementation-plan.md", "self-improvement.md")
 
 
