@@ -196,3 +196,17 @@ def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
     assert "plan_lint.py" in text
     assert "record-plan-lint --run-dir" in text
     assert "Plan lint (structure): skipped" in text
+
+
+def test_phase6_downgrades_unverified_met_rows_and_records_acceptance() -> None:
+    """Ticket #520: a Met row must be re-run by verify_probes.py; without a
+    passing probe it renders `Partial (unverified: ...)`, and the counts land
+    in run.json via record-acceptance (never in phase_state.phase6)."""
+    assert (
+        '"pattern-present" | "pattern-absent" | "file-exists" | "test-passes"'
+        in SKILL_MD
+    )
+    assert "<base_dir>/../../scripts/verify_probes.py" in SKILL_MD
+    assert "Partial (unverified: no probe)" in SKILL_MD
+    assert 'record-acceptance --run-dir ".context/runs/$RUN_ID"' in SKILL_MD
+    assert "PROBES_BEGIN" in SKILL_MD

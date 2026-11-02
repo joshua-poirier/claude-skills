@@ -1303,8 +1303,8 @@ Phase 6 / 6 — final verification…
 ```
 
 Dispatch the following sub-agents. The acceptance criteria check always runs in
-the foreground. When it returns, the acceptance test persistence step (below)
-runs, also in the foreground and best-effort, before the improve-review work is
+the foreground. When it returns, the probe verification step and then the
+acceptance test persistence step (below) run, also in the foreground and best-effort, before the improve-review work is
 dispatched. If `--improve-review` was passed, the context builder also runs,
 in the background and best-effort — its failure never blocks or gates the other
 work. The orchestrator must block on the context builder's background completion
@@ -1338,6 +1338,17 @@ Report:
 | <criterion> | Met / Partial / Not met | <notes> |
 
 **Overall:** Ready to merge / Needs attention — <one sentence>
+
+Then, for every criterion you marked Met, add one probe. Print a line containing only
+PROBES_BEGIN, then a JSON array of objects (`criterion` copied exactly from the table),
+then a line containing only PROBES_END. Each object looks like:
+{"criterion": "<text>", "class": "pattern-present" | "pattern-absent" | "file-exists" | "test-passes", "path": "<repo-relative>", "pattern": "<regex>", "test": "<single test id>", "runner": ["<cmd>", "<arg>"]}
+file-exists needs path; pattern-present/pattern-absent need path and pattern
+(matched per line, so ^ and $ anchor at line boundaries);
+test-passes needs test (a repo-relative pytest node id) and runner, which must be
+exactly one of ["pytest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest"]
+or ["uv", "run", "pytest"]. Probes are read-only re-checks; use no other class and
+no shell. A Met row with no valid probe is reported as unverified.
 ```
 
 Before dispatching the context builder, resolve the redaction script's
@@ -1353,9 +1364,29 @@ Substitute the resolved absolute path for every `<redact_secrets_path>`
 placeholder in the prompt below — the sub-agent has no skill
 base-directory context of its own.
 
+### Probe verification [controller step — foreground, always, best-effort]
+
+Runs from the repository root (the working directory the `.context/runs/...` paths assume), after the acceptance criteria check returns and before acceptance test persistence. Skip it (print the report as returned) if the sub-agent never returned a report or its table is unparsable. `phase_state.phase6` keeps meaning "the report was returned"; this step never changes it.
+
+Resolve `<verify_probes_path>` as `<base_dir>/../../scripts/verify_probes.py` (confirm with the Read tool). Use the `<run_state_path>` and `$RUN_ID` already bound by the run-state steps earlier in this skill (if `<run_state_path>` is not bound there, resolve it as `<base_dir>/../../scripts/run_state.py`).
+
+If the table has no `Met` row, `N` = `M` = 0 and the script is not run. Otherwise: take the criterion texts of the `Met` rows in table order, and take the probe array from the first `PROBES_BEGIN` ... `PROBES_END` block after the table (use `[]` if the block is missing or is not a JSON array). Run `rm -f .context/runs/$RUN_ID/acceptance-probes.json` so no earlier run's file can be read, then use the Write tool — the content is untrusted model output, never put it on a command line — to write `{"met": [<the Met criterion texts>], "probes": <the probe array verbatim>}` to `.context/runs/$RUN_ID/acceptance-probes.json`, and run `python3 <verify_probes_path> < .context/runs/$RUN_ID/acceptance-probes.json`. It prints one JSON line `{"results": [...], "statuses": [...], "met": N, "verified_met": M}` where `statuses[i]` is the final status of the i-th `Met` row. It runs only the four closed classes (`test-passes` with `shell=False`), every probe is time-limited, and the whole run ends within 90 seconds. Probes that match no `Met` row are ignored, and duplicate criterion text shares its probes.
+
+Re-render the table by replacing each originally-`Met` row's status with its `statuses[i]`: `Met`, `Partial (unverified: <verdict>: <detail>)`, or `Partial (unverified: no probe)`. Other rows are unchanged. If the probe file cannot be written or read, or the script is missing, exits non-zero, or prints unparsable output, print `Warning: probe verification failed; continuing. (<the "error" field if present, else the exit status>)`, downgrade every `Met` row to `Partial (unverified: probe check unavailable)`, and use `N` = the originally-`Met` row count and `M` = 0.
+
+Print the re-rendered table under `## Acceptance Criteria Check` in place of the sub-agent's. When `M` < `N`, also print `Probe verification: M of N Met rows verified`. Then record the counts (best-effort):
+
+```bash
+python3 <run_state_path> record-acceptance --run-dir ".context/runs/$RUN_ID" \
+  --met <N> --verified-met <M> \
+  || echo "Warning: run_state record-acceptance failed (continuing)"
+```
+
+Everything downstream uses the re-rendered table: the persistence step sees only verified `Met` rows, and the web check's `FAIL` downgrade and re-print apply to it, not to the sub-agent's original. The step is an in-session script and records no telemetry.
+
 ### Acceptance test persistence [Sonnet sub-agent + controller checks — foreground, always, best-effort]
 
-Runs after the acceptance criteria check returns, consuming its report. It
+Runs after the acceptance criteria check returns, consuming the re-rendered table from probe verification. It
 encodes the `Met` criteria that are mechanically checkable into a committed
 `test_issue_<ticket>_acceptance.<ext>` so they are re-checked on every future
 test run. The test lands as a follow-up commit on the same branch, hence the
@@ -1368,7 +1399,7 @@ persistence failed; continuing.` and never blocks the run, nor changes the
 `phase6` run-state status.
 
 Substitute the literal `<ticket>` and the `Met` rows, pasted verbatim from the
-assessment report, into the prompt — the sub-agent has no session context.
+re-rendered table, into the prompt — the sub-agent has no session context.
 (`<auto_commit_path>`, resolved in Phase 5, is used by the controller steps
 below, not by the sub-agent.) Before dispatch, record a baseline: `git status
 --porcelain`, `git diff --cached --name-only`, a hash of `git diff HEAD`, and a
@@ -2486,7 +2517,7 @@ failed/skipped, `--improve-review` not passed, or — for 2b only — the
 plan-review record was stale/missing), or the wait itself failed to return
 (state that).
 
-Print the acceptance criteria report.
+Print the acceptance criteria report (the re-rendered table).
 
 Print the acceptance test persistence report (or its skip/warning line) immediately
 after the acceptance criteria report.
