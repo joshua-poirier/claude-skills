@@ -12,7 +12,7 @@ This page summarises the responsibility, constraints, and interface of every age
 **Runs:** Main thread; user-facing entry point; owns all four phases plus the Step 6 change-size gate.
 
 ### Must do
-- Parse CLI arguments (`<plan-file>`, `--ticket`, `--dry-run`, `--reviewers`, `--allow-large`).
+- Parse CLI arguments (`<plan-file>`, `--ticket`, `--dry-run`, `--reviewers`, `--allow-large`, `--skip-below`).
 - Validate the plan file exists and is readable before doing anything else.
 - Resolve models per agent (`resolve_model.py`) and record them in `run.json`.
 - Wipe and initialise `.adversarial-plan-review/` and gitignore it.
@@ -28,7 +28,7 @@ This page summarises the responsibility, constraints, and interface of every age
 
 ### Input (at a glance)
 ```
-CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-large]
+CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-large] [--skip-below <loc>]
 ```
 
 ---
