@@ -1692,6 +1692,18 @@ If any condition fires, write only this line (substituting the one that
 fired):
   Plan-review record: stale/missing — <condition that fired>
 
+Otherwise, check whether this run's plan review was skipped for size: a
+`skipped-small` run halts before Phase 1, so it never writes `ledger.json` or
+`verdicts-round-1.json`, and the redaction step below would fail on the
+missing ledger and mislabel the skip as a redaction failure. Read the durable
+record's outcome (the same command as Phase 2 step 7's secondary
+confirmation):
+  jq -r '.outcome' "adversarial-plan-review-log/$(jq -r '.run_id' .adversarial-plan-review/run.json).json"
+If it prints exactly `skipped-small`, write only this line as the whole
+Plan-Review Record section and skip everything below:
+  Plan-review record: skipped-small — no ledger/verdicts (plan review skipped)
+Any other output, including a `jq` failure, falls through unchanged.
+
 Otherwise, write, in order:
   ### run.json summary
   The run_id, plan_path, mode, and reviewers fields from
@@ -2144,6 +2156,13 @@ clean no-op for **all three signals** below, including signal C —
 do not fall back to reading `.adversarial-plan-review/verdicts-round-1.json`
 or `ledger.json` directly. File no issues, print one line stating the
 plan-review record was stale/missing, and stop.
+
+If instead the Plan-Review Record section reads
+`Plan-review record: skipped-small — <reason>`, plan review was deliberately
+skipped for a small plan: there are no verdicts, so skip signal C (and do not
+fall back to reading `.adversarial-plan-review/` files directly), but still
+analyse signals A and B below. A signal-B finding here is evidence that the
+`--skip-below` threshold let through a plan that review would have improved.
 
 Otherwise, analyse these THREE independent signals and combine their findings
 before filing (do not file duplicates across signals for the same underlying

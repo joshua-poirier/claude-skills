@@ -51,6 +51,19 @@ def test_terminal_summary_marks_skipped_review() -> None:
     assert "plan review skipped (small)" in _text()
 
 
+def test_improve_review_handles_skipped_small_record() -> None:
+    text = _text()
+    marker = "Plan-review record: skipped-small — no ledger/verdicts"
+    start = text.index("## Plan-Review Record")
+    record = text[start : text.index("## Implementation Record", start)]
+    # The skip check must run before the redaction step, which fails on the
+    # missing ledger.
+    assert record.index(marker) < record.index("rm -f /tmp/si-ledger.json")
+    sibling_2b = text[text.index("### Sibling 2b") :]
+    assert "`Plan-review record: skipped-small — <reason>`" in sibling_2b
+    assert "skip signal C" in sibling_2b
+
+
 def test_plan_review_skill_wires_skip_small() -> None:
     text = PLAN_REVIEW_SKILL.read_text(encoding="utf-8")
     assert "from gate import evaluate_gate, evaluate_skip" in text
