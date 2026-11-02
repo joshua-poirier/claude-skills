@@ -537,6 +537,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
   "title": "string — one line",
   "explanation": "string — why this matters",
   "suggestion": "string — concrete fix",
+  "guidance_section": "string — slug from references/guidance-sections.md, or general",
   "location": {
     "file": "string — repo-relative path exactly as it appears in the diff",
     "side": "new | old",
@@ -545,6 +546,8 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
   }
 }
 ```
+
+`guidance_section` is the slug (copied verbatim from the `{#slug}` suffix of the heading whose check produced the finding; deterministic pass-through findings use the slug of their `(when present)` section), or `general` when no slugged subsection did. Emit it on every issue.
 
 ### Prior issue action object shape
 
