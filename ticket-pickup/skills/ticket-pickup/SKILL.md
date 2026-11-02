@@ -226,7 +226,12 @@ For each covered dispatch:
    never a scratch file, since the prompt text can contain ticket/PR
    content that must not persist on disk (or use the length of the fixed
    instruction text for a phase, like Phase 4, that invokes a skill rather
-   than sending a novel prompt).
+   than sending a novel prompt). Also capture a wall-clock start next to
+   `START`, in UTC with millisecond resolution:
+   `START_AT=$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"))')`
+   — python, not `date -u`, because macOS `date` has no sub-second field.
+   `START_AT`/`END_AT` bound the window `telemetry.py` sums transcript token
+   usage over; `START`/`END` stay the source of `elapsed_s`.
 2. After the dispatch returns, note the end time the same sub-second way.
    For a dispatch that is backgrounded relative to the orchestrator (Phase
    6's context builder and siblings 2a/2b),
@@ -238,7 +243,9 @@ For each covered dispatch:
    timestamps with `python3`, the same idiom used for `PROMPT_BYTES`/
    `OUTPUT_BYTES` below — plain `$(( ))` can't subtract floats:
    `ELAPSED_S=$(python3 -c "print(${END} - ${START})")`. Measure the output's byte length the same
-   pipe-to-`wc -c` way as the prompt — never a scratch file.
+   pipe-to-`wc -c` way as the prompt — never a scratch file. Capture `END_AT`
+   the same way as `START_AT`, at the same point as `END` (including the
+   backgrounded-dispatch rule above).
 3. Record the call — never pass the prompt or output text itself as an
    argument, only their byte counts — and wrap it so a non-zero exit warns
    and continues instead of failing the phase:
@@ -249,12 +256,27 @@ python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
   --elapsed-s <end_time - start_time> \
   --prompt-bytes <n> --output-bytes <n> \
   --status success|failure \
+  --started-at "$START_AT" --ended-at "$END_AT" \
   || echo "Warning: telemetry record-call failed (continuing)"
 ```
 
+`--started-at`/`--ended-at` are ISO-8601 UTC timestamps; `tokens` attributes
+each transcript usage record (summed over `usage.iterations` when present,
+so server-side advisor calls are included) to the first call whose window contains its
+timestamp; overlapping (backgrounded) windows are first-match-wins, so
+phase 6's `by_purpose` split is approximate (`by_phase` is unaffected).
+Failure and timeout paths still capture `END_AT` and pass both
+flags — a record without them is counted in `untimed_calls` and its usage is
+reported as `unattributed`. Transcript records timestamped before the run
+start (the UTC prefix of `RUN_ID`) are excluded from every bucket, so
+`total` and `unattributed` cover only this run, not earlier work in the same
+session such as a prior `/epic-pickup` node. `summarize` and `tokens` locate the session
+transcript through `CLAUDE_CODE_SESSION_ID`, so no cwd handling is needed.
+
 Every `record-call` invocation in Phases 4, 5, and 6 below follows
-this same `... || echo "Warning: ... (continuing)"` wrapped form even where
-a phase's own snippet doesn't repeat it verbatim — telemetry is
+this same `... || echo "Warning: ... (continuing)"` wrapped form, including
+`--started-at`/`--ended-at`, even where a phase's own snippet doesn't repeat
+it verbatim — telemetry is
 best-effort, mirroring the archive step's failure handling, and must
 never block or fail a phase.
 
@@ -2638,6 +2660,9 @@ Phases:
 Telemetry:
   Model calls         — <call_count> (<failure_count> failed)
   Working-set (total) — <working_set_bytes> bytes (ticket.md + implementation-plan.md + self-improvement.md)
+  Tokens:
+    total          — in <n> / out <n> / cache-create <n> / cache-read <n>
+    <phase>        — in <n> / out <n> / cache-create <n> / cache-read <n>   (one line per phase in by_phase, plus unattributed)
 
 Improve-review (only when --improve-review; see Phase 6 output above for issue URLs):
   Context builder          — written | failed
@@ -2703,10 +2728,17 @@ printing this summary:
 python3 <telemetry_path> summarize --run-dir ".context/runs/$RUN_ID" --context-dir .context
 ```
 
-`call_count`, `failure_count`, and `working_set_bytes` all come from this one
-JSON result (`summarize`). If this call fails (telemetry unavailable
+`call_count`, `failure_count`, `working_set_bytes`, and `tokens` all come from
+this one JSON result (`summarize`). `tokens` maps `total`, each `by_phase`
+key, and `unattributed` to the `Tokens:` lines (in = `input_tokens`, out =
+`output_tokens`, cache-create = `cache_creation_input_tokens`, cache-read =
+`cache_read_input_tokens`). When it is `{"tokens": null, "reason": ...}`,
+print `Tokens: unavailable (<reason>)` (indented two spaces, like the `Model
+calls` line) in place of the `Tokens:` block. The
+standalone form is `python3 <telemetry_path> tokens --run-dir
+".context/runs/$RUN_ID"`. If the `summarize` call fails (telemetry unavailable
 for the whole run), print `Telemetry: unavailable this run` instead of the
-two-line block above — never block or fail the run because the summary call
+block above — never block or fail the run because the summary call
 failed.
 
 `run.json` for this run (or the resumed run, if Step 3 resumed one) lives at

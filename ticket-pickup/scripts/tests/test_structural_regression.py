@@ -187,6 +187,12 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
     assert "Plan lint: <N> finding(s), <M> applied, <U> undecided" in step5
 
 
+def test_skill_md_documents_tokens_block_and_timestamps() -> None:
+    assert "  Tokens:\n" in SKILL_MD
+    assert "Tokens: unavailable (<reason>)" in SKILL_MD
+    assert "--started-at" in SKILL_MD and "--ended-at" in SKILL_MD
+
+
 def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
     """Ticket #521: Phase 3 must run scope_drift.py after the PR is opened
     (after the phase3archive run-state block) and before Phase 4, record the
