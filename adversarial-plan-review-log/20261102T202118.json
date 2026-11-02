@@ -1,0 +1,54 @@
+{
+  "schema_version": "1",
+  "run_id": "20261102T202118",
+  "ts": "2026-11-02T20:25:02Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "decompose-required",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/davao-v3/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 0,
+    "agent_dispatches": 1,
+    "issue_counts": {
+      "total": 0,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "info": 0
+      }
+    },
+    "verdicts": null,
+    "gate": {
+      "estimated_loc_total": 345,
+      "threshold": 300,
+      "allow_large": false,
+      "gated": true,
+      "overridden": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

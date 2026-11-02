@@ -1,0 +1,114 @@
+"""Mechanical evidence check for plan-reviser `rejected`/`deferred` verdicts (#522).
+
+Given the parsed verdicts array, the pre-revision plan, the optional ticket
+body and the repo root, report which `rejected` verdicts lack verifiable
+`evidence` (kind `plan-quote`, `ticket-quote` or `repo-ref`) and emit a
+per-verdict detail list for the run-metrics log.
+
+Fail-soft contract: the library layer raises on structurally invalid input
+(non-list `verdicts`); each individual malformed verdict fails closed
+(`evidence_ok: false`) without affecting the others. The CLI layer turns
+read/parse/shape errors into exit code 2 so the caller can warn and continue.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def _norm(s: str) -> str:
+    return " ".join(s.split())
+
+
+def _evidence_ok(
+    evidence: Any, plan: str, ticket_body: str | None, repo_root: Path
+) -> bool:
+    if not isinstance(evidence, dict):
+        return False
+    kind = evidence.get("kind")  # pyright: ignore[reportUnknownVariableType]
+    value = evidence.get("value")  # pyright: ignore[reportUnknownVariableType]
+    if not isinstance(kind, str) or not isinstance(value, str) or not kind or not value:
+        return False
+    if kind == "plan-quote":
+        return _norm(value) in _norm(plan)
+    if kind == "ticket-quote":
+        return ticket_body is not None and _norm(value) in _norm(ticket_body)
+    if kind == "repo-ref":
+        p = re.sub(r":\d+(-\d+)?$", "", value)
+        if Path(p).is_absolute():
+            return False
+        root = repo_root.resolve()
+        target = (root / p).resolve()
+        return target.is_relative_to(root) and target.exists()
+    return False
+
+
+def validate_verdicts(
+    verdicts: list[dict[str, Any]],
+    plan: str,
+    ticket_body: str | None,
+    repo_root: Path,
+) -> dict[str, Any]:
+    if not isinstance(verdicts, list):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ValueError("verdicts must be a list")
+    detail: list[dict[str, Any]] = []
+    unsupported = 0
+    for v in verdicts:
+        if not isinstance(v, dict):  # pyright: ignore[reportUnnecessaryIsInstance]
+            continue
+        verdict = v.get("verdict")
+        if verdict not in ("rejected", "deferred"):
+            continue
+        try:
+            ok = _evidence_ok(v.get("evidence"), plan, ticket_body, repo_root)
+        except (TypeError, AttributeError, ValueError, OSError):
+            ok = False
+        if verdict == "rejected" and not ok:
+            unsupported += 1
+        detail.append(
+            {
+                "issue_id": v.get("issue_id", ""),
+                "verdict": verdict,
+                "root_cause_category": v.get("root_cause_category", ""),
+                "justification": str(v.get("justification") or "")[:300],
+                # deferred with no evidence is allowed
+                "evidence_ok": ok or (verdict == "deferred" and "evidence" not in v),
+            }
+        )
+    return {"unsupported_rejections": unsupported, "verdict_detail": detail}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--verdicts", required=True)
+    ap.add_argument("--plan", required=True)
+    ap.add_argument("--ticket-body")
+    ap.add_argument("--repo-root", default=".")
+    args = ap.parse_args(argv)
+    try:
+        data: Any = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
+        plan = Path(args.plan).read_text(encoding="utf-8")
+        ticket = (
+            Path(args.ticket_body).read_text(encoding="utf-8")
+            if args.ticket_body
+            else None
+        )
+        # a non-object top level raises AttributeError on .get
+        result = validate_verdicts(
+            data.get("verdicts"), plan, ticket, Path(args.repo_root)
+        )
+    # JSONDecodeError and UnicodeDecodeError are ValueErrors
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"validate_verdicts: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

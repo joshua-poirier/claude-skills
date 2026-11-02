@@ -182,6 +182,10 @@ def validate_record(record: dict[str, Any]) -> None:
 
     if not isinstance(record["detail"], dict):
         raise ValueError("run-metrics record detail must be an object")
+    if "verdict_detail" in record["detail"] and not isinstance(
+        record["detail"]["verdict_detail"], list
+    ):
+        raise ValueError("run-metrics record detail.verdict_detail must be a list")
 
     detail = cast(dict[str, Any], record["detail"])
     sections = detail.get("guidance_sections")
