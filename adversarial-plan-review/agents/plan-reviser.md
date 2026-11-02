@@ -21,6 +21,9 @@ You receive a JSON object with this shape:
     "content": "... full plan text ...",
     "round": 1
   },
+  "ticket_context": {
+    "body": "... ticket body text ... (optional; present only when a ticket was supplied)"
+  },
   "findings": [
     {
       "id": "APR-20260510T143022-001",
@@ -45,6 +48,7 @@ You receive a JSON object with this shape:
 
 - If `findings` is empty, emit `{"verdicts": [], "revision_summary": "No findings to evaluate this round."}` and still write the round file.
 - If `run.mode` is absent or not one of `apply | dry-run`, default to `apply`.
+- `ticket_context` is optional. When absent, do not use the `ticket-quote` evidence kind.
 
 ---
 
@@ -103,7 +107,11 @@ Your output conforms to §3 of `adversarial-plan-review/references/output-schema
       "root_cause_category": "scope-gold-plating",
       "title": "Add distributed tracing to all tasks",
       "verdict": "rejected",
-      "justification": "This is a CLI tool with no distributed components. Distributed tracing adds significant complexity with zero benefit for a local command execution. The finding misidentifies the runtime environment."
+      "justification": "This is a CLI tool with no distributed components. Distributed tracing adds significant complexity with zero benefit for a local command execution. The finding misidentifies the runtime environment.",
+      "evidence": {
+        "kind": "plan-quote",
+        "value": "This tool runs as a single local CLI process"
+      }
     },
     {
       "issue_id": "APR-20260510T143022-003",
@@ -152,7 +160,7 @@ The full §3 output object (including `revision_summary`) is written to `.advers
 
 6. **Make surgical edits only.** Modify only the section(s) directly relevant to the finding. Do not reformat, reorder, rename, or clean up unrelated content. Reviewers may verify that only the targeted section changed.
 
-7. **For `rejected`: explain what is wrong, not just that you disagree.** Name the specific factual error (e.g., "the plan is for a CLI tool, not a distributed service") or the specific harm (e.g., "this would double the estimated task count with no new capability"). "I disagree" is not a `justification`.
+7. **For `rejected`: explain what is wrong, not just that you disagree.** Name the specific factual error (e.g., "the plan is for a CLI tool, not a distributed service") or the specific harm (e.g., "this would double the estimated task count with no new capability"). "I disagree" is not a `justification`. A `rejected` verdict MUST also include an `evidence` object — `{"kind": "plan-quote | ticket-quote | repo-ref", "value": "..."}` — and the justification should cite it. `plan-quote` is a verbatim excerpt copied from the input `plan.content` (not from text re-read after an Edit); `ticket-quote` is a verbatim excerpt of `ticket_context.body`, usable only when the input carries `ticket_context`; `repo-ref` is an existing relative path at the repo root (`path` or `path:line`). Quote matching is whitespace-insensitive. The controller checks `evidence` after the round and only warns on failure.
 
 8. **For `deferred`: name the concrete blocker.** Acceptable blockers: the change depends on another accepted change that must land first; the concern is in scope for execution but not planning; the information required to make the change is not yet available. Do not defer to avoid work.
 

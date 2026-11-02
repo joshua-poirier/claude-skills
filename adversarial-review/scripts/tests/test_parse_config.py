@@ -7,6 +7,7 @@ from parse_config import (
     load_config,
     resolve_architecture,
     resolve_base_ref,
+    resolve_conventions,
     resolve_force_round_min_new_lines,
     resolve_limits,
     resolve_max_rounds,
@@ -640,3 +641,51 @@ def test_parse_config_warns_on_invalid_ruff_format_autofix(tmp_path: pathlib.Pat
         "falling back to false, which silently keeps ruff-format violations "
         "report-only instead of auto-fixing them)."
     ]
+
+
+def test_resolve_conventions_defaults():
+    assert resolve_conventions({}) == {"docs": ["CLAUDE.md"]}
+
+
+def test_resolve_conventions_reads_config():
+    cfg = {"conventions": {"docs": ["CLAUDE.md", "docs/review.md"]}}
+    assert resolve_conventions(cfg) == {"docs": ["CLAUDE.md", "docs/review.md"]}
+
+
+def test_resolve_conventions_non_list_falls_back():
+    assert resolve_conventions({"conventions": {"docs": "x.md"}})["docs"] == [
+        "CLAUDE.md"
+    ]
+
+
+def test_resolve_conventions_keeps_empty_list():
+    # `[]` is the documented opt-out; it must not fall back to ["CLAUDE.md"].
+    assert resolve_conventions({"conventions": {"docs": []}}) == {"docs": []}
+
+
+def test_parse_config_empty_conventions_docs_kept_without_warning(
+    tmp_path: pathlib.Path,
+):
+    (tmp_path / ".adversarial-review.yaml").write_text("conventions:\n  docs: []\n")
+    result = parse_full_config(str(tmp_path))
+    assert result["conventions"] == {"docs": []}
+    assert result["config_warnings"] == []
+
+
+def test_parse_config_warns_on_invalid_conventions_docs(tmp_path: pathlib.Path):
+    (tmp_path / ".adversarial-review.yaml").write_text(
+        "conventions:\n  docs: nope.md\n"
+    )
+    result = parse_full_config(str(tmp_path))
+    assert result["conventions"] == {"docs": ["CLAUDE.md"]}
+    assert len(result["config_warnings"]) == 1
+    assert "conventions.docs" in result["config_warnings"][0]
+
+
+def test_parse_config_valid_conventions_docs_no_warning(tmp_path: pathlib.Path):
+    (tmp_path / ".adversarial-review.yaml").write_text(
+        "conventions:\n  docs: [a.md, b.md]\n"
+    )
+    result = parse_full_config(str(tmp_path))
+    assert result["conventions"] == {"docs": ["a.md", "b.md"]}
+    assert result["config_warnings"] == []
