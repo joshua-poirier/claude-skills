@@ -610,7 +610,7 @@ This step is enrichment only. If any step fails, omit the field silently and con
 4. If the result is `None`, omit `repo_conventions` entirely — do not set it to `{}` or `null`.
 5. If the result is a dict, set the top-level `repo_conventions` field to it: `{ "path": ["CLAUDE.md"], "content": "...", "truncated": false }` (`path` is always a list of the docs actually read).
 
-**Limitations:** Only the listed `conventions.docs` (default `["CLAUDE.md"]`; repo-root-relative literal paths, in-repo documentation files only) are read, and each is skipped silently if missing, outside the repo, or not a documentation file — nested or parent-directory `CLAUDE.md` files are not discovered unless listed. The docs are concatenated under `## <path>` headers and the whole is capped at 20,000 characters; `truncated: true` signals the cap was hit.
+**Limitations:** Only the listed `conventions.docs` (default `["CLAUDE.md"]`; repo-root-relative literal paths, in-repo documentation files only) are read, and each is skipped silently if missing, outside the repo, or not a documentation file (names must also match `[A-Za-z0-9._/-]{1,200}`, so spaces and non-ASCII are skipped) — nested or parent-directory `CLAUDE.md` files are not discovered unless listed. The docs are concatenated under `## <path>` headers and the whole is capped at 20,000 characters; `truncated: true` signals the cap was hit.
 
 ## Step 9k — Discover reference files for new files (optional enrichment)
 

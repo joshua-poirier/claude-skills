@@ -103,7 +103,7 @@ security:
     - "**/secrets/**"
 
 conventions:
-  docs: [CLAUDE.md]             # extra convention docs (repo-relative, in-repo documentation files only: .md/.markdown/.txt/.rst; [] disables) shown to generalist + security
+  docs: [CLAUDE.md]             # convention docs shown to generalist + security; replaces the default, so keep CLAUDE.md in the list (repo-relative, [A-Za-z0-9._/-] names, .md/.markdown/.txt/.rst only; [] disables)
 
 limits:
   max_changed_files: 100
