@@ -61,7 +61,8 @@ def test_improve_review_handles_skipped_small_record() -> None:
     assert record.index(marker) < record.index("rm -f /tmp/si-ledger.json")
     sibling_2b = text[text.index("### Sibling 2b") :]
     assert "`Plan-review record: skipped-small — <reason>`" in sibling_2b
-    assert "skip signal C" in sibling_2b
+    # No reviewer ran, so 2b must not file reviewer-prompt gaps for any signal.
+    assert "no-op for all three signals — the `--skip-below`" in sibling_2b
 
 
 def test_plan_review_skill_wires_skip_small() -> None:

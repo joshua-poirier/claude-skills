@@ -2157,12 +2157,15 @@ do not fall back to reading `.adversarial-plan-review/verdicts-round-1.json`
 or `ledger.json` directly. File no issues, print one line stating the
 plan-review record was stale/missing, and stop.
 
-If instead the Plan-Review Record section reads
+Likewise, if the Plan-Review Record section reads
 `Plan-review record: skipped-small — <reason>`, plan review was deliberately
-skipped for a small plan: there are no verdicts, so skip signal C (and do not
-fall back to reading `.adversarial-plan-review/` files directly), but still
-analyse signals A and B below. A signal-B finding here is evidence that the
-`--skip-below` threshold let through a plan that review would have improved.
+skipped for a small plan, so no reviewer ran: there is no reviewer prompt any
+signal's finding could be attributed to, and filing (or recording a
+recurrence) against a reviewer anchor would be misattributed. This is a clean
+no-op for all three signals — the `--skip-below` threshold is tuned from the
+run-metrics logs, not here. Do not read `.adversarial-plan-review/` files
+directly. File no issues, print one line stating plan review was skipped
+(small), and stop.
 
 Otherwise, analyse these THREE independent signals and combine their findings
 before filing (do not file duplicates across signals for the same underlying
