@@ -185,3 +185,14 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
     step5 = " ".join(SKILL_MD[start:end].split())  # SKILL.md wraps lines
     assert "not a stopping point" in step5
     assert "Plan lint: <N> finding(s), <M> applied, <U> undecided" in step5
+
+
+def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
+    """Step 5.0 (#523) must run the deterministic plan_lint.py before the
+    ponytail pass, record the count, and name the skipped-line fallback."""
+    text = " ".join(SKILL_MD.split())
+    line = text.index("Plan lint (structure): <N> finding(s), <M> fixed")
+    assert line < text.index("5. Cheap plan-level over-engineering pass")
+    assert "plan_lint.py" in text
+    assert "record-plan-lint --run-dir" in text
+    assert "Plan lint (structure): skipped" in text
