@@ -1,18 +1,59 @@
 name: Release
 
+# Actions minutes are scarce, so releases are not cut on every merge to main
+# (ten merges in a row used to mean ten runs). A daily run batches whatever
+# landed since the last one, and is skipped when main's HEAD is a release
+# commit or has already had a successful run. `workflow_dispatch` always runs.
 on:
-  push:
-    branches:
-      - main
+  schedule:
+    # 09:17 UTC = 4:17am EST / 5:17am EDT (cron has no DST). Off the hour:
+    # scheduled runs on the hour are the most likely to be delayed.
+    - cron: "17 9 * * *"
   workflow_dispatch:
+
+# Scheduled and manual runs queue rather than cancel; both push to main.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  # Fails open (runs the release) if an API call errors, so a gate bug cannot
+  # block releases.
+  gate:
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    if: "!contains(github.event.head_commit.message, 'python-semantic-release')"
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          message="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.message)" || message=""
+          done_count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GITHUB_SHA&status=success" \
+            --jq '.total_count')" || done_count=0
+          if [[ "$message" == *python-semantic-release* ]]; then
+            echo "HEAD $GITHUB_SHA is a release commit; skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$done_count" -gt 0 ]; then
+            echo "HEAD $GITHUB_SHA already has a successful release run; skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: gate
+    # always() so a skipped gate (manual dispatch) does not skip the release.
+    if: ${{ always() && (needs.gate.result == 'skipped' || needs.gate.outputs.run != 'false') }}
+    runs-on: ubuntu-latest
 
     steps:
       - name: Check out repository
