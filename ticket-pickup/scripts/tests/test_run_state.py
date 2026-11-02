@@ -11,6 +11,7 @@ from run_state import (
     init_run,
     record_artifact_hash,
     record_loop_decision,
+    record_plan_lint,
     update_base_sha,
     update_phase,
 )
@@ -716,3 +717,56 @@ def test_cli_record_loop_decision_invalid_outcome_fails_soft(
     )
     assert result.returncode != 0
     assert json.loads(result.stdout)["status"] == "failed"
+
+
+def test_record_plan_lint_stores_count_and_leaves_phase_state(
+    tmp_path: pathlib.Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 523, 517, "abc123")
+    update_phase(str(run_dir), "phase1", "success")
+    record = record_plan_lint(str(run_dir), 2)
+    assert record["plan_lint"] == {"findings": 2}
+    assert record["phase_state"] == {"phase1": "success"}
+    assert record["ticket"] == 523
+    assert record_plan_lint(str(run_dir), 0)["plan_lint"] == {"findings": 0}
+
+
+def test_record_plan_lint_rejects_negative_count(tmp_path: pathlib.Path) -> None:
+    run_dir = tmp_path / "run"
+    init_run(str(run_dir), "ticket-pickup", 523, None, "abc123")
+    with pytest.raises(ValueError):
+        record_plan_lint(str(run_dir), -1)
+
+
+def test_cli_record_plan_lint(tmp_path: pathlib.Path) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "s",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "x",
+        ],
+    )
+    result = _run_cli(
+        tmp_path, ["record-plan-lint", "--run-dir", "run", "--findings", "2"]
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["plan_lint"] == {"findings": 2}
+
+
+def test_cli_record_plan_lint_missing_run_json_fails_without_creating_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(
+        tmp_path, ["record-plan-lint", "--run-dir", "run", "--findings", "1"]
+    )
+    assert result.returncode != 0
+    assert json.loads(result.stdout)["status"] == "failed"
+    assert not (tmp_path / "run" / "run.json").exists()
