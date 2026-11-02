@@ -153,6 +153,16 @@ def record_loop_decision(
     return record
 
 
+def record_scope_drift(run_dir: str, undeclared: int) -> dict[str, Any]:
+    """Record the count of files changed outside the plan's declared set under
+    `scope_drift`. A separate key from `phase_state`, so /epic-pickup's read of
+    phase_state.phase6 is unaffected."""
+    record = _read_run(run_dir)
+    record["scope_drift"] = {"undeclared": undeclared}
+    _write_run(run_dir, record)
+    return record
+
+
 _REQUIRED_RESUME_ARTIFACTS = ("ticket.md", "implementation-plan.md")
 
 
@@ -272,6 +282,10 @@ def main(argv: list[str] | None = None) -> int:
     p_loop.add_argument("--rounds", required=True, type=int)
     p_loop.add_argument("--outcome", required=True)
 
+    p_drift = sub.add_parser("record-scope-drift")
+    p_drift.add_argument("--run-dir", required=True)
+    p_drift.add_argument("--undeclared", required=True, type=int)
+
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
     p_find.add_argument("--ticket", required=True, type=int)
@@ -294,6 +308,8 @@ def main(argv: list[str] | None = None) -> int:
             result = record_loop_decision(
                 args.run_dir, args.tier, args.trigger, args.rounds, args.outcome
             )
+        elif args.command == "record-scope-drift":
+            result = record_scope_drift(args.run_dir, args.undeclared)
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
             result = (
