@@ -6,6 +6,7 @@ import pytest
 from run_metrics import (
     SCHEMA_VERSION,
     build_record,
+    count_guidance_sections,
     validate_record,
     write_record,
 )
@@ -290,3 +291,53 @@ def test_validate_record_accepts_decompose_required_outcome() -> None:
         detail={"gate": {"gated": True}},
     )
     validate_record(record)  # must not raise
+
+
+def _ar_record(**extra: Any) -> dict[str, Any]:
+    return build_record(
+        run_id="20260604T143022",
+        plugin="adversarial-review",
+        mode="apply",
+        outcome="converged-clean",
+        detail={**_valid_ar_detail(), **extra},
+    )
+
+
+def test_guidance_sections_accepted_and_round_trips(tmp_path: pathlib.Path) -> None:
+    record = _ar_record(guidance_sections={"crlf-text-mode": 2, "general": 1})
+    validate_record(record)
+    written = write_record(record, root=str(tmp_path))
+    assert json.loads(pathlib.Path(written).read_text()) == record
+
+
+def test_guidance_sections_is_optional() -> None:
+    validate_record(_ar_record())  # absent key stays valid
+    validate_record(_ar_record(guidance_sections={}))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [None, [], {"": 1}, {"x": -1}, {"x": 1.5}, {"x": True}, {"x": "1"}, {1: 1}],
+)
+def test_guidance_sections_rejects_malformed(bad: Any) -> None:
+    with pytest.raises(ValueError, match="guidance_sections"):
+        validate_record(_ar_record(guidance_sections=bad))
+
+
+def test_count_guidance_sections_buckets_unknown_values() -> None:
+    entries = [
+        {"guidance_section": "crlf-text-mode"},
+        {"guidance_section": "crlf-text-mode"},
+        {"guidance_section": "general"},
+        {"guidance_section": "made-up"},
+        {"guidance_section": None},
+        {"guidance_section": ["x"]},
+        {"id": "no-tag"},
+    ]
+    counts = count_guidance_sections(entries, ["crlf-text-mode", "ci-status"])
+    assert counts == {"crlf-text-mode": 2, "general": 1, "unknown": 3}
+    validate_record(_ar_record(guidance_sections=counts))
+
+
+def test_count_guidance_sections_empty_when_no_tagged_entries() -> None:
+    assert count_guidance_sections([{"id": "a"}], ["ci-status"]) == {}

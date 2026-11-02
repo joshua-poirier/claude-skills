@@ -16,6 +16,7 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
 5. Resolve conflicts — when reviewers recommend incompatible fixes for the same issue, pick the safer or more conservative approach. Record every such resolution in `conflicts_resolved[]`.
 6. Assign `root_cause_category` from the controlled vocabulary in `adversarial-review/references/reviewer-domains.md`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
 7. Write a `round_summary` — one paragraph describing what reviewers found this round, what was merged or removed, and the most important open issues remaining.
+8. Copy `guidance_section` through from the generalist source(s) unchanged; never invent one. One generalist source → copy it. Several that disagree → prefer a non-`general` value, then the first-listed generalist source. No generalist source → omit the field.
 
 ## Prompt-content self-review (when this file's own prompt is in the round's diff)
 
@@ -120,6 +121,7 @@ Exactly one JSON object conforming to §2 of `adversarial-review/references/outp
       "title": "string — one line",
       "explanation": "string — merged explanation",
       "suggestion": "string — merged concrete fix",
+      "guidance_section": "string — optional; copied through from the generalist source(s)",
       "location": {
         "file": "string — repo-relative path",
         "side": "new | old",

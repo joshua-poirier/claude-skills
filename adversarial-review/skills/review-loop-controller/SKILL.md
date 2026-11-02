@@ -538,7 +538,7 @@ Unlike `count_added_lines` (where a subprocess failure only disables a heuristic
 
 Exact-match `canonical_key` wins when both paths would apply to the same new issue.
 
-New issues (no prior match) get `id = AR-<run_id>-<seq>` where `seq` is zero-padded to 3 digits, incrementing per issue within the run (e.g. `AR-20260504T153022-001`). Set `first_seen_round = N`, `last_seen_round = N`, `status=open`.
+New issues (no prior match) get `id = AR-<run_id>-<seq>` where `seq` is zero-padded to 3 digits, incrementing per issue within the run (e.g. `AR-20260504T153022-001`). Set `first_seen_round = N`, `last_seen_round = N`, `status=open`. Copy `guidance_section` from the meta-critic's curated issue onto the ledger entry when present; on exact carry-forward keep the prior entry's value.
 
 **B4: Write ledger** — write the full updated array to `.adversarial-review/ledger.json`.
 
@@ -1026,7 +1026,7 @@ For each curated issue from D5:
 
 1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic.
 2. If `canonical_key` matches an existing ledger entry — skip (issue already tracked; do not duplicate).
-3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B/C4 issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`). `sources[]` carries the reviewer attribution from the meta-critic's curated output (preserves which Phase D reviewer raised it).
+3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B/C4 issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`). `sources[]` carries the reviewer attribution from the meta-critic's curated output (preserves which Phase D reviewer raised it). Copy `guidance_section` from the curated issue onto the entry when present.
 
 Write the updated ledger to `.adversarial-review/ledger.json`.
 
@@ -1373,9 +1373,10 @@ Assemble the `detail` object from values already computed this run:
 - `issue_counts`: `total` = ledger length; `open` = count of `status == "open"`;
   `by_status` = counts of `accepted/modified/rejected/deferred/resolved/withdrawn`
 - `publish_status`
+- `guidance_sections`: do NOT put it in the detail JSON — the command below computes it with `run_metrics.count_guidance_sections` over every entry in `.adversarial-review/ledger.json` regardless of status, with `known_slugs` read by `run_metrics.load_guidance_slugs` from the `## Slugs` bullets of `references/guidance-sections.md`. Phase C4 post-apply entries carry no `guidance_section` and are not counted. If that computation fails the key is omitted and a `Warning: guidance_sections omitted: ...` line is printed to stderr; the record is still written.
 - `post_implementation_review`: `{ enabled: <bool from run.json>, runs: post_impl_review_runs }`
 
-`run_metrics.build_record` accepts an arbitrary `detail` dict (see `adversarial-review/scripts/run_metrics.py`), so no Python change is needed — this is a pure addition to the assembled object.
+`run_metrics.build_record` accepts an arbitrary `detail` dict (see `adversarial-review/scripts/run_metrics.py`), so every field except `guidance_sections` is a pure addition to the assembled object.
 
 Then write the record via the helper. Substitute `<skill_base_dir>` with the
 "Base directory for this skill" path from your runtime context header (same
@@ -1392,8 +1393,14 @@ python3 -c "
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-from run_metrics import build_record, write_record
+from run_metrics import build_record, count_guidance_sections, load_guidance_slugs, write_record
 detail = json.loads(sys.stdin.read())
+try:
+    ledger = json.loads(Path('.adversarial-review/ledger.json').read_text())
+    slugs = load_guidance_slugs(Path('<skill_base_dir>').parent.parent / 'references' / 'guidance-sections.md')
+    detail['guidance_sections'] = count_guidance_sections(ledger, slugs)
+except Exception as e:
+    print(f'Warning: guidance_sections omitted: {e}', file=sys.stderr)
 rec = build_record(
     run_id='<run_id>',
     plugin='adversarial-review',
