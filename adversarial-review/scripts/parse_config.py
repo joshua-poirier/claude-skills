@@ -141,6 +141,7 @@ DEFAULT_ARCHITECTURE_DOCS = [
     "docs/solutions-evaluation/**",
 ]
 DEFAULT_ARCHITECTURE_PATH_GLOBS: list[str] = []
+DEFAULT_CONVENTIONS_DOCS = ["CLAUDE.md"]
 DEFAULT_SECURITY_PATH_GLOBS = [
     "**/auth/**",
     "**/authn/**",
@@ -198,6 +199,11 @@ def resolve_architecture(config: dict[str, Any]) -> dict[str, list[str]]:
 def resolve_security_path_globs(config: dict[str, Any]) -> list[str]:
     value = _section(config, "security").get("path_globs")
     return _str_list_or_default(value, DEFAULT_SECURITY_PATH_GLOBS)
+
+
+def resolve_conventions(config: dict[str, Any]) -> dict[str, list[str]]:
+    value = _section(config, "conventions").get("docs")
+    return {"docs": _str_list_or_default(value, DEFAULT_CONVENTIONS_DOCS)}
 
 
 def resolve_limits(config: dict[str, Any]) -> dict[str, int]:
@@ -318,6 +324,14 @@ _WARNED_KEYS: tuple[tuple[str, str, Callable[[Any], bool], str], ...] = (
         lambda v: isinstance(v, bool),
         "must be true or false; falling back to false, which silently keeps "
         "ruff-format violations report-only instead of auto-fixing them",
+    ),
+    (
+        "conventions",
+        "docs",
+        _is_str_list,
+        'must be a list of strings; falling back to ["CLAUDE.md"], which '
+        "silently drops any configured convention docs from the reviewers' "
+        "context",
     ),
 )
 
@@ -451,6 +465,7 @@ def parse_config(
         "publish_summary": resolve_publish_summary(config),
         "architecture": resolve_architecture(config),
         "security_path_globs": resolve_security_path_globs(config),
+        "conventions": resolve_conventions(config),
         "limits": resolve_limits(config),
         "models": resolve_models(config),
         "config_warnings": warnings,
