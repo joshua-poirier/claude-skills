@@ -44,6 +44,8 @@ def test_deletions_rank_above_other_changes_and_slug_used() -> None:
     )  # broad wording can't hide a protection removal
     assert "is not exempt unless" in body  # weakened test assertions are not exempted
     assert "removes or loosens an existing assertion" in body  # not any edit
+    assert "removes, disables, or weakens" in body  # in-scope wiring is not `high`
+    assert "whose only new target is an in-scope new construct" in body
     assert "cannot be ruled out" in body  # `-` lines are not in the payload
     assert "`low`" not in body  # no pure-addition tier
 
