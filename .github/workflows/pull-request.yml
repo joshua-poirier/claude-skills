@@ -1,23 +1,55 @@
-name: Pull Request
+name: CI
 
+# Actions minutes are scarce, so CI does not run on every push:
+#  - PRs: adding the `run-ci` label runs CI once against the PR's current head.
+#  - main: only gets PR merges, so there is no push trigger. A daily run is
+#    skipped when main's HEAD already has a successful run, and catches
+#    anything merged since. `workflow_dispatch` always runs.
 on:
   pull_request:
     branches: [main]
     types: [labeled]
+  schedule:
+    # 09:17 UTC = 4:17am EST / 5:17am EDT (cron has no DST). Off the hour:
+    # scheduled runs on the hour are the most likely to be delayed.
+    - cron: "17 9 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
   pull-requests: read
 
 jobs:
+  # Decides whether lint/unit-tests run. Fails open (runs CI) if the API call
+  # errors, so a gate bug cannot hide a break.
   changes:
-    if: github.event.label.name == 'run-ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
     steps:
-      - uses: actions/checkout@v7
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = schedule ]; then
+            done_count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pull-request.yml/runs?head_sha=$GITHUB_SHA&status=success" \
+              --jq '.total_count')" || done_count=0
+            if [ "$done_count" -gt 0 ]; then
+              echo "HEAD $GITHUB_SHA already has a successful run; skipping."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -48,6 +80,7 @@ jobs:
 
   unit-tests:
     needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
