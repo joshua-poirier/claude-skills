@@ -54,6 +54,16 @@ def test_additions_exempt_per_line_range_and_implementer_fixes_exempt() -> None:
     assert "implementer_changes_this_round" in body  # curated-finding fixes exempt
 
 
+def test_candidates_confirmed_against_raw_diff_and_deleted_files_covered() -> None:
+    body = _section()
+    # context lines next to a protected block must not flag a pure addition
+    assert "git diff <diff.base_ref> -- <path>" in body
+    assert "Unchanged context lines" in body
+    assert 'side: "old"' in body  # whole-file deletions are visible and anchorable
+    rule1 = GENERALIST.read_text(encoding="utf-8")
+    assert "**Exception — out-of-scope raw-diff confirmation:**" in rule1
+
+
 def test_slug_registered_in_vocabulary() -> None:
     # The guidance-section slug itself is pinned by test_guidance_section_slugs.py.
     assert f"`{SLUG}`" in DOMAINS.read_text(encoding="utf-8")
