@@ -18,6 +18,7 @@ REVIEWER_DOMAINS = (
 )
 
 CANONICAL_SLUG = "iac-action-no-resource-level-scoping"
+BULLET_TITLE = "Resource-scoped statement for an action with no resource-level support"
 
 
 def test_vocabulary_has_no_resource_level_scoping_slug() -> None:
@@ -33,18 +34,29 @@ def test_vocabulary_has_no_resource_level_scoping_slug() -> None:
 def test_reviewer_iac_teaches_no_resource_level_scoping_check() -> None:
     assert REVIEWER_IAC.is_file(), f"missing agent: {REVIEWER_IAC}"
     text = REVIEWER_IAC.read_text(encoding="utf-8")
-    # Substring guard (as in #171): the seed actions, the runtime-check tool,
-    # the slug, the unique bullet title, and the frontmatter phrase.
+    assert "IAM actions that do not support resource-level scoping" in text, (
+        "reviewer-iac.md frontmatter description no longer mentions the "
+        "no-resource-level-scoping check (issue #172)"
+    )
+    # Scope the remaining assertions to this check's own bullet (heading up to
+    # the next top-level bullet) so a token that also appears elsewhere in the
+    # file (e.g. simulate-principal-policy in the #171 bullet) cannot mask
+    # deletion of the new rules.
+    start = text.find(f"- **{BULLET_TITLE}**")
+    assert start != -1, f"reviewer-iac.md is missing the {BULLET_TITLE!r} bullet"
+    end = text.find("\n- **", start + 1)
+    bullet = text[start : end if end != -1 else len(text)]
     for token in (
-        "logs:DescribeLogGroups",
-        "s3:ListAllMyBuckets",
-        "simulate-principal-policy",
+        "| `logs:DescribeLogGroups` |",
+        "| `s3:ListAllMyBuckets` |",
+        "**When to flag:**",
+        "**Narrowing — do not flag when:**",
+        "**Severity and suggestion:**",
+        "`aws iam simulate-principal-policy`",
         CANONICAL_SLUG,
-        "Resource-scoped statement for an action with no resource-level support",
-        "IAM actions that do not support resource-level scoping",
     ):
-        assert token in text, (
-            f"reviewer-iac.md no longer mentions {token!r}; the "
-            "no-resource-level-scoping check (issue #172) has regressed out "
-            "of the prompt"
+        assert token in bullet, (
+            f"the {BULLET_TITLE!r} bullet in reviewer-iac.md no longer "
+            f"contains {token!r}; the no-resource-level-scoping check "
+            "(issue #172) has regressed out of the prompt"
         )
