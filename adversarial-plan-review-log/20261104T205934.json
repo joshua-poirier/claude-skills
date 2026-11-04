@@ -1,0 +1,59 @@
+{
+  "schema_version": "1",
+  "run_id": "20261104T205934",
+  "ts": "2026-11-04T21:06:26Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/nagoya-v2/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 12,
+      "by_severity": {
+        "critical": 0,
+        "high": 1,
+        "medium": 6,
+        "low": 5,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 6,
+      "modified": 6,
+      "rejected": 0,
+      "deferred": 0
+    },
+    "gate": {
+      "estimated_loc_total": 77,
+      "threshold": 300,
+      "allow_large": false,
+      "gated": false,
+      "overridden": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
