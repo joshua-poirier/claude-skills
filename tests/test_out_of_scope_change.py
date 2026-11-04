@@ -43,6 +43,7 @@ def test_deletions_rank_above_other_changes_and_slug_used() -> None:
         "always flagged unless" in body
     )  # broad wording can't hide a protection removal
     assert "is not exempt unless" in body  # weakened test assertions are not exempted
+    assert "removes or loosens an existing assertion" in body  # not any edit
     assert "cannot be ruled out" in body  # `-` lines are not in the payload
     assert "`low`" not in body  # no pure-addition tier
 
