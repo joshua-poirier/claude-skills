@@ -76,6 +76,25 @@ its own merits.
   - Error messages or log strings still describing the pre-fix behaviour.
   - Dead code orphaned by the fix: now-unused imports, leftover constants,
     references in docstrings to functions/branches the fix removed.
+  - **Never-raised exception class introduced by the fix:** the diff newly
+    defines an exception class (exception classes only, not other sentinel
+    kinds) and an `except` clause catches it, but no `raise` of that class
+    appears in the diff. Report as `maintainability-dead-code` at severity
+    `low`. The explanation must state that the raise site is not visible in the
+    diff (the class may be raised in unchanged code); do not request more
+    context.
+  - **Docstring invariant contradicted by the fix:** the changed function's
+    docstring states an invariant ("never raises", "always returns",
+    "idempotent", …) and the fix breaks it — e.g. narrowing `except Exception`
+    to `except _X` so other exceptions now propagate despite "returns [] (never
+    raises)". Report as `correctness-error-handling`; this misstates a
+    behavioural contract, so severity is at least `medium` per the Severity
+    Guide. Fire only when (1) the docstring is visible in the diff context
+    (otherwise skip silently — do not request more context), (2) the same fix
+    does not also edit the docstring to match the new behaviour, and (3) the
+    finding quotes the specific changed line and the docstring phrase it
+    contradicts. Do not fire when the invariant could still hold because of code
+    outside the diff.
   - New TODO/FIXME/XXX markers introduced by the fix.
 - **Out-of-scope creep** — diff hunks that touch lines unrelated to any entry in
   `fixes_applied` (changes the verdict did not call for). Report as `info` unless
