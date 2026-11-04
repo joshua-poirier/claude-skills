@@ -82,6 +82,7 @@ def test_uncovered_branch_bullet_guardrails() -> None:
     assert "escalate to `medium`" in bullet  # production-path escalation
     assert "stay `low`" in bullet  # no call site in diff.files -> no speculation
     assert "one finding per production file" in bullet  # volume cap
+    assert "exempt from the Same-File Exhaustion Rule" in bullet  # cap overrides it
     assert "`x or []`" in bullet  # concrete trivial-guard definition
     assert "documented branch" in bullet  # original #130 trigger retained
     assert "get_meter" in bullet  # worked example
@@ -122,6 +123,7 @@ def test_rule1_exceptions() -> None:
     full_body = rules.split("**Exception — diff-file full-body read:**")[1].split(
         "**Exception —"
     )[0]
+    assert "new-production-branch-with-no-covering-test" in full_body  # renamed check
     assert "already present in `diff.files`" in full_body  # scope limit
     assert "existence-only `Glob`" in full_body
 

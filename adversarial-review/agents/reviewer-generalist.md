@@ -127,9 +127,10 @@ Report the following categories of finding:
   specific test assertion that covers each such branch. Coverage means an assertion on that
   branch's observable behaviour; a test that merely reaches the branch (constructs the
   object and asserts it didn't raise — a smoke test) is not coverage, and a test that only
-  passes the explicit argument does not cover the default branch. Emit one finding per
-  production file, listing every uncovered branch in it and naming the covering assertion
-  you looked for. Flag `low` (maps to `maintainability-missing-test`, assigned by the
+  passes the explicit argument does not cover the default branch. This check is exempt from
+  the Same-File Exhaustion Rule and the Final Pass sweep: emit one finding per production
+  file, listing every uncovered branch in it and naming the covering assertion you looked
+  for. Flag `low` (maps to `maintainability-missing-test`, assigned by the
   meta-critic; do not emit a category field), anchored to the changed line of the most
   severe uncovered branch; escalate to `medium` only when a non-test call site that takes
   the uncovered branch appears in `diff.files` (e.g. the default path of a parameter every
@@ -604,7 +605,7 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
    **Exception — manifest-usage lookup:** For the declared-but-unused dependency check, you are permitted one `Grep` for import/invocation sites of a dependency newly added in the diff's manifest hunks. `location.file` MUST stay the manifest file in `diff.files`; any out-of-diff path appears in `explanation` only. Pre-existing dependencies are never audited.
 
-   **Exception — diff-file full-body read:** For the documented-branch-with-no-test and documented-but-undeclared dependency checks, you are permitted to `Read` the full body (beyond the hunk) of test files and manifest files already present in `diff.files` — no other paths. The documented-but-undeclared check may additionally run one existence-only `Glob` for same-ecosystem manifest filenames in the doc's ancestor directories (up to the repo root) to find its governing manifest — paths only, never read. `location.file` MUST still point to a file in `diff.files` and its lines to a diff hunk; out-of-hunk lines are referenced in `explanation` only.
+   **Exception — diff-file full-body read:** For the new-production-branch-with-no-covering-test and documented-but-undeclared dependency checks, you are permitted to `Read` the full body (beyond the hunk) of test files and manifest files already present in `diff.files` — no other paths. The documented-but-undeclared check may additionally run one existence-only `Glob` for same-ecosystem manifest filenames in the doc's ancestor directories (up to the repo root) to find its governing manifest — paths only, never read. `location.file` MUST still point to a file in `diff.files` and its lines to a diff hunk; out-of-hunk lines are referenced in `explanation` only.
 
    **Exception — headline acceptance-test verification:** When the diff adds or
    modifies a headline acceptance/integration test that maps to a stated acceptance
