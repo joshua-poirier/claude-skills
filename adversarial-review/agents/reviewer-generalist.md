@@ -517,14 +517,14 @@ A diff can edit a pre-existing resource or function that has nothing to do with 
 
 For modified files (`side: "new"`), `diff.files` carries only new-side lines: removed (`-`) lines are dropped and added lines look the same as git's unchanged context lines, so you cannot see a deletion directly. A hunk sitting inside a pre-existing construct (resource, function, config block) is the evidence that something in it changed — possibly a removal. For each such hunk, decide whether that construct is named by, or necessarily implied by, the stated scope. A criterion naming a directory, module, or resource category does not by itself cover every pre-existing instance beneath it: a hunk in a pre-existing construct is in scope only if the criteria or PR description name that construct or that kind of change. If the construct maps to nothing in the stated scope, it is a candidate. Lines in a newly added file (`diff.files[].new_file` is `true`), or lines that plainly make up a whole new construct, are additions and are not reported by this check. Judge per line range, not per hunk: git merges nearby changes into one hunk, so a hunk that appends a new construct can also carry lines still inside a pre-existing one — evaluate those lines as above. A deleted pre-existing file (a `side: "old"` entry) is fully visible: it is a candidate when the stated scope does not name it.
 
-**Confirm each modified-file candidate against the raw diff** before reporting it: run `git diff <diff.base_ref> -- <path>` (the same command context-builder ran, so new-side line numbers match `diff.files`) once per candidate file — only for candidates, never exploratory. Unchanged context lines inside the pre-existing construct are not a finding (this keeps a pure in-scope addition that merely sits next to an existing block quiet). Report only when the construct contains a `+` or `-` line. If the read fails, fall back to the payload-only judgment above.
+**Confirm each modified-file candidate against the raw diff** before reporting it: run `git diff <diff.base_ref> -- <path>` (the same command context-builder ran, so new-side line numbers match `diff.files`; when `renamed_from` is set, run `git diff <diff.base_ref> -- <renamed_from> <path>` instead, or git shows the whole file as new) once per candidate file — only for candidates, never exploratory. Unchanged context lines inside the pre-existing construct are not a finding (this keeps a pure in-scope addition that merely sits next to an existing block quiet). Report only when the construct contains a `+` or `-` line. If the read fails, fall back to the payload-only judgment above.
 
 **How to report:**
 - Maps to `maintainability-out-of-scope-change` (assigned downstream by the meta-critic — do not emit a category field); title like "Out-of-scope change: <construct> — confirm intent".
 - `location`, always drawn from `diff.files`: for a modified file, `side: "new"` and the changed lines inside the pre-existing construct — anchor a `-`-only change to the nearest new-side line of that payload hunk; for a deleted file, `side: "old"` and lines from its `side: "old"` entry.
 - `explanation`: name the construct, quote or cite the criteria/PR claim you compared against, say which part of the stated scope it falls outside of, and quote the raw-diff `+`/`-` lines you observed (or, if the raw read failed, say that a removal cannot be ruled out because `-` lines are not in the payload).
 - `suggestion`: confirm the change is intended; if not, revert it or move it to its own PR.
-- Severity: `high` when the out-of-scope change is in protection, validation, permission, lifecycle, or test-assertion config (a deleted flag, guard, rule, or assertion), or is a deleted file of that kind or a deleted test file; `medium` for any other out-of-scope change. Out-of-scope pure additions are not reported by this check.
+- Severity: `high` when the out-of-scope change is in protection, validation, permission, lifecycle, or test-assertion config (a deleted flag, guard, rule, or assertion, or an added override that disables one, e.g. `force_destroy = true`), or is a deleted file of that kind or a deleted test file; `medium` for any other out-of-scope change. Whole new constructs (as defined above) are not reported by this check; an added line inside a pre-existing construct is a modification, not an addition.
 
 **Do NOT flag:**
 - Pure additions that fall within the stated scope — this check must stay quiet on a diff that only does what the criteria say.
@@ -692,7 +692,8 @@ Return exactly one JSON object conforming to §1 of `adversarial-review/referenc
 
    **Exception — out-of-scope raw-diff confirmation:** For each candidate file of the
    out-of-scope change check, you are permitted to run `git diff <diff.base_ref> -- <path>`
-   for a path already in `diff.files` to see its real `+`/`-` lines. Even so,
+   for a path already in `diff.files` to see its real `+`/`-` lines (add its
+   `renamed_from` path before `<path>` when set). Even so,
    `location.file` and its lines MUST come from `diff.files`. See "Out-of-Scope Change
    Detection".
 

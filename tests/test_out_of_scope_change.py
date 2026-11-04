@@ -60,6 +60,7 @@ def test_candidates_confirmed_against_raw_diff_and_deleted_files_covered() -> No
     assert "git diff <diff.base_ref> -- <path>" in body
     assert "Unchanged context lines" in body
     assert 'side: "old"' in body  # whole-file deletions are visible and anchorable
+    assert "-- <renamed_from> <path>" in body  # renames: else git shows file as new
     rule1 = GENERALIST.read_text(encoding="utf-8")
     assert "**Exception — out-of-scope raw-diff confirmation:**" in rule1
 
