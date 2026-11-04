@@ -111,3 +111,13 @@ def test_branch_name_guard_halts_at_runtime_on_mismatch() -> None:
     behavior, not just the marker text."""
     assert _run_branch_guard("462-fix-something") == 0
     assert _run_branch_guard("totally-different-branch") == 1
+
+
+def test_first_node_passes_origin_main_to_ticket_pickup() -> None:
+    """Issue #507: resume-base returns bare `main` for the first node, and
+    local `main` is stale in a worktree. The Skill invocation must hand
+    ticket-pickup `origin/main`, never `--base <base>` verbatim."""
+    invoke_idx = SKILL_MD.index("Skill: ticket-pickup:ticket-pickup")
+    args_line = SKILL_MD[invoke_idx:].splitlines()[1]
+    assert args_line == "Args: --ticket <N> --epic <epic> --base <ticket_base>"
+    assert "`<ticket_base>` is `origin/main` when `<base>` is `main`" in SKILL_MD
