@@ -120,6 +120,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `maintainability-duplication` | Copy-paste duplication that should be extracted |
 | `maintainability-missing-test` | Obvious behaviour change, or a documented branch/invariant, with no accompanying test |
 | `maintainability-convention-drift` | New construct uses a different base class, decorator, or style than the established pattern used by sibling constructs of the same kind elsewhere in the repo |
+| `maintainability-out-of-scope-change` | A hunk modifies or removes pre-existing code (resource, function, config block) that maps to neither the stated acceptance criteria nor the PR description; highest when it removes or weakens existing protection/validation/permission config. Distinct from `architecture-*` (layer/dependency violations) and from a missing deliverable |
 | `maintainability-acceptance-test-gated-off` | A headline acceptance/integration test that maps to a stated acceptance criterion is gated behind a skip condition or env-var flag (e.g. `pytest.mark.skipif`, `SUBSTRA_*_INTEGRATION_TESTS`) that **no CI job ever satisfies**, so the test can only ever be SKIPPED in CI and a green pipeline never exercises the acceptance behaviour |
 | `maintainability-acceptance-test-unasserted` | A test that maps to a stated acceptance criterion runs but contains **no positive assertion** on the named behaviour (smoke-only `SELECT 1`, no-exception run), so a passing test proves nothing about the acceptance criterion |
 

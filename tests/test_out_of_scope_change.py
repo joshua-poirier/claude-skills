@@ -1,0 +1,51 @@
+"""Content guard for the out-of-scope change check (issue #170).
+
+The check lives in the generalist prompt and one vocabulary row. Example wording
+is deliberately not asserted.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+AR = Path(__file__).resolve().parent.parent / "adversarial-review"
+GENERALIST = AR / "agents" / "reviewer-generalist.md"
+DOMAINS = AR / "references" / "reviewer-domains.md"
+SLUG = "maintainability-out-of-scope-change"
+HEADING = "## Out-of-Scope Change Detection (when present) {#out-of-scope-change}"
+
+
+def _section() -> str:
+    text = GENERALIST.read_text(encoding="utf-8")
+    m = re.search(
+        rf"^{re.escape(HEADING)}$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
+    )
+    assert m, "missing out-of-scope change section"
+    return " ".join(m.group(1).split())  # unwrap hard-wrapped lines
+
+
+def test_section_keys_on_stated_scope_and_skips_without_it() -> None:
+    body = _section()
+    assert "diff.acceptance_criteria" in body
+    assert "pr_context" in body
+    assert "no stated scope" in body  # skip clause: nothing to compare against
+    assert "Phase D" in body  # skip clause: micro-diff of implementer fixes
+    assert "outranks" in body  # acceptance_criteria beats a vague pr_context
+
+
+def test_deletions_rank_above_other_changes_and_slug_used() -> None:
+    body = _section()
+    assert SLUG in body
+    assert "`high`" in body  # deletions/weakenings of existing config
+    assert "Do NOT flag" in body
+    assert (
+        "always flagged unless" in body
+    )  # broad wording can't hide a protection removal
+    assert "is not exempt unless" in body  # weakened test assertions are not exempted
+    assert "`low`" not in body  # no pure-addition tier
+
+
+def test_slug_registered_in_vocabulary() -> None:
+    # The guidance-section slug itself is pinned by test_guidance_section_slugs.py.
+    assert f"`{SLUG}`" in DOMAINS.read_text(encoding="utf-8")

@@ -26,6 +26,7 @@ invented value counts under `unknown` in run metrics.
 - `repo-convention`
 - `reference-file`
 - `removed-symbol-callers`
+- `out-of-scope-change`
 - `empty-collections`
 - `cross-file-coupling`
 - `cross-file-aliasing`
