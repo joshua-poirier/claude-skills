@@ -45,7 +45,7 @@ def test_scope_has_the_four_new_bullets() -> None:
     assert scope, "## Scope section not found"
     for needle in (
         r"\*\*Library semantics\*\*",
-        r"\*\*Documented branch with no test\*\*",
+        r"\*\*New production branch with no covering test\*\*",
         r"\*\*Declared-but-unused dependency\*\*",
         r"\*\*Documented-but-undeclared dependency\*\*",
     ):
@@ -66,13 +66,26 @@ def test_documented_but_undeclared_bullet_is_narrow() -> None:
     assert "workspace root" in bullet
 
 
-def test_documented_branch_bullet_guardrails() -> None:
+def test_uncovered_branch_bullet_guardrails() -> None:
     scope = _h2(_read(GENERALIST), "Scope")
-    bullet = scope.split("**Documented branch with no test**")[1].split("\n- ")[0]
+    bullet = scope.split("**New production branch with no covering test**")[1].split(
+        "\n- "
+    )[0]
+    bullet = " ".join(bullet.split())  # hard-wrapped in the markdown
     assert "maintainability-missing-test" in bullet
     assert "full body" in bullet  # a test outside the hunk counts
     assert "missing-test-security-branch" in bullet  # security guards handed off
     assert "targets the changed module" in bullet  # unrelated test files don't count
+    assert "default path of an optional parameter" in bullet
+    assert "does not cover the default branch" in bullet  # explicit-arg test != default
+    assert "a smoke test" in bullet  # reaching the branch is not coverage
+    assert "escalate to `medium`" in bullet  # production-path escalation
+    assert "stay `low`" in bullet  # no call site in diff.files -> no speculation
+    assert "one finding per production file" in bullet  # volume cap
+    assert "exempt from the Same-File Exhaustion Rule" in bullet  # cap overrides it
+    assert "`x or []`" in bullet  # concrete trivial-guard definition
+    assert "documented branch" in bullet  # original #130 trigger retained
+    assert "get_meter" in bullet  # worked example
 
 
 def test_declared_but_unused_bullet_guardrails() -> None:
@@ -110,6 +123,7 @@ def test_rule1_exceptions() -> None:
     full_body = rules.split("**Exception — diff-file full-body read:**")[1].split(
         "**Exception —"
     )[0]
+    assert "new-production-branch-with-no-covering-test" in full_body  # renamed check
     assert "already present in `diff.files`" in full_body  # scope limit
     assert "existence-only `Glob`" in full_body
 
