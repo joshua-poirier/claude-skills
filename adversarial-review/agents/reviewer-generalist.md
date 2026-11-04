@@ -114,21 +114,41 @@ Report the following categories of finding:
   `context7`, an MCP server serving version-aware library docs) and flag `medium` when
   they verifiably contradict the usage. See "Library Semantics Verification (context7)"
   under Edge Case Guidance.
-- **Documented branch with no test** — when production code the diff adds or changes
-  documents a distinct branch or invariant (docstring/comment/README enumerates cases,
-  or an explicit `if x is None:` fallback), and the diff adds or modifies at least one
+- **New production branch with no covering test** — when production code the diff adds or
+  changes introduces a branch (it counts if its condition, body or default value is on an
+  added or modified line; a branch visible only as unchanged context does not) — `if`/`else`,
+  `try`/`except`, a conditional expression (`a if c else b`, `x or default`), a conditional
+  return, the default path of an optional parameter
+  (`m = meter if meter is not None else get_meter("scope")`), or a documented branch (a
+  distinct case that a docstring/comment/README enumerates, counted only when that
+  enumerating text is itself in `diff.files`) — and the diff adds or modifies at least one
   test file that targets the changed module (imports it or a symbol it defines, including
-  via a package re-export, or shares its stem — `grid.py`/`test_grid.py`) but none of them exercises that branch, flag `low` (maps to
-  `maintainability-missing-test`, assigned by the meta-critic; do not emit a category
-  field), anchored to the changed branch line in the production hunk. Diff-local: do not grep outside `diff.files`, but before concluding "untested"
-  read the full body of each test file already in `diff.files` (the "diff-file full-body
-  read" Rule 1 exception) — a test outside the hunk counts. Do NOT flag: diffs that add or
-  modify no test file targeting the changed module (where its tests live cannot be told
-  from the diff); unchanged
-  branches (only changed/added branches count); trivial guards; private helpers whose
-  branch is covered through a public-API test in the diff; security-critical guards
-  (allowlists, `S_ISREG`/`S_ISLNK`, containment checks) — owned by `reviewer-security`
-  (`missing-test-security-branch`).
+  via a package re-export, or shares its stem — `grid.py`/`test_grid.py`), identify the
+  specific test assertion that covers each such branch. Coverage means an assertion on that
+  branch's observable behaviour; a test that merely reaches the branch (constructs the
+  object and asserts it didn't raise — a smoke test) is not coverage, and a test that only
+  passes the explicit argument does not cover the default branch. Emit one finding per
+  production file, listing every uncovered branch in it and naming the covering assertion
+  you looked for. Flag `low` (maps to `maintainability-missing-test`, assigned by the
+  meta-critic; do not emit a category field), anchored to the changed line of the most
+  severe uncovered branch; escalate to `medium` only when a non-test call site that takes
+  the uncovered branch appears in `diff.files` (e.g. the default path of a parameter every
+  such call site omits); otherwise stay `low` and do not speculate about callers outside
+  the diff. *Example:* a constructor adds
+  `m = meter if meter is not None else metrics.get_meter("substra_api")`; four new tests all
+  pass `meter=<test-meter>`, none exercises the `else` branch, and `main.py` (also in the
+  diff) constructs it with no meter → `medium`: add a monkeypatched spy test asserting
+  `get_meter` is called with `"substra_api"` (the scope name is public contract; a typo
+  would silently re-scope metrics). Diff-local: do not grep outside `diff.files`, but before
+  concluding "untested" read the full body of each test file already in `diff.files` (the
+  "diff-file full-body read" Rule 1 exception) — a test outside the hunk counts. Do NOT
+  flag: diffs that add or modify no test file targeting the changed module (where its tests
+  live cannot be told from the diff); unchanged branches (only changed/added branches
+  count); trivial guards (a bare `x or []` / `x or {}` normalisation); private helpers
+  whose branch is covered through a public-API test in the diff; test files themselves;
+  security-critical guards (allowlists, `S_ISREG`/`S_ISLNK`, containment checks) — owned by
+  `reviewer-security` (`missing-test-security-branch`). Do not compute coverage
+  percentages.
 - **Declared-but-unused dependency** — a runtime dependency newly added in a manifest
   hunk in `diff.files` (`[project.dependencies]`, `package.json` `dependencies`,
   `Cargo.toml` `[dependencies]`) that no source file imports or invokes: flag `low`
