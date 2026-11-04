@@ -47,6 +47,13 @@ def test_deletions_rank_above_other_changes_and_slug_used() -> None:
     assert "`low`" not in body  # no pure-addition tier
 
 
+def test_additions_exempt_per_line_range_and_implementer_fixes_exempt() -> None:
+    body = _section()
+    assert "new_file" in body  # newly added files are additions
+    assert "per line range, not per hunk" in body  # merged hunks can't hide a removal
+    assert "implementer_changes_this_round" in body  # curated-finding fixes exempt
+
+
 def test_slug_registered_in_vocabulary() -> None:
     # The guidance-section slug itself is pinned by test_guidance_section_slugs.py.
     assert f"`{SLUG}`" in DOMAINS.read_text(encoding="utf-8")
