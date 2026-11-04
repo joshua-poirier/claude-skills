@@ -385,8 +385,10 @@ Invoke the ticket via the `Skill` tool (not a shell subprocess — this runs in 
 
 ```
 Skill: ticket-pickup:ticket-pickup
-Args: --ticket <N> --epic <epic> --base <base>
+Args: --ticket <N> --epic <epic> --base <ticket_base>
 ```
+
+`<ticket_base>` is `origin/main` when `<base>` is `main` (the first node), else `<base>`. Never pass the bare `main`: ticket-pickup diffs against `--base` verbatim, and local `main` is stale in a worktree (it is checked out in the primary clone and `git fetch` does not update it). The PR still targets `main`; ticket-pickup's PR step already handles the `origin/main` default.
 
 Wait for it to complete before continuing.
 
