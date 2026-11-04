@@ -106,7 +106,7 @@ The vocabulary is intentionally specific — use `authz-missing-resource-check`,
 | `correctness-type-mismatch` | Wrong type passed or implicit coercion causes incorrect behaviour |
 | `correctness-unhandled-edge-case` | Input boundary or edge case not handled |
 | `correctness-css-content-scan-gap` | Cross-workspace component import lacks content-scanning coverage (Tailwind `@source`/`content`, UnoCSS) in the consuming app, so the imported component's utility classes are purged from the production CSS build and it renders unstyled |
-| `correctness-validation-bypass` | A validation check (allowlist, header/schema check, regex, length/type guard) admits an input that violates the contract documented in nearby comments/docstrings (e.g. set-vs-multiset collapse, library-default padding, over-broad subdomain match) |
+| `correctness-validation-bypass` | A functional or data-shape validation check (header/schema check, regex format check, length/type guard) admits an input that violates the contract documented in nearby comments/docstrings (e.g. set-vs-multiset collapse, `csv.DictReader` restkey/restval padding). Bypasses of access-control or trust-boundary checks (host allowlists, path confinement) use the security slugs instead, e.g. `request-ssrf`, `injection-path-traversal` |
 
 ---
 
