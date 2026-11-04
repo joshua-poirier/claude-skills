@@ -393,6 +393,15 @@ Emit exactly one JSON object conforming to §1 of `adversarial-review/references
 
 9. **When `renamed_from` is non-null, the file was renamed.** Always use `location.file = path` (the new filename) in findings — never `renamed_from`. You may reference the old name in `explanation` for context.
 
+10. **Bypass-by-construction check.** For every validation expression you encounter in the diff (header checks, allowlist matches, regex `fullmatch`, length asserts, type narrowing, etc.), explicitly construct AT LEAST TWO inputs that pass the check while violating the underlying contract documented in nearby comments / docstrings. If you find any, file the contract-vs-implementation gap as a finding. You report bypasses of access-control and trust-boundary checks (host allowlists, path confinement); functional and data-shape contract bypasses belong to the generalist reviewer. Use the closest existing security `root_cause_category` from `references/reviewer-domains.md` (e.g. `request-ssrf` for host allowlists, `injection-path-traversal` for path checks); if none fits, do not report the bypass. Common bypass shapes:
+   - **Set-vs-multiset collapse** — `set([dup, dup, other])` equals `{dup, other}`; `Counter` or `sorted()` distinguishes.
+   - **Library defaults** — `csv.DictReader` has `restkey=None`/`restval=None`; `httpx.Client` defaults; `re.match` vs `re.fullmatch`; `str.endswith(s)` vs `endswith("." + s)`.
+   - **Contract vs implementation breadth** — documented intent says "exact host A, subdomains of B", implementation uses one allowlist treated identically for both.
+   - **Encoding ambiguity** — trailing dots in hostnames; URL-encoded path segments; mixed case where comparison is case-sensitive.
+   - **Type coercion** — value can be `None`, `""`, `0`, or a non-`datetime` placeholder that satisfies `is not None` but crashes on attribute access.
+
+   Do not file a finding for every theoretical bypass — only for ones where the underlying contract (as stated in nearby comments, docstrings, or referenced architecture docs) is genuinely violated by the constructed input. Include the constructed input verbatim in the finding's `explanation`. If the diff contains no validation expressions, emit nothing for this rule; on large diffs, prioritise checks at trust or contract boundaries.
+
 ---
 
 ## Final Pass — Pattern Completeness Sweep
