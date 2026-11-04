@@ -404,8 +404,9 @@ def test_linearize_appends_checklist_only_children_after_native_ones():
     )
     result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
     assert result == {"status": "success", "order": [10, 13], "warnings": []}
-    viewed = [c.args[0][3] for c in run_shell.call_args_list if c.args[0][1] == "issue"]
-    assert viewed == ["1", "13"]
+    views = [c.args[0] for c in run_shell.call_args_list if c.args[0][1] == "issue"]
+    assert [v[3] for v in views if v[-1] == "title,body"] == ["1", "13"]
+    assert [v[3] for v in views if v[-1] == "state"] == ["10", "13"]
 
 
 def test_fetch_sub_issues_flattens_slurped_pages():
@@ -464,6 +465,95 @@ def test_linearize_exempts_closed_blocker_not_in_tickets():
     )
     result = linearize(epic=1, repo="owner/repo", tickets="11,12", run_shell=run_shell)
     assert result == {"status": "success", "order": [11, 12], "warnings": []}
+
+
+def test_linearize_omits_closed_child_from_full_order_and_warns():
+    run_shell = _fake_gh(
+        _epic_body(),
+        {10: "no deps", 11: "Blocked By: #10", 12: "Blocked By: #11"},
+        closed={10},
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {
+        "status": "success",
+        "order": [11, 12],
+        "warnings": ["#10 is closed — skipped."],
+    }
+
+
+def test_linearize_omits_closed_child_that_blocks_nothing():
+    run_shell = _fake_gh(
+        _epic_body(),
+        {10: "no deps", 11: "Blocked By: #10", 12: "no deps"},
+        closed={12},
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {
+        "status": "success",
+        "order": [10, 11],
+        "warnings": ["#12 is closed — skipped."],
+    }
+
+
+def test_linearize_subset_fails_only_on_open_blocker_then_succeeds_once_closed():
+    bodies = {10: "no deps", 11: "no deps", 12: "Blocked By: #10, #11"}
+    open_run = _fake_gh(_epic_body(), bodies, closed={10})
+    result = linearize(epic=1, repo="owner/repo", tickets="12", run_shell=open_run)
+    assert result["status"] == "failed"
+    assert "#11" in result["error"] and "#10" not in result["error"]
+
+    both_closed = _fake_gh(_epic_body(), bodies, closed={10, 11})
+    result = linearize(epic=1, repo="owner/repo", tickets="12", run_shell=both_closed)
+    assert result == {"status": "success", "order": [12], "warnings": []}
+
+
+def test_linearize_drops_closed_ticket_listed_in_tickets_with_warning():
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: ""}, closed={10}
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets="10,11", run_shell=run_shell)
+    assert result == {
+        "status": "success",
+        "order": [11],
+        "warnings": ["#10 is closed — skipped."],
+    }
+
+
+def test_linearize_ignores_open_blocker_of_closed_selected_child():
+    run_shell = _fake_gh(
+        _epic_body(), {10: "no deps", 11: "Blocked By: #10", 12: ""}, closed={11}
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets="11", run_shell=run_shell)
+    assert result == {
+        "status": "success",
+        "order": [],
+        "warnings": ["#11 is closed — skipped."],
+    }
+
+
+def test_linearize_all_closed_returns_empty_order_with_one_warning_each():
+    run_shell = _fake_gh(
+        _epic_body(), {10: "", 11: "Blocked By: #10", 12: ""}, closed={10, 11, 12}
+    )
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run_shell)
+    assert result == {
+        "status": "success",
+        "order": [],
+        "warnings": [f"#{n} is closed — skipped." for n in (10, 11, 12)],
+    }
+
+
+def test_linearize_fails_when_state_lookup_fails():
+    inner = _fake_gh(_epic_body(), {10: "", 11: "", 12: ""})
+
+    def run(cmd: list[str]) -> str:
+        if cmd[-1] == "state" and cmd[3] == "11":
+            raise RuntimeError("gh boom")
+        return inner(cmd)
+
+    result = linearize(epic=1, repo="owner/repo", tickets=None, run_shell=run)
+    assert result["status"] == "failed"
+    assert "gh boom" in result["error"]
 
 
 def test_validate_closure_exempts_closed_dependency():
