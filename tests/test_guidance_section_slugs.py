@@ -64,7 +64,7 @@ def test_load_guidance_slugs_fails_loudly(tmp_path: Path) -> None:
 
 def test_heading_counts_and_slug_format() -> None:
     checks, edge = _guidance_headings()
-    assert len(checks) == 10
+    assert len(checks) == 11
     assert len(edge) == 18
     for heading in checks + edge:
         assert re.search(rf" \{{#{SLUG}\}}$", heading), f"missing slug: {heading}"
@@ -74,7 +74,7 @@ def test_slug_list_matches_headings_exactly() -> None:
     checks, edge = _guidance_headings()
     heading_slugs = [re.search(rf"\{{#({SLUG})\}}$", h).group(1) for h in checks + edge]  # type: ignore[union-attr]
     listed = _listed_slugs()
-    assert len(listed) == 28
+    assert len(listed) == 29
     assert len(set(listed)) == len(listed), "duplicate slugs in guidance-sections.md"
     assert len(set(heading_slugs)) == len(heading_slugs), "duplicate heading slugs"
     assert set(listed) == set(heading_slugs)
