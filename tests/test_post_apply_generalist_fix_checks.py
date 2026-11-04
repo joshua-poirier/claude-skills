@@ -21,7 +21,8 @@ def test_post_apply_has_fix_induced_defect_checks() -> None:
         "Docstring invariant contradicted by the fix",
         "never raises",
         "idempotent",
-        "maintainability-dead-code",
+        # the bare slug also appears in the pre-existing Output Format section
+        "Report as `maintainability-dead-code` at severity `low`.",
         "correctness-error-handling",
     ):
         assert needle in text, needle
