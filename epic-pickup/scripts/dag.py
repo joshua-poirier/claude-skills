@@ -379,7 +379,8 @@ def linearize(
 ) -> dict[str, Any]:
     """Fetch the epic and its children, build the DAG, validate closure of
     `tickets` (default: every child), topo-sort, and filter the full order
-    down to the selected subset while preserving topo order. `tickets` is
+    down to the selected subset while preserving topo order. Closed children
+    are left out of the order and reported in `warnings`. `tickets` is
     the raw comma-separated string from the CLI (or None for "all"); it is
     parsed here, inside the try/except, so malformed input fails fast with
     a JSON error instead of crashing before any network call. Never raises —
@@ -447,15 +448,17 @@ def linearize(
                 f"{sorted(unresolvable)}",
             }
 
-        # A blocker that's already closed is satisfied, so it needn't be in
-        # --tickets. Only looked up when a dep is actually missing.
-        missing = {
-            d
-            for t in selected
-            for d in dag.edges[t]
-            if d in dag.edges and d not in selected
-        }
-        closed = fetch_closed(missing, repo, run_shell)
+        # A closed child is already done: it is left out of the order, and as a
+        # blocker it is satisfied, so it needn't be in --tickets. A closed
+        # selected child is dropped before the closure check, since it won't run
+        # and its own open blockers don't matter.
+        # ponytail: one `gh issue view` per child; read `state` from the
+        # sub_issues payload if epics grow large.
+        closed = fetch_closed(set(dag.edges), repo, run_shell)
+        dag.warnings.extend(
+            f"#{n} is closed — skipped." for n in sorted(selected & closed)
+        )
+        selected -= closed
         closure_errors = validate_closure(dag, selected, closed)
         if closure_errors:
             return {"status": "failed", "error": "; ".join(closure_errors)}
