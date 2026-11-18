@@ -93,3 +93,15 @@ The last stdout line is `stopped: <reason>`.
 
 Out of scope: waiting for the limit window to reset, non-bug tickets, parallel
 iterations, retrying failed tickets.
+
+## `pick_tickets.py` — ready-ticket picker for `/backlog-pickup`
+
+```bash
+python3 backlog/scripts/pick_tickets.py --count N [--search "<gh query>"] [--skip 12,34]
+```
+
+Prints a JSON list of up to `N` issue numbers, best first. Eligibility and
+ranking are `bug_loop.py`'s (see Selection above) without the `bug` filter;
+`--search` narrows the open-issue list with any `gh issue list --search` query,
+and `--skip` drops numbers the caller has already launched. Exits 1 with
+`error: …` on `gh` failure.

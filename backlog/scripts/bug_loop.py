@@ -168,7 +168,11 @@ def is_blocked(repo: str, issue: dict[str, Any]) -> bool:
     )
 
 
-def select_next(repo: str, skipped: set[int]) -> int | None:
+def select_ready(
+    repo: str, skipped: set[int], count: int, filters: list[str]
+) -> list[int]:
+    """Up to `count` eligible, unblocked issue numbers, best first. `filters` are
+    extra `gh issue list` arguments, e.g. ["--label", "bug"]."""
     issues = _gh_json(
         "issue",
         "list",
@@ -176,15 +180,14 @@ def select_next(repo: str, skipped: set[int]) -> int | None:
         repo,
         "--state",
         "open",
-        "--label",
-        "bug",
+        *filters,
         "--limit",
         str(ISSUE_LIMIT),
         "--json",
         "number,labels,createdAt,body",
     )
     if len(issues) >= ISSUE_LIMIT:
-        print(f"warning: {ISSUE_LIMIT} open bugs; list truncated", file=sys.stderr)
+        print(f"warning: {ISSUE_LIMIT} open issues; list truncated", file=sys.stderr)
     labels = _gh_json(
         "label", "list", "--repo", repo, "--limit", "1000", "--json", "name"
     )
@@ -211,20 +214,27 @@ def select_next(repo: str, skipped: set[int]) -> int | None:
         in_flight=in_flight_numbers({i["number"] for i in issues}, prs, heads),
         skipped=skipped,
     )
+    ready: list[int] = []
     failed = 0
     for issue in ranked:
+        if len(ready) == count:
+            break
         try:
             if not is_blocked(repo, issue):
-                return issue["number"]
+                ready.append(issue["number"])
         except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
             failed += 1
             print(
                 f"warning: blocker lookup failed for #{issue['number']}: {exc}",
                 file=sys.stderr,
             )
-    if failed:
+    if failed and not ready:
         raise BlockerLookupError(f"blocker lookup failed for {failed} candidate(s)")
-    return None
+    return ready
+
+
+def select_next(repo: str, skipped: set[int]) -> int | None:
+    return next(iter(select_ready(repo, skipped, 1, ["--label", "bug"])), None)
 
 
 def _git(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:

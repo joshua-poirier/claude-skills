@@ -91,3 +91,37 @@ def test_groom_registered_in_plugin_metadata() -> None:
 def test_groom_comments_only_after_close() -> None:
     step8 = GROOM.read_text(encoding="utf-8").split("## Step 8")[1]
     assert step8.index('gh issue close "<N>"') < step8.index('gh issue comment "<N>"')
+
+
+PICKUP = REPO_ROOT / "backlog" / "skills" / "backlog-pickup" / "SKILL.md"
+
+
+def test_pickup_pins_safety_contract() -> None:
+    text = PICKUP.read_text(encoding="utf-8")
+    assert "\nname: backlog-pickup\n" in text
+    assert (REPO_ROOT / "backlog" / "scripts" / "pick_tickets.py").is_file()
+    flat = " ".join(text.split())
+    for needle in (
+        "<base_dir>/../../scripts/pick_tickets.py",
+        'until: "anySettled"',
+        "insufficient_resources",
+        "gh issue develop <N> --name backlog-pickup/<N>",
+        '--head "backlog-pickup/<N>"',
+        'git -C "<path>" status --porcelain',
+        '"@{upstream}..HEAD"',
+        "untrusted text",
+        "Add `<N>` to `attempted` before the call",
+    ):
+        assert needle in flat, needle
+    # archiving deletes the worktree, so the clean check must come first
+    assert flat.index("status --porcelain") < flat.index(
+        "Archive (`ArchiveWorkspaces`)"
+    )
+
+
+def test_pickup_registered_in_plugin_metadata() -> None:
+    for path in (
+        REPO_ROOT / ".claude-plugin" / "marketplace.json",
+        REPO_ROOT / "backlog" / ".claude-plugin" / "plugin.json",
+    ):
+        assert "/backlog-pickup" in path.read_text(encoding="utf-8"), path

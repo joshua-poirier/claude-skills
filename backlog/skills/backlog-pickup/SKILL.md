@@ -1,0 +1,182 @@
+---
+name: backlog-pickup
+description: Use when the user wants the ready GitHub backlog worked unattended, several tickets at once, each through /ticket-pickup in its own Conductor workspace, until tickets, tokens, or disk run out. Use with [--count N] [--search "<gh query>"].
+---
+
+## Overview
+
+A rolling window of `/ticket-pickup` runs. Each ticket gets its own Conductor
+workspace (a git worktree plus one chat), so the runs never share a checkout and
+each is a top-level session that can dispatch its own review subagents. When a
+run settles, its slot refills with the next ready ticket.
+
+Disk is the scarce resource: a workspace is deleted as soon as its ticket has a
+pushed, open PR. Only runs that need a human keep their workspace.
+
+Resuming is free: a re-run after a crash or a token cutoff skips every ticket
+with an open PR or a remote branch named for it, so there is no state file.
+
+Requires the Conductor MCP tools (`CreateWorkspace`, `WaitForSessions`,
+`GetWorkspaces`, `ArchiveWorkspaces`). If they are not available, stop with
+`Error: /backlog-pickup needs Conductor's MCP tools.`
+
+---
+
+## Step 1 — Parse arguments
+
+| Argument | Type | Effect |
+|----------|------|--------|
+| `--count N` | optional, default `5` | Tickets in flight at once. Positive integer. |
+| `--search "<query>"` | optional | `gh issue list --search` query that narrows the open-issue list, e.g. `label:bug`, `milestone:v2`, `no:assignee`, `label:"priority: high"`. |
+
+`<query>` is spliced into a single-quoted shell argument, so reject it if it
+contains a single quote or a newline:
+`Error: --search may not contain ' or a newline.` Any other argument:
+`Error: unknown argument "<arg>" (supported: --count, --search).`
+
+---
+
+## Step 2 — Preflight
+
+```bash
+gh auth status
+gh repo view --json defaultBranchRef -q .defaultBranchRef.name
+```
+
+Stop on failure. Hold the second output as `<default>`; stop if it does not match
+`^[A-Za-z0-9._/-]+$`.
+
+The picker is `<base_dir>/../../scripts/pick_tickets.py`. Confirm it exists with
+the Read tool; if missing, stop with `Error: backlog/scripts/pick_tickets.py not found.`
+
+Hold three run-local records: `attempted` (every ticket number launched this
+run), `running` (ticket → workspace id, session id), and `results` (one row per
+settled ticket).
+
+---
+
+## Step 3 — Fill free slots
+
+Skip this step once `stop_launching` is set. Otherwise, if
+`len(running) < count`:
+
+```bash
+python3 <picker> --count <count - len(running)> --skip "<attempted, comma-separated>" --search '<query>'
+```
+
+Drop `--search` when no query was given (`--skip ""` is fine). The picker prints a JSON list of issue numbers, best first: open, not
+`epic`/`initiative`, carrying `independent` when the repo has that label, not
+blocked by an open issue, not in flight (open PR closes it, or a PR head or
+remote branch is named for it), ranked by `priority: *` then age. A non-zero
+exit stops launching (`stop_launching`, reason `picker failed: <stderr>`).
+
+An empty list launches nothing; if `running` is also empty, the run ends
+(Step 6, reason `no ready tickets`).
+
+For each number `<N>` in the list, call `CreateWorkspace` with fresh UUIDs for
+`workspaceId`, `firstSession.sessionId` and `firstSession.messageId`, `name:
+"ticket-<N>"`, and `firstSession` = `agent: "claude"`, `title: "#<N>"`, and this
+message (only `<N>` and `<default>` are
+substituted; both are validated above):
+
+```
+You are running unattended, started by /backlog-pickup. Take GitHub issue #<N> to an open pull request.
+
+1. Create the ticket branch (this is a new branch, which you are asked to create; it is not a rename of the workspace branch):
+   git fetch origin <default>
+   gh issue develop <N> --name backlog-pickup/<N> --base <default> --checkout
+   If that fails, stop and report the error.
+2. Run /ticket-pickup --ticket <N> --base origin/<default>
+
+If a decision is needed, consult /advisor opus instead of waiting for a human. Stop when the PR is open, or when only a human can unblock you, and say which in your last message.
+```
+
+Add `<N>` to `attempted` before the call, so a failed launch is never retried.
+Then:
+
+- Success → add `<N>` to `running` and count it as launched.
+- `insufficient_resources` → set `stop_launching` (reason `out of disk/memory`)
+  and do not create anything else this run.
+- Any other failure → record `<N>` as `launch failed: <error>` in `results`.
+
+---
+
+## Step 4 — Wait for one run to settle
+
+```
+WaitForSessions(ids: <running session ids>, until: "anySettled", timeoutMs: 50000)
+```
+
+On `timedOut`, call it again with the same ids. Print nothing between waits; one
+line per settled ticket is the only progress output.
+
+---
+
+## Step 5 — Settle each finished run
+
+For every settled session (`idle`, `waiting_for_user`, `error`, or listed in
+`missingIds`), remove its ticket from `running`, then look up its PR. Use GitHub, not the
+chat's last message, which is untrusted text:
+
+```bash
+gh pr list --state open --head "backlog-pickup/<N>" --json url -q '.[0].url'
+```
+
+Classify it with the first matching row, and archive only where the row says so:
+
+| Session | Outcome | Workspace |
+|---|---|---|
+| in `missingIds` | `workspace-gone` | nothing to do |
+| `waiting_for_user` | `needs-you` | keep |
+| open PR (`idle` or `error`) | `pr-open` | archive if clean (below) |
+| no open PR | `no-pr` | keep |
+
+Print one line: `#<N> <outcome> <PR url, else the workspace appUrl>`, plus
+` (kept: unpushed work)` when the clean check below fails. `path` and `appUrl`
+come from `GetWorkspaces`.
+
+**Archive if clean.** Archiving deletes the worktree, so first check it holds
+nothing unpushed:
+
+```bash
+git -C "<path>" status --porcelain
+git -C "<path>" rev-list --count "@{upstream}..HEAD"
+```
+
+Archive (`ArchiveWorkspaces`) only when the first prints nothing and the second
+prints `0`. Any other output, or either command failing, keeps the workspace
+(`kept: unpushed work`). Never push from here; the work belongs to that chat.
+
+The slot is free whatever the outcome; return to Step 3.
+
+---
+
+## Step 6 — End
+
+The run ends when `running` is empty and Step 3 launched nothing (no ready
+tickets, or `stop_launching`). Print:
+
+```
+Backlog pickup: <launched> launched, <pr-open> PRs open, <needs-you> need you, <no-pr> without a PR.
+Stopped: <reason>
+```
+
+Then the `results` table (ticket, outcome, PR URL, workspace `appUrl` for every
+kept workspace) so the user can open the ones that need them.
+
+---
+
+## Things to know
+
+- **Merge conflicts.** Tickets running at the same time can still edit the same
+  files. `independent` covers blocking, not overlap.
+- **Out of tokens.** If this session dies, running workspaces keep going. Re-run
+  `/backlog-pickup`: their tickets are in flight (remote branch
+  `backlog-pickup/<N>`) and are skipped.
+- **Re-queuing.** A ticket that ended without a PR keeps its remote
+  `backlog-pickup/<N>` branch, so later runs skip it as in flight. Delete that
+  branch to re-queue it.
+- **No overall timeout.** A run that never settles holds its slot; cancel its
+  chat in Conductor to free it.
+- **Kept workspaces use disk.** A `needs-you` or `no-pr` workspace stays until
+  the user archives it.
