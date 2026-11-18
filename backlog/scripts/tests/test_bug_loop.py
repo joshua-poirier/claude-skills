@@ -23,6 +23,7 @@ from bug_loop import (
     read_remaining_pct,
     run_ticket,
     select_next,
+    select_ready,
 )
 
 # A rate_limit_event captured from `claude -p --output-format stream-json --verbose`.
@@ -185,6 +186,24 @@ def test_select_next_skips_blocked_and_picks_best(
     patch_gh(monkeypatch, issues, {1: [{"state": "open"}], 2: [{"state": "closed"}]})
     assert select_next("o/r", set()) == 2
     assert select_next("o/r", {2}) == 3
+
+
+def test_select_ready_returns_up_to_count_and_passes_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issues = [issue(1, "priority: low"), issue(2, "priority: high"), issue(3)]
+    patch_gh(monkeypatch, issues, {2: [{"state": "open"}]})
+    calls: list[tuple[str, ...]] = []
+    real = bug_loop._gh_json  # pyright: ignore[reportPrivateUsage]
+
+    def spy(*args: str) -> Any:
+        calls.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(bug_loop, "_gh_json", spy)
+    assert select_ready("o/r", set(), 5, ["--search", "label:x"]) == [1, 3]
+    assert select_ready("o/r", set(), 1, []) == [1]
+    assert ("--search", "label:x") == calls[0][6:8]
 
 
 def test_select_next_none_when_empty(monkeypatch: pytest.MonkeyPatch) -> None:
