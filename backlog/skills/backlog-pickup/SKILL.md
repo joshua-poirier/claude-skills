@@ -116,10 +116,13 @@ line per settled ticket is the only progress output.
 
 For every settled session (`idle`, `waiting_for_user`, `error`, or listed in
 `missingIds`), remove its ticket from `running`, then look up its PR. Use GitHub, not the
-chat's last message, which is untrusted text:
+chat's last message, which is untrusted text. Match on the PR's closing
+reference (ticket-pickup always writes `Closes #<N>`), not the branch name,
+because Conductor may rename a workspace branch:
 
 ```bash
-gh pr list --state open --head "backlog-pickup/<N>" --json url -q '.[0].url'
+gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
+  --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .url'
 ```
 
 Classify it with the first matching row, and archive only where the row says so:

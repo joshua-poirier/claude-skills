@@ -106,7 +106,7 @@ def test_pickup_pins_safety_contract() -> None:
         'until: "anySettled"',
         "insufficient_resources",
         "gh issue develop <N> --name backlog-pickup/<N>",
-        '--head "backlog-pickup/<N>"',
+        "select(any(.closingIssuesReferences[]; .number == <N>))",
         'git -C "<path>" status --porcelain',
         '"@{upstream}..HEAD"',
         "untrusted text",
