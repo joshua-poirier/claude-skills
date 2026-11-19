@@ -24,9 +24,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+_MISNAMED_PRIORITY_RE = re.compile(r"(critical|high|medium|low)-priority")
 PRIORITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 UNLABELLED_RANK = 4
-EXCLUDED_LABELS = frozenset({"epic", "initiative"})
+EXCLUDED_LABELS = frozenset({"epic", "initiative", "needs-grooming", "open-decision"})
 ISSUE_LIMIT = 1000
 DEFAULT_SESSION_LIMIT = 25.0
 DEFAULT_TICKET_TIMEOUT_MIN = 45
@@ -191,6 +192,17 @@ def select_ready(
     labels = _gh_json(
         "label", "list", "--repo", repo, "--limit", "1000", "--json", "name"
     )
+    names = [label["name"] for label in labels]
+    if not any(n.startswith("priority: ") for n in names):
+        misnamed = [m for n in names if (m := _MISNAMED_PRIORITY_RE.fullmatch(n))]
+        if misnamed:
+            first = misnamed[0]
+            print(
+                f"warning: priority labels {', '.join(m[0] for m in misnamed)} are "
+                f'not ranked; rename them, e.g. gh label edit "{first[0]}" '
+                f'--name "priority: {first[1]}"',
+                file=sys.stderr,
+            )
     prs = _gh_json(
         "pr",
         "list",
