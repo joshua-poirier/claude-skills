@@ -21,7 +21,7 @@ installed. It is not a skill; nothing invokes it for you.
 
 Open issues labelled `bug`, minus:
 
-- `epic` / `initiative` tickets
+- `epic` / `initiative` / `needs-grooming` / `open-decision` tickets
 - tickets an open PR closes, or named by an open PR's head branch or a remote
   branch (`ticket-510-…`, `…/510-…`)
 - tickets blocked by an open issue (native GitHub "blocked by" dependency, or a
