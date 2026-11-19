@@ -65,7 +65,7 @@ python3 <picker> --count <count - len(running)> --skip "<attempted, comma-separa
 ```
 
 Drop `--search` when no query was given (`--skip ""` is fine). The picker prints a JSON list of issue numbers, best first: open, not
-`epic`/`initiative`, carrying `independent` when the repo has that label, not
+`epic`/`initiative`/`needs-grooming`/`open-decision`, carrying `independent` when the repo has that label, not
 blocked by an open issue, not in flight (open PR closes it, or a PR head or
 remote branch is named for it), ranked by `priority: *` then age. A non-zero
 exit stops launching (`stop_launching`, reason `picker failed: <stderr>`).

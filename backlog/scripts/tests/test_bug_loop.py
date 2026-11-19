@@ -90,6 +90,11 @@ def test_exclusions() -> None:
     assert ranked(issues, in_flight={3}, skipped={4}) == [5]
 
 
+def test_not_ready_labels_excluded() -> None:
+    issues = [issue(1, "needs-grooming"), issue(2, "open-decision"), issue(3)]
+    assert ranked(issues) == [3]
+
+
 def test_independent_required_only_when_flagged() -> None:
     issues = [issue(1), issue(2, "independent")]
     assert ranked(issues, require_independent=True) == [2]
@@ -158,6 +163,7 @@ def patch_gh(
     monkeypatch: pytest.MonkeyPatch,
     issues: list[dict[str, Any]],
     blocked: dict[int, Any],
+    labels: list[str] | None = None,
 ) -> None:
     """Canned gh/git output; `blocked[n]` is a list of blockers, or an exception."""
 
@@ -165,7 +171,7 @@ def patch_gh(
         if args[:2] == ("issue", "list"):
             return issues
         if args[:2] == ("label", "list"):
-            return []
+            return [{"name": n} for n in labels or []]
         if args[:2] == ("pr", "list"):
             return []
         if args[0] == "api":
@@ -239,6 +245,51 @@ def test_truncation_warning(
     patch_gh(monkeypatch, [issue(1), issue(2)], {})
     select_next("o/r", set())
     assert "truncated" in capsys.readouterr().err
+
+
+def priority_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    labels: list[str],
+) -> str:
+    patch_gh(monkeypatch, [issue(1)], {}, labels=labels)
+    select_ready("o/r", set(), 5, [])
+    return capsys.readouterr().err
+
+
+def test_misnamed_priority_labels_warn_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = priority_warnings(
+        monkeypatch, capsys, ["high-priority", "low-priority", "bug"]
+    )
+    assert err.count("warning:") == 1
+    assert "high-priority" in err and "low-priority" in err
+    assert '--name "priority: high"' in err
+
+
+def test_misnamed_priority_hint_uses_detected_label(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = priority_warnings(monkeypatch, capsys, ["low-priority"])
+    assert 'gh label edit "low-priority" --name "priority: low"' in err
+    assert "high-priority" not in err
+
+
+def test_no_priority_warning_when_canonical_labels_exist(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert (
+        priority_warnings(monkeypatch, capsys, ["priority: high", "high-priority"])
+        == ""
+    )
+
+
+def test_no_priority_warning_without_priority_labels(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    labels = ["bug", "top-priority", "high-priority-bug"]
+    assert priority_warnings(monkeypatch, capsys, labels) == ""
 
 
 # --- loop stop conditions --------------------------------------------------
