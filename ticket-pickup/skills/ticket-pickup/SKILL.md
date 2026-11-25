@@ -354,6 +354,23 @@ python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" 
 Skip `record-artifact-hash` entirely if the phase failed (`.context/ticket.md`
 was never written, so there is nothing to hash).
 
+### Claim the ticket [controller step — best-effort]
+
+Assign `<ticket>` to the signed-in `gh` user and move its GitHub Project
+Status to "In Progress". Resolve `ticket_claim.py` the same way as
+`ticket_read.py` (`<base_dir>/../../scripts/ticket_claim.py`) and run:
+
+```bash
+python3 <ticket_claim_path> --ticket <ticket> --repo <github_repo>
+```
+
+It prints one JSON line with `status` (`success`, `partial`, or `failed`),
+`assigned`, `moved` (project ids), and `errors`. Never block the run: if
+`status` is not `success`, print `Warning: could not fully claim #<ticket>:
+<errors>` and continue. A ticket on no project board is assigned only; a board
+without an "In Progress" Status option is reported in `errors`. Do not claim
+`--epic` — only the ticket being worked.
+
 **Progress signal:**
 ```
 Tickets saved to .context/ticket.md.
