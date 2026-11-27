@@ -464,7 +464,37 @@ Once every node in `order` has completed, remove the epic lock:
 rm -rf .context/epic-pickup/epic-<epic>.lock
 ```
 
-Then print:
+Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.
+
+### Link the stack
+
+Linking groups the PRs into a native GitHub stack. It is optional and never halts the run. With only one node, skip it and print `Stack link: skipped — single PR`.
+
+Substitute every node's PR URL, single-quoted, bottom to top (`order` sequence): `link` rewrites PR bases to match the argument order. Each URL must match `^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+$`; otherwise skip with `Stack link: skipped — invalid PR URL`.
+
+```bash
+set -- '<pr_url1>' '<pr_url2>' ...
+open=0
+for pr in "$@"; do
+  [ "$(gh pr view "$pr" --json state -q .state)" = OPEN ] && open=$((open+1))
+done
+# Without the extension, `gh stack` can print an install hint and exit 0.
+if ! gh extension list | grep -q 'github/gh-stack'; then
+  echo "Stack link: skipped — extension missing (gh extension install github/gh-stack)"
+elif [ "$open" -ne "$#" ]; then
+  echo "Stack link: skipped — only $open/$# PRs are open"
+elif gh stack link --base main "$@"; then
+  echo "Stack link: linked"
+else
+  echo "Stack link: skipped — gh stack link exited $? (9: stacked PRs not enabled for this repo)"
+fi
+```
+
+This skill never merges: do not run `gh stack merge`, which merges without prompting outside a terminal.
+
+### Summary
+
+Print:
 
 ```
 ## Epic #<epic> stack complete
@@ -473,7 +503,22 @@ Then print:
 - #<N1> → <branch1> (<pr_url1>)
 - #<N2> → <branch2> (<pr_url2>)
   ...
+```
 
+If the link step printed `Stack link: linked`, follow it with the block below (`<top_pr_url>` is the PR URL of the last node in `order`):
+
+```
+Review in order starting at #<N1>. The PRs are linked as a GitHub stack. To
+land them all, merge the top PR (<top_pr_url>): GitHub merges every PR below it
+into `main` with it. Merging a lower PR lands only that PR and those below.
+Every PR being merged needs its approvals and passing checks, and the stack
+needs a linear history. If GitHub shows "Rebase stack", that button force-pushes
+the branches. After merging, run the reconcile check printed below.
+```
+
+Otherwise follow it with:
+
+```
 Review in order starting at #<N1>. Closing keywords (`closes #N`) only fire
 when a PR merges into the default branch, so merge bottom-up (the PR whose
 base is the default branch first, then the next one up) with the repo's
@@ -488,11 +533,9 @@ epic #<epic> (if its ticket body says so and the node merges into the default
 branch).
 ```
 
-After the block, run the "Drift check against main" section below over every
+After the summary, run the "Drift check against main" section below over every
 node in `order` and print its report, then print the reconcile snippet below
 with the placeholders replaced by this stack's PR URLs.
-
-Pull the per-node branch/PR list from `epic_state.py load`'s `completed` map, in `order` sequence.
 
 Reconcile check (printed for the operator to run after the stack has merged): for each PR in
 the stack, list tickets named by a closing keyword in its body that are still
@@ -566,4 +609,4 @@ else echo "Drift: unknown — could not fetch origin"; fi
 - The check never halts the run. It mutates no working tree, local branch, or state file: the fetch updates only `refs/remotes/origin/*`, and `merge-tree` writes only loose objects. If every node is already complete on resume, Step 4 and Step 6 both run it; it is read-only, so the repeat is accepted.
 - A clean result covers textual conflicts only. Semantic conflicts (a renamed function, a changed signature, duplicate test names) surface only in a build or test run.
 
-When the final line reports conflicts, also print this cascade procedure. It is opt-in: print it, never run it. From a clean tree, merge `origin/main` into the bottom branch, then each branch into the next in `order`. At each step, resolve conflicts, run the project's checks, and push (plain push, no force, so PR history and review comments survive). Stop if a conflict is not resolved.
+When the final line reports conflicts, also print this cascade procedure. It is opt-in: print it, never run it. From a clean tree, merge `origin/main` into the bottom branch, then each branch into the next in `order`. At each step, resolve conflicts, run the project's checks, and push (plain push, no force, so PR history and review comments survive). Stop if a conflict is not resolved. A linked GitHub stack needs a linear history to merge, so after these merge commits it may require "Rebase stack" (a force-push) first.
