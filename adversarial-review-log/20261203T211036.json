@@ -1,0 +1,74 @@
+{
+  "schema_version": "1",
+  "run_id": "20261203T211036",
+  "ts": "2026-12-03T21:18:53Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "556-t3-ticket-pickup-use-telemetry-startend-and-drop-warning-wrappers-in-skillmd",
+    "head_sha": "5d04c9ac0123022f3b14ed5b94f2c0ed2e0b2bd6",
+    "head_drifted": false,
+    "rounds_run": 3,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 3,
+      "security": 2,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [
+      {
+        "round": 1,
+        "lines": 66
+      }
+    ],
+    "agent_dispatches": 13,
+    "issue_counts": {
+      "total": 9,
+      "open": 0,
+      "by_status": {
+        "accepted": 5,
+        "modified": 2,
+        "rejected": 1,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 1
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        },
+        {
+          "round": 2,
+          "ran": true,
+          "findings": 1
+        }
+      ]
+    },
+    "guidance_sections": {
+      "general": 6
+    }
+  }
+}
