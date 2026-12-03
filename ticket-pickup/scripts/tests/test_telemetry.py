@@ -1,5 +1,6 @@
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -235,9 +236,9 @@ def test_cli_record_call_invalid_status_fails_soft(tmp_path: pathlib.Path) -> No
             "bogus",
         ],
     )
-    assert result.returncode != 0
+    assert result.returncode == 0
     outcome = json.loads(result.stdout)
-    assert outcome["status"] == "failed"
+    assert outcome["status"] == "warning"
     assert "error" in outcome
 
 
@@ -625,3 +626,102 @@ def test_cli_tokens_without_session_id_prints_null_with_reason(
     out = json.loads(_run_cli(tmp_path, ["tokens", "--run-dir", "run"]).stdout)
     assert out["tokens"] is None
     assert "CLAUDE_CODE_SESSION_ID" in out["reason"]
+
+
+def _metrics(tmp_path: pathlib.Path) -> list[dict]:
+    lines = (tmp_path / "run" / "metrics.jsonl").read_text().splitlines()
+    return [json.loads(ln) for ln in lines]
+
+
+def test_start_end_appends_timed_record(tmp_path: pathlib.Path) -> None:
+    started = _run_cli(
+        tmp_path,
+        ["start", "--run-dir", "run", "--phase", "phase4", "--purpose", "p-1"]
+        + ["--model", "haiku", "--prompt-bytes", "12"],
+    )
+    assert started.returncode == 0
+    assert json.loads(started.stdout) == {"status": "started"}
+    ended = _run_cli(
+        tmp_path,
+        ["end", "--run-dir", "run", "--purpose", "p-1", "--status", "success"]
+        + ["--output-bytes", "34"],
+    )
+    assert ended.returncode == 0
+    rec = _metrics(tmp_path)[-1]
+    reference = record_call(
+        str(tmp_path / "ref"), "a", "b", "c", 0.0, 0, 0, "success", "s", "e"
+    )
+    assert set(rec) == set(reference)
+    assert rec["elapsed_s"] >= 0
+    for key in ("started_at", "ended_at"):
+        assert re.fullmatch(r"\S+T\d\d:\d\d:\d\d\.\d{3}\+00:00", rec[key])
+    assert (rec["phase"], rec["model"]) == ("phase4", "haiku")
+    assert (rec["prompt_bytes"], rec["output_bytes"]) == (12, 34)
+    assert json.loads(ended.stdout) == rec
+    assert not (tmp_path / "run" / "pending-p-1.json").exists()
+
+
+def test_end_malformed_pending_is_untimed(tmp_path: pathlib.Path) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "pending-p-1.json").write_text("{garbage")
+    result = _run_cli(
+        tmp_path,
+        ["end", "--run-dir", "run", "--purpose", "p-1", "--status", "failure"],
+    )
+    assert result.returncode == 0
+    recs = _metrics(tmp_path)
+    assert len(recs) == 1
+    assert "started_at" not in recs[0] and "ended_at" not in recs[0]
+    assert (recs[0]["phase"], recs[0]["model"]) == ("unknown", "unknown")
+    assert not (run / "pending-p-1.json").exists()
+
+
+def test_end_without_start_is_untimed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    before = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    result = _run_cli(
+        tmp_path,
+        ["end", "--run-dir", "run", "--purpose", "p-1", "--status", "timeout"],
+    )
+    assert result.returncode == 0
+    rec = _metrics(tmp_path)[-1]
+    assert "started_at" not in rec and "ended_at" not in rec
+    assert rec["elapsed_s"] == 0.0
+    after = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    assert after["untimed_calls"] == before["untimed_calls"] + 1
+
+
+def test_end_bad_status_warns(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path, ["end", "--run-dir", "run", "--purpose", "x", "--status", "bogus"]
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_usage_error_warns_for_mutating_and_fails_for_read_only(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(
+        tmp_path,
+        ["start", "--run-dir", "run", "--phase", "p", "--purpose", "x"]
+        + ["--model", "m", "--prompt-bytes", ""],
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+    assert _run_cli(tmp_path, ["tokens"]).returncode == 2
+
+
+def test_start_rejects_path_purpose(tmp_path: pathlib.Path) -> None:
+    before = sorted(tmp_path.rglob("*"))
+    result = _run_cli(
+        tmp_path,
+        ["start", "--run-dir", str(tmp_path / "run"), "--phase", "p"]
+        + ["--purpose", "../x", "--model", "m"],
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+    assert sorted(tmp_path.rglob("*")) == before

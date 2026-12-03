@@ -391,9 +391,9 @@ def test_cli_update_phase_invalid_status_fails_soft(tmp_path: pathlib.Path) -> N
         tmp_path,
         ["update-phase", "--run-dir", "run", "--phase", "phase1", "--status", "bogus"],
     )
-    assert result.returncode != 0
+    assert result.returncode == 0
     outcome = json.loads(result.stdout)
-    assert outcome["status"] == "failed"
+    assert outcome["status"] == "warning"
 
 
 def test_cli_update_base_sha(tmp_path: pathlib.Path) -> None:
@@ -718,8 +718,8 @@ def test_cli_record_loop_decision_invalid_outcome_fails_soft(
             "bogus",
         ],
     )
-    assert result.returncode != 0
-    assert json.loads(result.stdout)["status"] == "failed"
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
 
 
 def test_record_scope_drift_stores_count_and_preserves_phase_state(
@@ -803,8 +803,8 @@ def test_cli_record_plan_lint_missing_run_json_fails_without_creating_it(
     result = _run_cli(
         tmp_path, ["record-plan-lint", "--run-dir", "run", "--findings", "1"]
     )
-    assert result.returncode != 0
-    assert json.loads(result.stdout)["status"] == "failed"
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
     assert not (tmp_path / "run" / "run.json").exists()
 
 
@@ -832,3 +832,22 @@ def test_record_acceptance_rejects_verified_above_met(tmp_path: pathlib.Path) ->
     init_run(str(run_dir), "ticket-pickup", 520, None, _BASE_SHA)
     with pytest.raises(ValueError, match="verified_met"):
         record_acceptance(str(run_dir), met=1, verified_met=2)
+
+
+def test_update_phase_missing_run_dir_warns(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path,
+        ["update-phase", "--run-dir", "does-not-exist", "--phase", "phase1"]
+        + ["--status", "success"],
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_usage_error_warns_for_mutating_and_fails_for_read_only(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(tmp_path, ["update-phase", "--run-dir", "run"])
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+    assert _run_cli(tmp_path, ["find-resumable"]).returncode == 2
