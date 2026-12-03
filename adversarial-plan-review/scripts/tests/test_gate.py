@@ -170,6 +170,27 @@ def test_cli_unreadable_file_fails_open(tmp_path, capsys) -> None:
     assert json.loads(out.read_text())["estimator_failed"] is True
 
 
+def test_cli_unwritable_out_still_prints_and_exits_zero(tmp_path, capsys) -> None:
+    est = tmp_path / "estimate.json"
+    est.write_text(json.dumps(BIG))
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    rc = main(
+        [
+            "--estimate-file",
+            str(est),
+            "--out",
+            str(blocker / "gate.json"),
+            "--allow-large",
+            "false",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert json.loads(captured.out.splitlines()[-1])["gated"] is True
+    assert "could not write" in captured.err
+
+
 def test_cli_out_written_sorted_descending(tmp_path, capsys) -> None:
     printed, written = _run(tmp_path, capsys, BIG, "--allow-large", "false")
     assert printed == written
