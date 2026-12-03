@@ -222,6 +222,7 @@ def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
         in SKILL_MD
     )
 
+
 def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
     """Step 5.0 (#523) must run the deterministic plan_lint.py before the
     ponytail pass, record the count, and name the skipped-line fallback."""
