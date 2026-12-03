@@ -26,8 +26,15 @@ def _task(name, loc):
 def _run(tmp_path, capsys, estimate_path, *extra, allow_large="false"):
     out = tmp_path / "out" / "gate.json"
     rc = gate.main(
-        ["--estimate-file", str(estimate_path), "--allow-large", allow_large,
-         "--out", str(out), *extra]
+        [
+            "--estimate-file",
+            str(estimate_path),
+            "--allow-large",
+            allow_large,
+            "--out",
+            str(out),
+            *extra,
+        ]
     )
     assert rc == 0
     printed = json.loads(capsys.readouterr().out)
