@@ -202,11 +202,11 @@ def test_secret_in_json_escaped_and_multiline(tmp_path):
 
 def test_redaction_error_on_second_input(tmp_path, monkeypatch):
     real = bsi.redact
-    calls = {"n": 0}
+    seen = []
 
     def flaky(text):
-        calls["n"] += 1
-        if calls["n"] > 3:
+        seen.append(text)
+        if text == "RAWINLINE":
             raise ValueError("late failure")
         return real(text)
 
@@ -215,6 +215,7 @@ def test_redaction_error_on_second_input(tmp_path, monkeypatch):
         [{"user": {"login": "x"}, "body": "RAWINLINE", "created_at": "z"}]
     )
     result, text = run(tmp_path, pr_json([comment(1, "RAWCOMMENT")]), inline)
+    assert "RAWCOMMENT" in seen
     assert result["redaction_failed"] is True
     assert "## PR Record" not in text
     assert "## Copilot Record" not in text
