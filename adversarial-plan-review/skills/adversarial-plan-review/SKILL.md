@@ -279,53 +279,27 @@ Wait for the agent to return.
 
 Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before validating its output below; substitute `<agent-name>` = `estimator`.
 
-### Estimator failure — fail open
+### Evaluate the gate
 
-Before evaluating the gate, validate the estimator's output: it must be parseable JSON conforming to §7 of `output-schema.md`, and `estimated_loc_total` must equal the sum of `tasks[].estimated_loc`. Treat a schema violation or sum mismatch identically to "no parseable JSON or errors" below.
+1. Write the estimator's returned output verbatim, even if it is not JSON, to `.adversarial-plan-review/estimate.json` with the Write tool. Never pass it through the shell: it is untrusted text derived from plan content.
+2. Run:
 
-If the agent returns no parseable JSON or errors (including a failed validation above), warn:
+```bash
+rm -f .adversarial-plan-review/gate.json
+python3 "<skill_base_dir>/../../scripts/gate.py" --estimate-file .adversarial-plan-review/estimate.json --allow-large <allow_large> --out .adversarial-plan-review/gate.json
+```
+
+`<allow_large>` is `run.json`'s `allow_large` as the literal `true` or `false`. Append `--skip-below <skip_below>` only when `run.json`'s `skip_below` is not `null`; it is the validated integer.
+
+3. The command validates the estimate against §7 of `output-schema.md` (including the sum check) and prints the object it writes to `gate.json`: `estimator_failed`, `gated`, `overridden`, `skipped`, `threshold`, `estimated_loc_total`, and `tasks` sorted by `estimated_loc` descending. Render every block below from it. Read the result from the last line of stdout; a preceding stderr line is expected and does not make the output unparseable. A non-zero exit or unparseable output counts as `estimator_failed: true`.
+4. If `estimator_failed`, print:
 
 ```
 Warning: estimator returned no parseable output. Proceeding without the change-size gate (fail-open).
-```
-
-Set `estimate = null`, `gated = false`, `overridden = false`, `skipped = false`, `estimator_failed = true`. Print:
-
-```
 Estimate unavailable — proceeding ungated.
 ```
 
-Skip directly to Phase 1 (the block below does not apply).
-
-### Evaluate the gate
-
-If the estimator succeeded, invoke `evaluate_gate` directly — do not restate its decision logic — using `estimated_loc = estimate.estimated_loc_total`, the fixed `threshold = 300`, `allow_large = run.json allow_large`. This matches the `run_metrics.py` invocation pattern used in "## Emit run metrics" below: pass `estimated_loc` and `allow_large` as a JSON object over stdin rather than substituting them into the Python source, since both values can carry attacker-influenced content (the estimate is LLM output derived from plan content, which may include untrusted ticket text). Substitute `<allow_large>` as the JSON boolean `run.json` stores it as (`true`/`false`) — `json.loads` parses it directly. Substitute `<skip_below>` as the JSON value `run.json` stores (a bare integer or `null`). Substitute `<estimated_loc_total>` as a **bare integer literal** (e.g. `340`), never the raw estimator field verbatim: the heredoc body is inert against expansion but not against its own delimiter, so a substituted value containing a line equal to `JSON` would terminate the heredoc early and hand the remainder to the shell. If the value is not a plain integer, treat it as an estimator failure per the section above.
-
-```bash
-python3 -c "
-import json, sys
-from pathlib import Path
-sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-from gate import evaluate_gate, evaluate_skip
-params = json.loads(sys.stdin.read())
-result = evaluate_gate(
-    estimated_loc=params['estimated_loc'],
-    threshold=300,
-    allow_large=params['allow_large'],
-)
-result['skipped'] = evaluate_skip(
-    estimated_loc=params['estimated_loc'],
-    skip_below=params['skip_below'],
-    gated=result['gated'],
-    allow_large=params['allow_large'],
-)
-print(json.dumps(result))
-" <<'JSON'
-{"estimated_loc": <estimated_loc_total>, "allow_large": <allow_large>, "skip_below": <skip_below>}
-JSON
-```
-
-Parse the printed JSON for `gated`, `overridden`, and `skipped`; if the result has no boolean `skipped` key, treat `skipped` as false (fail toward reviewing). Best-effort: if the command exits non-zero or prints unparseable output, treat this identically to an estimator failure — see "Estimator failure — fail open" above. Otherwise set `estimator_failed = false`.
+Skip directly to Phase 1 (the blocks below do not apply).
 
 ### If gated: `decompose-required` terminal state
 
