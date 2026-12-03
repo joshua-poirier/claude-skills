@@ -1,0 +1,20 @@
+{
+  "threshold": 300,
+  "estimated_loc_total": 999,
+  "tasks": [
+    {
+      "task": "Task 1: X",
+      "estimated_loc": 100,
+      "files": [
+        "x.py"
+      ]
+    },
+    {
+      "task": "Task 2: X",
+      "estimated_loc": 120,
+      "files": [
+        "x.py"
+      ]
+    }
+  ]
+}

@@ -10,23 +10,33 @@ to the parent ticket as a native sub-issue and chained to the previous task
 via a native "blocked by" dependency (what epic-pickup's dag.py reads).
 
 decide()/extract_task_section() are pure; create_issue(), link_issue(), and
-decompose() are the side-effecting half and DO shell out to `gh`,
-so there is no dry-run path through this module: a "decompose" payload
-creates real issues. main()'s output is three-shaped — `{"decision":
-"override"}` when nothing was created, `{"status": "created" |
-"partial-failure", "issues": [...]}` on the decompose path, and
-`{"status": "failed", "error": ...}` with NO `issues` key from the
-never-crash backstop (malformed stdin, unreadable plan_path — i.e. a crash
-before decompose() ran, so there is nothing to report). A consumer that
-reads `issues` whenever `decision` is absent will KeyError on that third
-shape. Before creating anything, check_not_decomposed() fails the run
+decompose() shell out to `gh` and create real issues. main() takes either a
+stdin JSON payload or `--gate-file <gate.json>` (gate.py's output, validated
+by load_gate(); `--plan-path/--repo/--ticket/--tmp-dir` replace the payload's
+plan_path/repo/ticket_number/tmp_dir). `--gate-file X --decide` is the
+side-effect-free path: it prints `{"decision", "threshold",
+"estimated_loc_total", "per_task_loc"}` and makes no `gh` calls.
+
+main()'s output is three-shaped -- `{"decision": "override"}` when nothing was
+created, `{"status": "created" | "partial-failure", "issues": [...]}` on the
+decompose path, and `{"status": "failed", "error": ...}` with NO `issues` key
+from the never-crash backstop (bad flags, invalid gate file, malformed stdin,
+unreadable plan -- a failure before decompose() ran). A consumer that reads
+`issues` whenever `decision` is absent will KeyError on that third shape.
+The decompose path never prints
+`{"decision": "decompose"}` (only --decide does); key it off `status`.
+
+Before creating anything, check_not_decomposed() fails the run
 (`already-decomposed` / `guard-unverifiable: ...`, exit 1) if the parent
-ticket already has sub-issues. T1's `{"decision": "decompose"}` output no
-longer exists; callers must key the decompose path off `status`.
+ticket already has sub-issues. The guard is best-effort and does not protect
+against two concurrent runs. After a partial decompose a re-run fails
+`already-decomposed` if any sub-issue was linked, so close the created issues
+(or finish linking by hand) before retrying.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -267,7 +277,7 @@ def check_not_decomposed(
                 ]
             ).strip()
         )
-    except Exception as exc:  # noqa: BLE001 — any failure means unverifiable
+    except Exception as exc:  # noqa: BLE001
         return f"guard-unverifiable: {exc}"
     return "already-decomposed" if count > 0 else None
 
@@ -366,10 +376,110 @@ def decompose(
     return {"status": "created", "issues": created}
 
 
+_TASK_NUM_RE = re.compile(r"^Task (\d+):")
+
+
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def load_gate(path: str) -> tuple[list[TaskEstimate], int, int]:
+    """Read and validate a gate.py output file; returns (tasks sorted by task
+    number, threshold, estimated_loc_total). Raises ValueError if invalid."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            gate = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read gate file {path!r}: {exc}") from exc
+    if not isinstance(gate, dict):
+        raise ValueError("gate file must be a JSON object")
+    threshold = gate.get("threshold")
+    total = gate.get("estimated_loc_total")
+    if not _is_int(threshold):
+        raise ValueError("gate 'threshold' must be an int")
+    if not _is_int(total) or total < 0:
+        raise ValueError("gate 'estimated_loc_total' must be a non-negative int")
+    raw = gate.get("tasks")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("gate 'tasks' must be a non-empty list")
+    numbered: list[tuple[int, TaskEstimate]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise ValueError(f"gate task entry is not an object: {entry!r}")
+        name = entry.get("task")
+        m = _TASK_NUM_RE.match(name) if isinstance(name, str) else None
+        if not m:
+            raise ValueError(f"gate task name must start 'Task N:': {name!r}")
+        loc = entry.get("estimated_loc")
+        if not _is_int(loc) or loc < 0:
+            raise ValueError(f"{name!r}: 'estimated_loc' must be a non-negative int")
+        files = entry.get("files")
+        if not isinstance(files, list) or not all(isinstance(x, str) for x in files):
+            raise ValueError(f"{name!r}: 'files' must be a list of str")
+        numbered.append(
+            (
+                int(m.group(1)),
+                {"task": name, "estimated_loc": entry["estimated_loc"], "files": files},
+            )
+        )
+    numbered.sort(key=lambda pair: pair[0])
+    if [n for n, _ in numbered] != list(range(1, len(numbered) + 1)):
+        raise ValueError("gate task numbers must be exactly 1..N")
+    tasks = [t for _, t in numbered]
+    if sum(t["estimated_loc"] for t in tasks) != total:
+        raise ValueError("gate task LOC does not sum to 'estimated_loc_total'")
+    return tasks, threshold, total
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="breakdown.py")
+    parser.add_argument("--gate-file")
+    parser.add_argument("--decide", action="store_true")
+    parser.add_argument("--plan-path")
+    parser.add_argument("--repo")
+    parser.add_argument("--ticket", type=int)
+    parser.add_argument("--tmp-dir")
+    return parser.parse_args(argv)
+
+
+def _gate_payload(args: argparse.Namespace) -> dict[str, Any]:
+    tasks, threshold, total = load_gate(args.gate_file)
+    if args.decide:
+        print(
+            json.dumps(
+                {
+                    "decision": decide(tasks, threshold),
+                    "threshold": threshold,
+                    "estimated_loc_total": total,
+                    "per_task_loc": [t["estimated_loc"] for t in tasks],
+                }
+            )
+        )
+        return {}
+    flags = {
+        "--plan-path": args.plan_path,
+        "--repo": args.repo,
+        "--ticket": args.ticket,
+        "--tmp-dir": args.tmp_dir,
+    }
+    missing = [f for f, v in flags.items() if v is None]
+    if missing:
+        raise ValueError(f"--gate-file requires {', '.join(missing)}")
+    return {
+        "tasks": tasks,
+        "threshold": threshold,
+        "plan_path": args.plan_path,
+        "repo": args.repo,
+        "ticket_number": args.ticket,
+        "tmp_dir": args.tmp_dir,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Read `{tasks, threshold}` JSON from stdin (plus `plan_path`, `repo`,
-    `tmp_dir`, `ticket_number` when tasks are expected to decompose) and
-    print the result. `threshold` has no local default: gate.py's
+    `tmp_dir`, `ticket_number` when tasks are expected to decompose), or take
+    a validated `--gate-file`, and print the result. `threshold` has no local
+    default: gate.py's
     `evaluate_gate` is the single source of truth for the 300-LOC default,
     so callers pass the same threshold value they got from that gate run
     rather than this file restating it as a second, driftable constant.
@@ -380,7 +490,18 @@ def main(argv: list[str] | None = None) -> int:
     which reports the issues already created on any failure rather than
     falling through to the generic never-crash backstop below."""
     try:
-        payload: dict[str, Any] = json.load(sys.stdin)
+        try:
+            args = _parse_args(argv)
+        except SystemExit as exc:
+            raise ValueError("invalid command-line arguments") from exc
+        if args.decide and args.gate_file is None:
+            raise ValueError("--decide requires --gate-file")
+        if args.gate_file is not None:
+            payload = _gate_payload(args)
+            if args.decide:
+                return 0
+        else:
+            payload = json.load(sys.stdin)
         tasks = payload["tasks"]
         threshold = payload["threshold"]
         decision = decide(tasks, threshold)

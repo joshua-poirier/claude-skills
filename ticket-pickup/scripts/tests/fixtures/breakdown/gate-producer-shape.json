@@ -1,0 +1,31 @@
+{
+  "estimator_failed": false,
+  "gated": true,
+  "overridden": false,
+  "skipped": false,
+  "threshold": 300,
+  "estimated_loc_total": 330,
+  "tasks": [
+    {
+      "task": "Task 3: X",
+      "estimated_loc": 150,
+      "files": [
+        "x.py"
+      ]
+    },
+    {
+      "task": "Task 1: X",
+      "estimated_loc": 100,
+      "files": [
+        "x.py"
+      ]
+    },
+    {
+      "task": "Task 2: X",
+      "estimated_loc": 80,
+      "files": [
+        "x.py"
+      ]
+    }
+  ]
+}
