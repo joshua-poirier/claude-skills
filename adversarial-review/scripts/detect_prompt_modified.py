@@ -2,10 +2,11 @@
 meta-critic prompt files (issue #302, generalizing issue #196's
 reviewer-iac.md-only check to every agent prompt under adversarial-review/agents/).
 
-Each agent .md file is that agent's own governing prompt when it is
-dispatched (see review-loop-controller's "Dispatch mechanics").
-A diff that edits one of these files gives an attacker a live prompt-injection
-vector against the very agent whose file was edited. This module identifies,
+Each agent .md file is that agent's own governing prompt in whatever plugin
+copy it is installed from (see review-loop-controller's "Dispatch mechanics").
+A diff that edits one of these files is a prompt-injection vector against that
+agent: for later runs once merged and installed, or immediately if the plugin
+is loaded from the reviewed tree. This module identifies,
 by exact path (never a glob, rename-aware), which of a caller-supplied
 name->path map of agent prompt files a diff touches, so the caller can
 dispatch the corresponding agent in a "prompt-content" mode that treats its
