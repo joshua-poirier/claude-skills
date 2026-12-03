@@ -85,7 +85,7 @@ def test_controller_invariants():
 
 def test_commit_via_auto_commit_best_effort():
     block = _block()
-    assert "<auto_commit_path>" in block
+    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/auto_commit.py"' in block
     assert "-F .context/commit-message.txt" in block
     assert '"committed"' in block
     assert "best-effort" in block

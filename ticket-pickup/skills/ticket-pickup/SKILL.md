@@ -99,14 +99,13 @@ mkdir -p .context
 grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
 ```
 
-Resolve `run_state.py`'s absolute path the same way Step 4 resolves
-`telemetry.py`: `<base_dir>/../../scripts/run_state.py`. Use the Read tool to
-confirm it exists — if missing, this is a corrupted install; warn once and
-skip run-state tracking for the rest of the run (same best-effort posture as
-telemetry — run-state tracking must never block a run). Substitute the
-resolved absolute path for every `<run_state_path>` placeholder below and in
-the phases that follow — the same treatment `<telemetry_path>` gets in Step 4
-and `<auto_commit_path>` gets in Phase 5.
+Helper scripts are invoked as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"`.
+Claude Code replaces `${CLAUDE_PLUGIN_ROOT}` with this plugin's install
+directory in the skill text before you read it, including inside the sub-agent
+prompts below, so pass commands through as written; it is not a Bash
+environment variable. A missing script makes `python3` exit 2, so each call's
+"exits non-zero or prints unparseable output" fallback also covers a corrupted
+install.
 
 Compute the base SHA once, before any implementation work begins:
 
@@ -117,7 +116,7 @@ BASE_SHA="$(git rev-parse HEAD)"
 Check for a resumable prior run before creating a new one:
 
 ```bash
-python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket> --base-sha "$BASE_SHA"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-dir .context --ticket <ticket> --base-sha "$BASE_SHA"
 ```
 
 - If the result has `"resumable": true`: a previous run for this ticket
@@ -140,15 +139,10 @@ python3 <run_state_path> find-resumable --context-dir .context --ticket <ticket>
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
   a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
   nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged. Since Phase 4's dispatch (which
-  normally triggers `<telemetry_path>`'s resolution per Step 4 — the first
-  telemetry-covered phase, now that Phase 1's ticket read and Phase 3's
-  archive step are direct mechanical `gh` calls, T4 issue #431) is being
-  skipped on this branch, resolve `<telemetry_path>` here instead, before
-  proceeding to Phase 5 — Phase 5 needs it for its own telemetry recording
-  same as on a fresh run.
+  aborted run left something staged. Phase 5 records its own telemetry as on
+  a fresh run.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
-  failed/warned per the best-effort posture above): proceed as a fresh run —
+  exited non-zero or printed unparseable output): proceed as a fresh run —
   compute `RUN_ID` and create the run directory exactly as before, then
   initialise `run.json`:
 
@@ -159,7 +153,7 @@ case "$TICKET_ID_SAFE" in
 esac
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-ticket-${TICKET_ID_SAFE}-$$"
 mkdir -p ".context/runs/$RUN_ID"
-python3 <run_state_path> init --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" init --run-dir ".context/runs/$RUN_ID" \
   --source ticket-pickup --ticket <ticket> \
   $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" ) \
   --base-sha "$BASE_SHA" \
@@ -203,12 +197,8 @@ occurrence.
 Every sub-agent dispatch in Phases 4, 5, and 6 is recorded the same way.
 Phase 1's ticket read and Phase 3's archive step are direct mechanical `gh`
 calls (T4, issue #431), not sub-agent dispatches, and record no telemetry.
-Resolve the script's absolute path the same way Phase 5 resolves
-`auto_commit.py`: `<base_dir>/../../scripts/telemetry.py`. Use the Read tool
-to confirm it exists before Phase 4's dispatch (the first telemetry-covered
-phase); if missing, this is a corrupted install — warn once and skip
-telemetry for the rest of the run rather than failing it (telemetry is
-instrumentation, never a gate).
+Telemetry is instrumentation, never a gate: each call is wrapped so a
+non-zero exit warns and continues.
 
 For each covered dispatch:
 
@@ -252,7 +242,7 @@ For each covered dispatch:
    and continues instead of failing the phase:
 
 ```bash
-python3 <telemetry_path> record-call --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" record-call --run-dir ".context/runs/$RUN_ID" \
   --phase <phase-name> --purpose <purpose> --model <model-tier> \
   --elapsed-s <end_time - start_time> \
   --prompt-bytes <n> --output-bytes <n> \
@@ -309,19 +299,10 @@ Phase 1 / 6 — reading ticket(s) from <github_repo>…
 
 This is a fixed-format `gh` call with no model judgment involved, so it runs
 as a plain script in the orchestrating session rather than a sub-agent
-dispatch (T4, issue #431). Resolve `ticket_read.py`'s absolute path the same
-way Step 3 resolves `run_state.py`: `<base_dir>/../../scripts/ticket_read.py`.
-Use the Read tool to confirm it exists — if missing, this is a corrupted
-install; abort with:
-
-```
-Error: ticket-pickup/scripts/ticket_read.py not found.
-```
-
-Run it directly:
+dispatch (T4, issue #431). Run it directly:
 
 ```bash
-python3 <ticket_read_path> --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_read.py" --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
   $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" )
 ```
 
@@ -343,10 +324,10 @@ Record run state (best-effort — warn and continue on failure, never block
 the phase):
 
 ```bash
-python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
   --phase phase1 --status success|failure \
   || echo "Warning: run_state update-phase failed (continuing)"
-python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
   --name ticket.md --path .context/ticket.md \
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
@@ -357,11 +338,10 @@ was never written, so there is nothing to hash).
 ### Claim the ticket [controller step — best-effort]
 
 Assign `<ticket>` to the signed-in `gh` user and move its GitHub Project
-Status to "In Progress". Resolve `ticket_claim.py` the same way as
-`ticket_read.py` (`<base_dir>/../../scripts/ticket_claim.py`) and run:
+Status to "In Progress". Run:
 
 ```bash
-python3 <ticket_claim_path> --ticket <ticket> --repo <github_repo>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_claim.py" --ticket <ticket> --repo <github_repo>
 ```
 
 It prints one JSON line with `status` (`success`, `partial`, or `failed`),
@@ -396,17 +376,9 @@ This phase runs in the current session.
      [ -d docs/plans ] && cp "$(ls -t docs/plans/*.md 2>/dev/null | head -1)" .context/implementation-plan.md
      ```
    - If neither location contains a plan, write the plan content directly to `.context/implementation-plan.md`.
-4. Classify the review profile (risk-adaptive). Resolve the classifier
-   script's absolute path the same way Phase 5 resolves `auto_commit.py`:
-   `<base_dir>/../../scripts/classify_profile.py`. Use the Read tool to
-   confirm it exists — if missing, this is a corrupted install; fail safe by
-   treating this run as the `architecture` profile (rationale:
-   `classifier script missing — failing safe to full review`) rather than
-   aborting the phase.
-
-   Run:
+4. Classify the review profile (risk-adaptive). Run:
    ```bash
-   python3 <classify_profile_path> --ticket-file .context/ticket.md
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/classify_profile.py" --ticket-file .context/ticket.md
    ```
    (append `--full-review` if `--full-review` was passed to `/ticket-pickup`).
 
@@ -414,13 +386,12 @@ This phase runs in the current session.
    Parse it and hold `profile`, `reviewers`, and `rationale` for the rest of
    this run — the terminal summary reports them.
 
-   If the subprocess exits non-zero, or stdout does not parse as JSON with
-   those three keys, treat this identically to the missing-script case
-   above: fail safe to the `architecture` profile with a rationale naming
-   the runtime failure (e.g. `classifier subprocess failed (exit <code>) —
-   failing safe to full review` or `classifier produced unparseable output —
-   failing safe to full review`), and continue the phase rather than
-   aborting.
+   If the subprocess exits non-zero (which includes a missing script), or
+   stdout does not parse as JSON with those three keys, fail safe to the
+   `architecture` profile with a rationale naming the failure (e.g.
+   `classifier subprocess failed (exit <code>) — failing safe to full review`
+   or `classifier produced unparseable output — failing safe to full review`),
+   and continue the phase rather than aborting.
 
    Print:
    ```
@@ -432,14 +403,13 @@ This phase runs in the current session.
    below, not in a run-state file. Once T2 lands, this should also be
    persisted there.
 5.0. Deterministic plan structure lint, before any reviewer or ponytail pass.
-   Resolve `plan_lint.py`'s absolute path like `classify_profile.py` in step 4:
-   `<base_dir>/../../scripts/plan_lint.py` (Read to confirm it exists). Run:
+   Run:
    ```bash
-   python3 <plan_lint_path> .context/implementation-plan.md
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan_lint.py" .context/implementation-plan.md
    ```
    It prints one JSON line `{"tasks": N, "findings": [{"task": n, "rule":
    "files"|"run"|"expected"|"commit"|"numbering", "message": "..."}]}`, or
-   `{"error": "..."}`. If the script is missing or the output is an `error`
+   `{"error": "..."}`. If the command exits non-zero or the output is an `error`
    (or unparseable), print `Plan lint (structure): skipped (<reason>)`, record
    nothing, and go to step 5 — best-effort, never a gate.
 
@@ -457,7 +427,7 @@ This phase runs in the current session.
    where `M = max(0, N - remaining)`. Then record `remaining` (best-effort —
    warn and continue on failure):
    ```bash
-   python3 <run_state_path> record-plan-lint --run-dir ".context/runs/$RUN_ID" \
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-plan-lint --run-dir ".context/runs/$RUN_ID" \
      --findings <remaining> \
      || echo "Warning: run_state record-plan-lint failed (continuing)"
    ```
@@ -566,15 +536,9 @@ This phase runs in the current session.
       behavior in step (b): report the split candidates as printed and stop, do
       not continue to Phase 3.
 
-   b. Resolve `breakdown.py`'s absolute path the same way `classify_profile.py`
-      resolves in Phase 2 step 4: `<base_dir>/../../scripts/breakdown.py`. Use
-      the Read tool to confirm it exists. Hold the resolved absolute path as
-      `<breakdown_path>` and its containing directory as `<breakdown_dir>` for
-      the rest of this step — the same substitution treatment
-      `<run_state_path>` gets in Step 3. If missing, this is a corrupted
-      install; fall back to the pre-automation behavior instead of guessing:
-      report the split candidates as the old block did and stop here, do not
-      continue to Phase 3.
+   b. Fallback (used by steps a and c only, never step f): report the split
+      candidates as the old block did and stop here, do not continue to
+      Phase 3.
 
    c. Determine the decision **without side effects** first, so it can be
       printed before anything irreversible happens. `breakdown.py`'s `main()`
@@ -587,7 +551,7 @@ This phase runs in the current session.
       ```bash
       python3 -c "
       import json, sys
-      sys.path.insert(0, '<breakdown_dir>')
+      sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}/scripts')
       from breakdown import decide
       params = json.loads(sys.stdin.read())
       print(json.dumps({'decision': decide(params['tasks'], params['threshold'])}))
@@ -673,7 +637,7 @@ This phase runs in the current session.
       via stdin JSON — never interpolated into a command line, since task/file
       text can carry shell metacharacters:
       ```bash
-      python3 <breakdown_path> <<'JSON'
+      python3 "${CLAUDE_PLUGIN_ROOT}/scripts/breakdown.py" <<'JSON'
       {"tasks": <parsed tasks[], ascending, as JSON>, "threshold": <parsed threshold>, "plan_path": ".context/implementation-plan.md", "repo": "<github_repo>", "tmp_dir": ".context/runs/$RUN_ID", "ticket_number": <ticket>}
       JSON
       ```
@@ -701,9 +665,9 @@ This phase runs in the current session.
 
       Key off `status`, never the exit code: `main()` returns exit 1 on BOTH
       `partial-failure` and `failed`, so a non-zero exit is the expected,
-      well-formed outcome on those paths. Step (c)'s "exits non-zero → fall back
-      and stop" rule is specific to the `decide()` probe and must NOT be carried
-      over here — doing so would replace step 7g's report with a generic
+      well-formed outcome on those paths. Step (b)'s fallback and step (c)'s
+      "exits non-zero → fall back and stop" rule are specific to the `decide()`
+      probe and must NOT be carried over here — doing so would replace step 7g's report with a generic
       fallback and swallow its reconciliation notice about sub-issues that
       already exist on GitHub.
 
@@ -810,10 +774,10 @@ This phase runs in the current session.
 Record run state for this phase (best-effort, warn-and-continue):
 
 ```bash
-python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
   --phase phase2 --status success|failure \
   || echo "Warning: run_state update-phase failed (continuing)"
-python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
   --name implementation-plan.md --path .context/implementation-plan.md \
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
@@ -869,18 +833,15 @@ Launch the archive step in the background, then proceed with implementation in t
 This is a fixed-format `gh` call with no model judgment involved (including
 the >65,000-char split-into-parts logic), so it runs as a backgrounded shell
 command in the orchestrating session rather than a sub-agent dispatch (T4,
-issue #431). Resolve `archive_plan.py`'s absolute path the same way:
-`<base_dir>/../../scripts/archive_plan.py`. Use the Read tool to confirm it
-exists — if missing, this is a corrupted install; log a warning and skip
-archiving for this run (archiving is informational, never a gate — same
-posture as before).
+issue #431). Archiving is informational, never a gate: if the command exits
+non-zero, log a warning and skip archiving for this run.
 
 Launch it as a background shell command via the `Bash` tool with
 `run_in_background: true`; note the returned shell id so its output can be
 retrieved after implementation completes:
 
 ```bash
-python3 <archive_plan_path> --ticket <ticket> --repo <github_repo> \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/archive_plan.py" --ticket <ticket> --repo <github_repo> \
   --plan-file .context/implementation-plan.md --tmp-dir ".context/runs/$RUN_ID"
 ```
 
@@ -935,7 +896,7 @@ Record run state (best-effort — warn and continue on failure, never block
 the phase):
 
 ```bash
-python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
   --phase phase3archive --status success|failure \
   || echo "Warning: run_state update-phase failed (continuing)"
 ```
@@ -954,16 +915,14 @@ Nothing else checks that the implementation stayed inside the files the plan
 declared. Once the PR is open (the Implementation block above) and the archive
 command has finished — `archive_plan.py` only posts the plan to GitHub, so
 `.context/implementation-plan.md` is still at its path — compare the branch's
-changed files against the plan's `**Files:**` blocks. Resolve
-`scope_drift.py`'s absolute path the same way as `archive_plan.py`:
-`<base_dir>/../../scripts/scope_drift.py`. Use the Read tool to confirm it
-exists — if missing, this is a corrupted install; print `Warning: scope drift
-check failed; continuing.` and treat `undeclared` as unavailable. `<pr_base>`
+changed files against the plan's `**Files:**` blocks. If the command exits
+non-zero, print `Warning: scope drift check failed; continuing.` and treat
+`undeclared` as unavailable. `<pr_base>`
 is the validated value from Step 1 (never empty), double-quoted per its
 quoting requirement:
 
 ```bash
-python3 <scope_drift_path> --plan .context/implementation-plan.md --base "<pr_base>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scope_drift.py" --plan .context/implementation-plan.md --base "<pr_base>"
 ```
 
 It prints one JSON line: `{"declared": [...], "changed": [...], "undeclared":
@@ -980,7 +939,7 @@ Scope drift: <N> undeclared file(s): <list>
 the count (best-effort — warn and continue on failure):
 
 ```bash
-python3 <run_state_path> record-scope-drift --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-scope-drift --run-dir ".context/runs/$RUN_ID" \
   --undeclared <N> \
   || echo "Warning: run_state record-scope-drift failed (continuing)"
 ```
@@ -1046,24 +1005,9 @@ Adversarial review complete.
 Phase 5 / 6 — loop review…
 ```
 
-Before dispatching, resolve the commit script's absolute path: the runtime
-provides a "Base directory for this skill" line in context; the script is at
-`<base_dir>/../../scripts/auto_commit.py`. Use the Read tool to confirm the
-file exists — if missing, this is a corrupted install; stop with:
-
-```
-ticket-pickup/scripts/auto_commit.py not found.
-This script is required for Phase 5 commits. See ticket-pickup/scripts/README.md for setup.
-```
-
-Substitute the resolved absolute path for every `<auto_commit_path>`
-placeholder in the prompt below — the sub-agent has no skill base-directory
-context of its own, and a path relative to the target repo only resolves when
-the target repo is claude-skills itself.
-
-Also substitute the literal resolved value for every `<pr_base>` placeholder
+Substitute the literal resolved value for every `<pr_base>` placeholder
 in the prompt below, double-quoted per the Step 1 quoting requirement — the
-loop sub-agent does not inherit this session's `<pr_base>` variable either.
+loop sub-agent does not inherit this session's `<pr_base>` variable.
 Without this, the loop's `/requesting-code-review` step would fall back to
 its own default base-guessing (`HEAD~1`/`origin/main`), which is wrong for a
 stacked `/epic-pickup` node: it would re-review every prior node's
@@ -1086,7 +1030,7 @@ resuming (best-effort, warn-and-continue):
 
 ```bash
 BASE_SHA="$(git rev-parse HEAD)"
-python3 <run_state_path> update-base-sha --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-base-sha --run-dir ".context/runs/$RUN_ID" \
   --base-sha "$BASE_SHA" \
   || echo "Warning: run_state update-base-sha failed (continuing)"
 ```
@@ -1095,23 +1039,17 @@ Record run state as started, before dispatching the loop sub-agent
 (best-effort, warn-and-continue):
 
 ```bash
-python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
   --phase phase5 --status started \
   || echo "Warning: run_state update-phase failed (continuing)"
 ```
 
-Resolve the tier-decision script's absolute path the same way:
-`<base_dir>/../../scripts/loop_tier.py`. Use the Read tool to confirm it
-exists — if missing, this is a corrupted install; fail safe by treating this
-run as the escalated tier (rationale: `FAILSAFE: loop_tier script missing —
-failing safe to full tier`) rather than aborting the phase, mirroring how
-Phase 2 fails safe on a missing `classify_profile.py`. (`FAILSAFE:` prefixes
-every trigger string produced by this section's own fallback handling below,
-distinguishing this de facto third trigger — a corrupted install or
-undefined input, not a risk profile or a stalled loop — from the two
-triggers named in this ticket's goal, so it reads distinctly in telemetry
-and the terminal summary rather than looking like a legitimate risk-profile
-or round-cap escalation.)
+`FAILSAFE:` prefixes every trigger string produced by this section's own
+fallback handling below, distinguishing this de facto third trigger — a
+corrupted install or undefined input, not a risk profile or a stalled loop —
+from the two triggers named in this ticket's goal, so it reads distinctly in
+telemetry and the terminal summary rather than looking like a legitimate
+risk-profile or round-cap escalation.
 
 Before computing the starting tier, check whether this is a resumed run that
 already exhausted escalation last time: if `.context/runs/$RUN_ID/run.json`
@@ -1141,12 +1079,10 @@ Phases 1–4 and jumped straight to Phase 5 — recover it rather than assuming
 the worst. Step 3's `find-resumable` has already verified that
 `.context/ticket.md` is present and hash-identical to the artifact the
 original run classified, so re-running the classifier on it with the same
-flags deterministically reproduces that run's profile. Resolve
-`<base_dir>/../../scripts/classify_profile.py` the same way Phase 2 does, and
-run:
+flags deterministically reproduces that run's profile. Run:
 
 ```bash
-python3 <classify_profile_path> --ticket-file .context/ticket.md
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/classify_profile.py" --ticket-file .context/ticket.md
 ```
 
 Append `--full-review` if `--full-review` was passed to this invocation of
@@ -1165,8 +1101,7 @@ the most common reason to resume is a transient Phase 5 abort (an
 `auto_commit.py` push failure) on an ordinary `standard` ticket, which would
 then be re-reviewed at the expensive tier for no risk-related reason.
 
-Only if that recovery is unavailable — the classifier script is missing
-(T3 not yet merged into this codebase), or `.context/ticket.md` is missing,
+Only if that recovery is unavailable — `.context/ticket.md` is missing,
 or the call exits non-zero or does not parse as JSON with a `profile` key —
 skip the `initial-tier` call below entirely and fail safe directly to the
 escalated tier: `{"tier": "opus", "trigger": "FAILSAFE: Phase 2 profile
@@ -1176,7 +1111,7 @@ full tier"}`.
 Otherwise, run:
 
 ```bash
-python3 <loop_tier_path> initial-tier --profile "<profile>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/loop_tier.py" initial-tier --profile "<profile>"
 ```
 
 This prints one JSON line: `{"tier": "sonnet"|"opus", "trigger": <string or
@@ -1187,9 +1122,8 @@ so it is referenced directly here rather than round-tripped through this
 JSON call.
 
 If the subprocess exits non-zero, or stdout does not parse as JSON with
-those two keys, treat this identically to the missing-script case above:
-fail safe to `{"tier": "opus", "trigger": "FAILSAFE: loop_tier script
-missing or unparseable — failing safe to full tier"}`.
+those two keys, fail safe to `{"tier": "opus", "trigger": "FAILSAFE:
+loop_tier script missing or unparseable — failing safe to full tier"}`.
 
 Track one counter across this phase, starting at zero: `TOTAL_ROUNDS` (summed
 across every dispatch attempt below). It is used only for the run-state/
@@ -1197,7 +1131,7 @@ telemetry recording and terminal summary at the end of this phase — it is
 not passed into the sub-agent prompt.
 
 **Attempt loop.** Run the following once at `<tier>` (the tier computed
-above). If it reports `cap-reached`, check `<loop_tier_path> escalate`
+above). If it reports `cap-reached`, check `loop_tier.py escalate`
 (below) — if that says to escalate, run this exact same block again at
 the new tier (this happens at most once: Sonnet → Opus is the only step, and
 Opus has nowhere higher to escalate to, so a second `cap-reached` ends the
@@ -1227,7 +1161,7 @@ before step 1.
    b. Write the commit message to a file under .context/ (e.g.
       .context/commit-message.txt) — never pass it inline as a `git commit -m`
       argument (it may contain backticks, `$(...)`, or quotes describing the
-      fix). Run `python3 <auto_commit_path> -F .context/commit-message.txt`
+      fix). Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/auto_commit.py" -F .context/commit-message.txt`
       to commit and push. It retries once past a rejected pre-commit hook by
       re-staging the hook's own fixes, and fails soft: it always prints a
       JSON report on stdout — `status: "noop"` with `reason` if nothing was
@@ -1238,7 +1172,7 @@ before step 1.
       field, not just the exit code: a `noop` exits 0 but is not a successful
       commit.
    c. If the script's `status` was anything other than `"committed"` (i.e.
-      `"failed"` or `"noop"`), stop the loop and report the failure by
+      `"failed"`, `"noop"`, or no parseable JSON), stop the loop and report the failure by
       writing the script's JSON output to a file under .context/ and posting
       it to the PR via `gh pr comment --body-file <file>` — do not proceed to
       step (d) or step 3d's round check as though the fix had landed.
@@ -1306,11 +1240,11 @@ this attempt>`.
 **If this attempt reported "cap-reached":** check whether to escalate:
 
 ```bash
-python3 <loop_tier_path> escalate --current-tier "<tier of this attempt>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/loop_tier.py" escalate --current-tier "<tier of this attempt>"
 ```
 
 If this subprocess exits non-zero, or stdout does not parse as JSON with an
-`escalate` key, fail safe the same way as the missing-script case above:
+`escalate` key, fail safe as follows:
 if `<tier of this attempt>` is not already `"opus"`, treat the result as
 `{"escalate": true, "tier": "opus", "trigger": "FAILSAFE: loop_tier escalate
 call failed or unparseable — failing safe to full tier"}`; if it is already
@@ -1328,14 +1262,14 @@ more at the new tier. If `escalate` is
 warn-and-continue):
 
 ```bash
-python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
   --phase phase5 --status <success if outcome is converged, else failure> \
   || echo "Warning: run_state update-phase failed (continuing)"
 
 loop_args=(--run-dir ".context/runs/$RUN_ID" --tier "<final tier>" \
   --rounds "<TOTAL_ROUNDS>" --outcome "<outcome>")
 [ -n "<trigger, if any>" ] && loop_args+=(--trigger "<trigger, if any>")
-python3 <run_state_path> record-loop-decision "${loop_args[@]}" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-loop-decision "${loop_args[@]}" \
   || echo "Warning: run_state record-loop-decision failed (continuing)"
 ```
 
@@ -1452,33 +1386,18 @@ as a pass. Probes are read-only re-checks; use no other class and
 no shell. A Met row with no valid probe is reported as unverified.
 ```
 
-Before dispatching the context builder, resolve the redaction script's
-absolute path the same way Phase 5 resolves `auto_commit.py`:
-`<base_dir>/../../scripts/redact_secrets.py`. Use the Read tool to confirm
-the file exists — if missing, this is a corrupted install; skip the context
-builder and both siblings for this run and warn (surface this in the Phase 6
-final-checks summary shown to the user, not just logged internally):
-```
-Warning: ticket-pickup/scripts/redact_secrets.py not found; skipping self-improvement context collation. See ticket-pickup/scripts/README.md for setup.
-```
-Substitute the resolved absolute path for every `<redact_secrets_path>`
-placeholder in the prompt below — the sub-agent has no skill
-base-directory context of its own.
-
 ### Probe verification [controller step — foreground, always, best-effort]
 
 Runs from the repository root (the working directory the `.context/runs/...` paths assume), after the acceptance criteria check returns and before acceptance test persistence. Skip it (print the report as returned) if the sub-agent never returned a report or its table is unparsable. `phase_state.phase6` keeps meaning "the report was returned"; this step never changes it.
 
-Resolve `<verify_probes_path>` as `<base_dir>/../../scripts/verify_probes.py` (confirm with the Read tool). Use the `<run_state_path>` and `$RUN_ID` already bound by the run-state steps earlier in this skill (if `<run_state_path>` is not bound there, resolve it as `<base_dir>/../../scripts/run_state.py`).
+If the table has no `Met` row, `N` = `M` = 0 and the script is not run. Otherwise: take the criterion texts of the `Met` rows in table order, and take the probe array from the first `PROBES_BEGIN` ... `PROBES_END` block after the table (use `[]` if the block is missing or is not a JSON array). Run `rm -f .context/runs/$RUN_ID/acceptance-probes.json` so no earlier run's file can be read, then use the Write tool — the content is untrusted model output, never put it on a command line — to write `{"met": [<the Met criterion texts>], "probes": <the probe array verbatim>}` to `.context/runs/$RUN_ID/acceptance-probes.json`, and run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify_probes.py" < .context/runs/$RUN_ID/acceptance-probes.json`. It prints one JSON line `{"results": [...], "statuses": [...], "met": N, "verified_met": M}` where `statuses[i]` is the final status of the i-th `Met` row. It runs only the four closed classes (`test-passes` with `shell=False`), every probe is time-limited, and the whole run ends within 90 seconds. Probes that match no `Met` row are ignored, and duplicate criterion text shares its probes.
 
-If the table has no `Met` row, `N` = `M` = 0 and the script is not run. Otherwise: take the criterion texts of the `Met` rows in table order, and take the probe array from the first `PROBES_BEGIN` ... `PROBES_END` block after the table (use `[]` if the block is missing or is not a JSON array). Run `rm -f .context/runs/$RUN_ID/acceptance-probes.json` so no earlier run's file can be read, then use the Write tool — the content is untrusted model output, never put it on a command line — to write `{"met": [<the Met criterion texts>], "probes": <the probe array verbatim>}` to `.context/runs/$RUN_ID/acceptance-probes.json`, and run `python3 <verify_probes_path> < .context/runs/$RUN_ID/acceptance-probes.json`. It prints one JSON line `{"results": [...], "statuses": [...], "met": N, "verified_met": M}` where `statuses[i]` is the final status of the i-th `Met` row. It runs only the four closed classes (`test-passes` with `shell=False`), every probe is time-limited, and the whole run ends within 90 seconds. Probes that match no `Met` row are ignored, and duplicate criterion text shares its probes.
-
-Re-render the table by replacing each originally-`Met` row's status with its `statuses[i]`: `Met`, `Partial (unverified: <verdict>: <detail>)`, or `Partial (unverified: no probe)`. Other rows are unchanged. If the probe file cannot be written or read, or the script is missing, exits non-zero, or prints unparsable output, print `Warning: probe verification failed; continuing. (<the "error" field if present, else the exit status>)`, downgrade every `Met` row to `Partial (unverified: probe check unavailable)`, and use `N` = the originally-`Met` row count and `M` = 0.
+Re-render the table by replacing each originally-`Met` row's status with its `statuses[i]`: `Met`, `Partial (unverified: <verdict>: <detail>)`, or `Partial (unverified: no probe)`. Other rows are unchanged. If the probe file cannot be written or read, or the script exits non-zero, or prints unparsable output, print `Warning: probe verification failed; continuing. (<the "error" field if present, else the exit status>)`, downgrade every `Met` row to `Partial (unverified: probe check unavailable)`, and use `N` = the originally-`Met` row count and `M` = 0.
 
 Print the re-rendered table under `## Acceptance Criteria Check` in place of the sub-agent's. When `M` < `N`, also print `Probe verification: M of N Met rows verified`. Then record the counts (best-effort):
 
 ```bash
-python3 <run_state_path> record-acceptance --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-acceptance --run-dir ".context/runs/$RUN_ID" \
   --met <N> --verified-met <M> \
   || echo "Warning: run_state record-acceptance failed (continuing)"
 ```
@@ -1501,8 +1420,7 @@ persistence failed; continuing.` and never blocks the run, nor changes the
 
 Substitute the literal `<ticket>` and the `Met` rows, pasted verbatim from the
 re-rendered table, into the prompt — the sub-agent has no session context.
-(`<auto_commit_path>`, resolved in Phase 5, is used by the controller steps
-below, not by the sub-agent.) Before dispatch, record a baseline: `git status
+(`auto_commit.py` is used by the controller steps below, not by the sub-agent.) Before dispatch, record a baseline: `git status
 --porcelain`, `git diff --cached --name-only`, a hash of `git diff HEAD`, and a
 hash of `git config --list --show-origin` plus the contents of the hooks
 directory (`git rev-parse --git-path hooks`). Bound the dispatch by a
@@ -1593,7 +1511,7 @@ cleanup applies):
    `<scope>` following the scope convention in the repo's recent `git log
    --format=%s` (plain `test: add acceptance test for #<ticket>` if it does
    not use `type(scope):` subjects), and a body listing the encoded criteria.
-   Run `python3 <auto_commit_path> -F .context/commit-message.txt` from the
+   Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/auto_commit.py" -F .context/commit-message.txt` from the
    repo root. Only `"status": "committed"` is success; record the commit SHA.
    On `failed` at stage `commit`, or `noop`, unstage and delete the file and
    report `not committed`. On `failed` at stage `push`, keep the local commit,
@@ -1721,7 +1639,7 @@ it. For example:
 Redact secrets from both temp files, in place, before building any section
 below — PR comments and reviews are untrusted, externally-authored text and
 may contain accidentally-pasted credentials:
-  python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py" /tmp/si-pr.json /tmp/si-inline.json
 If this command exits non-zero, do not write the PR Record or Copilot Record
 sections below for the affected file(s), and end your returned report with a
 one-line warning naming the failure, prefixed exactly `Redaction failed:` —
@@ -1865,7 +1783,7 @@ entries both carry a verbatim `excerpt` field quoted from the plan (per
 text that, like the PR comments handled above, may contain an accidentally-
 pasted credential (e.g. an example connection string or token used to
 illustrate a config value). Copy each file to a temp path and run it through
-the same `<redact_secrets_path>` script used above, rather
+the same `redact_secrets.py` script used above, rather
 than reading the source files directly — do NOT redact
 `.adversarial-plan-review/ledger.json` or `verdicts-round-1.json` in place;
 these are live state owned by the adversarial-plan-review skill. Remove any
@@ -1883,7 +1801,7 @@ in which case the `cp` above was a silent no-op and `/tmp/si-verdicts.json`
 was never created. Passing a nonexistent path makes redact_secrets.py exit
 non-zero even though `/tmp/si-ledger.json` redacted successfully, so include
 `/tmp/si-verdicts.json` in the command only if it exists:
-  python3 <redact_secrets_path> /tmp/si-ledger.json $([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py" /tmp/si-ledger.json $([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)
 If this command exits non-zero, do not write the ledger or verdict sections
 below. Instead, reusing the stale/missing marker defined above, write only
 this line as the whole Plan-Review Record section — in place of the
@@ -2148,14 +2066,12 @@ value and post it to the wrong issue, with no automated undo),
 then pass each file's content via command substitution, which bash treats as
 opaque data with no further quote/metacharacter parsing of what it contains:
 ```bash
-python3 <base_dir>/../../scripts/recurrence.py \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/recurrence.py" \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
   --pr-url "$(cat .context/recurrence-pr-url-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-<n>.txt)" \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context
 ```
-(Resolve `<base_dir>` the same way SKILL.md resolves every other script path
-in this document — the skill's own base directory, not a path relative to
-the target repo. Keep `--tmp-dir .context` as written: `recurrence.py` names
+(Keep `--tmp-dir .context` as written: `recurrence.py` names
 its own comment scratch file after the issue number alone, and sibling 2b —
 running concurrently with you — is told to pass `.context/2b` precisely so
 the two of you cannot overwrite each other's comment body between writing it
@@ -2492,7 +2408,7 @@ then pass each file's content via
 command substitution, which bash treats as opaque data with no further
 quote/metacharacter parsing of what it contains:
 ```bash
-python3 <base_dir>/../../scripts/recurrence.py \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/recurrence.py" \
   --issue <matched issue number> --repo Lubricate-AI/claude-skills \
   --pr-url "$(cat .context/recurrence-pr-url-2b-<n>.txt)" --source-url "$(cat .context/recurrence-source-url-2b-<n>.txt)" \
   --date <today's UTC date, YYYY-MM-DD> --tmp-dir .context/2b
@@ -2502,9 +2418,7 @@ python3 <base_dir>/../../scripts/recurrence.py \
 alone, so if you and sibling 2a record against the same consolidation anchor
 at the same time, a shared tmp dir lets one overwrite the other's comment body
 between write and post. The script creates the directory if it is missing.)
-(Resolve `<base_dir>` the same way SKILL.md resolves every other script path
-in this document — the skill's own base directory, not a path relative to
-the target repo.) This posts the recurrence comment and applies whatever
+This posts the recurrence comment and applies whatever
 priority promotion/reopen action is deterministically due — you make no
 judgment call here beyond having already decided the match is genuine.
 Collect this call's JSON result (`{issue, recurrence_count, action}`) and
@@ -2650,10 +2564,7 @@ If `--improve-review` was passed, print the improvement issue summary.
 If --improve-review was passed, print one line noting the context builder's
 outcome: whether .context/self-improvement.md was written successfully; the
 "Warning: context builder failed..." message if the background dispatch
-failed; or, if `redact_secrets.py` was missing so the context builder was
-never dispatched at all, the "Warning: ticket-pickup/scripts/redact_secrets.py
-not found; skipping self-improvement context collation." message from the
-path-resolution step above. Separately, if the builder's returned report
+failed. Separately, if the builder's returned report
 contains a line starting `Redaction failed:` (anywhere in the report — it is
 instructed to end with one, but it also prints a success confirmation on this
 path, since the file does still get written), print that line verbatim too:
@@ -2697,7 +2608,7 @@ Record overall phase6 run state once, after the above telemetry calls
 (best-effort, warn-and-continue):
 
 ```bash
-python3 <run_state_path> update-phase --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
   --phase phase6 --status success|failure \
   || echo "Warning: run_state update-phase failed (continuing)"
 ```
@@ -2710,7 +2621,7 @@ its own telemetry status above rather than re-deriving it. If
 record its hash:
 
 ```bash
-python3 <run_state_path> record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
   --name self-improvement.md --path .context/self-improvement.md \
   || echo "Warning: run_state record-artifact-hash failed (continuing)"
 ```
@@ -2810,7 +2721,7 @@ The `Telemetry:` line is sourced from a single best-effort call right before
 printing this summary:
 
 ```bash
-python3 <telemetry_path> summarize --run-dir ".context/runs/$RUN_ID" --context-dir .context
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" summarize --run-dir ".context/runs/$RUN_ID" --context-dir .context
 ```
 
 `call_count`, `failure_count`, `working_set_bytes`, and `tokens` all come from
@@ -2820,7 +2731,7 @@ key, and `unattributed` to the `Tokens:` lines (in = `input_tokens`, out =
 `cache_read_input_tokens`). When it is `{"tokens": null, "reason": ...}`,
 print `Tokens: unavailable (<reason>)` (indented two spaces, like the `Model
 calls` line) in place of the `Tokens:` block. The
-standalone form is `python3 <telemetry_path> tokens --run-dir
+standalone form is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" tokens --run-dir
 ".context/runs/$RUN_ID"`. If the `summarize` call fails (telemetry unavailable
 for the whole run), print `Telemetry: unavailable this run` instead of the
 block above — never block or fail the run because the summary call

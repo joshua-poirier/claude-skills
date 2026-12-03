@@ -1,0 +1,79 @@
+{
+  "schema_version": "1",
+  "run_id": "20261203T193025",
+  "ts": "2026-12-03T19:36:53Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/hangzhou/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 6,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 13,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 8,
+        "low": 5,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 7,
+      "modified": 3,
+      "rejected": 3,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261203T193025-002",
+        "verdict": "rejected",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261203T193025-003",
+        "verdict": "rejected",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261203T193025-013",
+        "verdict": "rejected",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 190,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

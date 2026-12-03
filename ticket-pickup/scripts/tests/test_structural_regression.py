@@ -8,6 +8,7 @@ directly, so a change to either mechanism that quietly restores the old
 behavior trips a test even if the narrower unit tests still pass."""
 
 import pathlib
+import re
 
 import recurrence
 from classify_profile import PROFILES
@@ -57,12 +58,14 @@ def test_skill_md_still_redacts_untrusted_text_via_extracted_script() -> None:
     re-inlined, every other test still passes while Phase 6 silently stops
     scrubbing untrusted, externally-authored PR text before transcribing it
     into .context/self-improvement.md."""
-    assert "<base_dir>/../../scripts/redact_secrets.py" in SKILL_MD
+    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py"' in SKILL_MD
     assert (
-        "python3 <redact_secrets_path> /tmp/si-pr.json /tmp/si-inline.json" in SKILL_MD
+        'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py" '
+        "/tmp/si-pr.json /tmp/si-inline.json" in SKILL_MD
     )
     assert (
-        "python3 <redact_secrets_path> /tmp/si-ledger.json "
+        'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py" '
+        "/tmp/si-ledger.json "
         "$([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)" in SKILL_MD
     )
     assert "Write the following to /tmp/redact-secrets.py" not in SKILL_MD
@@ -219,6 +222,7 @@ def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
         in SKILL_MD
     )
 
+
 def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
     """Step 5.0 (#523) must run the deterministic plan_lint.py before the
     ponytail pass, record the count, and name the skipped-line fallback."""
@@ -238,7 +242,27 @@ def test_phase6_downgrades_unverified_met_rows_and_records_acceptance() -> None:
         '"pattern-present" | "pattern-absent" | "file-exists" | "test-passes"'
         in SKILL_MD
     )
-    assert "<base_dir>/../../scripts/verify_probes.py" in SKILL_MD
+    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/verify_probes.py"' in SKILL_MD
     assert "Partial (unverified: no probe)" in SKILL_MD
     assert 'record-acceptance --run-dir ".context/runs/$RUN_ID"' in SKILL_MD
     assert "PROBES_BEGIN" in SKILL_MD
+
+
+def test_skill_md_invokes_helper_scripts_via_plugin_root() -> None:
+    assert "<base_dir>" not in SKILL_MD
+    assert not re.search(r"<[a-z_]+_path>", SKILL_MD)
+    assert "Use the Read tool to confirm" not in SKILL_MD
+    calls = re.findall(r"python3 (\S+\.py)", SKILL_MD)
+    assert calls
+    assert all(c.startswith('"${CLAUDE_PLUGIN_ROOT}/scripts/') for c in calls), calls
+    assert "sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}/scripts')" in SKILL_MD
+    for stale in (
+        "resolved in Phase 5",
+        "the sub-agent has no skill base-directory context",
+        "Base directory for this skill",
+    ):
+        assert stale not in SKILL_MD, stale
+
+
+def test_skill_md_keeps_context_builder_redaction_fail_closed() -> None:
+    assert "Redaction failed:" in SKILL_MD
