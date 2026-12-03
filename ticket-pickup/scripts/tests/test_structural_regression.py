@@ -2,7 +2,7 @@
 if the pre-epic behaviors the epic removed — an unconditional all-specialist
 plan-review fan-out, or an unbounded self-improvement artifact — silently
 reappear. Unlike test_classify_profile.py and
-test_self_improvement_cap_filter.py (which test specific mechanisms in
+test_build_self_improvement.py (which test specific mechanisms in
 isolation), these assert the *shape* of the default/committed behavior
 directly, so a change to either mechanism that quietly restores the old
 behavior trips a test even if the narrower unit tests still pass."""
@@ -10,9 +10,10 @@ behavior trips a test even if the narrower unit tests still pass."""
 import pathlib
 import re
 
+import build_self_improvement as bsi
 import recurrence
+import redact_secrets
 from classify_profile import PROFILES
-from test_self_improvement_cap_filter import CAP_FILTER
 
 SKILL_MD = (
     pathlib.Path(__file__).parent.parent.parent
@@ -41,34 +42,42 @@ def test_default_profile_does_not_fan_out_to_all_reviewers() -> None:
     assert "--reviewers <reviewers, comma-joined>" in SKILL_MD
 
 
+BUILDER_CALL = (
+    'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/build_self_improvement.py" '
+    '--out .context/self-improvement.md --base "<pr_base>"'
+)
+
+
 def test_skill_md_still_bounds_self_improvement_artifact_by_count() -> None:
-    """T6 added a count cap (40 most-recent items) to Phase 6's
-    self-improvement context builder prompt. Asserting the whole filter (not
-    fragments of it, which also appear in the surrounding prose) against the
-    real SKILL.md text is what makes this catch a revert; it also pins
-    test_self_improvement_cap_filter.py's verbatim copy to the live prompt,
-    so the two cannot drift apart silently."""
-    assert CAP_FILTER in SKILL_MD
+    assert bsi.COUNT_CAP == 40
+    capped = bsi.cap([{"createdAt": f"2026-01-01T00:00:{i:02d}Z"} for i in range(45)])
+    assert (len(capped["kept"]), capped["total"], capped["omitted"]) == (40, 45, 5)
 
 
 def test_skill_md_still_redacts_untrusted_text_via_extracted_script() -> None:
-    """Ticket #473 moved the redaction script out of an inline SKILL.md code
-    block into scripts/redact_secrets.py. Nothing else pins that wiring: if
-    a call site is dropped, the path placeholder is renamed, or the script is
-    re-inlined, every other test still passes while Phase 6 silently stops
-    scrubbing untrusted, externally-authored PR text before transcribing it
-    into .context/self-improvement.md."""
-    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py"' in SKILL_MD
-    assert (
-        'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py" '
-        "/tmp/si-pr.json /tmp/si-inline.json" in SKILL_MD
-    )
-    assert (
-        'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/redact_secrets.py" '
-        "/tmp/si-ledger.json "
-        "$([ -f /tmp/si-verdicts.json ] && echo /tmp/si-verdicts.json)" in SKILL_MD
-    )
+    assert bsi.redact is redact_secrets.redact
     assert "Write the following to /tmp/redact-secrets.py" not in SKILL_MD
+
+
+def test_context_builder_is_a_foreground_script_step() -> None:
+    lines = SKILL_MD.splitlines()
+    start = next(
+        i for i, ln in enumerate(lines) if ln.startswith("### Context builder")
+    )
+    end = next(i for i, ln in enumerate(lines) if ln.startswith("### Sibling 2a"))
+    assert 0 < end - start <= 25
+    section = "\n".join(lines[start:end])
+    assert BUILDER_CALL in section
+    assert (
+        "Warning: context builder failed to write .context/self-improvement.md; "
+        "continuing." in section
+    )
+    assert "Redaction failed:" in section
+    assert "Redaction failed: PR Record and Copilot Record omitted." in section
+    assert "missing script, or unparsable output" in section
+    assert "skip both siblings" in section
+    assert "/tmp/si-" not in SKILL_MD
+    assert "--purpose context-builder" not in SKILL_MD
 
 
 def test_phase5_prompt_requires_foreground_review() -> None:
@@ -281,7 +290,6 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
         "loop-review",
         "acceptance-criteria",
         "acceptance-tests",
-        "context-builder",
         "review-improvement-2a",
         "plan-review-improvement-2b",
     ):

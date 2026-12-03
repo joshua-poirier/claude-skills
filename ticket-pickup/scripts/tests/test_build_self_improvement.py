@@ -301,6 +301,12 @@ def test_cap_matches_jq_ordering():
     b = {"createdAt": "", "id": "b"}
     c = {"id": "c", "created_at": "2026"}
     assert [e["id"] for e in bsi.cap([a, b, c])["kept"]] == ["c", "b", "a"]
+    mixed = [
+        {"id": "a", "createdAt": "2026-01-01T00:00:00Z"},
+        {"id": "b", "submittedAt": "2026-01-03T00:00:00Z"},
+        {"id": "c", "created_at": "2026-01-02T00:00:00Z"},
+    ]
+    assert [e["id"] for e in bsi.cap(mixed)["kept"]] == ["b", "c", "a"]
     assert (
         bsi.cap([{"createdAt": None, "created_at": "1"}])["kept"][0]["created_at"]
         == "1"

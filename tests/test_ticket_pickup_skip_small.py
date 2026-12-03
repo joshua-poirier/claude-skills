@@ -53,12 +53,14 @@ def test_terminal_summary_marks_skipped_review() -> None:
 
 def test_improve_review_handles_skipped_small_record() -> None:
     text = _text()
-    marker = "Plan-review record: skipped-small — no ledger/verdicts"
-    start = text.index("## Plan-Review Record")
-    record = text[start : text.index("## Implementation Record", start)]
+    src = (
+        REPO_ROOT / "ticket-pickup" / "scripts" / "build_self_improvement.py"
+    ).read_text(encoding="utf-8")
     # The skip check must run before the redaction step, which fails on the
     # missing ledger.
-    assert record.index(marker) < record.index("rm -f /tmp/si-ledger.json")
+    assert src.index(
+        "Plan-review record: skipped-small — no ledger/verdicts"
+    ) < src.index("for path in (_LEDGER, _VERDICTS)")
     sibling_2b = text[text.index("### Sibling 2b") :]
     assert "`Plan-review record: skipped-small — <reason>`" in sibling_2b
     # No reviewer ran, so 2b must not file reviewer-prompt gaps for any signal.

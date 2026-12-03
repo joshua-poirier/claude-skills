@@ -55,9 +55,10 @@ def test_previously_recorded_purposes_still_present() -> None:
         "adversarial-review-shim",
         "acceptance-criteria",
         "acceptance-tests",
-        "context-builder",
         "loop-review",
         "plan-review-improvement-2b",
         "review-improvement-2a",
     ):
         assert re.search(rf"--purpose\s+{re.escape(purpose)}\b", text), purpose
+    # The context builder is a script step, not a model dispatch.
+    assert "--purpose context-builder" not in text
