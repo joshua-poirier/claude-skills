@@ -1,4 +1,4 @@
-"""Acceptance tests for #554: ticket-pickup resolves helper scripts via CLAUDE_PLUGIN_ROOT."""
+"""Acceptance tests for #554: helper scripts resolve via CLAUDE_PLUGIN_ROOT."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def test_no_read_tool_confirmation() -> None:
 
 
 def test_script_invocations_use_plugin_root() -> None:
-    # Every python3 invocation of a ticket-pickup script uses "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"
+    # Every python3 script call uses "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"
     invocations = re.findall(r'python3\s+(\S+?\.py"?)\s', TEXT)
     assert invocations
     pattern = re.compile(r'"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/[a-z_<>]+\.py"')
