@@ -65,6 +65,10 @@ def record_call(
     return record
 
 
+def _now() -> str:
+    return datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
+
+
 def _pending_path(run_dir: str, purpose: str) -> pathlib.Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", purpose):  # used in a filename
         raise ValueError(f"invalid purpose: {purpose!r}")
@@ -84,7 +88,7 @@ def start_call(
                 "phase": phase,
                 "model": model,
                 "prompt_bytes": prompt_bytes,
-                "started_at": datetime.datetime.now(datetime.UTC).isoformat(),
+                "started_at": _now(),
                 "monotonic": time.monotonic(),
             }
         )
@@ -108,7 +112,7 @@ def end_call(
             "prompt_bytes": int(p["prompt_bytes"]),
             "elapsed_s": max(0.0, time.monotonic() - float(p["monotonic"])),
             "started_at": started_at,
-            "ended_at": datetime.datetime.now(datetime.UTC).isoformat(),
+            "ended_at": _now(),
         }
     except (OSError, ValueError, KeyError, TypeError):
         timing = {

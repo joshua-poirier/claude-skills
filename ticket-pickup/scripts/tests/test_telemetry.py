@@ -1,5 +1,6 @@
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -652,7 +653,8 @@ def test_start_end_appends_timed_record(tmp_path: pathlib.Path) -> None:
     )
     assert set(rec) == set(reference)
     assert rec["elapsed_s"] >= 0
-    assert rec["started_at"] and rec["ended_at"]
+    for key in ("started_at", "ended_at"):
+        assert re.fullmatch(r"\S+T\d\d:\d\d:\d\d\.\d{3}\+00:00", rec[key])
     assert (rec["phase"], rec["model"]) == ("phase4", "haiku")
     assert (rec["prompt_bytes"], rec["output_bytes"]) == (12, 34)
     assert json.loads(ended.stdout) == rec
