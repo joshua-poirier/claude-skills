@@ -1,5 +1,7 @@
+import json
+
 import pytest
-from gate import evaluate_gate, evaluate_skip
+from gate import evaluate_gate, evaluate_skip, main
 
 
 def test_below_threshold_does_not_gate() -> None:
@@ -77,3 +79,136 @@ def test_evaluate_skip(
         estimated_loc=loc, skip_below=below, gated=gated, allow_large=allow_large
     )
     assert result is expected
+
+
+BIG = {
+    "estimated_loc_total": 340,
+    "tasks": [
+        {"task": "Task 1: a", "estimated_loc": 40, "files": ["a.py"]},
+        {"task": "Task 2: b", "estimated_loc": 300, "files": ["b.py"]},
+    ],
+}
+
+
+def _single(loc: int) -> dict:
+    return {
+        "estimated_loc_total": loc,
+        "tasks": [{"task": "Task 1: a", "estimated_loc": loc, "files": ["a.py"]}],
+    }
+
+
+def _run(tmp_path, capsys, estimate, *args):
+    est = tmp_path / "estimate.json"
+    est.write_text(estimate if isinstance(estimate, str) else json.dumps(estimate))
+    out = tmp_path / "sub" / "gate.json"
+    assert main(["--estimate-file", str(est), "--out", str(out), *args]) == 0
+    return json.loads(capsys.readouterr().out), json.loads(out.read_text())
+
+
+def test_cli_gated(tmp_path, capsys) -> None:
+    printed, _ = _run(tmp_path, capsys, BIG, "--allow-large", "false")
+    assert printed["gated"] is True
+    assert printed["overridden"] is False
+    assert printed["skipped"] is False
+    assert printed["estimator_failed"] is False
+    assert printed["threshold"] == 300
+    assert printed["estimated_loc_total"] == 340
+
+
+def test_cli_overridden(tmp_path, capsys) -> None:
+    printed, _ = _run(tmp_path, capsys, BIG, "--allow-large", "true")
+    assert printed["gated"] is False
+    assert printed["overridden"] is True
+
+
+def test_cli_skipped(tmp_path, capsys) -> None:
+    printed, _ = _run(
+        tmp_path, capsys, _single(40), "--allow-large", "false", "--skip-below", "60"
+    )
+    assert printed["skipped"] is True
+    assert printed["gated"] is False
+
+
+def test_cli_proceed(tmp_path, capsys) -> None:
+    printed, _ = _run(tmp_path, capsys, _single(100), "--allow-large", "false")
+    assert (printed["gated"], printed["overridden"], printed["skipped"]) == (
+        False,
+        False,
+        False,
+    )
+    assert printed["estimator_failed"] is False
+
+
+def test_cli_sum_mismatch_fails_open(tmp_path, capsys) -> None:
+    printed, _ = _run(
+        tmp_path, capsys, {**BIG, "estimated_loc_total": 999}, "--allow-large", "false"
+    )
+    assert printed["estimator_failed"] is True
+    assert (printed["gated"], printed["overridden"], printed["skipped"]) == (
+        False,
+        False,
+        False,
+    )
+    assert printed["estimated_loc_total"] is None
+    assert printed["tasks"] == []
+
+
+def test_cli_unreadable_file_fails_open(tmp_path, capsys) -> None:
+    out = tmp_path / "gate.json"
+    rc = main(
+        [
+            "--estimate-file",
+            str(tmp_path / "missing.json"),
+            "--out",
+            str(out),
+            "--allow-large",
+            "false",
+        ]
+    )
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["estimator_failed"] is True
+    assert json.loads(out.read_text())["estimator_failed"] is True
+
+
+def test_cli_out_written_sorted_descending(tmp_path, capsys) -> None:
+    printed, written = _run(tmp_path, capsys, BIG, "--allow-large", "false")
+    assert printed == written
+    assert [t["estimated_loc"] for t in written["tasks"]] == [300, 40]
+    assert (tmp_path / "sub").is_dir()
+
+
+@pytest.mark.parametrize(
+    "estimate",
+    [
+        "not json",
+        [],
+        {"estimated_loc_total": 1},
+        {
+            "estimated_loc_total": True,
+            "tasks": [{"task": "t", "estimated_loc": True, "files": []}],
+        },
+        {
+            "estimated_loc_total": 1,
+            "tasks": [{"task": "t", "estimated_loc": 1, "files": "a.py"}],
+        },
+        {
+            "estimated_loc_total": 1,
+            "tasks": [
+                {"task": "a", "estimated_loc": 5, "files": []},
+                {"task": "b", "estimated_loc": -4, "files": []},
+            ],
+        },
+    ],
+)
+def test_cli_invalid_shapes_fail_open(tmp_path, capsys, estimate) -> None:
+    printed, _ = _run(tmp_path, capsys, estimate, "--allow-large", "false")
+    assert printed["estimator_failed"] is True
+
+
+def test_cli_sum_mismatch_reports_reason(tmp_path, capsys) -> None:
+    est = tmp_path / "estimate.json"
+    est.write_text(json.dumps({**BIG, "estimated_loc_total": 999}))
+    argv = ["--estimate-file", str(est), "--out", str(tmp_path / "g.json")]
+    main([*argv, "--allow-large", "false"])
+    err = capsys.readouterr().err
+    assert "999" in err and "340" in err
