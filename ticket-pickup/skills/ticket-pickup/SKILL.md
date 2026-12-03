@@ -105,7 +105,10 @@ directory in the skill text before you read it, including inside the sub-agent
 prompts below, so pass commands through as written; it is not a Bash
 environment variable. A missing script makes `python3` exit 2, so each call's
 "exits non-zero or prints unparseable output" fallback also covers a corrupted
-install.
+install. Every mutating `run_state.py`/`telemetry.py` subcommand (all but
+`find-resumable`, `summarize`, and `tokens`) always exits 0; when one prints
+`"status": "warning"` or `python3` exits non-zero, relay it as a warning and
+continue: run-state tracking and telemetry never block or fail a phase.
 
 Compute the base SHA once, before any implementation work begins:
 
@@ -139,8 +142,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
   a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
   nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged. Phase 5 records its own telemetry as on
-  a fresh run.
+  aborted run left something staged.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
   exited non-zero or printed unparseable output): proceed as a fresh run —
   compute `RUN_ID` and create the run directory exactly as before, then
@@ -156,17 +158,15 @@ mkdir -p ".context/runs/$RUN_ID"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" init --run-dir ".context/runs/$RUN_ID" \
   --source ticket-pickup --ticket <ticket> \
   $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" ) \
-  --base-sha "$BASE_SHA" \
-  || echo "Warning: run_state init failed (continuing without run-state tracking)"
+  --base-sha "$BASE_SHA"
 ```
 
 When `--epic` was not passed this run, substitute `<epic>` as the empty
 string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates
 false and the `--epic` segment is correctly omitted — `init`'s `--epic` is
 an `int` argument, so passing the literal text `<epic>` would make the test
-always true and fail the `init` call (silently, since it's wrapped in
-`|| echo "Warning: ..."`), leaving every ticket run without `--epic` with no
-`run.json` at all.
+always true and make `init` print a warning and write no `run.json`, leaving
+every ticket run without `--epic` untracked.
 
 `RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by
 every telemetry call in Step 4, every run-state call below, and the phases
@@ -182,9 +182,7 @@ place, never moved — accepted as a known limitation, not addressed here.
 context, not a persisted shell variable — its literal computed value must be
 substituted into every subsequent command that references it, the same way
 `<ticket>`/`github_repo` are already handled elsewhere in this document.
-Run-state tracking (`init`/`update-phase`/`record-artifact-hash` below) is
-best-effort exactly like telemetry — a failure warns and continues, never
-blocks or fails a phase. This flow assumes a single writer per ticket: two
+This flow assumes a single writer per ticket: two
 concurrent `/ticket-pickup` invocations for the same ticket are not
 supported and are not guarded against (no lockfile, no mutual exclusion) —
 out of scope for this ticket absent evidence it's a real operational
@@ -194,99 +192,25 @@ occurrence.
 
 ## Step 4 — Telemetry pattern
 
-Every sub-agent dispatch in Phases 4, 5, and 6 is recorded the same way.
-Phase 1's ticket read and Phase 3's archive step are direct mechanical `gh`
-calls (T4, issue #431), not sub-agent dispatches, and record no telemetry.
-Telemetry is instrumentation, never a gate: each call is wrapped so a
-non-zero exit warns and continues.
-
-For each covered dispatch:
-
-1. Before dispatching, note the start time and the prompt's byte length.
-   Use a sub-second timestamp, not `date +%s` — `elapsed_s` is a float and
-   whole-second resolution makes short dispatches (e.g. Phase 4's shim)
-   read as 0s or 1s regardless of actual cost:
-   `START=$(python3 -c 'import time; print(time.monotonic())')` — use
-   `time.monotonic()`, not `time.time()`: the wall clock is not guaranteed
-   monotonic (an NTP correction or manual clock change between the start
-   and end reads would otherwise yield a negative `elapsed_s`), while
-   `time.monotonic()` never runs backward and stays comparable across the
-   separate `python3` invocations used here on the same machine. Measure the
-   prompt's byte length without ever writing it to disk — pipe it directly
-   into `wc -c`, e.g. `PROMPT_BYTES=$(printf '%s' "$PROMPT" | wc -c)` —
-   never a scratch file, since the prompt text can contain ticket/PR
-   content that must not persist on disk (or use the length of the fixed
-   instruction text for a phase, like Phase 4, that invokes a skill rather
-   than sending a novel prompt). Also capture a wall-clock start next to
-   `START`, in UTC with millisecond resolution:
-   `START_AT=$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"))')`
-   — python, not `date -u`, because macOS `date` has no sub-second field.
-   `START_AT`/`END_AT` bound the window `telemetry.py` sums transcript token
-   usage over; `START`/`END` stay the source of `elapsed_s`.
-2. After the dispatch returns, note the end time the same sub-second way.
-   For a dispatch that is backgrounded relative to the orchestrator (Phase
-   6's context builder and siblings 2a/2b),
-   capture the end timestamp when the background wait/completion
-   notification is observed, not when the initial dispatch call returns —
-   the latter is near-instantaneous and would record a meaningless
-   `elapsed_s` for exactly the long-running dispatches telemetry is meant
-   to characterise. Compute `--elapsed-s` from the two sub-second float
-   timestamps with `python3`, the same idiom used for `PROMPT_BYTES`/
-   `OUTPUT_BYTES` below — plain `$(( ))` can't subtract floats:
-   `ELAPSED_S=$(python3 -c "print(${END} - ${START})")`. Measure the output's byte length the same
-   pipe-to-`wc -c` way as the prompt — never a scratch file. Capture `END_AT`
-   the same way as `START_AT`, at the same point as `END` (including the
-   backgrounded-dispatch rule above).
-3. Record the call — never pass the prompt or output text itself as an
-   argument, only their byte counts — and wrap it so a non-zero exit warns
-   and continues instead of failing the phase:
+Every sub-agent dispatch in Phases 4, 5, and 6 is recorded; Phase 1's ticket
+read and Phase 3's archive step are mechanical `gh` calls and record nothing.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" record-call --run-dir ".context/runs/$RUN_ID" \
-  --phase <phase-name> --purpose <purpose> --model <model-tier> \
-  --elapsed-s <end_time - start_time> \
-  --prompt-bytes <n> --output-bytes <n> \
-  --status success|failure \
-  --started-at "$START_AT" --ended-at "$END_AT" \
-  || echo "Warning: telemetry record-call failed (continuing)"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" start --run-dir ".context/runs/$RUN_ID" \
+  --phase <phase-name> --purpose <purpose> --model <model-tier> --prompt-bytes <n>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" end --run-dir ".context/runs/$RUN_ID" \
+  --purpose <purpose> --status success|failure --output-bytes <n>
 ```
 
-`--started-at`/`--ended-at` are ISO-8601 UTC timestamps; `tokens` attributes
-each transcript usage record (summed over `usage.iterations` when present,
-so server-side advisor calls are included) to the first call whose window contains its
-timestamp; overlapping (backgrounded) windows are first-match-wins, so
-phase 6's `by_purpose` split is approximate (`by_phase` is unaffected).
-Failure and timeout paths still capture `END_AT` and pass both
-flags — a record without them is counted in `untimed_calls` and its usage is
-reported as `unattributed`. Transcript records timestamped before the run
-start (the UTC prefix of `RUN_ID`) are excluded from every bucket, so
-`total` and `unattributed` cover only this run, not earlier work in the same
-session such as a prior `/epic-pickup` node. `summarize` and `tokens` locate the session
-transcript through `CLAUDE_CODE_SESSION_ID`, so no cwd handling is needed.
-
-Every `record-call` invocation in Phases 4, 5, and 6 below follows
-this same `... || echo "Warning: ... (continuing)"` wrapped form, including
-`--started-at`/`--ended-at`, even where a phase's own snippet doesn't repeat
-it verbatim — telemetry is
-best-effort, mirroring the archive step's failure handling, and must
-never block or fail a phase.
-
-On any abort/failure path, recording the `failure` call is itself a step in
-that failure sequence and happens before the phase halts and surfaces its
-error to the user — never after, since nothing runs once the phase has
-stopped.
-
-`--status` accepts `timeout` per `telemetry.py`'s schema, but no
-dispatch point instrumented by this ticket produces it — every call site in
-Phases 4, 5, and 6 emits only `success` or `failure`. `timeout` is
-reserved for a future ticket that adds dispatch-level timeout detection and
-is not detected or produced here.
-
-The working-set byte total (`ticket.md` + `implementation-plan.md` +
-`self-improvement.md`) is computed on demand, directly from their current
-on-disk sizes, when `summarize` runs for the terminal summary — there is no
-separate per-phase artifact-size recording step and no persisted artifacts
-file.
+Run `start` just before the dispatch and `end` when it returns; for a
+backgrounded dispatch, run `end` when its completion is observed. Run `end`
+even after `start` printed a warning (it then writes an untimed `unknown`
+record), relaying the warning. A timed-out dispatch records `failure`
+(`timeout` is unused). Never pass prompt or output text as an argument, only
+byte counts, piped straight into `wc -c` (e.g.
+`PROMPT_BYTES=$(printf '%s' "$PROMPT" | wc -c)`), never via a scratch file.
+On any abort path, record `end --status failure` before the phase halts.
+Telemetry never blocks or fails a phase.
 
 ---
 
@@ -320,16 +244,13 @@ exit. Verify `.context/ticket.md` exists and the script reported
 Error: Phase 1 failed — .context/ticket.md was not written.
 ```
 
-Record run state (best-effort — warn and continue on failure, never block
-the phase):
+Record run state:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase1 --status success|failure \
-  || echo "Warning: run_state update-phase failed (continuing)"
+  --phase phase1 --status success|failure
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
-  --name ticket.md --path .context/ticket.md \
-  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+  --name ticket.md --path .context/ticket.md
 ```
 
 Skip `record-artifact-hash` entirely if the phase failed (`.context/ticket.md`
@@ -424,12 +345,10 @@ This phase runs in the current session.
    ```
    Plan lint (structure): <N> finding(s), <M> fixed
    ```
-   where `M = max(0, N - remaining)`. Then record `remaining` (best-effort —
-   warn and continue on failure):
+   where `M = max(0, N - remaining)`. Then record `remaining`:
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-plan-lint --run-dir ".context/runs/$RUN_ID" \
-     --findings <remaining> \
-     || echo "Warning: run_state record-plan-lint failed (continuing)"
+     --findings <remaining>
    ```
 5. Cheap plan-level over-engineering pass, before the far more expensive
    `adversarial-plan-review` loop below.
@@ -771,15 +690,13 @@ This phase runs in the current session.
      terminal summary that the plan-review outcome could not be confirmed from
      the record.
 
-Record run state for this phase (best-effort, warn-and-continue):
+Record run state for this phase:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase2 --status success|failure \
-  || echo "Warning: run_state update-phase failed (continuing)"
+  --phase phase2 --status success|failure
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
-  --name implementation-plan.md --path .context/implementation-plan.md \
-  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+  --name implementation-plan.md --path .context/implementation-plan.md
 ```
 
 Status is `failure` whenever the phase stopped on an error path without
@@ -892,13 +809,11 @@ noted shell id and parse the JSON line the same way `main()`'s output is
 parsed elsewhere. Log its result (the posted comment URL(s), or the warning
 above on failure).
 
-Record run state (best-effort — warn and continue on failure, never block
-the phase):
+Record run state:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase3archive --status success|failure \
-  || echo "Warning: run_state update-phase failed (continuing)"
+  --phase phase3archive --status success|failure
 ```
 
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
@@ -936,12 +851,11 @@ Scope drift: <N> undeclared file(s): <list>
 ```
 
 (`N` is the list length), or `Scope drift: none` when it is empty. Then record
-the count (best-effort — warn and continue on failure):
+the count:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-scope-drift --run-dir ".context/runs/$RUN_ID" \
-  --undeclared <N> \
-  || echo "Warning: run_state record-scope-drift failed (continuing)"
+  --undeclared <N>
 ```
 
 This check is report-only: it never blocks the run or reverts anything, and it
@@ -977,19 +891,13 @@ Wait for it to complete before proceeding.
 
 Note: the session model only runs the thin entry-point shim (argument parsing, base ref resolution, init). The adversarial-review skill manages its own model allocation internally for reviewers, meta-critic, and implementer — Haiku is sufficient for the shim.
 
-Record telemetry per Step 4 for this shim invocation: `--phase phase4 --purpose
-adversarial-review-shim --model haiku`. Since this phase invokes a skill rather
-than sending a novel prompt, use the fixed invocation line's byte length as
-`--prompt-bytes` and the byte length of whichever documented terminal output
-(per the status criterion below) the invocation reaches, as `--output-bytes`.
-Status `success` if the `/adversarial-review` invocation
-reaches any of its documented terminal outputs (its terminal summary, or a
-documented early-exit message such as an empty-diff, no-eligible-reviewers,
-or dry-run exit), `failure` if it raises an uncaught error, is interrupted,
-or never reaches a documented stopping point. This does NOT measure the
-adversarial-review skill's own internal reviewer/meta-critic/implementer
-dispatches — those are out of scope (the ticket covers the ticket-pickup shim
-call, not adversarial-review's internals).
+Record telemetry per Step 4 around this invocation (not the skill's internal
+dispatches): `--phase phase4 --purpose adversarial-review-shim --model haiku`,
+`--prompt-bytes` the fixed invocation line's length, `--output-bytes` the
+length of the documented terminal output it reaches. Status `success` if it
+reaches one (its terminal summary, or an empty-diff, no-eligible-reviewers, or
+dry-run exit), `failure` if it raises an uncaught error, is interrupted, or
+never reaches a documented stopping point.
 
 **Progress signal:**
 ```
@@ -1026,22 +934,19 @@ limit: this refresh runs once — each fixed loop iteration inside Phase 5
 also commits (via `auto_commit.py`) and moves HEAD past the stored value,
 so resume only matches aborts that happen before the first Phase 5 loop
 commit; later aborts safely fall through to a fresh run rather than
-resuming (best-effort, warn-and-continue):
+resuming:
 
 ```bash
 BASE_SHA="$(git rev-parse HEAD)"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-base-sha --run-dir ".context/runs/$RUN_ID" \
-  --base-sha "$BASE_SHA" \
-  || echo "Warning: run_state update-base-sha failed (continuing)"
+  --base-sha "$BASE_SHA"
 ```
 
-Record run state as started, before dispatching the loop sub-agent
-(best-effort, warn-and-continue):
+Record run state as started, before dispatching the loop sub-agent:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase5 --status started \
-  || echo "Warning: run_state update-phase failed (continuing)"
+  --phase phase5 --status started
 ```
 
 `FAILSAFE:` prefixes every trigger string produced by this section's own
@@ -1065,7 +970,7 @@ lose that history. Instead, read `tier` (`"opus"`), `rounds`, and `trigger`
 back from that existing `loop_review` entry, set `outcome = "cap-reached"`,
 and go straight to the progress signal below using those values. Do still
 re-run the final recording step's `update-phase --status failure` call
-(best-effort, warn-and-continue) even on this skip path — the `started`
+even on this skip path — the `started`
 status written above, before this check, must not be left standing forever;
 `update-phase` only overwrites `phase_state.phase5`, so it cannot itself
 clobber the `loop_review` key.
@@ -1211,10 +1116,10 @@ non-negative integer, treat it as `0`; if it exceeds `<round_cap>`, clamp it
 to `<round_cap>` (a report that has clearly overshot the cap should not be
 taken at face value). Add the resulting value to `TOTAL_ROUNDS`.
 
-Record telemetry for this attempt (Step 4's telemetry call): `--phase phase5
---purpose loop-review --model <tier>`. Status `success` if this attempt
-reported "converged", `failure` if it reported "aborted", "cap-reached", or
-returned without a parseable report at all (error, timeout, no report).
+Record telemetry per Step 4 around this attempt's dispatch: `--phase phase5
+--purpose loop-review --model <tier>`. Status `success` if it reported
+"converged", `failure` otherwise ("aborted", "cap-reached", or no parseable
+report: error, timeout, no report).
 
 **If this attempt returned without a parseable report at all** (error,
 timeout, no report): treat this identically to "aborted" for recording
@@ -1258,19 +1163,16 @@ more at the new tier. If `escalate` is
 `false` (already at the escalated tier — nowhere higher to go): stop, with
 `outcome = "cap-reached"`, `tier = <tier of this attempt>`.
 
-**Final recording** (once a stopping condition above is reached; best-effort,
-warn-and-continue):
+**Final recording** (once a stopping condition above is reached):
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase5 --status <success if outcome is converged, else failure> \
-  || echo "Warning: run_state update-phase failed (continuing)"
+  --phase phase5 --status <success if outcome is converged, else failure>
 
 loop_args=(--run-dir ".context/runs/$RUN_ID" --tier "<final tier>" \
   --rounds "<TOTAL_ROUNDS>" --outcome "<outcome>")
 [ -n "<trigger, if any>" ] && loop_args+=(--trigger "<trigger, if any>")
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-loop-decision "${loop_args[@]}" \
-  || echo "Warning: run_state record-loop-decision failed (continuing)"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-loop-decision "${loop_args[@]}"
 ```
 
 `<trigger, if any>` is whichever trigger is currently held: the one
@@ -1394,12 +1296,11 @@ If the table has no `Met` row, `N` = `M` = 0 and the script is not run. Otherwis
 
 Re-render the table by replacing each originally-`Met` row's status with its `statuses[i]`: `Met`, `Partial (unverified: <verdict>: <detail>)`, or `Partial (unverified: no probe)`. Other rows are unchanged. If the probe file cannot be written or read, or the script exits non-zero, or prints unparsable output, print `Warning: probe verification failed; continuing. (<the "error" field if present, else the exit status>)`, downgrade every `Met` row to `Partial (unverified: probe check unavailable)`, and use `N` = the originally-`Met` row count and `M` = 0.
 
-Print the re-rendered table under `## Acceptance Criteria Check` in place of the sub-agent's. When `M` < `N`, also print `Probe verification: M of N Met rows verified`. Then record the counts (best-effort):
+Print the re-rendered table under `## Acceptance Criteria Check` in place of the sub-agent's. When `M` < `N`, also print `Probe verification: M of N Met rows verified`. Then record the counts:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-acceptance --run-dir ".context/runs/$RUN_ID" \
-  --met <N> --verified-met <M> \
-  || echo "Warning: run_state record-acceptance failed (continuing)"
+  --met <N> --verified-met <M>
 ```
 
 Everything downstream uses the re-rendered table: the persistence step sees only verified `Met` rows, and the web check's `FAIL` downgrade and re-print apply to it, not to the sub-agent's original. The step is an in-session script and records no telemetry.
@@ -1558,14 +1459,14 @@ Apply these gates in order. The first that fires prints `Web check skipped: <rea
 1. `--skip-web-check` was passed — reason `--skip-web-check`.
 2. The ticket has the `needs-desktop-check` label — reason `ticket has needs-desktop-check`. Look it up fresh (`ticket.md` does not carry labels):
    ```bash
-   labels=$(gh issue view <ticket> --repo <github_repo> --json labels -q '.labels[].name') || echo "Warning: label lookup failed; checking anyway."
+   if ! labels=$(gh issue view <ticket> --repo <github_repo> --json labels -q '.labels[].name'); then echo "Warning: label lookup failed; checking anyway."; fi
    printf '%s\n' "$labels" | grep -Fxq needs-desktop-check
    ```
    Capture `gh`'s output first so its exit status is not hidden by the pipe. If the `gh` call itself fails, the warning prints, `$labels` is empty, and the step continues to the next gate (fail open).
 3. `.claude/skills/web-check/SKILL.md` does not exist at the repo root — reason `no web-check skill in this repo`.
 4. No UI files changed — reason `no UI files in the diff`:
    ```bash
-   files=$(git diff --name-only "<pr_base>"...HEAD) || echo "Warning: web check failed; continuing."
+   if ! files=$(git diff --name-only "<pr_base>"...HEAD); then echo "Warning: web check failed; continuing."; fi
    printf '%s\n' "$files" | grep -qE '^(frontend/apps/web/src|frontend/packages/ui)/'
    ```
    Capture `git`'s output first for the same reason as gate 2. If the warning printed, end the step: a git failure is not "no UI files".
@@ -2572,63 +2473,42 @@ the outcome line above reads as success on its own while the sections that
 line covers were silently omitted and both siblings skipped on the resulting
 missing-sections guard.
 
-Record telemetry per Step 4 for each sub-agent dispatched this phase. The
-context builder and siblings 2a/2b run in the background — time them per
-Step 4's backgrounded-dispatch note (end timestamp at background-wait
-return, not at dispatch time), and record each sequentially once its own
-wait returns so concurrent `record-call` invocations never overlap on
-metrics.jsonl (this recording step happens after both siblings' waits above
-have already returned; it does not mean waiting on 2a's telemetry before
-checking 2b's outcome):
+Record telemetry per Step 4 for each sub-agent dispatched this phase: `start`
+immediately before each dispatch, `end` when that dispatch or its wait returns
+(never batched at phase end; background ones run `end` sequentially).
 - `--phase phase6 --purpose acceptance-criteria --model sonnet` — always.
-  Status `success` if the sub-agent returned a report (regardless of
-  whether individual acceptance criteria passed or failed), `failure` if
-  the dispatch itself errored or never returned.
+  `success` if the sub-agent returned a report (whatever the criteria
+  verdicts), `failure` if the dispatch errored or never returned.
 - `--phase phase6 --purpose acceptance-tests --model sonnet` — only if the
-  persistence step dispatched (not skipped for no `Met` rows). Status
-  `success` if the sub-agent returned a report (including `skipped`,
-  `already present`, and `not committed` outcomes — it completed), `failure`
-  if the dispatch errored, never returned, or hit the overall cap. This never
-  alters the `phase6` run-state status below, which mirrors only the
-  acceptance-criteria sub-agent.
+  persistence step dispatched. Status per that step's outcome table
+  (`failure` only if the dispatch errored, never returned, or hit the overall
+  cap). It never alters the `phase6` run-state status below.
 - `--phase phase6 --purpose context-builder --model sonnet` — only if
-  `--improve-review` was passed. Status `success` if
-  `.context/self-improvement.md` was written and is non-empty (a full
-  collation or one of the builder's own skip/failure marker lines both
-  count as success — the builder itself completed either way); `failure`
-  otherwise (the background wait errored, was cancelled, failed to return,
-  or the file was never written or was left truncated).
+  `--improve-review` was passed. `success` if `.context/self-improvement.md`
+  was written and is non-empty (a skip/failure marker line counts);
+  `failure` otherwise (the wait errored, was cancelled, or failed to return,
+  or the file is missing or truncated).
 - `--phase phase6 --purpose review-improvement-2a --model opus` and
   `--phase phase6 --purpose plan-review-improvement-2b --model opus` — only
-  if their sibling actually ran (was not skipped because the builder failed
-  or wrote a skip/failure marker). Status `success` unless that sibling's
-  own background wait errored, was cancelled, or otherwise failed to return.
+  if that sibling ran (not skipped after a builder failure or marker).
+  `success` unless its wait errored, was cancelled, or failed to return.
 
-Record overall phase6 run state once, after the above telemetry calls
-(best-effort, warn-and-continue):
+Record overall phase6 run state once, after the above telemetry calls:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase6 --status success|failure \
-  || echo "Warning: run_state update-phase failed (continuing)"
+  --phase phase6 --status success|failure
 ```
 
-Status `success` if the acceptance-criteria sub-agent (always run) returned a
-report; `failure` if that dispatch itself errored or never returned — mirror
-its own telemetry status above rather than re-deriving it. If
+Status mirrors the acceptance-criteria telemetry status above (`success` if
+it returned a report, `failure` if it errored or never returned). If
 `--improve-review` was passed and `.context/self-improvement.md` was written
-(non-empty, per the context-builder's own success criterion above), also
-record its hash:
+(non-empty), also record its hash:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
-  --name self-improvement.md --path .context/self-improvement.md \
-  || echo "Warning: run_state record-artifact-hash failed (continuing)"
+  --name self-improvement.md --path .context/self-improvement.md
 ```
-
-`.context/self-improvement.md`'s size needs no separate recording — like
-`ticket.md` and `implementation-plan.md`, `summarize` reads it
-directly from disk, when present, at terminal-summary time.
 
 ---
 

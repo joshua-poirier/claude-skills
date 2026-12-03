@@ -71,7 +71,7 @@ def test_never_blocks_and_leaves_phase6_status_alone():
     assert "phase6" in block
     assert "Warning: web check failed; continuing." in block
     # a git diff failure must warn, not read as "no UI files"
-    assert '...HEAD) || echo "Warning: web check failed; continuing."' in block
+    assert '...HEAD); then echo "Warning: web check failed; continuing."' in block
 
 
 def test_run_continues_after_skill_returns():

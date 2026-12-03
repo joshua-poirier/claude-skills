@@ -193,7 +193,8 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
 def test_skill_md_documents_tokens_block_and_timestamps() -> None:
     assert "  Tokens:\n" in SKILL_MD
     assert "Tokens: unavailable (<reason>)" in SKILL_MD
-    assert "--started-at" in SKILL_MD and "--ended-at" in SKILL_MD
+    assert 'telemetry.py" start --run-dir' in SKILL_MD
+    assert 'telemetry.py" end --run-dir' in SKILL_MD
 
 
 def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
@@ -217,10 +218,7 @@ def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
         "record-scope-drift --run-dir"
         in SKILL_MD[heading : SKILL_MD.index("## Phase 4 —")]
     )
-    assert (
-        '|| echo "Warning: run_state record-scope-drift failed (continuing)"'
-        in SKILL_MD
-    )
+    assert '"status": "warning"' in SKILL_MD
 
 
 def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
@@ -266,3 +264,33 @@ def test_skill_md_invokes_helper_scripts_via_plugin_root() -> None:
 
 def test_skill_md_keeps_context_builder_redaction_fail_closed() -> None:
     assert "Redaction failed:" in SKILL_MD
+
+
+def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
+    """#556: Step 4 uses telemetry.py start/end, no hand-rolled timing, and no
+    per-call `|| echo "Warning` wrappers (the scripts fail soft themselves)."""
+    assert not re.search(r"\|\|\s*(echo|printf)\s+[\"']?[Ww]arn", SKILL_MD)
+    assert "time.monotonic" not in SKILL_MD
+    assert "record-call" not in SKILL_MD
+    lines = SKILL_MD.splitlines()
+    start = lines.index("## Step 4 — Telemetry pattern")
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## "))
+    assert end - start <= 25
+    for purpose in (
+        "adversarial-review-shim",
+        "loop-review",
+        "acceptance-criteria",
+        "acceptance-tests",
+        "context-builder",
+        "review-improvement-2a",
+        "plan-review-improvement-2b",
+    ):
+        assert f"--purpose {purpose}" in SKILL_MD, purpose
+    step3 = SKILL_MD[SKILL_MD.index("## Step 3") : SKILL_MD.index("## Step 4")]
+    assert '"status": "warning"' in step3 and "exits non-zero" in step3
+    assert "since it's wrapped" not in SKILL_MD
+    assert "if ! labels=$(" in SKILL_MD
+    assert "Warning: label lookup failed; checking anyway." in SKILL_MD
+    for a, b in zip(lines, lines[1:], strict=False):
+        if a.rstrip().endswith("\\"):
+            assert not b.lstrip().startswith('python3 "${CLAUDE_PLUGIN_ROOT}'), a
