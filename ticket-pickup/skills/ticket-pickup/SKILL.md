@@ -1005,9 +1005,9 @@ Adversarial review complete.
 Phase 5 / 6 — loop review…
 ```
 
-Also substitute the literal resolved value for every `<pr_base>` placeholder
+Substitute the literal resolved value for every `<pr_base>` placeholder
 in the prompt below, double-quoted per the Step 1 quoting requirement — the
-loop sub-agent does not inherit this session's `<pr_base>` variable either.
+loop sub-agent does not inherit this session's `<pr_base>` variable.
 Without this, the loop's `/requesting-code-review` step would fall back to
 its own default base-guessing (`HEAD~1`/`origin/main`), which is wrong for a
 stacked `/epic-pickup` node: it would re-review every prior node's
