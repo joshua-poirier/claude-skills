@@ -139,11 +139,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
   prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
   a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
   nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged. Since Phase 4's dispatch (which
-  is the first telemetry-covered phase, now that Phase 1's ticket read and
-  Phase 3's archive step are direct mechanical `gh` calls, T4 issue #431) is
-  being skipped on this branch; Phase 5 records its own telemetry same as on a
-  fresh run.
+  aborted run left something staged. Phase 5 records its own telemetry as on
+  a fresh run.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
   exited non-zero or printed unparseable output): proceed as a fresh run —
   compute `RUN_ID` and create the run directory exactly as before, then
@@ -200,8 +197,8 @@ occurrence.
 Every sub-agent dispatch in Phases 4, 5, and 6 is recorded the same way.
 Phase 1's ticket read and Phase 3's archive step are direct mechanical `gh`
 calls (T4, issue #431), not sub-agent dispatches, and record no telemetry.
-Telemetry is instrumentation, never a gate: if a `telemetry.py` call fails,
-warn once and skip telemetry for the rest of the run rather than failing it.
+Telemetry is instrumentation, never a gate: each call is wrapped so a
+non-zero exit warns and continues.
 
 For each covered dispatch:
 
@@ -1176,7 +1173,7 @@ before step 1.
       field, not just the exit code: a `noop` exits 0 but is not a successful
       commit.
    c. If the script's `status` was anything other than `"committed"` (i.e.
-      `"failed"` or `"noop"`), stop the loop and report the failure by
+      `"failed"`, `"noop"`, or no parseable JSON), stop the loop and report the failure by
       writing the script's JSON output to a file under .context/ and posting
       it to the PR via `gh pr comment --body-file <file>` — do not proceed to
       step (d) or step 3d's round check as though the fix had landed.
