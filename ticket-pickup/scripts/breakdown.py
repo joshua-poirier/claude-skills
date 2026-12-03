@@ -19,8 +19,10 @@ creates real issues. main()'s output is three-shaped — `{"decision":
 never-crash backstop (malformed stdin, unreadable plan_path — i.e. a crash
 before decompose() ran, so there is nothing to report). A consumer that
 reads `issues` whenever `decision` is absent will KeyError on that third
-shape. T1's `{"decision": "decompose"}` output no longer exists; callers
-must key the decompose path off `status`.
+shape. Before creating anything, check_not_decomposed() fails the run
+(`already-decomposed` / `guard-unverifiable: ...`, exit 1) if the parent
+ticket already has sub-issues. T1's `{"decision": "decompose"}` output no
+longer exists; callers must key the decompose path off `status`.
 """
 
 from __future__ import annotations
@@ -249,6 +251,27 @@ def link_issue(
     return issue_id
 
 
+def check_not_decomposed(
+    *, repo: str, ticket: int, run_shell: Callable[[list[str]], str]
+) -> str | None:
+    """None when #ticket has no sub-issues yet; otherwise the error string."""
+    try:
+        count = int(
+            run_shell(
+                [
+                    "gh",
+                    "api",
+                    f"repos/{repo}/issues/{ticket}/sub_issues?per_page=1",
+                    "--jq",
+                    "length",
+                ]
+            ).strip()
+        )
+    except Exception as exc:  # noqa: BLE001 — any failure means unverifiable
+        return f"guard-unverifiable: {exc}"
+    return "already-decomposed" if count > 0 else None
+
+
 def decompose(
     *,
     tasks: list[TaskEstimate],
@@ -365,6 +388,15 @@ def main(argv: list[str] | None = None) -> int:
         if decision == "override":
             print(json.dumps({"decision": decision}))
             return 0
+
+        guard_error = check_not_decomposed(
+            repo=payload["repo"],
+            ticket=payload["ticket_number"],
+            run_shell=_default_run_shell,
+        )
+        if guard_error is not None:
+            print(json.dumps({"status": "failed", "error": guard_error}))
+            return 1
 
         with open(payload["plan_path"], encoding="utf-8") as f:
             plan_text = f.read()

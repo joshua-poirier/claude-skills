@@ -250,6 +250,96 @@ def _fake_run_shell(responses):
     return run_shell
 
 
+_GUARD_OK = ["0\n"]
+
+
+def test_check_not_decomposed_returns_none_when_no_sub_issues():
+    run_shell = _fake_run_shell(["0\n"])
+    assert (
+        breakdown.check_not_decomposed(
+            repo="acme/repo", ticket=466, run_shell=run_shell
+        )
+        is None
+    )
+    assert run_shell.calls == [
+        [
+            "gh",
+            "api",
+            "repos/acme/repo/issues/466/sub_issues?per_page=1",
+            "--jq",
+            "length",
+        ]
+    ]
+
+
+def test_check_not_decomposed_already_decomposed():
+    run_shell = _fake_run_shell(["1\n"])
+    assert (
+        breakdown.check_not_decomposed(
+            repo="acme/repo", ticket=466, run_shell=run_shell
+        )
+        == "already-decomposed"
+    )
+
+
+def test_check_not_decomposed_unverifiable_on_gh_failure():
+    run_shell = _fake_run_shell([RuntimeError("gh: 502")])
+    result = breakdown.check_not_decomposed(
+        repo="acme/repo", ticket=466, run_shell=run_shell
+    )
+    assert result.startswith("guard-unverifiable: ")
+    assert "502" in result
+
+
+def test_check_not_decomposed_unverifiable_on_garbage():
+    run_shell = _fake_run_shell(["not a number\n"])
+    result = breakdown.check_not_decomposed(
+        repo="acme/repo", ticket=466, run_shell=run_shell
+    )
+    assert result.startswith("guard-unverifiable: ")
+
+
+def _run_main_stdin_decompose(tmp_path, monkeypatch, run_shell):
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(_DECOMPOSE_PLAN)
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": _DECOMPOSE_TASKS,
+            "threshold": 300,
+            "plan_path": str(plan_path),
+            "repo": "acme/repo",
+            "tmp_dir": str(tmp_path),
+            "ticket_number": 466,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    return breakdown.main([]), json.loads(captured.getvalue())
+
+
+def test_main_stdin_already_decomposed_creates_nothing(tmp_path, monkeypatch):
+    run_shell = _fake_run_shell(["2\n"])
+    exit_code, result = _run_main_stdin_decompose(tmp_path, monkeypatch, run_shell)
+    assert exit_code == 1
+    assert result["status"] == "failed"
+    assert result["error"] == "already-decomposed"
+    assert len(run_shell.calls) == 1
+    assert not any(cmd[:3] == ["gh", "issue", "create"] for cmd in run_shell.calls)
+
+
+def test_main_stdin_guard_unverifiable_creates_nothing(tmp_path, monkeypatch):
+    run_shell = _fake_run_shell([RuntimeError("gh down")])
+    exit_code, result = _run_main_stdin_decompose(tmp_path, monkeypatch, run_shell)
+    assert exit_code == 1
+    assert result["status"] == "failed"
+    assert result["error"].startswith("guard-unverifiable: ")
+    assert "gh down" in result["error"]
+    assert len(run_shell.calls) == 1
+    assert not any(cmd[:3] == ["gh", "issue", "create"] for cmd in run_shell.calls)
+
+
 def test_create_issue_parses_number_and_url_from_gh_output(tmp_path):
     """The body is asserted as raw BYTES, not via read_text(): every plan in
     this repo carries em dashes, and the body file must be UTF-8 regardless
@@ -553,7 +643,7 @@ def test_decompose_creates_nothing_when_a_later_task_section_is_missing(tmp_path
 def test_main_decompose_payload_creates_and_links_issues(tmp_path, monkeypatch):
     plan_path = tmp_path / "plan.md"
     plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
+    run_shell = _fake_run_shell(_GUARD_OK + _TASK1_GH + _TASK2_GH)
     monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
     payload = json.dumps(
         {
@@ -576,7 +666,7 @@ def test_main_decompose_payload_creates_and_links_issues(tmp_path, monkeypatch):
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
     ]
-    assert len(run_shell.calls) == 7
+    assert len(run_shell.calls) == 8
     assert not any(cmd[:3] == ["gh", "issue", "edit"] for cmd in run_shell.calls)
 
 
@@ -601,7 +691,9 @@ def test_main_override_payload_makes_zero_gh_calls(monkeypatch):
 def test_main_partial_decompose_reports_created_issues(tmp_path, monkeypatch):
     plan_path = tmp_path / "plan.md"
     plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(_TASK1_GH + [RuntimeError("gh: rate limited")])
+    run_shell = _fake_run_shell(
+        _GUARD_OK + _TASK1_GH + [RuntimeError("gh: rate limited")]
+    )
     monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
     payload = json.dumps(
         {
@@ -623,7 +715,7 @@ def test_main_partial_decompose_reports_created_issues(tmp_path, monkeypatch):
     assert result["issues"] == [
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
     ]
-    assert len(run_shell.calls) == 4
+    assert len(run_shell.calls) == 5
 
 
 def _load_dag():
