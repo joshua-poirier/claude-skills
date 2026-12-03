@@ -56,8 +56,7 @@ excludes a leading `-`); abort the run with a clear error before Phase 2
 begins if either check fails.
 
 **Quoting requirement — applies everywhere `<pr_base>` is used below.**
-`<pr_base>` (and any substring derived from it, such as Phase 6's stripped
-branch name) is always double-quoted when embedded in an actual shell/git
+`<pr_base>` (and any substring derived from it) is always double-quoted when embedded in an actual shell/git
 command, e.g. `git diff "<pr_base>"...HEAD` — never interpolated bare.
 This applies at every one of the sites below, including inside a dispatched
 sub-agent prompt's own command text: sub-agents do not inherit this session
