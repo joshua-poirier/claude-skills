@@ -573,6 +573,19 @@ def test_missing_ledger_is_redaction_failure(tmp_path):
     assert "### run.json summary" not in sec
 
 
+@pytest.mark.parametrize("name", ["ledger.json", "verdicts-round-1.json"])
+def test_symlinked_source_is_not_followed(tmp_path, name):
+    apr(tmp_path)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP-SECRET-CONTENT")
+    target = tmp_path / APR / name
+    target.unlink(missing_ok=True)
+    target.symlink_to(secret)
+    _, sec = plan_section(tmp_path)
+    assert "TOP-SECRET-CONTENT" not in sec
+    assert sec.split("\n")[1].startswith(REDACT_FAIL)
+
+
 def test_redact_raises(tmp_path, monkeypatch):
     def boom(_):
         raise ValueError("nope")

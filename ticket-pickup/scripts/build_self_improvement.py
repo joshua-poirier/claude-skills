@@ -233,8 +233,10 @@ def plan_review_section() -> str:
         summary = redact(json.dumps(fields, indent=2))
         texts = {}
         for path in (_LEDGER, _VERDICTS):
-            if path == _LEDGER or os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
+            if path == _LEDGER or os.path.lexists(path):
+                # O_NOFOLLOW: a planted symlink must not pull in another file.
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                with os.fdopen(fd, encoding="utf-8") as f:
                     texts[path] = redact(f.read()).rstrip()
     except Exception as exc:  # noqa: BLE001 — never render a partial redaction
         detail = _safe_redact(" ".join(f"{path}: {exc}".split()))
