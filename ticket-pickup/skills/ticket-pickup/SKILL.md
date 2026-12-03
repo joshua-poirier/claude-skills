@@ -536,10 +536,9 @@ This phase runs in the current session.
       behavior in step (b): report the split candidates as printed and stop, do
       not continue to Phase 3.
 
-   b. Fallback: if `breakdown.py` cannot run (a non-zero exit, which includes
-      a corrupted install), fall back to the pre-automation behavior instead of
-      guessing: report the split candidates as the old block did and stop here,
-      do not continue to Phase 3.
+   b. Fallback (used by steps a and c only, never step f): report the split
+      candidates as the old block did and stop here, do not continue to
+      Phase 3.
 
    c. Determine the decision **without side effects** first, so it can be
       printed before anything irreversible happens. `breakdown.py`'s `main()`
@@ -666,9 +665,9 @@ This phase runs in the current session.
 
       Key off `status`, never the exit code: `main()` returns exit 1 on BOTH
       `partial-failure` and `failed`, so a non-zero exit is the expected,
-      well-formed outcome on those paths. Step (c)'s "exits non-zero → fall back
-      and stop" rule is specific to the `decide()` probe and must NOT be carried
-      over here — doing so would replace step 7g's report with a generic
+      well-formed outcome on those paths. Step (b)'s fallback and step (c)'s
+      "exits non-zero → fall back and stop" rule are specific to the `decide()`
+      probe and must NOT be carried over here — doing so would replace step 7g's report with a generic
       fallback and swallow its reconciliation notice about sub-issues that
       already exist on GitHub.
 
