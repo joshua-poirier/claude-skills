@@ -842,3 +842,12 @@ def test_update_phase_missing_run_dir_warns(tmp_path: pathlib.Path) -> None:
     )
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_usage_error_warns_for_mutating_and_fails_for_read_only(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(tmp_path, ["update-phase", "--run-dir", "run"])
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+    assert _run_cli(tmp_path, ["find-resumable"]).returncode == 2

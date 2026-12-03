@@ -694,14 +694,25 @@ def test_end_without_start_is_untimed(
     assert after["untimed_calls"] == before["untimed_calls"] + 1
 
 
-def test_start_rejects_unsafe_purpose(tmp_path: pathlib.Path) -> None:
+def test_end_bad_status_warns(tmp_path: pathlib.Path) -> None:
     result = _run_cli(
-        tmp_path,
-        ["start", "--run-dir", "run", "--phase", "p", "--purpose", "../x"]
-        + ["--model", "m"],
+        tmp_path, ["end", "--run-dir", "run", "--purpose", "x", "--status", "bogus"]
     )
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_usage_error_warns_for_mutating_and_fails_for_read_only(
+    tmp_path: pathlib.Path,
+) -> None:
+    result = _run_cli(
+        tmp_path,
+        ["start", "--run-dir", "run", "--phase", "p", "--purpose", "x"]
+        + ["--model", "m", "--prompt-bytes", ""],
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+    assert _run_cli(tmp_path, ["tokens"]).returncode == 2
 
 
 def test_start_rejects_path_purpose(tmp_path: pathlib.Path) -> None:

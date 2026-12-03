@@ -303,6 +303,7 @@ _READ_ONLY = {"summarize", "tokens"}
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
+    import sys
 
     parser = argparse.ArgumentParser(prog="telemetry")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -329,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     p_end = sub.add_parser("end")
     p_end.add_argument("--run-dir", required=True)
     p_end.add_argument("--purpose", required=True)
-    p_end.add_argument("--status", required=True, choices=sorted(_VALID_STATUSES))
+    p_end.add_argument("--status", required=True)
     p_end.add_argument("--output-bytes", type=int, default=0)
 
     p_summary = sub.add_parser("summarize")
@@ -339,7 +340,20 @@ def main(argv: list[str] | None = None) -> int:
     p_tokens = sub.add_parser("tokens")
     p_tokens.add_argument("--run-dir", required=True)
 
-    args = parser.parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        # argparse already printed usage to stderr; mutating commands fail soft
+        if (
+            exc.code == 0
+            or not argv
+            or argv[0] not in sub.choices
+            or argv[0] in _READ_ONLY
+        ):
+            raise
+        print(json.dumps({"status": "warning", "error": "invalid arguments"}))
+        return 0
 
     try:
         if args.command == "record-call":
@@ -367,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
             result = summarize(args.run_dir, args.context_dir)
         else:
             result = tokens(args.run_dir)
-    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors auto_commit.main
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop
         error = f"{type(exc).__name__}: {exc}"
         if args.command in _READ_ONLY:
             print(json.dumps({"status": "failed", "error": error}))
