@@ -294,3 +294,51 @@ def test_main_prints_json_and_exit_code(tmp_path, monkeypatch, capsys):
 
     assert bsi.main(["--out", str(tmp_path), "--base", "origin/main"]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "failed"
+
+
+def test_inline_non_array_json_is_empty(tmp_path):
+    result, text = run(tmp_path, pr_json(), '{"message": "Not Found"}')
+    assert result["status"] == "written"
+    assert "Copilot: (none)" in text
+
+
+def test_inline_non_runtime_error_is_empty(tmp_path):
+    result, _ = run(tmp_path, pr_json(), UnicodeDecodeError("utf-8", b"", 0, 1, "x"))
+    assert result["status"] == "written"
+
+
+def test_fetch_failure_marker_is_redacted(tmp_path):
+    token = "ghp_" + "a" * 36
+    result, text = run(tmp_path, RuntimeError(f"HTTP 401 token {token}"))
+    assert result["status"] == "skipped"
+    assert token not in text
+    assert token not in result["reason"]
+
+
+def test_refuses_to_write_through_symlink(tmp_path):
+    target = tmp_path / "target.md"
+    target.write_text("keep")
+    link = tmp_path / "si.md"
+    link.symlink_to(target)
+    result = bsi.build(str(link), FakeShell(pr_json()), now=NOW)
+    assert result["status"] == "failed"
+    assert target.read_text() == "keep"
+
+
+@pytest.mark.parametrize(
+    "behaviour",
+    [
+        subprocess.TimeoutExpired(["gh"], 60),
+        OSError("no gh"),
+        subprocess.CompletedProcess(["gh"], 1, "", "boom"),
+    ],
+)
+def test_default_run_shell_raises_runtime_error(monkeypatch, behaviour):
+    def fake_run(*a, **k):
+        if isinstance(behaviour, Exception):
+            raise behaviour
+        return behaviour
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError):
+        bsi._default_run_shell(["gh", "pr", "view"])

@@ -155,6 +155,8 @@ def _load_arrays(raw: str) -> list[dict]:
         if idx >= len(raw):
             return items
         arr, idx = decoder.raw_decode(raw, idx)
+        if not isinstance(arr, list):
+            raise ValueError(f"expected a JSON array, got {type(arr).__name__}")
         items += arr
 
 
@@ -168,7 +170,17 @@ def _result(status: str, out: str, redaction_failed: bool, reason: str | None) -
 
 
 def _write(out: str, text: str) -> None:
-    pathlib.Path(out).write_text(text, encoding="utf-8")
+    path = pathlib.Path(out)
+    if path.is_symlink():
+        raise RuntimeError(f"refusing to write through symlink {out}")
+    path.write_text(text, encoding="utf-8")
+
+
+def _safe_redact(text: str) -> str:
+    try:
+        return redact(text)
+    except Exception:  # noqa: BLE001 — an unredactable error message is dropped, not leaked
+        return "[error text withheld: redaction failed]"
 
 
 def build(
@@ -189,7 +201,7 @@ def build(
                     " — skipping collation."
                 )
             else:
-                detail = " ".join(str(exc).split())
+                detail = _safe_redact(" ".join(str(exc).split()))
                 marker = (
                     f"Self-improvement context: PR fetch failed — {detail}"
                     " — skipping collation."
@@ -207,7 +219,7 @@ def build(
                     f"repos/{{owner}}/{{repo}}/pulls/{number}/comments",
                 ]
             )
-        except RuntimeError:
+        except Exception:  # noqa: BLE001 — inline comments are best-effort
             inline_raw = "[]"
         try:
             inline = _load_arrays(inline_raw)
@@ -231,7 +243,9 @@ def build(
         _write(out, text)
         return _result("written", out, redaction_failed, None)
     except Exception as exc:  # noqa: BLE001 — fail-soft contract, never raises
-        return _result("failed", out, False, f"{type(exc).__name__}: {exc}")
+        return _result(
+            "failed", out, False, _safe_redact(f"{type(exc).__name__}: {exc}")
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
