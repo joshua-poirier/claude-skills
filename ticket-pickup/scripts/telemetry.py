@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import re
+import time
 from typing import Any
 
 _METRICS_FILENAME = "metrics.jsonl"
@@ -61,6 +62,65 @@ def record_call(
     path.mkdir(parents=True, exist_ok=True)
     with (path / _METRICS_FILENAME).open("a") as f:
         f.write(json.dumps(record) + "\n")
+    return record
+
+
+def _pending_path(run_dir: str, purpose: str) -> pathlib.Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", purpose):  # used in a filename
+        raise ValueError(f"invalid purpose: {purpose!r}")
+    return pathlib.Path(run_dir) / f"pending-{purpose}.json"
+
+
+def start_call(
+    run_dir: str, phase: str, purpose: str, model: str, prompt_bytes: int = 0
+) -> dict[str, Any]:
+    """Stash a dispatch's start state; end_call turns it into a timed record.
+    One in-flight dispatch per purpose: a repeat start overwrites."""
+    path = _pending_path(run_dir, purpose)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "phase": phase,
+                "model": model,
+                "prompt_bytes": prompt_bytes,
+                "started_at": datetime.datetime.now(datetime.UTC).isoformat(),
+                "monotonic": time.monotonic(),
+            }
+        )
+    )
+    return {"status": "started"}
+
+
+def end_call(
+    run_dir: str, purpose: str, status: str, output_bytes: int = 0
+) -> dict[str, Any]:
+    """Record the call started by start_call. A missing or unreadable pending
+    file yields an untimed record (elapsed 0, no timestamps)."""
+    path = _pending_path(run_dir, purpose)
+    try:
+        p = json.loads(path.read_text())
+        started_at = str(p["started_at"])
+        _ts(started_at)
+        timing: dict[str, Any] = {
+            "phase": str(p["phase"]),
+            "model": str(p["model"]),
+            "prompt_bytes": int(p["prompt_bytes"]),
+            "elapsed_s": max(0.0, time.monotonic() - float(p["monotonic"])),
+            "started_at": started_at,
+            "ended_at": datetime.datetime.now(datetime.UTC).isoformat(),
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        timing = {
+            "phase": "unknown",
+            "model": "unknown",
+            "prompt_bytes": 0,
+            "elapsed_s": 0.0,
+        }
+    record = record_call(
+        run_dir, purpose=purpose, status=status, output_bytes=output_bytes, **timing
+    )
+    path.unlink(missing_ok=True)
     return record
 
 
@@ -252,6 +312,19 @@ def main(argv: list[str] | None = None) -> int:
     p_call.add_argument("--started-at")
     p_call.add_argument("--ended-at")
 
+    p_start = sub.add_parser("start")
+    p_start.add_argument("--run-dir", required=True)
+    p_start.add_argument("--phase", required=True)
+    p_start.add_argument("--purpose", required=True)
+    p_start.add_argument("--model", required=True)
+    p_start.add_argument("--prompt-bytes", type=int, default=0)
+
+    p_end = sub.add_parser("end")
+    p_end.add_argument("--run-dir", required=True)
+    p_end.add_argument("--purpose", required=True)
+    p_end.add_argument("--status", required=True, choices=sorted(_VALID_STATUSES))
+    p_end.add_argument("--output-bytes", type=int, default=0)
+
     p_summary = sub.add_parser("summarize")
     p_summary.add_argument("--run-dir", required=True)
     p_summary.add_argument("--context-dir", default=".context")
@@ -274,6 +347,14 @@ def main(argv: list[str] | None = None) -> int:
                 args.status,
                 args.started_at,
                 args.ended_at,
+            )
+        elif args.command == "start":
+            result = start_call(
+                args.run_dir, args.phase, args.purpose, args.model, args.prompt_bytes
+            )
+        elif args.command == "end":
+            result = end_call(
+                args.run_dir, args.purpose, args.status, args.output_bytes
             )
         elif args.command == "summarize":
             result = summarize(args.run_dir, args.context_dir)
