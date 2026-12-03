@@ -269,7 +269,7 @@ def test_skill_md_keeps_context_builder_redaction_fail_closed() -> None:
 def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
     """#556: Step 4 uses telemetry.py start/end, no hand-rolled timing, and no
     per-call `|| echo "Warning` wrappers (the scripts fail soft themselves)."""
-    assert SKILL_MD.count('|| echo "Warning') == 0
+    assert not re.search(r"\|\|\s*(echo|printf)\s+[\"']?[Ww]arn", SKILL_MD)
     assert "time.monotonic" not in SKILL_MD
     assert "record-call" not in SKILL_MD
     lines = SKILL_MD.splitlines()
@@ -293,4 +293,4 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
     assert "Warning: label lookup failed; checking anyway." in SKILL_MD
     for a, b in zip(lines, lines[1:], strict=False):
         if a.rstrip().endswith("\\"):
-            assert not b.startswith('python3 "${CLAUDE_PLUGIN_ROOT}'), a
+            assert not b.lstrip().startswith('python3 "${CLAUDE_PLUGIN_ROOT}'), a
