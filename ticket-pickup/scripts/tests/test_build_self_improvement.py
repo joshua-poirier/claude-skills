@@ -19,17 +19,33 @@ def _no_subprocess(monkeypatch):
     monkeypatch.setattr(subprocess, "run", boom)
 
 
+@pytest.fixture(autouse=True)
+def _cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+
+STAT = " a.py | 1 +\n 1 file changed, 1 insertion(+)\n"
+
+
 class FakeShell:
-    def __init__(self, pr=None, inline="[]"):
+    def __init__(self, pr=None, inline="[]", stat=STAT, fetch=""):
         self.pr = pr
         self.inline = inline
+        self.stat = stat
+        self.fetch = fetch
+        self.calls: list[list[str]] = []
 
     def __call__(self, cmd):
+        self.calls.append(cmd)
         if cmd[:3] == ["gh", "pr", "view"]:
             out = self.pr
         elif cmd[:2] == ["gh", "api"]:
             assert cmd[-1] == "repos/{owner}/{repo}/pulls/7/comments"
             out = self.inline
+        elif cmd[:2] == ["git", "fetch"]:
+            out = self.fetch
+        elif cmd[:2] == ["git", "diff"]:
+            out = self.stat
         else:
             raise AssertionError(f"unexpected command {cmd}")
         if isinstance(out, Exception):
@@ -48,10 +64,16 @@ def pr_json(comments=(), reviews=()):
     )
 
 
-def run(tmp_path, pr, inline="[]"):
+def run_shell_too(tmp_path, pr, inline="[]", base="origin/main", **shell_kw):
     out = tmp_path / "si.md"
-    result = bsi.build(str(out), FakeShell(pr, inline), now=NOW)
-    return result, out.read_text(encoding="utf-8")
+    shell = FakeShell(pr, inline, **shell_kw)
+    result = bsi.build(str(out), shell, now=NOW, base=base)
+    return result, out.read_text(encoding="utf-8"), shell
+
+
+def run(tmp_path, pr, inline="[]"):
+    result, text, _ = run_shell_too(tmp_path, pr, inline)
+    return result, text
 
 
 def section_json(text, name):
@@ -359,3 +381,323 @@ def test_unredactable_error_text_is_withheld(tmp_path, monkeypatch):
     assert failed["status"] == "failed"
     assert token not in failed["reason"]
     assert failed["reason"] == "[error text withheld: redaction failed]"
+
+
+PLAN = ".context/implementation-plan.md"
+APR = ".adversarial-plan-review"
+STALE = "Plan-review record: stale/missing — "
+MISSING = STALE + ".adversarial-plan-review/run.json is missing or unreadable"
+ABSENT = STALE + "its plan_path field is absent, or is not an absolute path"
+GONE = STALE + "the plan_path file no longer exists on disk"
+OTHER = STALE + "plan_path does not resolve to this run's plan"
+SKIPPED = "Plan-review record: skipped-small — no ledger/verdicts (plan review skipped)"
+REDACT_FAIL = STALE + "redaction failed: "
+TOKEN = "ghp_" + "a1B2c3D4e5" * 3 + "a1B2c3"
+
+
+def _put(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not isinstance(content, str):
+        content = json.dumps(content, ensure_ascii=False)
+    path.write_text(content, encoding="utf-8")
+
+
+def apr(root, run=None, ledger='{"issues": []}', verdicts=None, log=None, plan=True):
+    if plan:
+        _put(root / PLAN, "plan")
+    if run is None:
+        run = {
+            "run_id": "r1",
+            "plan_path": str(root / PLAN),
+            "mode": "apply",
+            "reviewers": ["triage"],
+        }
+    _put(root / APR / "run.json", run)
+    if ledger is not None:
+        _put(root / APR / "ledger.json", ledger)
+    if verdicts is not None:
+        _put(root / APR / "verdicts-round-1.json", verdicts)
+    if log is not None:
+        _put(root / "adversarial-plan-review-log" / "r1.json", log)
+
+
+def section(text, name):
+    start = text.index(f"## {name}\n")
+    end = text.find("\n## ", start)
+    return text[start:] if end == -1 else text[start:end]
+
+
+def plan_section(tmp_path):
+    result, text = run(tmp_path, pr_json())
+    return result, section(text, "Plan-Review Record")
+
+
+def _missing(root):
+    apr(root)
+    (root / APR / "run.json").unlink()
+
+
+def _relative(root):
+    apr(root, run={"run_id": "r1", "plan_path": PLAN})
+
+
+def _no_plan_path(root):
+    apr(root, run={"run_id": "r1"})
+
+
+def _plan_gone(root):
+    apr(root, plan=False)
+
+
+def _other_plan(root):
+    _put(root / "other.md", "x")
+    apr(root, run={"run_id": "r1", "plan_path": str(root / "other.md")})
+
+
+@pytest.mark.parametrize(
+    ("setup", "marker"),
+    [
+        (_missing, MISSING),
+        (lambda root: apr(root, run="{"), MISSING),
+        (_no_plan_path, ABSENT),
+        (_relative, ABSENT),
+        (_plan_gone, GONE),
+        (_other_plan, OTHER),
+    ],
+    ids=["missing", "invalid", "absent", "relative", "gone", "other"],
+)
+def test_stale_state_marker(tmp_path, setup, marker):
+    setup(tmp_path)
+    _, sec = plan_section(tmp_path)
+    assert sec == f"## Plan-Review Record\n{marker}\n"
+
+
+def test_malformed_run_json_types(tmp_path):
+    apr(tmp_path, run="[]")
+    result, sec = plan_section(tmp_path)
+    assert sec == f"## Plan-Review Record\n{MISSING}\n"
+    assert result["status"] == "written"
+
+    apr(tmp_path, run={"run_id": "r1", "plan_path": 5})
+    result, sec = plan_section(tmp_path)
+    assert sec == f"## Plan-Review Record\n{ABSENT}\n"
+    assert result["status"] == "written"
+
+    apr(tmp_path, run={"run_id": "a\x00b", "plan_path": str(tmp_path / PLAN)})
+    result, sec = plan_section(tmp_path)
+    assert "### run.json summary" in sec
+    assert result["status"] == "written"
+
+
+def test_skipped_small(tmp_path):
+    apr(tmp_path, log={"outcome": "skipped-small"})
+    _, sec = plan_section(tmp_path)
+    assert sec == f"## Plan-Review Record\n{SKIPPED}\n"
+
+
+@pytest.mark.parametrize("log", [None, "nope", "[]", '{"outcome": 5}'])
+def test_missing_or_bad_log_falls_through(tmp_path, log):
+    apr(tmp_path, log=log)
+    result, sec = plan_section(tmp_path)
+    assert "### run.json summary" in sec
+    assert result["status"] == "written"
+
+
+def test_run_id_with_separator_falls_through(tmp_path):
+    (tmp_path / "adversarial-plan-review-log").mkdir()
+    _put(tmp_path / "x.json", {"outcome": "skipped-small"})
+    apr(tmp_path, run={"run_id": "../x", "plan_path": str(tmp_path / PLAN)})
+    _, sec = plan_section(tmp_path)
+    assert "### run.json summary" in sec
+
+
+def test_run_json_summary_four_fields(tmp_path):
+    run_json = {
+        "run_id": "r1",
+        "plan_path": str(tmp_path / PLAN),
+        "mode": "apply",
+        "reviewers": ["triage"],
+        "secret_extra": "s",
+    }
+    apr(tmp_path, run=run_json)
+    _, sec = plan_section(tmp_path)
+    head = "### run.json summary\n```json\n"
+    start = sec.index(head) + len(head)
+    summary = json.loads(sec[start : sec.index("\n```", start)])
+    del run_json["secret_extra"]
+    assert summary == run_json
+
+
+def test_run_json_summary_and_stat_redacted(tmp_path):
+    apr(
+        tmp_path,
+        run={"run_id": "r1", "plan_path": str(tmp_path / PLAN), "mode": TOKEN},
+    )
+    _, text, _ = run_shell_too(tmp_path, pr_json(), stat=f" {TOKEN}.py | 1 +\n")
+    assert TOKEN not in text
+    assert "[REDACTED]" in section(text, "Plan-Review Record")
+    assert "[REDACTED]" in section(text, "Implementation Record")
+
+
+def test_missing_verdicts_not_present_and_ledger_unchanged(tmp_path):
+    apr(tmp_path)
+    before = (tmp_path / APR / "ledger.json").read_bytes()
+    _, sec = plan_section(tmp_path)
+    assert (
+        "### verdicts-round-1.json\n"
+        "verdicts-round-1.json not present — no findings were curated this run."
+    ) in sec
+    assert (tmp_path / APR / "ledger.json").read_bytes() == before
+
+
+def test_ledger_and_verdicts_redacted_sources_untouched(tmp_path):
+    entry = [{"excerpt": f"use {TOKEN} here"}]
+    apr(tmp_path, ledger={"issues": entry}, verdicts={"verdicts": entry})
+    sources = [tmp_path / APR / n for n in ("ledger.json", "verdicts-round-1.json")]
+    before = [p.read_bytes() for p in sources]
+    _, text = run(tmp_path, pr_json())
+    assert TOKEN not in text
+    sec = section(text, "Plan-Review Record")
+    assert sec.count("[REDACTED]") == 2
+    assert "### ledger.json\n```json\n" in sec
+    assert "### verdicts-round-1.json\n```json\n" in sec
+    assert [p.read_bytes() for p in sources] == before
+
+
+def test_missing_ledger_is_redaction_failure(tmp_path):
+    apr(tmp_path, ledger=None)
+    _, sec = plan_section(tmp_path)
+    heading, line, end = sec.split("\n")
+    assert (heading, end) == ("## Plan-Review Record", "")
+    assert line.startswith(REDACT_FAIL)
+    assert "### run.json summary" not in sec
+
+
+@pytest.mark.parametrize("name", ["ledger.json", "verdicts-round-1.json"])
+def test_symlinked_source_is_not_followed(tmp_path, name):
+    apr(tmp_path)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP-SECRET-CONTENT")
+    target = tmp_path / APR / name
+    target.unlink(missing_ok=True)
+    target.symlink_to(secret)
+    _, sec = plan_section(tmp_path)
+    assert "TOP-SECRET-CONTENT" not in sec
+    assert sec.split("\n")[1].startswith(REDACT_FAIL)
+
+
+def test_redact_raises(tmp_path, monkeypatch):
+    def boom(_):
+        raise ValueError("nope")
+
+    monkeypatch.setattr(bsi, "redact", boom)
+    apr(tmp_path)
+    _, text = run(tmp_path, pr_json([comment(1)]))
+    assert text.startswith("# Self-Improvement Context\n")
+    headings = [ln for ln in text.splitlines() if ln.startswith("## ")]
+    assert headings == ["## Plan-Review Record", "## Implementation Record"]
+    assert section(text, "Plan-Review Record") == (
+        f"## Plan-Review Record\n{REDACT_FAIL}[error text withheld: redaction failed]\n"
+    )
+
+
+@pytest.mark.parametrize("name", ["ledger.json", "verdicts-round-1.json"])
+@pytest.mark.parametrize("big", ["x" * 200_001, "é" * 100_000], ids=["ascii", "utf8"])
+def test_byte_cap(tmp_path, name, big):
+    apr(tmp_path)
+    _put(tmp_path / APR / name, {"excerpt": big})
+    _, sec = plan_section(tmp_path)
+    assert f"### {name}\n{name} omitted — content was " in sec
+
+
+def test_bad_base_fails_without_commands(tmp_path, monkeypatch, capsys):
+    shell = FakeShell(pr_json())
+    monkeypatch.setattr(bsi, "_default_run_shell", shell)
+    p = tmp_path / "si.md"
+    assert bsi.main(["--out", str(p), "--base", "origin/--upload-pack=x"]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["status"] == "failed"
+    assert "--upload-pack=x" in printed["reason"]
+    assert shell.calls == []
+    assert not p.exists()
+
+
+def test_non_origin_base_skips_fetch(tmp_path):
+    _, text, shell = run_shell_too(tmp_path, pr_json(), base="557-branch")
+    assert not [c for c in shell.calls if c[:2] == ["git", "fetch"]]
+    assert ["git", "diff", "557-branch...HEAD", "--stat"] in shell.calls
+    sec = section(text, "Implementation Record")
+    assert "Base branch: 557-branch\n" in sec
+    assert f"```text\n{STAT}```\n" in sec
+
+
+def test_origin_base_fetches_argv(tmp_path):
+    _, _, shell = run_shell_too(tmp_path, pr_json())
+    fetch = shell.calls.index(["git", "fetch", "origin", "--", "main"])
+    assert fetch < shell.calls.index(["git", "diff", "origin/main...HEAD", "--stat"])
+
+
+@pytest.mark.parametrize("which", ["stat", "fetch"])
+def test_git_failure_marker_redacted_single_line(tmp_path, which):
+    token = "ghp_" + "a" * 36
+    err = RuntimeError(f"fatal:\nbad https://x:{token}@h")
+    _, text, _ = run_shell_too(tmp_path, pr_json(), **{which: err})
+    sec = section(text, "Implementation Record")
+    head, base, marker, end = sec.split("\n")
+    assert (head, base, end) == (
+        "## Implementation Record",
+        "Base branch: origin/main",
+        "",
+    )
+    assert marker.startswith("Implementation record: git diff failed — fatal: bad ")
+    assert token not in text
+
+
+def fenced_stat(text):
+    start = text.index("```text\n") + len("```text\n")
+    end = text.index("\n```\n", start)
+    return text[start:end], text[end + len("\n```\n") :]
+
+
+def test_stat_truncated(tmp_path):
+    stat = ("x" * 99 + "\n") * 2500
+    _, text, _ = run_shell_too(tmp_path, pr_json(), stat=stat)
+    content, after = fenced_stat(text)
+    kept = content + "\n"
+    assert len(kept.encode()) <= bsi.BYTE_CAP
+    assert content.endswith("\n" + "x" * 99)
+    n = len(stat) - len(kept)
+    assert after == f"Implementation record: truncated — {n} bytes omitted.\n"
+
+
+def test_stat_truncated_no_newline(tmp_path):
+    stat = "x" * 250_000
+    _, text, _ = run_shell_too(tmp_path, pr_json(), stat=stat)
+    content, after = fenced_stat(text)
+    assert content == "x" * bsi.BYTE_CAP
+    n = len(stat) - bsi.BYTE_CAP
+    assert after == f"Implementation record: truncated — {n} bytes omitted.\n"
+
+
+def test_stat_truncated_multibyte(tmp_path):
+    assert bsi.BYTE_CAP % 3 == 2
+    stat = "€" * 70_000
+    run_shell_too(tmp_path, pr_json(), stat=stat)
+    text = (tmp_path / "si.md").read_bytes().decode("utf-8")
+    content, after = fenced_stat(text)
+    assert content == "€" * (bsi.BYTE_CAP // 3)
+    n = len(stat.encode()) - len(content.encode())
+    assert after == f"Implementation record: truncated — {n} bytes omitted.\n"
+
+
+def test_healthy_heading_order(tmp_path):
+    apr(tmp_path)
+    _, text = run(tmp_path, pr_json())
+    names = [
+        "PR Record",
+        "Copilot Record",
+        "Plan-Review Record",
+        "Implementation Record",
+    ]
+    idx = [text.index(f"## {n}\n") for n in names]
+    assert idx == sorted(idx) and len(set(idx)) == 4

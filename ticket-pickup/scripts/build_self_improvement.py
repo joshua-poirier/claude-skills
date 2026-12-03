@@ -1,10 +1,11 @@
 """Deterministic builder for /ticket-pickup's .context/self-improvement.md:
-PR and Copilot records fetched via gh, capped, and redacted. Replaces a
-collation-only sub-agent prompt."""
+PR, Copilot, plan-review, and implementation records, capped and redacted.
+Replaces a collation-only sub-agent prompt."""
 
 import argparse
 import json
 import os
+import re
 import subprocess  # nosec B404
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -16,6 +17,12 @@ _SHELL_TIMEOUT_SECONDS = 60
 COUNT_CAP = 40
 BYTE_CAP = 200_000
 _TS_FIELDS = ("createdAt", "submittedAt", "created_at")
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
+_RUN_JSON = ".adversarial-plan-review/run.json"
+_LEDGER = ".adversarial-plan-review/ledger.json"
+_VERDICTS = ".adversarial-plan-review/verdicts-round-1.json"
+_LOG_DIR = "adversarial-plan-review-log"
+_PLAN = ".context/implementation-plan.md"
 
 
 def _default_run_shell(cmd: list[str]) -> str:
@@ -59,16 +66,19 @@ def cap(items: list[dict]) -> dict:
     }
 
 
-def render_json_section(name: str, payload: dict, note: str | None) -> str:
-    body = json.dumps(payload, indent=2, ensure_ascii=False)
+def _json_block(prefix: str, name: str, body: str) -> str:
     size = len(body.encode("utf-8"))
     if size > BYTE_CAP:
         return (
-            f"## {name}\n{name} omitted — content was {size} bytes, "
+            f"{prefix} {name}\n{name} omitted — content was {size} bytes, "
             "exceeding the ~200 KB cap.\n"
         )
-    out = f"## {name}\n```json\n{body}\n```\n"
-    return out + note + "\n" if note else out
+    return f"{prefix} {name}\n```json\n{body}\n```\n"
+
+
+def render_json_section(name: str, payload: dict, note: str | None) -> str:
+    out = _json_block("##", name, json.dumps(payload, indent=2, ensure_ascii=False))
+    return out + note + "\n" if note and out.endswith("```\n") else out
 
 
 def header_section(url: str, now: datetime) -> str:
@@ -182,13 +192,102 @@ def _safe_redact(text: str) -> str:
         return "[error text withheld: redaction failed]"
 
 
+def plan_review_section() -> str:
+    head = "## Plan-Review Record\n"
+    stale = head + "Plan-review record: stale/missing — "
+    try:
+        with open(_RUN_JSON, encoding="utf-8") as f:
+            run = json.load(f)
+    except (OSError, ValueError):
+        run = None
+    if not isinstance(run, dict):
+        return stale + f"{_RUN_JSON} is missing or unreadable\n"
+    plan_path = run.get("plan_path")
+    if not isinstance(plan_path, str) or not os.path.isabs(plan_path):
+        return stale + "its plan_path field is absent, or is not an absolute path\n"
+    if not os.path.exists(plan_path):
+        return stale + "the plan_path file no longer exists on disk\n"
+    if os.path.realpath(plan_path) != os.path.realpath(_PLAN):
+        return stale + "plan_path does not resolve to this run's plan\n"
+
+    run_id = run.get("run_id")
+    if (
+        isinstance(run_id, str)
+        and run_id not in ("", "..")
+        and not {"/", "\\"} & set(run_id)
+    ):
+        try:
+            with open(os.path.join(_LOG_DIR, f"{run_id}.json"), encoding="utf-8") as f:
+                log = json.load(f)
+            if isinstance(log, dict) and log.get("outcome") == "skipped-small":
+                return (
+                    head + "Plan-review record: skipped-small — no ledger/verdicts"
+                    " (plan review skipped)\n"
+                )
+        except Exception:  # noqa: BLE001 — any log read failure falls through, as jq would
+            pass
+
+    path = _RUN_JSON
+    try:
+        fields = {k: run.get(k) for k in ("run_id", "plan_path", "mode", "reviewers")}
+        summary = redact(json.dumps(fields, indent=2))
+        texts = {}
+        for path in (_LEDGER, _VERDICTS):
+            if path == _LEDGER or os.path.lexists(path):
+                # O_NOFOLLOW: a planted symlink must not pull in another file.
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                with os.fdopen(fd, encoding="utf-8") as f:
+                    texts[path] = redact(f.read()).rstrip()
+    except Exception as exc:  # noqa: BLE001 — never render a partial redaction
+        detail = _safe_redact(" ".join(f"{path}: {exc}".split()))
+        return stale + f"redaction failed: {detail}\n"
+
+    out = head + _json_block("###", "run.json summary", summary)
+    out += _json_block("###", "ledger.json", texts[_LEDGER])
+    if _VERDICTS in texts:
+        return out + _json_block("###", "verdicts-round-1.json", texts[_VERDICTS])
+    return (
+        out + "### verdicts-round-1.json\n"
+        "verdicts-round-1.json not present — no findings were curated this run.\n"
+    )
+
+
+def implementation_section(base: str, run_shell: Callable[[list[str]], str]) -> str:
+    head = f"## Implementation Record\nBase branch: {base}\n"
+    try:
+        if base.startswith("origin/"):
+            run_shell(["git", "fetch", "origin", "--", base.removeprefix("origin/")])
+        stat = run_shell(["git", "diff", f"{base}...HEAD", "--stat"])
+    except Exception as exc:  # noqa: BLE001 — any git failure becomes a marker
+        detail = _safe_redact(" ".join(str(exc).split()))
+        return head + f"Implementation record: git diff failed — {detail}\n"
+    raw = _safe_redact(stat).encode("utf-8")
+    kept = raw[:BYTE_CAP].decode("utf-8", errors="ignore")
+    if len(raw) > BYTE_CAP and "\n" in kept:
+        kept = kept[: kept.rindex("\n") + 1]
+    out = head + "```text\n" + kept.removesuffix("\n") + "\n```\n"
+    omitted = len(raw) - len(kept.encode("utf-8"))
+    if omitted:
+        out += f"Implementation record: truncated — {omitted} bytes omitted.\n"
+    return out
+
+
 def build(
     out: str,
     run_shell: Callable[[list[str]], str],
     now: datetime | None = None,
+    base: str = "origin/main",
 ) -> dict:
     """Write the self-improvement context to `out`; never raises."""
     try:
+        branch = base.removeprefix("origin/")
+        if not _BRANCH_RE.fullmatch(branch):
+            return _result(
+                "failed",
+                out,
+                False,
+                f"invalid base branch {branch!r}: does not match allowlist",
+            )
         try:
             pr = json.loads(
                 run_shell(["gh", "pr", "view", "--json", "number,url,comments,reviews"])
@@ -239,6 +338,12 @@ def build(
                 + "\n"
                 + copilot_record_section(pr_r, inline_r)
             )
+        text += (
+            "\n"
+            + plan_review_section()
+            + "\n"
+            + implementation_section(base, run_shell)
+        )
         _write(out, text)
         return _result("written", out, redaction_failed, None)
     except Exception as exc:  # noqa: BLE001 — fail-soft contract, never raises
@@ -250,9 +355,9 @@ def build(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="build_self_improvement")
     parser.add_argument("--out", default=".context/self-improvement.md")
-    parser.add_argument("--base", default=None)
+    parser.add_argument("--base", default="origin/main")
     args = parser.parse_args(argv)
-    result = build(args.out, _default_run_shell)
+    result = build(args.out, _default_run_shell, base=args.base)
     print(json.dumps(result))
     return 1 if result["status"] == "failed" else 0
 
