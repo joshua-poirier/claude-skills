@@ -5,7 +5,6 @@ collation-only sub-agent prompt."""
 import argparse
 import json
 import os
-import pathlib
 import subprocess  # nosec B404
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -170,10 +169,10 @@ def _result(status: str, out: str, redaction_failed: bool, reason: str | None) -
 
 
 def _write(out: str, text: str) -> None:
-    path = pathlib.Path(out)
-    if path.is_symlink():
-        raise RuntimeError(f"refusing to write through symlink {out}")
-    path.write_text(text, encoding="utf-8")
+    # O_NOFOLLOW refuses a symlinked final component atomically (no check-then-use).
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o666)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
 
 
 def _safe_redact(text: str) -> str:

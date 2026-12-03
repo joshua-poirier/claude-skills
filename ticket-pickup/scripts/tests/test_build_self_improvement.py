@@ -342,3 +342,20 @@ def test_default_run_shell_raises_runtime_error(monkeypatch, behaviour):
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(RuntimeError):
         bsi._default_run_shell(["gh", "pr", "view"])
+
+
+def test_unredactable_error_text_is_withheld(tmp_path, monkeypatch):
+    def boom(text):
+        raise ValueError("redaction broke")
+
+    monkeypatch.setattr(bsi, "redact", boom)
+    token = "ghp_" + "b" * 36
+    result, text = run(tmp_path, RuntimeError(f"HTTP 401 token {token}"))
+    assert result["status"] == "skipped"
+    assert token not in text and token not in result["reason"]
+    assert "[error text withheld: redaction failed]" in text
+
+    failed = bsi.build(str(tmp_path), FakeShell(RuntimeError(token)), now=NOW)
+    assert failed["status"] == "failed"
+    assert token not in failed["reason"]
+    assert failed["reason"] == "[error text withheld: redaction failed]"
