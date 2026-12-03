@@ -979,6 +979,8 @@ def _task(**over):
         _gate(tasks=[_task(estimated_loc="20")]),
         _gate(tasks=[_task(files="a")]),
         _gate(estimated_loc_total=-5, tasks=[_task(estimated_loc=-5)]),
+        "[]",
+        _gate(estimated_loc_total=20, tasks=[_task(files=[1])]),
     ],
     ids=[
         "missing-path",
@@ -994,6 +996,8 @@ def _task(**over):
         "non-int-loc",
         "non-list-files",
         "negative-loc",
+        "non-object-json",
+        "non-str-file-item",
     ],
 )
 def test_load_gate_rejects_invalid(tmp_path, content):
@@ -1002,3 +1006,8 @@ def test_load_gate_rejects_invalid(tmp_path, content):
         path.write_text(content if isinstance(content, str) else json.dumps(content))
     with pytest.raises(ValueError):
         breakdown.load_gate(str(path))
+
+
+def test_help_exits_zero(capsys):
+    assert breakdown.main(["--help"]) == 0
+    assert "--gate-file" in capsys.readouterr().out

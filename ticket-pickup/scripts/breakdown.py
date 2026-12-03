@@ -442,20 +442,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _gate_payload(args: argparse.Namespace) -> dict[str, Any]:
-    tasks, threshold, total = load_gate(args.gate_file)
-    if args.decide:
-        print(
-            json.dumps(
-                {
-                    "decision": decide(tasks, threshold),
-                    "threshold": threshold,
-                    "estimated_loc_total": total,
-                    "per_task_loc": [t["estimated_loc"] for t in tasks],
-                }
-            )
-        )
-        return {}
+def _gate_payload(
+    args: argparse.Namespace, tasks: list[TaskEstimate], threshold: int
+) -> dict[str, Any]:
     flags = {
         "--plan-path": args.plan_path,
         "--repo": args.repo,
@@ -493,13 +482,26 @@ def main(argv: list[str] | None = None) -> int:
         try:
             args = _parse_args(argv)
         except SystemExit as exc:
+            if exc.code == 0:
+                return 0
             raise ValueError("invalid command-line arguments") from exc
         if args.decide and args.gate_file is None:
             raise ValueError("--decide requires --gate-file")
         if args.gate_file is not None:
-            payload = _gate_payload(args)
+            tasks, threshold, total = load_gate(args.gate_file)
             if args.decide:
+                print(
+                    json.dumps(
+                        {
+                            "decision": decide(tasks, threshold),
+                            "threshold": threshold,
+                            "estimated_loc_total": total,
+                            "per_task_loc": [t["estimated_loc"] for t in tasks],
+                        }
+                    )
+                )
                 return 0
+            payload = _gate_payload(args, tasks, threshold)
         else:
             payload = json.load(sys.stdin)
         tasks = payload["tasks"]
