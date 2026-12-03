@@ -226,6 +226,13 @@ def test_cli_invalid_shapes_fail_open(tmp_path, capsys, estimate) -> None:
     assert printed["estimator_failed"] is True
 
 
+def test_cli_accepts_fenced_estimate(tmp_path, capsys) -> None:
+    fenced = f"```json\n{json.dumps(BIG)}\n```\n"
+    printed, _ = _run(tmp_path, capsys, fenced, "--allow-large", "false")
+    assert printed["estimator_failed"] is False
+    assert printed["gated"] is True
+
+
 def test_cli_sum_mismatch_reports_reason(tmp_path, capsys) -> None:
     est = tmp_path / "estimate.json"
     est.write_text(json.dumps({**BIG, "estimated_loc_total": 999}))

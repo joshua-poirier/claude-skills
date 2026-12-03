@@ -291,7 +291,7 @@ python3 "<skill_base_dir>/../../scripts/gate.py" --estimate-file .adversarial-pl
 
 `<allow_large>` is `run.json`'s `allow_large` as the literal `true` or `false`. Append `--skip-below <skip_below>` only when `run.json`'s `skip_below` is not `null`; it is the validated integer.
 
-3. The command validates the estimate against §7 of `output-schema.md` (including the sum check) and prints the object it writes to `gate.json`: `estimator_failed`, `gated`, `overridden`, `skipped`, `threshold`, `estimated_loc_total`, and `tasks` sorted by `estimated_loc` descending. Render every block below from it. Read the result from the last line of stdout; a preceding stderr line is expected and does not make the output unparseable. A non-zero exit or unparseable output counts as `estimator_failed: true`.
+3. The command validates the estimate against §7 of `output-schema.md` (including the sum check) and prints the object it writes to `gate.json`: `estimator_failed`, `gated`, `overridden`, `skipped`, `threshold`, `estimated_loc_total`, and `tasks` sorted by `estimated_loc` descending. Render every block below from it. Read the result from the last line of stdout; a preceding stderr line is expected and does not make the output unparseable. A non-zero exit or unparseable output counts as `estimator_failed: true` with `gated`, `overridden`, and `skipped` all `false`.
 4. If `estimator_failed`, print:
 
 ```

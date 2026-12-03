@@ -1,4 +1,4 @@
-"""Pure decision logic for the Step 6 change-size gate (SI-5).
+"""Step 6 change-size gate (SI-5): decision logic and the CLI that writes gate.json.
 
 Kept separate from run_metrics.py and the SKILL.md orchestration text so the
 threshold / --allow-large / fail-open decision is independently unit-testable.
@@ -71,7 +71,11 @@ def _reject(reason: str) -> None:
 
 def load_estimate(path: str) -> dict | None:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8").strip()
+        lines = text.splitlines()
+        if len(lines) >= 2 and lines[0].startswith("```") and lines[-1] == "```":
+            text = "\n".join(lines[1:-1])
+        data = json.loads(text)
     except (OSError, ValueError) as exc:
         return _reject(f"cannot read {path}: {exc}")
     if not isinstance(data, dict):
