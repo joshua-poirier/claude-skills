@@ -235,9 +235,9 @@ def test_cli_record_call_invalid_status_fails_soft(tmp_path: pathlib.Path) -> No
             "bogus",
         ],
     )
-    assert result.returncode != 0
+    assert result.returncode == 0
     outcome = json.loads(result.stdout)
-    assert outcome["status"] == "failed"
+    assert outcome["status"] == "warning"
     assert "error" in outcome
 
 
@@ -698,5 +698,17 @@ def test_start_rejects_unsafe_purpose(tmp_path: pathlib.Path) -> None:
         ["start", "--run-dir", "run", "--phase", "p", "--purpose", "../x"]
         + ["--model", "m"],
     )
-    assert result.returncode == 1
-    assert json.loads(result.stdout)["status"] == "failed"
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_start_rejects_path_purpose(tmp_path: pathlib.Path) -> None:
+    before = sorted(tmp_path.rglob("*"))
+    result = _run_cli(
+        tmp_path,
+        ["start", "--run-dir", str(tmp_path / "run"), "--phase", "p"]
+        + ["--purpose", "../x", "--model", "m"],
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+    assert sorted(tmp_path.rglob("*")) == before

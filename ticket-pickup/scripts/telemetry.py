@@ -294,6 +294,9 @@ def summarize(run_dir: str, context_dir: str = ".context") -> dict[str, Any]:
     }
 
 
+_READ_ONLY = {"summarize", "tokens"}
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -361,9 +364,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = tokens(args.run_dir)
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors auto_commit.main
-        outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
-        print(json.dumps(outcome))
-        return 1
+        error = f"{type(exc).__name__}: {exc}"
+        if args.command in _READ_ONLY:
+            print(json.dumps({"status": "failed", "error": error}))
+            return 1
+        print(json.dumps({"status": "warning", "error": error}))
+        return 0
 
     print(json.dumps(result))
     return 0

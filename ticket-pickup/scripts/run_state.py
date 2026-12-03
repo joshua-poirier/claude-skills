@@ -274,6 +274,9 @@ def find_resumable_run(
     return None
 
 
+_READ_ONLY = {"find-resumable"}
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -355,9 +358,12 @@ def main(argv: list[str] | None = None) -> int:
                 {"resumable": False} if found is None else {"resumable": True, **found}
             )
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors telemetry.main
-        outcome = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
-        print(json.dumps(outcome))
-        return 1
+        error = f"{type(exc).__name__}: {exc}"
+        if args.command in _READ_ONLY:
+            print(json.dumps({"status": "failed", "error": error}))
+            return 1
+        print(json.dumps({"status": "warning", "error": error}))
+        return 0
 
     print(json.dumps(result))
     return 0
