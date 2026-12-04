@@ -262,7 +262,9 @@ def test_skill_md_invokes_helper_scripts_via_plugin_root() -> None:
     calls = re.findall(r"python3 (\S+\.py)", SKILL_MD)
     assert calls
     assert all(c.startswith('"${CLAUDE_PLUGIN_ROOT}/scripts/') for c in calls), calls
-    assert "sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}/scripts')" in SKILL_MD
+    inserts = re.findall(r"sys\.path\.insert\(0, '([^']*)'\)", SKILL_MD)
+    assert all(p == "${CLAUDE_PLUGIN_ROOT}/scripts" for p in inserts), inserts
+    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/breakdown.py" --decide --gate-file' in SKILL_MD
     for stale in (
         "resolved in Phase 5",
         "the sub-agent has no skill base-directory context",
