@@ -15,7 +15,11 @@ the sweep and reverts are skipped (only the reported file is removed); the
 config hash can false-positive when global config or shared hooks change
 concurrently; edits to a file already untracked at baseline go undetected
 (porcelain stays `??`, `git diff HEAD` excludes untracked). A moved HEAD
-(sub-agent commit or reset) blocks staging but is not undone."""
+(sub-agent commit, reset or branch switch) blocks staging but is not undone.
+
+The reported path is sub-agent output: pass it with `--reported-path-file`
+(written by the controller, never through a shell) rather than
+`--reported-path`."""
 
 import hashlib
 import json
@@ -340,14 +344,20 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("finalize")
     f.add_argument("--run-dir", required=True)
     f.add_argument("--ticket", required=True, type=int)
-    f.add_argument("--reported-path", default=None)
+    reported = f.add_mutually_exclusive_group()
+    reported.add_argument("--reported-path", default=None)
+    reported.add_argument("--reported-path-file", default=None)
     args = parser.parse_args(argv)
 
     try:
         if args.command == "baseline":
             result: dict[str, Any] = baseline(args.run_dir)
         else:
-            result = finalize(args.run_dir, args.ticket, args.reported_path)
+            path = args.reported_path
+            if args.reported_path_file:
+                with open(args.reported_path_file) as fh:
+                    path = fh.read().rstrip("\n") or None
+            result = finalize(args.run_dir, args.ticket, path)
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors ticket_read.main
         print(json.dumps({"status": "failed", "error": f"{type(exc).__name__}: {exc}"}))
         return 1

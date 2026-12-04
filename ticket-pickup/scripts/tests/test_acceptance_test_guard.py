@@ -657,3 +657,21 @@ def test_dirty_target_skip_keeps_config_signal(repo: Path, tmp_path: Path) -> No
     assert result["status"] == "skipped"
     assert result["reason"] == "target path has uncommitted changes"
     assert result["changed_hash"] == "config"
+
+
+def test_main_reads_reported_path_from_file(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = str(tmp_path / "run")
+    assert guard.main(["baseline", "--run-dir", run_dir]) == 0
+    put(repo, TARGET)
+    reported = tmp_path / "reported.txt"
+    reported.write_text(TARGET + "\n")
+    capsys.readouterr()
+    code = guard.main(
+        ["finalize", "--run-dir", run_dir, "--ticket", "567"]
+        + ["--reported-path-file", str(reported)]
+    )
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "staged"
+    assert staged(repo) == [TARGET]

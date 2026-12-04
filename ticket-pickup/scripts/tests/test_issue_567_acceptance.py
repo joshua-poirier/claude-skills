@@ -47,14 +47,14 @@ def _run(
 
 
 def test_guard_outcomes_against_temp_repo(repo: Path, tmp_path: Path) -> None:
-    """Criterion: test_acceptance_test_guard.py covers happy path -> staged with one file."""
+    """Criterion: happy path -> staged with exactly one staged file."""
     result = _run(tmp_path, TARGET, after=lambda: (repo / TARGET).write_text(CONTENT))
     assert result["status"] == "staged"
     assert git(repo, "diff", "--cached", "--name-only").splitlines() == [TARGET]
 
 
 def test_invalid_paths_not_committed_and_left(repo: Path, tmp_path: Path) -> None:
-    """Criterion: symlink path, path outside repo, wrong basename -> not-committed, file left."""
+    """Criterion: symlink, outside-repo, wrong basename -> not-committed, left."""
     link = repo / TARGET
     result = _run(tmp_path, TARGET, after=lambda: link.symlink_to(repo / "a.py"))
     assert result["status"] == "not-committed"
