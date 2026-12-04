@@ -48,7 +48,9 @@ def test_step7_continues_on_skipped_small() -> None:
 
 
 def test_terminal_summary_marks_skipped_review() -> None:
-    assert "plan review skipped (small)" in _text()
+    summary = REPO_ROOT / "ticket-pickup" / "scripts" / "summary.py"
+    assert "plan review skipped (small)" in summary.read_text(encoding="utf-8")
+    assert "--key plan_review_skipped" in _phase2()
 
 
 def test_improve_review_handles_skipped_small_record() -> None:

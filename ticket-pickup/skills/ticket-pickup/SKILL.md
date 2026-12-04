@@ -304,7 +304,7 @@ This phase runs in the current session.
 
    This prints one JSON line: `{"profile": "<standard|data-security|cross-service|architecture>", "reviewers": [...], "rationale": "<string>"}`.
    Parse it and hold `profile`, `reviewers`, and `rationale` for the rest of
-   this run — the terminal summary reports them.
+   this run.
 
    If the subprocess exits non-zero (which includes a missing script), or
    stdout does not parse as JSON with those three keys, fail safe to the
@@ -318,10 +318,20 @@ This phase runs in the current session.
    Review profile: <profile> — <rationale>
    ```
 
-   T2 (versioned run state, issue #429) has not landed as of this ticket —
-   record the selected profile and rationale only in the terminal summary
-   below, not in a run-state file. Once T2 lands, this should also be
-   persisted there.
+   Record both for the terminal summary: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-note --run-dir ".context/runs/$RUN_ID" --key profile --value="<profile>"`,
+   then, per the rule below, the same call with `--key rationale --value-file .context/runs/$RUN_ID/note-rationale.txt`.
+
+   **`record-note` rule.** Later steps write this call as `record-note --key
+   <k> ...`, meaning the full command above. Pass a fixed token or a value this
+   skill computed itself (profile, `true`, a count, a closed outcome token such
+   as `PASS` or `committed: <path>`) as `--value="<v>"` (the `=` form, so a
+   leading `-` is not read as an option). Any value with text from a sub-agent,
+   a tool's output, or the ticket (every `warning`, the `rationale`, any
+   `skipped: <reason>` whose reason came from one) is written first with the
+   Write tool to `.context/runs/$RUN_ID/note-<key>.txt`, passed as
+   `--value-file` with that path, then removed with `rm -f`; a `warning` note is
+   `record-note --key warning --value-file .context/runs/$RUN_ID/note-warning.txt`.
+   Run calls one at a time; they are best-effort and never block or change a phase.
 5.0. Deterministic plan structure lint, before any reviewer or ponytail pass.
    Run:
    ```bash
@@ -406,8 +416,9 @@ This phase runs in the current session.
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
    session, so you read its output directly. If it printed
    `Plan review skipped: estimated <N> LOC is below --skip-below <loc>.`, the
-   plan was deliberately not reviewed; hold `plan_review_skipped = true` and
-   continue to Phase 3 (an absent review is not a failure here). If it printed a
+   plan was deliberately not reviewed; record it (`record-note
+   --key plan_review_skipped --value=true`, the `record-note` rule) and continue
+   to Phase 3 (an absent review is not a failure here). If it printed a
    `## Change-Size Gate — decompose-required` block, resolve it automatically
    via `breakdown.py` instead of stopping (epic #465 automated this
    checkpoint; the decision is always printed first). The block means `--allow-large`
@@ -448,8 +459,12 @@ This phase runs in the current session.
       line, since issues may exist; do not re-run the decompose call.
       If `--epic` was passed to this `/ticket-pickup` invocation, this run is a
       node inside an `/epic-pickup` stack, which a handoff would halt: on
-      `created`, report the created sub-issues and stop without a handoff.
-      Without `--epic`, on `created`, print each created sub-issue's URL and:
+      `created`, report the created sub-issues, `record-note --key variant
+      --value=decomposed-no-handoff` and `record-note --key sub_issue_count --value=<N>`
+      (`<N>` = sub-issues created), and stop without a handoff.
+      Without `--epic`, on `created`, `record-note --key variant --value=handed-off`
+      and `record-note --key sub_issue_count --value=<N>`, then print each
+      created sub-issue's URL and:
       ```
       Ticket #<ticket> auto-decomposed into <N> sub-issue(s): <issue URLs, comma-separated>.
       Handing off to /epic-pickup --epic <ticket> — see its own terminal summary for the outcome.
@@ -476,7 +491,8 @@ This phase runs in the current session.
       chain.`; empty → `Nothing was created. Fix the cause named above and
       re-run.` If `<error>` names a timed-out or killed `gh issue create`, add:
       `A T<n> — ... issue may also exist on GitHub without appearing above —
-      check the repo.`
+      check the repo.` Record `breakdown.py partial-failure: <error>` as one
+      `warning` note (the `record-note` rule).
 
    If it instead printed an `Error: working-tree integrity violation after
    dispatching <agent-name>.` block, **stop here** too, for a different
@@ -510,16 +526,17 @@ This phase runs in the current session.
    - `revised` — the plan-reviser updated `.context/implementation-plan.md` in
      place. `no-findings` / `dry-run` / `skipped-small` — the plan was left
      unchanged (the plan-reviser does not run on those outcomes;
-     `skipped-small` also ran no reviewers — hold `plan_review_skipped =
-     true`). Any of the four: continue to Phase 3.
+     `skipped-small` also ran no reviewers — `record-note
+     --key plan_review_skipped --value=true` as above). Any of the four: continue
+     to Phase 3.
    - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
      record write is best-effort and the log path is repo-root-relative, so a
      missing record does not by itself mean the gate did not fire; the primary
      signal above is authoritative. Having already confirmed neither the gate
      banner nor the integrity-violation error block was printed, continue to
-     Phase 3 only if `.context/implementation-plan.md` exists, and note in the
-     terminal summary that the plan-review outcome could not be confirmed from
-     the record.
+     Phase 3 only if `.context/implementation-plan.md` exists, and record the
+     `warning` note `plan-review outcome could not be confirmed from the
+     record` (the `record-note` rule).
 
 Record run state for this phase:
 
@@ -543,10 +560,7 @@ too: this list fails closed, so a stop path added later defaults to
 when the phase continued into Phase 3, or on either of step 7d's deliberate
 delegation stops (the decompose-and-handoff path, and the `--epic`
 stop-after-created branch), where Phase 2 itself completed correctly even
-though this run's overall work is now delegated elsewhere. The terminal
-summary must say "handed off" explicitly on the handoff path — and must NOT
-on the `--epic` stop-after-created branch, which deliberately does not hand
-off — rather than implying this run finished the ticket directly. Skip
+though this run's overall work is now delegated elsewhere. Skip
 `record-artifact-hash` if `.context/implementation-plan.md` does not exist.
 Step 3 always writes the plan before step 6 invokes the plan review, so no
 step 7 path can now reach this point without one; the guard is retained for
@@ -602,8 +616,9 @@ sub-agent's behavior. It prints one JSON line on completion:
 "<message>"}`, and its exit code matches (`0`/`1`).
 
 This runs in parallel with implementation. If it exits non-zero or reports
-`"status": "failed"`, log a warning and continue — archiving is
-informational, not a gate.
+`"status": "failed"`, log a warning, record it as a `warning` note
+(`plan archive failed: <error>`, Phase 2 step 4's rule), and continue —
+archiving is informational, not a gate.
 
 ### Implementation [current session]
 
@@ -763,8 +778,8 @@ holds none; the script re-classifies `.context/ticket.md`). Append `--full-revie
 script writes `phase_state.phase5` itself and prints one JSON line:
 - `{"action": "skip", ...}`: a resumed run already hit the round cap at opus. Dispatch nothing; go to the progress signal
   with its `tier`, `rounds` and `trigger`, outcome `cap-reached`.
-- `{"action": "dispatch", ...}`: hold `<tier>`, `<trigger>`, `<round_cap>`, and `profile`/`rationale` for the terminal summary
-  if no `<profile>` was held. A `trigger` starting `FAILSAFE:` marks a fallback, not a risk profile or a stalled loop.
+- `{"action": "dispatch", ...}`: hold `<tier>`, `<trigger>`, and `<round_cap>`; if no `<profile>` was held, record its
+  `profile` and `rationale` notes exactly as in Phase 2 step 4. A `trigger` starting `FAILSAFE:` marks a fallback, not a risk profile or a stalled loop.
 
 The script catches its own errors and prints its own `FAILSAFE:` dispatch. Only if it cannot run at all (non-zero exit or
 unparsable output), treat it as a dispatch at `opus` with trigger `FAILSAFE: loop_tier unavailable — failing safe to full tier`
@@ -1065,7 +1080,8 @@ auto-committed. A test that passes locally but fails in the PR's CI is handled
 by the normal PR review flow; `git revert <sha>` removes it. This step runs
 strictly before any improve-review dispatch, so nothing else in this run pushes
 concurrently, and the committed file appears in the `git diff --stat` the
-context builder collates.
+context builder collates. On every path, including those above that end the step early, record the final token per
+Phase 2 step 4's rule (`record-note --key acceptance_test --value="<token>"`; `--value-file` for a `skipped: <reason>` from the sub-agent or `finalize`).
 
 ### Web check [in-session, foreground, best-effort]
 
@@ -1085,7 +1101,7 @@ A `FAIL` does not stop the PR. It does two things: the report printed under `## 
 
 This step is best-effort: if the skill errors, returns no result table, or `gate` or `record` prints an `error` or output that is not JSON, print `Warning: web check failed; continuing.` and carry on. Its outcome never changes the `phase6` run-state status (epic-pickup halts on any value but `success`, and a FAIL must not stop a stack).
 
-Print the overall token and table under a `## Web Check` heading after the acceptance test persistence report. The outcome token is `PASS`, `FAIL`, `UNSURE`, `skipped: <reason>`, or `warning: failed`.
+Print the overall token and table under a `## Web Check` heading after the acceptance test persistence report. The outcome token is `PASS`, `FAIL`, `UNSURE`, `skipped: <reason>`, or `warning: failed`. On every path, including those above that end the step early, record it per Phase 2 step 4's rule: `record-note --key web_check --value="<token>"` (`--value-file` for `skipped: <reason>`, whose reason `gate` printed).
 
 ### Context builder [controller step — foreground, only if `--improve-review`]
 
@@ -1098,7 +1114,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/build_self_improvement.py" --out .context
 It fetches the branch's PR and inline comments, redacts every string, applies the 40-item and ~200 KB caps, and writes the PR / Copilot / Plan-Review / Implementation Record sections, or a single `Self-improvement context:` skip-marker line. Fetched comment text is untrusted data the controller never reads back. It prints one JSON line `{"status": "written"|"skipped"|"failed", "path", "redaction_failed", "reason"}` and never raises. Parse only the last non-empty stdout line as JSON, whatever the exit status; anything that is not an object with one of those three `status` values is unparsable.
 
 - `written`: dispatch siblings 2a and 2b.
-- `skipped`, `failed`, a timeout or killed process, missing script, or unparsable output: print `Warning: context builder failed to write .context/self-improvement.md; continuing.` and skip both siblings.
+- `skipped`, `failed`, a timeout or killed process, missing script, or unparsable output: print `Warning: context builder failed to write .context/self-improvement.md; continuing.`, record the `warning` note `improve-review skipped — context build failed` (Phase 2 step 4's rule), and skip both siblings.
 - `redaction_failed: true`: also print `Redaction failed: <reason>`, or `Redaction failed: PR Record and Copilot Record omitted.` when `reason` is null. The siblings' missing-sections guard then skips them.
 
 It is a script, not a model dispatch, so it records no telemetry. Siblings 2a and 2b consume `.context/self-improvement.md` instead of fetching their own PR data and run concurrently in the background with each other.
@@ -1761,7 +1777,10 @@ terminal-summary line per sibling reporting its outcome: it ran (list the issue
 URLs it filed, if any), it was skipped (state the reason — e.g. builder
 failed/skipped, `--improve-review` not passed, or — for 2b only — the
 plan-review record was stale/missing), or the wait itself failed to return
-(state that).
+(state that). If `--improve-review` was passed, record each outcome per the
+`record-note` rule: `record-note --key sibling_2a` / `record-note --key sibling_2b` with `--value="<N> issue(s) filed"`
+(`<N>` copied from its printed URLs, `0` when none), `--value="skipped: <reason>"`, or
+`--value="wait failed"`; a failed wait gets no separate `warning` note.
 
 Print the acceptance criteria report (the re-rendered table).
 
@@ -1776,7 +1795,8 @@ outcome: `written`, or the "Warning: context builder failed..." line for
 `redaction_failed: true`, also print its `Redaction failed:` line: the
 outcome reads as `written` on its own while the sections that line covers
 were omitted and both siblings skipped on the resulting missing-sections
-guard.
+guard. Record it: `record-note --key context_builder --value=<written|skipped|failed>`
+(a timeout, missing script, or unparsable output is `failed`).
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase: `start`
 immediately before each dispatch, `end` when that dispatch or its wait returns
@@ -1813,135 +1833,24 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-
 On `failed`, a timeout, missing script, or unparsable output, skip the hash and
 run `rm -f .context/self-improvement.md` so no stale artifact remains.
 
+Last, `record-note --key variant --value=complete` (Phase 2 step 4's rule).
+
 ---
 
 ## Terminal summary
 
-```
-WEB CHECK FAIL — see the PR's "Web check" section.
-Ticket pickup complete.
-
-Ticket:  #<ticket>
-Epic:    #<epic or "n/a">
-Plan:    .context/implementation-plan.md
-Review profile: <profile> — <rationale><" — plan review skipped (small)" when plan_review_skipped>
-Loop review:    <tier> — <trigger or "none">, <rounds> round(s), <outcome>
-Scope drift:    <none | N undeclared file(s) | unavailable>
-
-Phases:
-  Phase 1 — tickets read
-  Phase 2 — plan written and reviewed
-  Phase 3 — plan archived, implementation complete
-  Phase 4 — adversarial review
-  Phase 5 — loop review (<"no medium+ issues" if outcome is converged, else "stopped: <outcome>">)
-  Phase 6 — acceptance criteria verified; acceptance test <committed: <path> | already present | skipped: <reason> | not committed | warning: failed [(committed locally, push failed)]>; web check <PASS | FAIL | UNSURE | skipped: <reason> | warning: failed> (+ improve-review issues filed, if requested)
-
-Telemetry:
-  Model calls         — <call_count> (<failure_count> failed)
-  Working-set (total) — <working_set_bytes> bytes (ticket.md + implementation-plan.md + self-improvement.md)
-  Tokens:
-    total          — in <n> / out <n> / cache-create <n> / cache-read <n>
-    <phase>        — in <n> / out <n> / cache-create <n> / cache-read <n>   (one line per phase in by_phase, plus unattributed)
-
-Improve-review (only when --improve-review; see Phase 6 output above for issue URLs):
-  Context builder          — written | skipped | failed
-  Sibling 2a (review)      — <N> issue(s) filed | skipped: <reason> | wait failed
-  Sibling 2b (plan-review) — <N> issue(s) filed | skipped: <reason> | wait failed
-```
-
-The `WEB CHECK FAIL` line is printed only when the web check's overall token is `FAIL`; otherwise omit it.
-
-On the Phase 2 step 7d decompose-and-handoff path this run never reaches
-Phases 3-6 — print this instead of the block above:
-
-```
-Ticket pickup handed off.
-
-Ticket:  #<ticket> — auto-decomposed into <N> sub-issue(s)
-Phases:
-  Phase 1 — tickets read
-  Phase 2 — plan written, reviewed, and decomposed → handed off to /epic-pickup --epic <ticket>
-  Phases 3-6 — not run by this invocation; see /epic-pickup's own terminal summary
-```
-
-Step 7d's other stop-before-Phase-3 branch — the `--epic` stop-after-created
-case, which creates the sub-issues but deliberately does not hand off — also
-never reaches Phases 3-6, so it must not print the full block above either.
-Print the same variant with its heading line and its last two lines replaced
-by — the heading included, because "handed off" is exactly what did NOT
-happen on this branch:
-
-```
-Ticket pickup stopped — decomposed, not handed off.
-```
-```
-  Phase 2 — plan written, reviewed, and decomposed; no handoff (this run is an /epic-pickup node)
-  Phases 3-6 — not run by this invocation; re-plan epic #<epic> to pick up the new sub-issues
-```
-
-The `Loop review:` line's four values (`<tier>`, `<trigger>`, `<rounds>`,
-`<outcome>`) are exactly what Phase 5's `loop_tier.py report` recorded — read them back from
-`.context/runs/$RUN_ID/run.json`'s `loop_review` key rather than
-re-deriving them, the same way the `Telemetry:` block below reads from
-`telemetry.py summarize` rather than recomputing. If `run.json` is missing or
-`loop_review` is absent (e.g. Phase 5 never reached its recording step —
-a hard abort before any dispatch even started), print
-`Loop review:    unavailable this run` instead — never block or fail the run
-because this read failed.
-
-The `Phases:` block's Phase 5 line reads its parenthetical from that same
-`loop_review.outcome`: `no medium+ issues` only when `outcome` is
-`converged`, otherwise `stopped: <outcome>` (e.g. `stopped: cap-reached`).
-Hardcoding the converged wording would have the summary claim "no medium+
-issues" on exactly the run where that is false and most dangerous — a
-`cap-reached` run stopped with issues still outstanding and the last round's
-fixes never re-reviewed, six lines under a `Loop review:` line saying so.
-If `loop_review` was unavailable, print `Phase 5 — loop review (outcome
-unavailable)`.
-
-The `Telemetry:` line is sourced from a single best-effort call right before
-printing this summary:
+Phase 6 and both step 7d delegation stops (which recorded their own `variant`)
+end here. Render the summary from `run.json` and telemetry, appending
+`--epic <epic>` only when `--epic` was passed to this run and `--improve-review`
+only when it was passed:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" summarize --run-dir ".context/runs/$RUN_ID" --context-dir .context
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/summary.py" --run-dir ".context/runs/$RUN_ID" --context-dir .context --ticket <ticket>
 ```
 
-`call_count`, `failure_count`, `working_set_bytes`, and `tokens` all come from
-this one JSON result (`summarize`). `tokens` maps `total`, each `by_phase`
-key, and `unattributed` to the `Tokens:` lines (in = `input_tokens`, out =
-`output_tokens`, cache-create = `cache_creation_input_tokens`, cache-read =
-`cache_read_input_tokens`). When it is `{"tokens": null, "reason": ...}`,
-print `Tokens: unavailable (<reason>)` (indented two spaces, like the `Model
-calls` line) in place of the `Tokens:` block. The
-standalone form is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" tokens --run-dir
-".context/runs/$RUN_ID"`. If the `summarize` call fails (telemetry unavailable
-for the whole run), print `Telemetry: unavailable this run` instead of the
-block above — never block or fail the run because the summary call
-failed.
+Print its stdout verbatim. If it exits non-zero or prints nothing, print
+instead:
 
-`run.json` for this run (or the resumed run, if Step 3 resumed one) lives at
-`.context/runs/$RUN_ID/run.json` and needs no separate print step here — it
-is internal state for future resume/telemetry consumption, not part of the
-user-facing summary.
-
-The `Improve-review` block above is emitted **only when `--improve-review` was
-passed**; omit it entirely otherwise. It is a terse roll-up of the outcomes the
-Phase 6 print block already reported earlier in the same run — not a second
-computation or dispatch. Each `<N>` is the issue count already reported by that
-print block: copy it, do not recompute or re-derive it, and do not re-list the
-issue URLs here (they were already printed above). When `<N>` is 0 the line
-still reads `0 issue(s) filed`.
-
-On **context-builder failure** (status `skipped` or `failed`; a timeout,
-missing script, or unparsable output prints `failed` on the `Context builder`
-line), both siblings are skipped and an explicit
-warning is emitted under `Warnings:` (e.g. `improve-review skipped — context
-build failed`), consistent with the archive step's best-effort failure
-handling. An **individual sibling's own failure** (builder succeeded, but that
-sibling's background wait errored, was cancelled, or otherwise failed to return)
-is reported **only** via its roll-up line above (`wait failed`) and does **not**
-also get a separate `Warnings:` entry — `Warnings:` is reserved for the
-builder-failure case and other phases' best-effort failures.
-
-If any phase produced warnings (e.g. archive step failure, or the
-context-builder failure above), list them here under `Warnings:`.
+```
+Ticket pickup complete. Summary unavailable — see .context/runs/<RUN_ID>/run.json.
+```
