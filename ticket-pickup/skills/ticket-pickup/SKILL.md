@@ -1029,7 +1029,7 @@ delegated. For any outcome other than `committed`, no unverified
 `test_issue_<ticket>_acceptance.*` may remain on disk or in the index (step 1
 cleanup applies):
 
-**Controller steps 2-4 (finalize).** If the sub-agent reports a test file it wrote that passed both runs, write that path verbatim with the Write tool to `.context/runs/$RUN_ID/acceptance-reported-path.txt`; for any other report write nothing. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/acceptance_test_guard.py" finalize --run-dir ".context/runs/$RUN_ID" --ticket <ticket>`, appending `--reported-path-file .context/runs/$RUN_ID/acceptance-reported-path.txt` only when you wrote that file. `finalize` validates the path, removes any unverified test file (the step 1 cleanup), reverts stray changes, applies the denylist, and on `staged` leaves exactly that file staged. Act on its JSON in this order:
+**Controller steps 2-4 (finalize).** If the sub-agent reports a test file it wrote that passed both runs, write that path verbatim with the Write tool to `.context/runs/$RUN_ID/acceptance-reported-path.txt`; for any other report write nothing. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/acceptance_test_guard.py" finalize --run-dir ".context/runs/$RUN_ID" --ticket <ticket>`, appending `--reported-path-file .context/runs/$RUN_ID/acceptance-reported-path.txt` only when you wrote that file. `finalize` validates the path and removes any unverified test file (the step 1 cleanup); only for a valid path does it also revert stray changes and apply the denylist, and on `staged` it leaves exactly that file staged. Act on its JSON in this order:
 
 1. If `changed_hash` is non-null, print `<changed_hash> hash changed — review manually`.
 2. Pick the token by `status`, matching `reason` by its prefix:
