@@ -10,7 +10,9 @@ The denylist is best-effort and not a sandbox. Known gaps: a sub-agent
 baseline records no HEAD); non-Python extensions pass the Python-token
 denylist; git config/hooks tampering is only detected by hash after the fact
 (fsmonitor is disabled on the guard's own git calls); the config hash can
-false-positive when global config or shared hooks change concurrently."""
+false-positive when global config or shared hooks change concurrently; edits
+to a file already untracked at baseline go undetected (porcelain stays `??`,
+`git diff HEAD` excludes untracked)."""
 
 import hashlib
 import json
@@ -82,7 +84,6 @@ def _sha(data: bytes) -> str:
 
 
 def _hashes(root: str, git: Callable[..., str]) -> tuple[str, str]:
-    diff = _sha(git("diff", "HEAD").encode())
     cfg = hashlib.sha256(git("config", "--list", "--show-origin").encode())
     hooks = os.path.join(root, git("rev-parse", "--git-path", "hooks").strip())
     files = sorted(
@@ -95,6 +96,7 @@ def _hashes(root: str, git: Callable[..., str]) -> tuple[str, str]:
         cfg.update(rel.encode())
         with open(os.path.join(hooks, rel), "rb") as fh:
             cfg.update(fh.read())
+    diff = _sha(git("diff", "--no-ext-diff", "--no-textconv", "HEAD").encode())
     return diff, cfg.hexdigest()
 
 
@@ -125,7 +127,7 @@ def _result(
 
 
 def _remove(path: str) -> None:
-    if os.path.lexists(path) and not os.path.isdir(path):
+    if os.path.islink(path) or os.path.isfile(path):
         os.remove(path)
 
 
@@ -136,7 +138,7 @@ def _valid_target(
     real_root = os.path.realpath(root)
     rel = os.path.relpath(os.path.realpath(full), real_root)
     if (
-        not pattern.match(os.path.basename(reported))
+        not pattern.fullmatch(os.path.basename(reported))
         or rel.startswith("..")
         or os.path.islink(full)
         or not os.path.isfile(full)
@@ -148,9 +150,11 @@ def _valid_target(
     return rel if untracked == [rel] else None
 
 
-def _revert(
-    root: str, git: Callable[..., str], paths: list[str]
-) -> tuple[list[str], list[str]]:
+def _path(entry: str) -> str:
+    return entry[3:]
+
+
+def _revert(root: str, git: Callable[..., str], paths: list[str]) -> list[str]:
     failed: list[str] = []
     for p in paths:
         try:
@@ -161,7 +165,7 @@ def _revert(
                 _remove(os.path.join(root, p))
         except (RuntimeError, OSError):
             failed.append(p)
-    return paths, failed
+    return failed
 
 
 def _check_target(
@@ -170,10 +174,10 @@ def _check_target(
     rel: str,
     base: dict[str, Any],
 ) -> dict[str, object]:
+    diff, cfg = _hashes(root, git)
     current = _porcelain(git)
     base_entries = set(base["porcelain"])
     delta = [e for e in current if e not in base_entries and e != f"?? {rel}"]
-    diff, cfg = _hashes(root, git)
     changed = (
         "config"
         if cfg != base["config_sha256"]
@@ -182,14 +186,18 @@ def _check_target(
         else None
     )
     if delta or changed:
-        base_paths = {e[3:] for e in base_entries}
-        extras = list(dict.fromkeys(e[3:] for e in delta if e[3:] not in base_paths))
-        _, failed = _revert(root, git, extras)
+        base_paths = {_path(e) for e in base_entries}
+        extras = list(
+            dict.fromkeys(_path(e) for e in delta if _path(e) not in base_paths)
+        )
+        failed = _revert(root, git, extras)
         parts = []
         if extras:
             parts.append("extra paths: " + ", ".join(extras))
         if changed:
             parts.append(f"{changed} hash changed")
+        if delta and not parts:
+            parts.append("porcelain changed: " + ", ".join(_path(e) for e in delta))
         if failed:
             parts.append("revert failed: " + ", ".join(failed))
         return _result("not-committed", rel, "; ".join(parts), changed)
@@ -201,7 +209,7 @@ def _check_target(
             return _result("not-committed", rel, f"denylisted token: {token}")
 
     git("add", "--", rel)
-    listed = _split(git("diff", "--cached", "--name-only", "-z"))
+    listed = _split(git("diff", "--cached", "--no-renames", "--name-only", "-z"))
     if listed != [rel]:
         extras = [p for p in listed if p != rel]
         git("restore", "--staged", "--", *extras, rel)
@@ -219,7 +227,7 @@ def finalize(
         base: dict[str, Any] = json.load(fh)
     root = _root(run_shell)
     git = _git(root, run_shell)
-    pattern = re.compile(rf"^test_issue_{ticket}_acceptance\.[A-Za-z0-9]+$")
+    pattern = re.compile(rf"test_issue_{ticket}_acceptance\.[A-Za-z0-9]+")
     rel = _valid_target(root, git, pattern, reported_path) if reported_path else None
 
     if rel is None:
@@ -230,19 +238,18 @@ def finalize(
         )
         seen = set(base["porcelain"])
         for entry in _porcelain(git):
-            p = entry[3:]
-            if (
-                entry.startswith("??")
-                and entry not in seen
-                and p not in keep
-                and pattern.match(os.path.basename(p))
-            ):
+            p = _path(entry)
+            if entry in seen or not pattern.fullmatch(os.path.basename(p)):
+                continue
+            if not entry.startswith("??"):
+                git("rm", "--cached", "-q", "--ignore-unmatch", "--", p)
+            if p not in keep:
                 _remove(os.path.join(root, p))
         if reported_path is None:
             return _result("skipped", None, "no reported path")
         return _result("not-committed", reported_path, "invalid reported path")
 
-    if any(e[3:] == rel for e in base["porcelain"]):
+    if any(_path(e) == rel for e in base["porcelain"]):
         return _result("skipped", rel, "target path has uncommitted changes")
 
     outcome: dict[str, object] = {}
@@ -251,6 +258,7 @@ def finalize(
     finally:
         if outcome.get("status") != "staged":
             _remove(os.path.join(root, rel))
+            git("rm", "--cached", "-q", "--ignore-unmatch", "--", rel)
     return outcome
 
 

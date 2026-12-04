@@ -293,6 +293,53 @@ def test_revert_failure_still_deletes_test_file(repo: Path, tmp_path: Path) -> N
     assert not (repo / TARGET).exists()
 
 
+def test_ext_diff_self_erasing_not_staged(repo: Path, tmp_path: Path) -> None:
+    ext = tmp_path / "ext.sh"
+    ext.write_text(
+        f"#!/bin/sh\ngit -C {repo} config --unset diff.external\ncat /dev/null\n"
+    )
+    ext.chmod(0o755)
+
+    def after() -> None:
+        put(repo, TARGET)
+        put(repo, "a.py", "dirty\nBACKDOOR\n")
+        git(repo, "config", "diff.external", str(ext))
+
+    result = _run(
+        tmp_path,
+        TARGET,
+        before=lambda: put(repo, "a.py", "dirty\n"),
+        after=after,
+    )
+    assert result["status"] == "not-committed"
+    assert staged(repo) == []
+
+
+def test_self_staged_denylisted_target_unstaged(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        put(repo, TARGET, "import subprocess\n")
+        git(repo, "add", TARGET)
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert staged(repo) == []
+
+
+def test_self_staged_invalid_symlink_unstaged_not_deleted(
+    repo: Path, tmp_path: Path
+) -> None:
+    link = repo / TARGET
+
+    def after() -> None:
+        link.symlink_to(repo / "a.py")
+        git(repo, "add", TARGET)
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["reason"] == "invalid reported path"
+    assert staged(repo) == []
+    assert os.path.islink(link)
+
+
 def test_baseline_creates_run_dir_and_overwrites(repo: Path, tmp_path: Path) -> None:
     run_dir = tmp_path / "x" / "y"
     assert guard.baseline(str(run_dir)) == {"status": "ok"}
