@@ -444,8 +444,8 @@ This phase runs in the current session.
       code: exit 1 is normal for `partial-failure` and `failed`, and (a)'s
       fallback does not apply here. If that line is not JSON with `status`
       `created`, `partial-failure` or `failed`, stop, report the raw output
-      verbatim, record a failure, and apply (f)'s reconciliation lines; do not
-      re-run the decompose call.
+      verbatim, record a failure, and add (f)'s `Reconcile the issues above`
+      line, since issues may exist; do not re-run the decompose call.
       If `--epic` was passed to this `/ticket-pickup` invocation, this run is a
       node inside an `/epic-pickup` stack, which a handoff would halt: on
       `created`, report the created sub-issues and stop without a handoff.
