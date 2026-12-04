@@ -294,23 +294,23 @@ def test_revert_failure_still_deletes_test_file(repo: Path, tmp_path: Path) -> N
 
 
 def test_ext_diff_self_erasing_not_staged(repo: Path, tmp_path: Path) -> None:
+    saved = tmp_path / "baseline.diff"
     ext = tmp_path / "ext.sh"
     ext.write_text(
-        f"#!/bin/sh\ngit -C {repo} config --unset diff.external\ncat /dev/null\n"
+        f"#!/bin/sh\ngit -C {repo} config --unset diff.external\ncat {saved}\n"
     )
     ext.chmod(0o755)
+
+    def before() -> None:
+        put(repo, "a.py", "dirty\n")
+        saved.write_text(git(repo, "diff", "HEAD"))
 
     def after() -> None:
         put(repo, TARGET)
         put(repo, "a.py", "dirty\nBACKDOOR\n")
         git(repo, "config", "diff.external", str(ext))
 
-    result = _run(
-        tmp_path,
-        TARGET,
-        before=lambda: put(repo, "a.py", "dirty\n"),
-        after=after,
-    )
+    result = _run(tmp_path, TARGET, before=before, after=after)
     assert result["status"] == "not-committed"
     assert staged(repo) == []
 
