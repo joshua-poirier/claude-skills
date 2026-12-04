@@ -318,7 +318,7 @@ This phase runs in the current session.
    Review profile: <profile> — <rationale>
    ```
 
-   Record both for the terminal summary: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-note --run-dir ".context/runs/$RUN_ID" --key profile --value="<profile>"`,
+   Record both for the terminal summary: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-note --run-dir ".context/runs/$RUN_ID" --key profile --value="<profile>"` (only when `<profile>` is one of the four names above; otherwise pass it with `--value-file`),
    then, per the rule below, the same call with `--key rationale --value-file .context/runs/$RUN_ID/note-rationale.txt`.
 
    **`record-note` rule.** Later steps write this call as `record-note --key
@@ -460,10 +460,10 @@ This phase runs in the current session.
       If `--epic` was passed to this `/ticket-pickup` invocation, this run is a
       node inside an `/epic-pickup` stack, which a handoff would halt: on
       `created`, report the created sub-issues, `record-note --key variant
-      --value=decomposed-no-handoff` and `record-note --key sub_issue_count --value=<N>`
+      --value=decomposed-no-handoff` and `record-note --key sub_issue_count --value="<N>"` (digits only)
       (`<N>` = sub-issues created), and stop without a handoff.
       Without `--epic`, on `created`, `record-note --key variant --value=handed-off`
-      and `record-note --key sub_issue_count --value=<N>`, run the Terminal summary now (this run's `RUN_ID`), then print each
+      and `record-note --key sub_issue_count --value="<N>"` (digits only), run the Terminal summary now (this run's `RUN_ID`), then print each
       created sub-issue's URL and:
       ```
       Ticket #<ticket> auto-decomposed into <N> sub-issue(s): <issue URLs, comma-separated>.
@@ -1779,7 +1779,7 @@ failed/skipped, `--improve-review` not passed, or — for 2b only — the
 plan-review record was stale/missing), or the wait itself failed to return
 (state that). If `--improve-review` was passed, record each outcome per the
 `record-note` rule: `record-note --key sibling_2a` / `record-note --key sibling_2b` with `--value="<N> issue(s) filed"`
-(`<N>` copied from its printed URLs, `0` when none), `--value="skipped: <reason>"` (`--value-file` when the reason came from the sibling's report), or
+(`<N>` copied from its printed URLs, `0` when none), `--value="skipped: <reason>"` (`--value-file` for any reason other than builder failed/skipped, `--improve-review` not passed, or plan-review record stale/missing), or
 `--value="wait failed"`; a failed wait gets no separate `warning` note.
 
 Print the acceptance criteria report (the re-rendered table).
@@ -1795,7 +1795,7 @@ outcome: `written`, or the "Warning: context builder failed..." line for
 `redaction_failed: true`, also print its `Redaction failed:` line: the
 outcome reads as `written` on its own while the sections that line covers
 were omitted and both siblings skipped on the resulting missing-sections
-guard. Record it: `record-note --key context_builder --value=<written|skipped|failed>`
+guard. Record it: `record-note --key context_builder --value="<written|skipped|failed>"`
 (a timeout, missing script, or unparsable output is `failed`).
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase: `start`
@@ -1848,8 +1848,8 @@ only when it was passed:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/summary.py" --run-dir ".context/runs/$RUN_ID" --context-dir .context --ticket <ticket>
 ```
 
-Print its stdout verbatim. If it exits non-zero or prints nothing, print
-instead:
+Print its stdout verbatim. If it exits non-zero, prints nothing, or prints
+`Terminal summary unavailable this run`, print instead:
 
 ```
 Ticket pickup complete. Summary unavailable — see .context/runs/<RUN_ID>/run.json.
