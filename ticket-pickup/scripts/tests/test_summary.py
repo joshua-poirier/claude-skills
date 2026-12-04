@@ -286,7 +286,9 @@ def test_epic_fallback_order(
 
 
 def test_control_chars_stripped() -> None:
-    record = _record(notes={**_NOTES, "rationale": "\x1b[31mred\nline\u202e\u200b"})
+    record = _record(
+        notes={**_NOTES, "rationale": "\x1b[31mred\nline\u202e\u200b\u2028\u2029"}
+    )
     out = render(record, _SUMMARY, 7, 3, False)
     assert "\x1b" not in out
     assert "Review profile: code — [31mredline\n" in out
@@ -314,3 +316,8 @@ def test_bad_args_exit_zero(
 ) -> None:
     assert main(argv) == 0
     assert capsys.readouterr().out == "Terminal summary unavailable this run\n"
+
+
+def test_bool_count_is_unavailable() -> None:
+    out = render(_record(), {**_SUMMARY, "call_count": True}, 7, 3, False)
+    assert "  Model calls         — unavailable (" in out

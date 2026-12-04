@@ -208,6 +208,9 @@ NOTE_KEYS = frozenset(
 _VALID_VARIANTS = {"complete", "handed-off", "decomposed-no-handoff"}
 
 
+_NOTE_MAX_CHARS = 500
+
+
 def record_note(run_dir: str, key: str, value: str) -> dict[str, Any]:
     """Store a short string under run.json's `notes`; `warning` appends, every
     other key overwrites. Never touches phase_state."""
@@ -217,6 +220,7 @@ def record_note(run_dir: str, key: str, value: str) -> dict[str, Any]:
         raise ValueError(
             f"variant must be one of {sorted(_VALID_VARIANTS)}, got {value!r}"
         )
+    value = value[:_NOTE_MAX_CHARS]
     record = _read_run(run_dir)
     notes = record.setdefault("notes", {})
     if key == "warning":

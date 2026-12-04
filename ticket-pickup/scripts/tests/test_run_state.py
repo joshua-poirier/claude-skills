@@ -917,3 +917,10 @@ def test_record_note_leading_dash_value(tmp_path: pathlib.Path) -> None:
         main(["record-note", "--run-dir", d, "--key", "rationale", "--value=-x"]) == 0
     )
     assert _notes(d)["rationale"] == "-x"
+
+
+def test_record_note_caps_long_values(tmp_path):
+    d = str(tmp_path / "run")
+    init_run(d, "ticket-pickup", 1, None, _BASE_SHA)
+    record = record_note(d, "rationale", "x" * 2000)
+    assert len(record["notes"]["rationale"]) == 500

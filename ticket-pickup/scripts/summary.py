@@ -25,11 +25,16 @@ def _dict(value: Any) -> dict[str, Any]:
     return cast(dict[str, Any], value) if isinstance(value, dict) else {}
 
 
+_HIDDEN_CATEGORIES = {"Cf", "Zl", "Zp"}
+
+
 def _text(value: Any) -> str:
     if not isinstance(value, str):
         return _UNAVAILABLE
     return "".join(
-        c for c in _CONTROL_CHARS.sub("", value) if unicodedata.category(c) != "Cf"
+        c
+        for c in _CONTROL_CHARS.sub("", value)
+        if unicodedata.category(c) not in _HIDDEN_CATEGORIES
     )
 
 
