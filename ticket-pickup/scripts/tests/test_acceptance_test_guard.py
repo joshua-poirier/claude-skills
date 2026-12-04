@@ -541,6 +541,24 @@ def test_sub_agent_commit_reported_without_path(repo: Path, tmp_path: Path) -> N
     assert result["reason"] == "no reported path; HEAD moved since baseline"
 
 
+def test_sweep_unstages_intent_to_add(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        put(repo, TARGET)
+        git(repo, "add", "-N", TARGET)
+
+    result = _run(tmp_path, None, after=after)
+    assert result["status"] == "skipped"
+    assert not (repo / TARGET).exists()
+    assert git(repo, "ls-files", "--", TARGET) == ""
+
+
+def test_sweep_unstages_renamed_target(repo: Path, tmp_path: Path) -> None:
+    result = _run(tmp_path, None, after=lambda: git(repo, "mv", "a.py", TARGET))
+    assert result["status"] == "skipped"
+    assert not (repo / TARGET).exists()
+    assert git(repo, "ls-files", "--", TARGET) == ""
+
+
 def test_staged_rename_reverted(repo: Path, tmp_path: Path) -> None:
     def after() -> None:
         put(repo, TARGET)

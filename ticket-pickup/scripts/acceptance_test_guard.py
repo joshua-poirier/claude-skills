@@ -276,12 +276,11 @@ def finalize(
             p = _path(entry)
             if (
                 p in seen
-                or entry[0] not in "?A"
                 or not pattern.fullmatch(os.path.basename(p))
+                or git("ls-tree", "HEAD", "--", p).strip()
             ):
                 continue
-            if entry[0] == "A":
-                git("rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", p)
+            git("rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", p)
             if p not in keep:
                 _remove(os.path.join(root, p))
         if reported_path is None:
