@@ -151,6 +151,7 @@ def splice_section(body: str, section: str) -> str:
     kept: list[str] = []
     skipping = False
     fence = ""
+    fence_kept = False
     for line in re.split(r"(?<=\n)", body):
         text = line.rstrip("\r\n")
         m = re.match(r" {0,3}(`{3,}|~{3,})(.*)", text)
@@ -163,10 +164,10 @@ def splice_section(body: str, section: str) -> str:
             ):
                 fence = ""
         elif m and not (m[1][0] == "`" and "`" in m[2]):
-            fence = m[1]
+            fence, fence_kept = m[1], not skipping
         elif text == _HEADING:
             skipping = True
-        elif re.match(r" {0,3}##? ", text):
+        elif re.match(r" {0,3}##?(?:[ \t]|$)", text):
             skipping = False
         if not skipping:
             kept.append(line)
@@ -174,6 +175,9 @@ def splice_section(body: str, section: str) -> str:
     if not rest:
         return section
     eol = "\r\n" if "\r\n" in rest else "\n"
+    # Close the human's unclosed fence, or the next run reads our heading as code.
+    if fence and fence_kept:
+        rest += ("" if rest.endswith("\n") else eol) + fence + eol
     section = section.replace("\r\n", "\n").replace("\n", eol)
     if rest.endswith(eol * 2):
         gap = ""

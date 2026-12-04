@@ -347,6 +347,24 @@ def test_splice_idempotent():
         assert splice_section(once, section) == once
 
 
+@pytest.mark.parametrize(
+    "body", ["Log:\n```\nTraceback\n  File x\n", "x\n\n## Web check\n```\nold\n"]
+)
+def test_splice_unclosed_fence_not_duplicated(body):
+    section = "## Web check\n\nOverall: PASS\n"
+    once = splice_section(body, section)
+    assert once.count("## Web check") == 1
+    assert splice_section(once, section) == once
+
+
+@pytest.mark.parametrize("heading", ["##\tOther", "##"])
+def test_splice_tab_or_bare_heading_ends_section(heading):
+    out = splice_section(
+        f"a\n## Web check\nold\n{heading}\nkeep\n", "## Web check\nnew\n"
+    )
+    assert out == f"a\n{heading}\nkeep\n\n## Web check\nnew\n"
+
+
 def test_splice_level_one_heading_ends_section():
     body = "## Web check\nold\n# Footer\ntext\n"
     out = splice_section(body, "## Web check\nnew\n")
