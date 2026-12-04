@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 EPIC = REPO_ROOT / "epic-pickup" / "skills" / "epic-pickup" / "SKILL.md"
 SCRIPT = REPO_ROOT / "ticket-pickup" / "scripts" / "web_check.py"
+SUMMARY = REPO_ROOT / "ticket-pickup" / "scripts" / "summary.py"
 
 _HEADING = "### Web check"
 
@@ -92,10 +93,11 @@ def test_run_continues_after_skill_returns():
 
 
 def test_fail_leads_terminal_summary_and_criterion_not_met():
-    text = _text(SKILL)
-    summary = text[text.index("## Terminal summary") :]
-    assert summary.index("WEB CHECK FAIL") < summary.index("Ticket pickup complete.")
-    assert "`Met`" in _block()
+    source = _text(SUMMARY)
+    assert source.index("WEB CHECK FAIL") < source.index("Ticket pickup complete.")
+    block = _block()
+    assert "record-note" in block and "--key web_check" in block
+    assert "`Met`" in block
 
 
 def test_epic_pickup_runs_one_stack_tip_check():

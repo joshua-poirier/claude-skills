@@ -13,6 +13,7 @@ import re
 import build_self_improvement as bsi
 import recurrence
 import redact_secrets
+import run_state
 from classify_profile import PROFILES
 
 SKILL_MD = (
@@ -21,6 +22,7 @@ SKILL_MD = (
     / "ticket-pickup"
     / "SKILL.md"
 ).read_text()
+SUMMARY_PY = (pathlib.Path(__file__).parent.parent / "summary.py").read_text()
 
 
 def test_default_profile_does_not_fan_out_to_all_reviewers() -> None:
@@ -200,8 +202,8 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
 
 
 def test_skill_md_documents_tokens_block_and_timestamps() -> None:
-    assert "  Tokens:\n" in SKILL_MD
-    assert "Tokens: unavailable (<reason>)" in SKILL_MD
+    assert '"  Tokens:"' in SUMMARY_PY
+    assert '"  Tokens: unavailable (' in SUMMARY_PY
     assert 'telemetry.py" start --run-dir' in SKILL_MD
     assert 'telemetry.py" end --run-dir' in SKILL_MD
 
@@ -215,11 +217,11 @@ def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
         "scope_drift.py",
         "Scope drift: none",
         "Scope drift: <N> undeclared file(s): <list>",
-        "Scope drift:    <none | N undeclared file(s) | unavailable>",
         "Warning: scope drift check failed; continuing.",
         "Files changed outside the plan:",
     ):
         assert needle in SKILL_MD, needle
+    assert "Scope drift:    " in SUMMARY_PY
     archive = SKILL_MD.index("--phase phase3archive")
     heading = SKILL_MD.index("### Scope drift check")
     assert archive < heading < SKILL_MD.index("## Phase 4 —")
@@ -228,6 +230,20 @@ def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
         in SKILL_MD[heading : SKILL_MD.index("## Phase 4 —")]
     )
     assert '"status": "warning"' in SKILL_MD
+
+
+def test_terminal_summary_delegates_to_summary_py() -> None:
+    start = SKILL_MD.index("## Terminal summary")
+    end = SKILL_MD.find("\n## ", start + 1)
+    section = SKILL_MD[start : end if end != -1 else len(SKILL_MD)]
+    assert len(section.splitlines()) <= 25
+    assert "summary.py" in section
+    assert "Summary unavailable — see .context/runs/" in section
+    assert SKILL_MD.count("record-note") >= 8
+    assert "Working-set (total)" not in SKILL_MD
+    keys = set(re.findall(r"--key (\w+)", SKILL_MD))
+    assert keys <= run_state.NOTE_KEYS, keys - run_state.NOTE_KEYS
+    assert keys == run_state.NOTE_KEYS, run_state.NOTE_KEYS - keys
 
 
 def test_phase2_structure_lint_precedes_ponytail_pass() -> None:

@@ -41,13 +41,6 @@ def _block() -> str:
     return text[start:end]
 
 
-def _terminal_phase6_line() -> str:
-    text = _full_text()
-    assert "## Terminal summary" in text
-    summary = text[text.index("## Terminal summary") :]
-    return next(ln for ln in summary.splitlines() if "Phase 6 —" in ln)
-
-
 def test_heading_between_criteria_check_and_context_builder():
     text = _full_text()
     assert text.count(_HEADING) == 1
@@ -119,8 +112,9 @@ def test_telemetry_purpose_listed():
     assert "--purpose acceptance-tests --model sonnet" in _full_text()
 
 
-def test_terminal_summary_phase6_line_has_every_outcome_token():
-    line = _terminal_phase6_line()
+def test_outcome_tokens_recorded_and_summary_delegated():
+    """The rendered Phase 6 line is covered by scripts/tests/test_summary.py."""
+    block = _block()
     for token in (
         "committed",
         "already present",
@@ -128,4 +122,7 @@ def test_terminal_summary_phase6_line_has_every_outcome_token():
         "not committed",
         "warning: failed",
     ):
-        assert token in line, token
+        assert token in block, token
+    assert "--key acceptance_test" in block
+    text = _full_text()
+    assert "summary.py" in text[text.index("## Terminal summary") :]
