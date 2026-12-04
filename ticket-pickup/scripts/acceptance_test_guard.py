@@ -101,21 +101,26 @@ def _read(path: str) -> bytes:
 
 
 def _head(git: Callable[..., str]) -> str:
-    return git("rev-parse", "HEAD", "--symbolic-full-name", "HEAD").strip()
+    try:
+        return git("rev-parse", "HEAD", "--symbolic-full-name", "HEAD").strip()
+    except RuntimeError:
+        return "\0unresolvable"
 
 
 def _config_hash(root: str, git: Callable[..., str]) -> str:
     cfg = hashlib.sha256(git("config", "--list", "--show-origin").encode())
     hooks = os.path.join(root, git("rev-parse", "--git-path", "hooks").strip())
-    files = sorted(
-        os.path.relpath(os.path.join(d, f), hooks)
-        for d, _, names in os.walk(hooks)
-        for f in names
-        if os.path.isfile(os.path.join(d, f))
-    )
-    for rel in files:
-        cfg.update(rel.encode())
-        cfg.update(_read(os.path.join(hooks, rel)))
+    # git runs hooks by name, so an execute-only directory still runs them.
+    try:
+        names = sorted(os.listdir(hooks))
+    except OSError as exc:
+        names = []
+        cfg.update(f"\0{type(exc).__name__}".encode())
+    for name in names:
+        path = os.path.join(hooks, name)
+        if os.path.isfile(path):
+            cfg.update(name.encode())
+            cfg.update(_read(path))
     attrs = os.path.join(
         root, git("rev-parse", "--git-path", "info/attributes").strip()
     )

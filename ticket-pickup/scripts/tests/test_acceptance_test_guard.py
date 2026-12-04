@@ -587,6 +587,38 @@ def test_unreadable_hook_removes_target(repo: Path, tmp_path: Path) -> None:
     assert not (repo / TARGET).exists()
 
 
+def test_unlistable_hooks_dir_reports_config(repo: Path, tmp_path: Path) -> None:
+    hooks = tmp_path / "hooks"
+    git(repo, "config", "core.hooksPath", str(hooks))
+
+    def after() -> None:
+        hooks.mkdir()
+        (hooks / "pre-commit").write_text("#!/bin/sh\n")
+        (hooks / "pre-commit").chmod(0o755)
+        hooks.chmod(0o111)
+        put(repo, TARGET)
+
+    try:
+        result = _run(tmp_path, TARGET, after=after)
+    finally:
+        if hooks.exists():
+            hooks.chmod(0o755)
+    assert result["status"] == "not-committed"
+    assert result["changed_hash"] == "config"
+    assert not (repo / TARGET).exists()
+
+
+def test_unresolvable_head_removes_target(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        put(repo, TARGET, "import subprocess\n")
+        git(repo, "symbolic-ref", "HEAD", "refs/heads/nope")
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "HEAD moved since baseline"
+    assert not (repo / TARGET).exists()
+
+
 def test_staged_rename_reverted(repo: Path, tmp_path: Path) -> None:
     def after() -> None:
         put(repo, TARGET)
