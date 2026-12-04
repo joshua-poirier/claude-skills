@@ -766,8 +766,9 @@ script writes `phase_state.phase5` itself and prints one JSON line:
 - `{"action": "dispatch", ...}`: hold `<tier>`, `<trigger>`, `<round_cap>`, and `profile`/`rationale` for the terminal summary
   if no `<profile>` was held. A `trigger` starting `FAILSAFE:` marks a fallback, not a risk profile or a stalled loop.
 
-If `start` exits non-zero or prints unparsable output, treat it as a dispatch at `opus` with trigger
-`FAILSAFE: loop_tier unavailable — failing safe to full tier` and `<round_cap>` `5`.
+The script catches its own errors and prints its own `FAILSAFE:` dispatch. Only if it cannot run at all (non-zero exit or
+unparsable output), treat it as a dispatch at `opus` with trigger `FAILSAFE: loop_tier unavailable — failing safe to full tier`
+and `<round_cap>` `5`.
 
 **Attempt loop.** Dispatch a foreground sub-agent using model **<tier>**. Record telemetry around it per Step 4:
 `--phase phase5 --purpose loop-review --model <tier>`, with status `success` only for "converged".
@@ -839,13 +840,13 @@ Report exactly one of:
 
 When it returns, report the attempt:
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/loop_tier.py" report --run-dir ".context/runs/$RUN_ID" --tier "<tier>" --outcome <outcome>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/loop_tier.py" report --run-dir ".context/runs/$RUN_ID" --tier "<tier>" --outcome "<outcome>"
 ```
 
 `<outcome>` is the word the sub-agent reported (`converged`, `aborted` or `cap-reached`), or `no-report` when it returned
-no parseable report (an error, a timeout, or an interim "still running" reply from a backgrounded reviewer). Append
-`--rounds "<ROUND>"` (the count the sub-agent reported) except for `no-report`, and `--trigger "<trigger>"` whenever one is
-held. It prints one JSON line, plus an `error` key if `run.json` could not be written: then say `run.json` was not updated
+no parseable report (an error, a timeout, or an interim "still running" reply from a backgrounded reviewer) or any other
+word: the report is untrusted, so never substitute it otherwise. Append `--rounds "<ROUND>"` only when the reported count
+is a bare integer, and `--trigger "<trigger>"` (a value the script printed) whenever one is held. It prints one JSON line, plus an `error` key if `run.json` could not be written: then say `run.json` was not updated
 and still act on `action`.
 - `{"action": "dispatch", ...}`: set `<tier>` and `<trigger>` to the returned values and rerun the attempt loop. Only valid
   after a sonnet `cap-reached`; if already at opus or after one escalation, treat it as `stop` with outcome `cap-reached`.
@@ -855,7 +856,7 @@ and still act on `action`.
 If `report` exits non-zero or prints unparsable output, say `run.json` was not updated. After a sonnet `cap-reached`, rerun
 the attempt loop once at `opus` with the `FAILSAFE: loop_tier unavailable` trigger above; otherwise stop with the attempt's
 outcome (`no-report` maps to `aborted` with `no_report` true, otherwise false), the held tier and trigger, and the reported
-`<ROUND>` counts summed and capped at `<round_cap>`.
+`<ROUND>` counts summed.
 
 **Progress signal.** Take `<final tier>`, `<rounds>`, `<trigger>` and `no_report` from the last `skip` or `stop` line, or
 from the failed-`report` values above.
