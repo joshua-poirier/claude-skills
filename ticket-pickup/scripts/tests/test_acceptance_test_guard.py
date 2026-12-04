@@ -452,6 +452,33 @@ def test_planted_clean_filter_not_executed(repo: Path, tmp_path: Path) -> None:
     assert not (repo / TARGET).exists()
 
 
+def test_submodule_planted_filter_not_executed(repo: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "marker"
+    sub = repo / "sub"
+
+    def after() -> None:
+        put(repo, TARGET)
+        sub.mkdir()
+        git(sub, "init", "-q")
+        git(sub, "config", "user.name", "t")
+        git(sub, "config", "user.email", "t@example.com")
+        git(sub, "config", "commit.gpgsign", "false")
+        (sub / "f").write_text("orig\n")
+        git(sub, "add", "f")
+        git(sub, "commit", "-q", "-m", "init")
+        git(sub, "config", "filter.x.clean", f"touch {marker}; cat")
+        (sub / ".git" / "info").mkdir(exist_ok=True)
+        (sub / ".git" / "info" / "attributes").write_text("* filter=x\n")
+        (sub / "f").write_text("orix\n")
+        git(repo, "add", "sub")
+        marker.unlink(missing_ok=True)
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert not marker.exists()
+    assert staged(repo) == []
+
+
 def test_sweep_leaves_tracked_matching_file_alone(repo: Path, tmp_path: Path) -> None:
     tracked = "tests/test_issue_567_acceptance.md"
     put(repo, tracked, "orig\n")

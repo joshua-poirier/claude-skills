@@ -68,7 +68,13 @@ def _root(run_shell: _Shell) -> str:
 
 
 def _porcelain(git: Callable[..., str]) -> list[str]:
-    fields = git("status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0")
+    fields = git(
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+    ).split("\0")
     entries: list[str] = []
     i = 0
     while i < len(fields):
@@ -110,7 +116,15 @@ def _config_hash(root: str, git: Callable[..., str]) -> str:
 
 
 def _diff_hash(git: Callable[..., str]) -> str:
-    return _sha(git("diff", "--no-ext-diff", "--no-textconv", "HEAD").encode())
+    return _sha(
+        git(
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+            "HEAD",
+        ).encode()
+    )
 
 
 def _split(out: str) -> list[str]:
@@ -175,7 +189,7 @@ def _revert(root: str, git: Callable[..., str], paths: list[str]) -> list[str]:
             if git("ls-tree", "HEAD", "--", p).strip():
                 git("restore", "--source=HEAD", "--staged", "--worktree", "--", p)
             else:
-                git("rm", "--cached", "-q", "--ignore-unmatch", "--", p)
+                git("rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", p)
                 _remove(os.path.join(root, p))
         except (RuntimeError, OSError):
             failed.append(p)
@@ -257,7 +271,7 @@ def finalize(
             ):
                 continue
             if entry[0] == "A":
-                git("rm", "--cached", "-q", "--ignore-unmatch", "--", p)
+                git("rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", p)
             if p not in keep:
                 _remove(os.path.join(root, p))
         if reported_path is None:
@@ -282,7 +296,7 @@ def finalize(
     finally:
         if outcome.get("status") != "staged":
             _remove(os.path.join(root, rel))
-            git("rm", "--cached", "-q", "--ignore-unmatch", "--", rel)
+            git("rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", rel)
     return outcome
 
 
