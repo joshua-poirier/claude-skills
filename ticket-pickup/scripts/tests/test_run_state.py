@@ -13,6 +13,7 @@ from run_state import (
     record_acceptance,
     record_artifact_hash,
     record_loop_decision,
+    record_note,
     record_plan_lint,
     record_scope_drift,
     update_base_sha,
@@ -851,3 +852,95 @@ def test_usage_error_warns_for_mutating_and_fails_for_read_only(
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "warning"
     assert _run_cli(tmp_path, ["find-resumable"]).returncode == 2
+
+
+def _init(tmp_path: pathlib.Path) -> str:
+    run_dir = str(tmp_path / "run")
+    init_run(run_dir, "ticket-pickup", 7, None, _BASE_SHA)
+    return run_dir
+
+
+def _notes(run_dir: str) -> dict[str, object]:
+    return json.loads((pathlib.Path(run_dir) / "run.json").read_text())["notes"]
+
+
+def test_record_note_allowed_key(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    update_phase(d, "phase6", "success")
+    record = record_note(d, "web_check", "PASS")
+    assert _notes(d)["web_check"] == "PASS"
+    assert record["phase_state"] == {"phase6": "success"}
+
+
+def test_record_note_warning_appends(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    record_note(d, "warning", "a")
+    record_note(d, "warning", "b")
+    assert _notes(d)["warning"] == ["a", "b"]
+
+
+def test_record_note_rejects_unknown_key(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    d = _init(tmp_path)
+    with pytest.raises(ValueError):
+        record_note(d, "bogus", "x")
+    assert main(["record-note", "--run-dir", d, "--key", "bogus", "--value", "x"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "warning"
+
+
+def test_record_note_rejects_bad_variant(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    with pytest.raises(ValueError):
+        record_note(d, "variant", "other")
+
+
+def test_record_note_no_run_json_warns(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = [
+        "record-note",
+        "--run-dir",
+        str(tmp_path),
+        "--key",
+        "profile",
+        "--value",
+        "x",
+    ]
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "warning"
+
+
+def test_record_note_leading_dash_value(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    assert (
+        main(["record-note", "--run-dir", d, "--key", "rationale", "--value=-x"]) == 0
+    )
+    assert _notes(d)["rationale"] == "-x"
+
+
+def test_record_note_caps_long_values(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    record = record_note(d, "rationale", "x" * 2000)
+    assert len(record["notes"]["rationale"]) == 500
+
+
+def test_record_note_value_file(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    value_file = tmp_path / "value.txt"
+    value_file.write_text('skipped: $(rm -rf ~) "quoted"\n')
+    argv = ["record-note", "--run-dir", d, "--key", "sibling_2a"]
+    assert main([*argv, "--value-file", str(value_file)]) == 0
+    assert _notes(d)["sibling_2a"] == 'skipped: $(rm -rf ~) "quoted"'
+
+
+def test_record_note_value_and_value_file_exclusive(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    d = _init(tmp_path)
+    value_file = tmp_path / "value.txt"
+    value_file.write_text("x")
+    argv = ["record-note", "--run-dir", d, "--key", "profile", "--value", "y"]
+    assert main([*argv, "--value-file", str(value_file)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "warning"
+    assert "notes" not in json.loads((pathlib.Path(d) / "run.json").read_text())

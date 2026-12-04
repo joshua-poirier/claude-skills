@@ -1,8 +1,9 @@
 """Versioned run-state contract for /ticket-pickup: one run.json per run
 directory recording source, ticket/epic, base SHA, per-phase status, and
 artifact hashes. Like telemetry.py, this schema stores only identifiers and
-hashes — never file content — so it never becomes a place credentials or raw
-ticket/PR text can leak."""
+hashes — never file content — plus short, length-capped note strings for the
+terminal summary. Note values that come from sub-agents or tool output go in
+through `record-note --value-file`, never argv."""
 
 import hashlib
 import json
@@ -189,6 +190,47 @@ def record_acceptance(run_dir: str, met: int, verified_met: int) -> dict[str, An
     return record
 
 
+NOTE_KEYS = frozenset(
+    {
+        "profile",
+        "rationale",
+        "plan_review_skipped",
+        "acceptance_test",
+        "web_check",
+        "context_builder",
+        "sibling_2a",
+        "sibling_2b",
+        "variant",
+        "sub_issue_count",
+        "warning",
+    }
+)
+_VALID_VARIANTS = {"complete", "handed-off", "decomposed-no-handoff"}
+
+
+_NOTE_MAX_CHARS = 500
+
+
+def record_note(run_dir: str, key: str, value: str) -> dict[str, Any]:
+    """Store a short string under run.json's `notes`; `warning` appends, every
+    other key overwrites. Never touches phase_state."""
+    if key not in NOTE_KEYS:
+        raise ValueError(f"key must be one of {sorted(NOTE_KEYS)}, got {key!r}")
+    if key == "variant" and value not in _VALID_VARIANTS:
+        raise ValueError(
+            f"variant must be one of {sorted(_VALID_VARIANTS)}, got {value!r}"
+        )
+    value = value[:_NOTE_MAX_CHARS]
+    record = _read_run(run_dir)
+    notes = record.setdefault("notes", {})
+    if key == "warning":
+        notes.setdefault("warning", []).append(value)
+    else:
+        notes[key] = value
+    _write_run(run_dir, record)
+    return record
+
+
 _REQUIRED_RESUME_ARTIFACTS = ("ticket.md", "implementation-plan.md")
 
 
@@ -325,6 +367,13 @@ def main(argv: list[str] | None = None) -> int:
     p_acc.add_argument("--met", required=True, type=int)
     p_acc.add_argument("--verified-met", required=True, type=int)
 
+    p_note = sub.add_parser("record-note")
+    p_note.add_argument("--run-dir", required=True)
+    p_note.add_argument("--key", required=True)
+    p_note_value = p_note.add_mutually_exclusive_group(required=True)
+    p_note_value.add_argument("--value")
+    p_note_value.add_argument("--value-file")
+
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
     p_find.add_argument("--ticket", required=True, type=int)
@@ -366,6 +415,11 @@ def main(argv: list[str] | None = None) -> int:
             result = record_plan_lint(args.run_dir, args.findings)
         elif args.command == "record-acceptance":
             result = record_acceptance(args.run_dir, args.met, args.verified_met)
+        elif args.command == "record-note":
+            value = args.value
+            if args.value_file is not None:
+                value = pathlib.Path(args.value_file).read_text().strip()
+            result = record_note(args.run_dir, args.key, value)
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
             result = (
