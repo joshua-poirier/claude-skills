@@ -1,9 +1,9 @@
 """Versioned run-state contract for /ticket-pickup: one run.json per run
 directory recording source, ticket/epic, base SHA, per-phase status, and
 artifact hashes. Like telemetry.py, this schema stores only identifiers and
-hashes — never file content — so it never becomes a place credentials or raw
-ticket/PR text can leak. run.json holds identifiers, hashes, and short note
-strings."""
+hashes — never file content — plus short, length-capped note strings for the
+terminal summary. Note values that come from sub-agents or tool output go in
+through `record-note --value-file`, never argv."""
 
 import hashlib
 import json
@@ -370,7 +370,9 @@ def main(argv: list[str] | None = None) -> int:
     p_note = sub.add_parser("record-note")
     p_note.add_argument("--run-dir", required=True)
     p_note.add_argument("--key", required=True)
-    p_note.add_argument("--value", required=True)
+    p_note_value = p_note.add_mutually_exclusive_group(required=True)
+    p_note_value.add_argument("--value")
+    p_note_value.add_argument("--value-file")
 
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
@@ -414,7 +416,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "record-acceptance":
             result = record_acceptance(args.run_dir, args.met, args.verified_met)
         elif args.command == "record-note":
-            result = record_note(args.run_dir, args.key, args.value)
+            value = args.value
+            if args.value_file is not None:
+                value = pathlib.Path(args.value_file).read_text().strip()
+            result = record_note(args.run_dir, args.key, value)
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
             result = (

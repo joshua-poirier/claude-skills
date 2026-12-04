@@ -919,8 +919,28 @@ def test_record_note_leading_dash_value(tmp_path: pathlib.Path) -> None:
     assert _notes(d)["rationale"] == "-x"
 
 
-def test_record_note_caps_long_values(tmp_path):
-    d = str(tmp_path / "run")
-    init_run(d, "ticket-pickup", 1, None, _BASE_SHA)
+def test_record_note_caps_long_values(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
     record = record_note(d, "rationale", "x" * 2000)
     assert len(record["notes"]["rationale"]) == 500
+
+
+def test_record_note_value_file(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    value_file = tmp_path / "value.txt"
+    value_file.write_text('skipped: $(rm -rf ~) "quoted"\n')
+    argv = ["record-note", "--run-dir", d, "--key", "sibling_2a"]
+    assert main([*argv, "--value-file", str(value_file)]) == 0
+    assert _notes(d)["sibling_2a"] == 'skipped: $(rm -rf ~) "quoted"'
+
+
+def test_record_note_value_and_value_file_exclusive(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    d = _init(tmp_path)
+    value_file = tmp_path / "value.txt"
+    value_file.write_text("x")
+    argv = ["record-note", "--run-dir", d, "--key", "profile", "--value", "y"]
+    assert main([*argv, "--value-file", str(value_file)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "warning"
+    assert "notes" not in json.loads((pathlib.Path(d) / "run.json").read_text())
