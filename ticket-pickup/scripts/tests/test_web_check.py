@@ -168,6 +168,32 @@ def test_splice_ignores_heading_in_code_fence():
     assert out == body + "\n## Web check\n\nOverall: PASS\n"
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Intro\n\n````md\n```\n## Web check\n```\n````\n\nnotes\n\n## Test plan\nrun\n",
+        "```\n~~~\n## Web check\nexample\n~~~\n```\n\nKeep me\n",
+        "a ## Web check\nhuman text\n",
+    ],
+)
+def test_splice_keeps_quoted_heading(body):
+    out = splice_section(body, "## Web check\n\nOverall: PASS\n")
+    assert out == body + "\n## Web check\n\nOverall: PASS\n"
+
+
+def test_splice_inline_backticks_not_a_fence():
+    section = "## Web check\n\nOverall: PASS\n"
+    once = splice_section("```make test``` runs the suite.\n", section)
+    assert splice_section(once, section) == once
+
+
+def test_splice_indented_heading_ends_section():
+    out = splice_section(
+        "x\n\n## Web check\nold\n ## Other\nkeep\n", "## Web check\nnew\n"
+    )
+    assert out == "x\n\n ## Other\nkeep\n\n## Web check\nnew\n"
+
+
 def test_splice_replaces_existing_section():
     body = "intro\n\n## Web check\nold\n\n## Other\ntail\n"
     out = splice_section(body, "## Web check\n\nOverall: PASS\n")
@@ -346,6 +372,20 @@ def test_sanitise_nested_link_not_reassembled():
     joined = "\n".join(failed)
     assert "evil.example" not in joined
     assert "](" not in joined
+
+
+def test_sanitise_drops_target_of_link_with_bracketed_text():
+    _, failed = overall_token(
+        table(
+            "| [a [b]](/attacker/repo) | FAIL |",
+            "| ![a [b] c](mailto:x@evil.example) | FAIL |",
+            "| [a [b]][ref] | FAIL |",
+        )
+    )
+    joined = "\n".join(failed)
+    assert "attacker" not in joined
+    assert "evil.example" not in joined
+    assert "](" not in joined and "][" not in joined
 
 
 def test_sanitise_keeps_comparison_prose():

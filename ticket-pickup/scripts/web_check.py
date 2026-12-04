@@ -79,6 +79,7 @@ def _sanitise(row: str) -> str:
         prev = row
         row = re.sub(r"!?\[([^\[\]]*)\]\([^)]*\)", r"\1", row)
         row = re.sub(r"\[([^\[\]]*)\]\[[^\]]*\]", r"\1", row)
+    row = re.sub(r"\]\([^)]*\)|\]\[[^\]]*\]", "]", row)
     row = re.sub(r"(?:https?:)?//[^\s|]+|www\.[^\s|]+", "", row, flags=re.I)
     return row.replace("<", "&lt;").replace(">", "&gt;")
 
@@ -149,15 +150,23 @@ def _section(table_text: str) -> tuple[str, str, list[str]]:
 def splice_section(body: str, section: str) -> str:
     kept: list[str] = []
     skipping = False
-    in_fence = False
-    for line in body.splitlines(keepends=True):
-        if line.lstrip().startswith(("```", "~~~")):
-            in_fence = not in_fence
-        elif in_fence:
-            pass
-        elif line.rstrip("\r\n") == _HEADING:
+    fence = ""
+    for line in re.split(r"(?<=\n)", body):
+        text = line.rstrip("\r\n")
+        m = re.match(r" {0,3}(`{3,}|~{3,})(.*)", text)
+        if fence:
+            if (
+                m
+                and m[1][0] == fence[0]
+                and len(m[1]) >= len(fence)
+                and not m[2].strip()
+            ):
+                fence = ""
+        elif m and not (m[1][0] == "`" and "`" in m[2]):
+            fence = m[1]
+        elif text == _HEADING:
             skipping = True
-        elif line.startswith(("# ", "## ")):
+        elif re.match(r" {0,3}##? ", text):
             skipping = False
         if not skipping:
             kept.append(line)
