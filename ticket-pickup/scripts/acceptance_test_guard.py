@@ -5,18 +5,17 @@
 reported file, reverts stray changes, applies the token denylist, and stages
 exactly the one file.
 
-The denylist is best-effort and not a sandbox. Known gaps: a sub-agent
-`git commit`/`reset` or a write to a git-ignored file is not detected (the
-baseline records no HEAD); non-Python extensions pass the Python-token
+The denylist is best-effort and not a sandbox. Known gaps: a write to a
+git-ignored file is not detected; non-Python extensions pass the Python-token
 denylist, and its substring match is bypassed by aliased imports
 (`from os import system`), `eval`/`exec` and `getattr`; git config, hooks and
 `info/attributes` tampering is detected by hash, checked before any git call
 that could run a planted filter (fsmonitor is also disabled), and on a change
 the sweep and reverts are skipped (only the reported file is removed); the
-config hash can
-false-positive when global config or shared hooks change concurrently; edits
-to a file already untracked at baseline go undetected (porcelain stays `??`,
-`git diff HEAD` excludes untracked)."""
+config hash can false-positive when global config or shared hooks change
+concurrently; edits to a file already untracked at baseline go undetected
+(porcelain stays `??`, `git diff HEAD` excludes untracked). A moved HEAD
+(sub-agent commit or reset) blocks staging but is not undone."""
 
 import hashlib
 import json
@@ -140,6 +139,7 @@ def baseline(run_dir: str, run_shell: _Shell = _default_run_shell) -> dict[str, 
         "staged": _split(git("diff", "--cached", "--name-only", "-z")),
         "diff_sha256": _diff_hash(git),
         "config_sha256": cfg,
+        "head": git("rev-parse", "HEAD").strip(),
     }
     os.makedirs(run_dir, exist_ok=True)
     with open(os.path.join(run_dir, _BASELINE), "w") as fh:
@@ -260,6 +260,8 @@ def finalize(
     # sub-agent planted in config or info/attributes.
     config_changed = _config_hash(root, git) != base["config_sha256"]
     changed = "config" if config_changed else None
+    head_moved = git("rev-parse", "HEAD").strip() != base["head"]
+    moved = "; HEAD moved since baseline" if head_moved else ""
     pattern = re.compile(rf"test_issue_{ticket}_acceptance\.[A-Za-z0-9]+")
     rel = _valid_target(root, git, pattern, reported_path) if reported_path else None
 
@@ -283,11 +285,15 @@ def finalize(
             if p not in keep:
                 _remove(os.path.join(root, p))
         if reported_path is None:
-            return _result("skipped", None, "no reported path", changed)
-        return _result("not-committed", reported_path, "invalid reported path", changed)
+            return _result("skipped", None, "no reported path" + moved, changed)
+        return _result(
+            "not-committed", reported_path, "invalid reported path" + moved, changed
+        )
 
     if any(_path(e) == rel for e in base["porcelain"]):
-        return _result("skipped", rel, "target path has uncommitted changes", changed)
+        return _result(
+            "skipped", rel, "target path has uncommitted changes" + moved, changed
+        )
 
     outcome: dict[str, object] = {}
     try:
@@ -299,6 +305,8 @@ def finalize(
                 changed,
             )
             if config_changed
+            else _result("not-committed", rel, "HEAD moved since baseline")
+            if head_moved
             else _check_target(root, git, rel, base)
         )
     finally:

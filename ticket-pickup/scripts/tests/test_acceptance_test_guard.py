@@ -393,7 +393,7 @@ def test_main_baseline_prints_ok(
     assert guard.main(["baseline", "--run-dir", str(d)]) == 0
     assert json.loads(capsys.readouterr().out) == {"status": "ok"}
     keys = json.loads((d / "acceptance-baseline.json").read_text()).keys()
-    assert set(keys) == {"porcelain", "staged", "diff_sha256", "config_sha256"}
+    assert set(keys) == {"porcelain", "staged", "diff_sha256", "config_sha256", "head"}
 
 
 def test_docstring_says_not_a_sandbox() -> None:
@@ -517,6 +517,28 @@ def test_baseline_untracked_file_deleted_not_committed(
     assert result["status"] == "not-committed"
     assert result["reason"] == "removed since baseline: notes.txt"
     assert not (repo / TARGET).exists()
+
+
+def test_sub_agent_commit_not_committed(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        put(repo, "b.py", "evil\n")
+        git(repo, "commit", "-qam", "sneaky")
+        put(repo, TARGET)
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "HEAD moved since baseline"
+    assert not (repo / TARGET).exists()
+    assert staged(repo) == []
+
+
+def test_sub_agent_commit_reported_without_path(repo: Path, tmp_path: Path) -> None:
+    result = _run(
+        tmp_path,
+        None,
+        after=lambda: git(repo, "commit", "-q", "--allow-empty", "-m", "x"),
+    )
+    assert result["reason"] == "no reported path; HEAD moved since baseline"
 
 
 def test_staged_rename_reverted(repo: Path, tmp_path: Path) -> None:
