@@ -250,6 +250,96 @@ def _fake_run_shell(responses):
     return run_shell
 
 
+_GUARD_OK = ["0\n"]
+
+
+def test_check_not_decomposed_returns_none_when_no_sub_issues():
+    run_shell = _fake_run_shell(["0\n"])
+    assert (
+        breakdown.check_not_decomposed(
+            repo="acme/repo", ticket=466, run_shell=run_shell
+        )
+        is None
+    )
+    assert run_shell.calls == [
+        [
+            "gh",
+            "api",
+            "repos/acme/repo/issues/466/sub_issues?per_page=1",
+            "--jq",
+            "length",
+        ]
+    ]
+
+
+def test_check_not_decomposed_already_decomposed():
+    run_shell = _fake_run_shell(["1\n"])
+    assert (
+        breakdown.check_not_decomposed(
+            repo="acme/repo", ticket=466, run_shell=run_shell
+        )
+        == "already-decomposed"
+    )
+
+
+def test_check_not_decomposed_unverifiable_on_gh_failure():
+    run_shell = _fake_run_shell([RuntimeError("gh: 502")])
+    result = breakdown.check_not_decomposed(
+        repo="acme/repo", ticket=466, run_shell=run_shell
+    )
+    assert result.startswith("guard-unverifiable: ")
+    assert "502" in result
+
+
+def test_check_not_decomposed_unverifiable_on_garbage():
+    run_shell = _fake_run_shell(["not a number\n"])
+    result = breakdown.check_not_decomposed(
+        repo="acme/repo", ticket=466, run_shell=run_shell
+    )
+    assert result.startswith("guard-unverifiable: ")
+
+
+def _run_main_stdin_decompose(tmp_path, monkeypatch, run_shell):
+    plan_path = tmp_path / "plan.md"
+    plan_path.write_text(_DECOMPOSE_PLAN)
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    payload = json.dumps(
+        {
+            "tasks": _DECOMPOSE_TASKS,
+            "threshold": 300,
+            "plan_path": str(plan_path),
+            "repo": "acme/repo",
+            "tmp_dir": str(tmp_path),
+            "ticket_number": 466,
+        }
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    return breakdown.main([]), json.loads(captured.getvalue())
+
+
+def test_main_stdin_already_decomposed_creates_nothing(tmp_path, monkeypatch):
+    run_shell = _fake_run_shell(["2\n"])
+    exit_code, result = _run_main_stdin_decompose(tmp_path, monkeypatch, run_shell)
+    assert exit_code == 1
+    assert result["status"] == "failed"
+    assert result["error"] == "already-decomposed"
+    assert len(run_shell.calls) == 1
+    assert not any(cmd[:3] == ["gh", "issue", "create"] for cmd in run_shell.calls)
+
+
+def test_main_stdin_guard_unverifiable_creates_nothing(tmp_path, monkeypatch):
+    run_shell = _fake_run_shell([RuntimeError("gh down")])
+    exit_code, result = _run_main_stdin_decompose(tmp_path, monkeypatch, run_shell)
+    assert exit_code == 1
+    assert result["status"] == "failed"
+    assert result["error"].startswith("guard-unverifiable: ")
+    assert "gh down" in result["error"]
+    assert len(run_shell.calls) == 1
+    assert not any(cmd[:3] == ["gh", "issue", "create"] for cmd in run_shell.calls)
+
+
 def test_create_issue_parses_number_and_url_from_gh_output(tmp_path):
     """The body is asserted as raw BYTES, not via read_text(): every plan in
     this repo carries em dashes, and the body file must be UTF-8 regardless
@@ -553,7 +643,7 @@ def test_decompose_creates_nothing_when_a_later_task_section_is_missing(tmp_path
 def test_main_decompose_payload_creates_and_links_issues(tmp_path, monkeypatch):
     plan_path = tmp_path / "plan.md"
     plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
+    run_shell = _fake_run_shell(_GUARD_OK + _TASK1_GH + _TASK2_GH)
     monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
     payload = json.dumps(
         {
@@ -576,7 +666,7 @@ def test_main_decompose_payload_creates_and_links_issues(tmp_path, monkeypatch):
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"},
         {"number": 11, "url": "https://github.com/acme/repo/issues/11"},
     ]
-    assert len(run_shell.calls) == 7
+    assert len(run_shell.calls) == 8
     assert not any(cmd[:3] == ["gh", "issue", "edit"] for cmd in run_shell.calls)
 
 
@@ -601,7 +691,9 @@ def test_main_override_payload_makes_zero_gh_calls(monkeypatch):
 def test_main_partial_decompose_reports_created_issues(tmp_path, monkeypatch):
     plan_path = tmp_path / "plan.md"
     plan_path.write_text(_DECOMPOSE_PLAN)
-    run_shell = _fake_run_shell(_TASK1_GH + [RuntimeError("gh: rate limited")])
+    run_shell = _fake_run_shell(
+        _GUARD_OK + _TASK1_GH + [RuntimeError("gh: rate limited")]
+    )
     monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
     payload = json.dumps(
         {
@@ -623,7 +715,7 @@ def test_main_partial_decompose_reports_created_issues(tmp_path, monkeypatch):
     assert result["issues"] == [
         {"number": 10, "url": "https://github.com/acme/repo/issues/10"}
     ]
-    assert len(run_shell.calls) == 4
+    assert len(run_shell.calls) == 5
 
 
 def _load_dag():
@@ -675,3 +767,247 @@ def test_decompose_rejects_malformed_task_string_without_creating_anything(tmp_p
     assert result["issues"] == []
     assert run_shell.calls == []
     assert "could not parse task number" in result["error"]
+
+
+_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "breakdown"
+
+
+def _fx(name: str) -> str:
+    return str(_FIXTURES / f"{name}.json")
+
+
+def _main(monkeypatch, argv, responses):
+    run_shell = _fake_run_shell(responses)
+    monkeypatch.setattr(breakdown, "_default_run_shell", run_shell)
+    captured = io.StringIO()
+    monkeypatch.setattr("sys.stdout", captured)
+    exit_code = breakdown.main(argv)
+    return exit_code, json.loads(captured.getvalue()), run_shell
+
+
+def _decompose_argv(tmp_path, fixture, plan_text=_DECOMPOSE_PLAN):
+    plan_path = tmp_path / "plan.md"
+    if plan_text is not None:
+        plan_path.write_text(plan_text)
+    return [
+        "--gate-file",
+        _fx(fixture),
+        "--plan-path",
+        str(plan_path),
+        "--repo",
+        "acme/repo",
+        "--ticket",
+        "466",
+        "--tmp-dir",
+        str(tmp_path),
+    ]
+
+
+def _no_create(run_shell):
+    return not any(cmd[:3] == ["gh", "issue", "create"] for cmd in run_shell.calls)
+
+
+def test_decide_single_task_overrides(monkeypatch):
+    code, out, rs = _main(
+        monkeypatch, ["--gate-file", _fx("gate-one-task"), "--decide"], []
+    )
+    assert code == 0
+    assert out == {
+        "decision": "override",
+        "threshold": 300,
+        "estimated_loc_total": 120,
+        "per_task_loc": [120],
+    }
+    assert rs.calls == []
+
+
+def test_decide_two_small_tasks_decomposes(monkeypatch):
+    code, out, rs = _main(
+        monkeypatch, ["--gate-file", _fx("gate-two-small"), "--decide"], []
+    )
+    assert code == 0
+    assert out["decision"] == "decompose"
+    assert out["per_task_loc"] == [100, 120]
+    assert rs.calls == []
+
+
+def test_decide_task_at_threshold_overrides(monkeypatch):
+    code, out, rs = _main(
+        monkeypatch, ["--gate-file", _fx("gate-at-threshold"), "--decide"], []
+    )
+    assert code == 0
+    assert out["decision"] == "override"
+    assert rs.calls == []
+
+
+def test_decide_reports_ascending_order_for_descending_file(monkeypatch):
+    _, out, _ = _main(
+        monkeypatch, ["--gate-file", _fx("gate-descending"), "--decide"], []
+    )
+    assert out["per_task_loc"] == [100, 120]
+
+
+def test_gate_file_decompose_creates_in_ascending_order(tmp_path, monkeypatch):
+    argv = _decompose_argv(tmp_path, "gate-descending")
+    code, out, rs = _main(monkeypatch, argv, _GUARD_OK + _TASK1_GH + _TASK2_GH)
+    assert code == 0
+    assert out["status"] == "created"
+    titles = [c[c.index("--title") + 1] for c in rs.calls if "--title" in c]
+    assert titles == ["T1 — First Component", "T2 — Second Component"]
+
+
+@pytest.mark.parametrize("fixture", ["gate-gap", "gate-sum-mismatch"])
+def test_gate_file_invalid_fails_without_gh(tmp_path, monkeypatch, fixture):
+    code, out, rs = _main(monkeypatch, _decompose_argv(tmp_path, fixture), [])
+    assert code == 1
+    assert out["status"] == "failed"
+    assert rs.calls == []
+    code, out, rs = _main(monkeypatch, ["--gate-file", _fx(fixture), "--decide"], [])
+    assert code == 1
+    assert out["status"] == "failed"
+    assert rs.calls == []
+
+
+def test_gate_file_already_decomposed_creates_nothing(tmp_path, monkeypatch):
+    code, out, rs = _main(
+        monkeypatch, _decompose_argv(tmp_path, "gate-two-small"), ["1\n"]
+    )
+    assert code == 1
+    assert out["error"] == "already-decomposed"
+    assert _no_create(rs)
+
+
+def test_gate_file_guard_unverifiable_creates_nothing(tmp_path, monkeypatch):
+    argv = _decompose_argv(tmp_path, "gate-two-small")
+    code, out, rs = _main(monkeypatch, argv, [RuntimeError("gh down")])
+    assert code == 1
+    assert out["error"].startswith("guard-unverifiable: ")
+    assert _no_create(rs)
+
+
+def test_gate_file_guard_runs_before_plan_is_read(tmp_path, monkeypatch):
+    argv = _decompose_argv(tmp_path, "gate-two-small", plan_text=None)
+    code, out, rs = _main(monkeypatch, argv, ["1\n"])
+    assert code == 1
+    assert out["error"] == "already-decomposed"
+    assert _no_create(rs)
+
+
+def test_load_gate_sorts_numerically(tmp_path):
+    gate = {
+        "threshold": 300,
+        "estimated_loc_total": 100,
+        "tasks": [
+            {"task": f"Task {n}: X", "estimated_loc": 10, "files": []}
+            for n in range(10, 0, -1)
+        ],
+    }
+    p = tmp_path / "g.json"
+    p.write_text(json.dumps(gate))
+    tasks, threshold, total = breakdown.load_gate(str(p))
+    assert [int(t["task"].split(":")[0].split()[1]) for t in tasks] == list(
+        range(1, 11)
+    )
+    assert (threshold, total) == (300, 100)
+
+
+def test_decide_without_gate_file_fails(monkeypatch):
+    code, out, rs = _main(monkeypatch, ["--decide"], [])
+    assert code == 1
+    assert out["status"] == "failed"
+    assert rs.calls == []
+
+
+def test_gate_file_missing_flags_fails_without_gh(monkeypatch):
+    code, out, rs = _main(monkeypatch, ["--gate-file", _fx("gate-two-small")], [])
+    assert code == 1
+    assert out["status"] == "failed"
+    for flag in ("--plan-path", "--repo", "--ticket", "--tmp-dir"):
+        assert flag in out["error"]
+    assert rs.calls == []
+
+
+def test_main_unknown_flag_prints_failed_json(monkeypatch):
+    code, out, rs = _main(monkeypatch, ["--bogus"], [])
+    assert code == 1
+    assert out["status"] == "failed"
+    assert rs.calls == []
+
+
+def test_decide_accepts_producer_shape(monkeypatch):
+    code, out, rs = _main(
+        monkeypatch, ["--gate-file", _fx("gate-producer-shape"), "--decide"], []
+    )
+    assert code == 0
+    assert out["decision"] == "decompose"
+    assert out["per_task_loc"] == [100, 80, 150]
+    assert rs.calls == []
+
+
+def _gate(**over):
+    base = {
+        "threshold": 300,
+        "estimated_loc_total": 20,
+        "tasks": [
+            {"task": "Task 1: A", "estimated_loc": 10, "files": ["a"]},
+            {"task": "Task 2: B", "estimated_loc": 10, "files": ["b"]},
+        ],
+    }
+    return {**base, **over}
+
+
+def _task(**over):
+    return {"task": "Task 1: A", "estimated_loc": 20, "files": ["a"], **over}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "{not json",
+        _gate(threshold=True),
+        _gate(estimated_loc_total=True),
+        _gate(estimated_loc_total=None, tasks=[]),
+        _gate(tasks=[]),
+        _gate(tasks=["Task 1: A"]),
+        _gate(tasks=[_task(task=1)]),
+        _gate(tasks=[_task(task="First")]),
+        _gate(
+            estimated_loc_total=40,
+            tasks=[_task(estimated_loc=20), _task(task="Task 1: B", estimated_loc=20)],
+        ),
+        _gate(tasks=[_task(estimated_loc="20")]),
+        _gate(tasks=[_task(files="a")]),
+        _gate(estimated_loc_total=-5, tasks=[_task(estimated_loc=-5)]),
+        "[]",
+        _gate(estimated_loc_total=20, tasks=[_task(files=[1])]),
+    ],
+    ids=[
+        "missing-path",
+        "malformed-json",
+        "bool-threshold",
+        "bool-total",
+        "estimator-failure",
+        "empty-tasks",
+        "entry-not-dict",
+        "non-str-task",
+        "no-task-prefix",
+        "duplicate-numbers",
+        "non-int-loc",
+        "non-list-files",
+        "negative-loc",
+        "non-object-json",
+        "non-str-file-item",
+    ],
+)
+def test_load_gate_rejects_invalid(tmp_path, content):
+    path = tmp_path / "g.json"
+    if content is not None:
+        path.write_text(content if isinstance(content, str) else json.dumps(content))
+    with pytest.raises(ValueError):
+        breakdown.load_gate(str(path))
+
+
+def test_help_exits_zero(capsys):
+    assert breakdown.main(["--help"]) == 0
+    assert "--gate-file" in capsys.readouterr().out
