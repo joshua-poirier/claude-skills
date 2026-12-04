@@ -205,8 +205,14 @@ def _check_target(
     current = _porcelain(git)
     base_entries = set(base["porcelain"])
     delta = [e for e in current if e not in base_entries and e != f"?? {rel}"]
+    current_paths = {_path(e) for e in current}
+    removed = [
+        p
+        for p in dict.fromkeys(_path(e) for e in base["porcelain"])
+        if p not in current_paths
+    ]
     changed = "diff" if _diff_hash(git) != base["diff_sha256"] else None
-    if delta or changed:
+    if delta or removed or changed:
         base_paths = {_path(e) for e in base_entries}
         extras = list(
             dict.fromkeys(_path(e) for e in delta if _path(e) not in base_paths)
@@ -219,6 +225,8 @@ def _check_target(
             parts.append(f"{changed} hash changed")
         if delta and not parts:
             parts.append("porcelain changed: " + ", ".join(_path(e) for e in delta))
+        if removed:
+            parts.append("removed since baseline: " + ", ".join(removed))
         if failed:
             parts.append("revert failed: " + ", ".join(failed))
         return _result("not-committed", rel, "; ".join(parts), changed)
@@ -261,11 +269,11 @@ def finalize(
             if reported_path
             else set[str]()
         )
-        seen = set(base["porcelain"])
+        seen = {_path(e) for e in base["porcelain"]}
         for entry in [] if config_changed else _porcelain(git):
             p = _path(entry)
             if (
-                entry in seen
+                p in seen
                 or entry[0] not in "?A"
                 or not pattern.fullmatch(os.path.basename(p))
             ):

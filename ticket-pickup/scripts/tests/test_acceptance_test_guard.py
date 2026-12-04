@@ -50,8 +50,8 @@ def recording() -> tuple[list[list[str]], Callable[[list[str]], str]]:
 def _run(
     tmp_path: Path,
     path: str | None,
-    before: Callable[[], None] | None = None,
-    after: Callable[[], None] | None = None,
+    before: Callable[[], object] | None = None,
+    after: Callable[[], object] | None = None,
     run_shell: Callable[[list[str]], str] = ticket_read._default_run_shell,
     ticket: int = 567,
 ) -> dict[str, object]:
@@ -489,6 +489,34 @@ def test_sweep_leaves_tracked_matching_file_alone(repo: Path, tmp_path: Path) ->
     assert result["status"] == "skipped"
     assert read(repo, tracked) == "edited\n"
     assert staged(repo) == []
+
+
+def test_sweep_keeps_baseline_untracked_file_after_add(
+    repo: Path, tmp_path: Path
+) -> None:
+    user = "tests/test_issue_567_acceptance.md"
+
+    result = _run(
+        tmp_path,
+        None,
+        before=lambda: put(repo, user, "mine\n"),
+        after=lambda: git(repo, "add", user),
+    )
+    assert result["status"] == "skipped"
+    assert read(repo, user) == "mine\n"
+
+
+def test_baseline_untracked_file_deleted_not_committed(
+    repo: Path, tmp_path: Path
+) -> None:
+    def after() -> None:
+        put(repo, TARGET)
+        (repo / "notes.txt").unlink()
+
+    result = _run(tmp_path, TARGET, before=lambda: put(repo, "notes.txt"), after=after)
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "removed since baseline: notes.txt"
+    assert not (repo / TARGET).exists()
 
 
 def test_staged_rename_reverted(repo: Path, tmp_path: Path) -> None:
