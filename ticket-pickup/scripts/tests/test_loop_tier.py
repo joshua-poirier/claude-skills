@@ -308,8 +308,11 @@ def test_report_unrecognised_outcome_is_aborted(tmp_path: pathlib.Path) -> None:
     assert report(str(tmp_path), DEFAULT_TIER, "bogus", "1")["outcome"] == "aborted"
 
 
-def test_report_non_int_stored_total_counts_as_zero(tmp_path: pathlib.Path) -> None:
-    _seed(tmp_path, loop_rounds="x")
+@pytest.mark.parametrize("stored", ["x", True])
+def test_report_non_int_stored_total_counts_as_zero(
+    tmp_path: pathlib.Path, stored: object
+) -> None:
+    _seed(tmp_path, loop_rounds=stored)
     assert report(str(tmp_path), DEFAULT_TIER, "converged", "2")["rounds"] == 2
 
 
