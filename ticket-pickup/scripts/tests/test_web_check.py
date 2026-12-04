@@ -157,6 +157,17 @@ def test_ragged_row_unsure():
     assert overall_token(table("| a | PASS |", "| b |"))[0] == "UNSURE"
 
 
+def test_table_without_separator_is_not_a_table():
+    text = "| Step | Result |\n| a | FAIL |\n| b | PASS |\n"
+    assert overall_token(text) == ("UNSURE", [])
+
+
+def test_splice_ignores_heading_in_code_fence():
+    body = "Summary\n\n```md\n## Web check\nex\n```\n\nnotes\n\n## Test plan\nrun\n"
+    out = splice_section(body, "## Web check\n\nOverall: PASS\n")
+    assert out == body + "\n## Web check\n\nOverall: PASS\n"
+
+
 def test_splice_replaces_existing_section():
     body = "intro\n\n## Web check\nold\n\n## Other\ntail\n"
     out = splice_section(body, "## Web check\n\nOverall: PASS\n")

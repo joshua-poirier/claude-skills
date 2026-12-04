@@ -104,7 +104,14 @@ def _last_result_table(text: str) -> list[str] | None:
         run = []
     if run:
         runs.append(run)
-    qualifying = [r for r in runs if len(r) >= 2 and "Result" in _cells(r[0])]
+    qualifying = [
+        r
+        for r in runs
+        if len(r) >= 2
+        and "Result" in _cells(r[0])
+        and _cells(r[1])
+        and all(re.fullmatch(r":?-+:?", c) for c in _cells(r[1]))
+    ]
     return qualifying[-1] if qualifying else None
 
 
@@ -142,8 +149,13 @@ def _section(table_text: str) -> tuple[str, str, list[str]]:
 def splice_section(body: str, section: str) -> str:
     kept: list[str] = []
     skipping = False
+    in_fence = False
     for line in body.splitlines(keepends=True):
-        if line.rstrip("\r\n") == _HEADING:
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+        elif in_fence:
+            pass
+        elif line.rstrip("\r\n") == _HEADING:
             skipping = True
         elif line.startswith(("# ", "## ")):
             skipping = False
