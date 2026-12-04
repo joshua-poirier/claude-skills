@@ -18,6 +18,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
+GUARD = REPO_ROOT / "ticket-pickup" / "scripts" / "acceptance_test_guard.py"
 
 _HEADING = "### Acceptance test persistence"
 
@@ -75,12 +76,33 @@ def test_green_twice_under_timeout_or_not_committed():
 def test_controller_invariants():
     block = _block()
     assert "baseline" in block
-    assert "git status --porcelain" in block
-    assert "git diff --cached --name-only" in block
     assert "os.environ" in block
     assert "env -i" in block
     assert "git ls-files" in block
     assert "--collect-only" in block
+    assert 'acceptance_test_guard.py" baseline' in block
+    assert 'acceptance_test_guard.py" finalize' in block
+    assert "--reported-path-file" in block
+    source = GUARD.read_text(encoding="utf-8")
+    assert "--porcelain" in source
+    assert '"--cached"' in source
+
+
+def test_outcome_table_unchanged():
+    block = _block()
+    rows = [
+        "| No `Met` rows (not dispatched) | `skipped: no criteria marked Met` | none |",
+        "| Report missing / table unparsable (not dispatched) | `warning: failed` | none |",  # noqa: E501
+        "| Sub-agent: no test convention / not collected / nothing expressible | `skipped: <reason>` | success |",  # noqa: E501
+        "| Sub-agent: file already tracked | `already present` | success |",
+        "| Sub-agent: runs failed / timed out / env error | `not committed` | success |",  # noqa: E501
+        "| Controller step 2/3/4 rejection, or commit-stage `failed`/`noop` | `not committed` | success |",  # noqa: E501
+        "| `auto_commit.py` `committed` | `committed: <path>` | success |",
+        "| `auto_commit.py` push-stage `failed` | `warning: failed (committed locally, push failed)` | success |",  # noqa: E501
+        "| Dispatch error, never returned, or cap expired | `warning: failed` | failure |",  # noqa: E501
+    ]
+    positions = [block.index(r) for r in rows]
+    assert positions == sorted(positions)
 
 
 def test_commit_via_auto_commit_best_effort():

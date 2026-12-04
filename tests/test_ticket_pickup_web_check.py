@@ -13,6 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 EPIC = REPO_ROOT / "epic-pickup" / "skills" / "epic-pickup" / "SKILL.md"
+SCRIPT = REPO_ROOT / "ticket-pickup" / "scripts" / "web_check.py"
 
 _HEADING = "### Web check"
 
@@ -46,23 +47,31 @@ def test_section_between_persistence_and_context_builder():
 
 def test_gates_in_order_with_skip_line():
     block = _block()
-    needles = [
-        "`--skip-web-check`",
-        "needs-desktop-check",
-        ".claude/skills/web-check/SKILL.md",
-        "frontend/apps/web/src",
-        "frontend/packages/ui",
-    ]
-    positions = [block.index(n) for n in needles]
-    assert positions == sorted(positions)
+    assert 'web_check.py" gate' in block
     assert "Web check skipped:" in block
+    source = _text(SCRIPT)
+    reasons = [
+        '"--skip-web-check"',
+        '"ticket has needs-desktop-check"',
+        '"no web-check skill in this repo"',
+        '"no UI files in the diff"',
+    ]
+    positions = [source.index(r) for r in reasons]
+    assert positions == sorted(positions)
 
 
 def test_pr_body_section_written_via_file():
     block = _block()
     assert "## Web check" in block
-    assert "gh pr edit" in block
-    assert "--body-file" in block
+    assert 'web_check.py" record' in block
+    assert ".context/web-check-table.md" in block
+    assert '"--body-file"' in _text(SCRIPT)
+
+
+def test_no_inline_gate_shell():
+    block = _block()
+    assert "grep -Fxq needs-desktop-check" not in block
+    assert "frontend/apps/web/src" not in block
 
 
 def test_never_blocks_and_leaves_phase6_status_alone():
@@ -70,8 +79,7 @@ def test_never_blocks_and_leaves_phase6_status_alone():
     assert "best-effort" in block
     assert "phase6" in block
     assert "Warning: web check failed; continuing." in block
-    # a git diff failure must warn, not read as "no UI files"
-    assert '...HEAD); then echo "Warning: web check failed; continuing."' in block
+    assert "web check failed; continuing." in _text(SCRIPT)
 
 
 def test_run_continues_after_skill_returns():

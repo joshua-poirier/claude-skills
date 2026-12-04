@@ -302,8 +302,10 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
     step3 = SKILL_MD[SKILL_MD.index("## Step 3") : SKILL_MD.index("## Step 4")]
     assert '"status": "warning"' in step3 and "exits non-zero" in step3
     assert "since it's wrapped" not in SKILL_MD
-    assert "if ! labels=$(" in SKILL_MD
-    assert "Warning: label lookup failed; checking anyway." in SKILL_MD
+    web_check = (pathlib.Path(__file__).parent.parent / "web_check.py").read_text()
+    assert "except RuntimeError:" in web_check
+    assert "label lookup failed; checking anyway." in web_check
+    assert "print `Warning: <warning>`" in SKILL_MD
     for a, b in zip(lines, lines[1:], strict=False):
         if a.rstrip().endswith("\\"):
             assert not b.lstrip().startswith('python3 "${CLAUDE_PLUGIN_ROOT}'), a
