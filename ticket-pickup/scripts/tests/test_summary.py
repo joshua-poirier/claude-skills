@@ -134,9 +134,8 @@ def test_handed_off_warnings() -> None:
 def test_web_check_fail_first_line() -> None:
     record = _record(notes={**_NOTES, "web_check": "FAIL"})
     out = render(record, _SUMMARY, 7, 3, False)
-    assert out.startswith(
-        'WEB CHECK FAIL — see the PR\'s "Web check" section.\nTicket pickup complete.'
-    )
+    expected = _full().replace("web check PASS", "web check FAIL")
+    assert out == 'WEB CHECK FAIL — see the PR\'s "Web check" section.\n' + expected
 
 
 def test_plan_review_skipped_suffix() -> None:
@@ -147,6 +146,30 @@ def test_plan_review_skipped_suffix() -> None:
     )
 
 
+_NO_RUN_JSON = """Ticket pickup complete.
+
+Ticket:  #7
+Epic:    n/a
+Plan:    .context/implementation-plan.md
+Review profile: unavailable — unavailable
+Loop review:    unavailable this run
+Scope drift:    unavailable
+
+Phases:
+  Phase 1 — tickets read
+  Phase 2 — plan written and reviewed
+  Phase 3 — plan archived, implementation complete
+  Phase 4 — adversarial review
+  Phase 5 — loop review (outcome unavailable)
+  Phase 6 — acceptance criteria verified; acceptance test unavailable; web check unavailable
+
+Telemetry:
+  Model calls         — 0 (0 failed)
+  Working-set (total) — 0 bytes (ticket.md + implementation-plan.md + self-improvement.md)
+  Tokens: unavailable (CLAUDE_CODE_SESSION_ID unset)
+"""
+
+
 def test_no_run_json_all_unavailable(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -155,17 +178,8 @@ def test_no_run_json_all_unavailable(
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     d = str(tmp_path)
     assert main(["--run-dir", d, "--context-dir", d, "--ticket", "7"]) == 0
-    out = capsys.readouterr().out
-    for text in (
-        "Epic:    n/a",
-        "Loop review:    unavailable this run",
-        "Scope drift:    unavailable",
-        "(outcome unavailable)",
-        "acceptance test unavailable",
-        "web check unavailable",
-        "Review profile: unavailable — unavailable",
-    ):
-        assert text in out
+    assert capsys.readouterr().out == _NO_RUN_JSON
+    assert render({}, None, 7, None, False).startswith("Ticket pickup complete.")
 
 
 def test_tokens_lines_render() -> None:
@@ -272,7 +286,7 @@ def test_epic_fallback_order(
 
 
 def test_control_chars_stripped() -> None:
-    record = _record(notes={**_NOTES, "rationale": "\x1b[31mred\nline"})
+    record = _record(notes={**_NOTES, "rationale": "\x1b[31mred\nline\u202e\u200b"})
     out = render(record, _SUMMARY, 7, 3, False)
     assert "\x1b" not in out
     assert "Review profile: code — [31mredline\n" in out
@@ -291,4 +305,12 @@ def test_render_exception_prints_fallback(
     monkeypatch.setattr("summary.render", boom)
     d = str(tmp_path)
     assert main(["--run-dir", d, "--context-dir", d, "--ticket", "7"]) == 0
+    assert capsys.readouterr().out == "Terminal summary unavailable this run\n"
+
+
+@pytest.mark.parametrize("argv", [["--epic", ""], ["--ticket", "x"], []])
+def test_bad_args_exit_zero(
+    argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(argv) == 0
     assert capsys.readouterr().out == "Terminal summary unavailable this run\n"

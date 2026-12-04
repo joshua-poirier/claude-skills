@@ -6,6 +6,7 @@ import argparse
 import json
 import pathlib
 import re
+import unicodedata
 from typing import Any, cast
 
 from telemetry import summarize
@@ -27,7 +28,9 @@ def _dict(value: Any) -> dict[str, Any]:
 def _text(value: Any) -> str:
     if not isinstance(value, str):
         return _UNAVAILABLE
-    return _CONTROL_CHARS.sub("", value)
+    return "".join(
+        c for c in _CONTROL_CHARS.sub("", value) if unicodedata.category(c) != "Cf"
+    )
 
 
 def _int(value: Any) -> str:
@@ -39,7 +42,7 @@ def _int(value: Any) -> str:
 def _token_line(label: str, usage: Any) -> str:
     usage = _dict(usage)
     parts = " / ".join(f"{name} {_int(usage.get(key))}" for name, key in _TOKEN_FIELDS)
-    return f"    {label:<15}— {parts}"
+    return f"    {label:<14} — {parts}"
 
 
 def _telemetry_block(summary: dict[str, Any] | None) -> list[str]:
@@ -224,7 +227,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ticket", required=True, type=int)
     parser.add_argument("--epic", type=int, default=None)
     parser.add_argument("--improve-review", action="store_true")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code == 0:
+            raise
+        print("Terminal summary unavailable this run")
+        return 0
 
     try:
         try:
