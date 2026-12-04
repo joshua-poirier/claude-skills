@@ -399,3 +399,106 @@ def test_main_baseline_prints_ok(
 def test_docstring_says_not_a_sandbox() -> None:
     assert guard.__doc__ is not None
     assert "not a sandbox" in guard.__doc__
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/test_issue_567_acceptance.yml",
+        ".husky/test_issue_567_acceptance.sh",
+    ],
+)
+def test_dot_directory_target_not_committed_and_left(
+    repo: Path, tmp_path: Path, path: str
+) -> None:
+    def after() -> None:
+        (repo / path).parent.mkdir(parents=True)
+        put(repo, path, "on: push\n")
+
+    result = _run(tmp_path, path, after=after)
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "invalid reported path"
+    assert (repo / path).exists()
+    assert staged(repo) == []
+
+
+def test_directory_target_not_committed(repo: Path, tmp_path: Path) -> None:
+    result = _run(tmp_path, TARGET, after=lambda: (repo / TARGET).mkdir())
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "invalid reported path"
+    assert (repo / TARGET).is_dir()
+
+
+def test_missing_target_not_committed(repo: Path, tmp_path: Path) -> None:
+    result = _run(tmp_path, TARGET)
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "invalid reported path"
+
+
+def test_planted_clean_filter_not_executed(repo: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "marker"
+
+    def after() -> None:
+        put(repo, TARGET)
+        git(repo, "config", "filter.x.clean", f"touch {marker}; cat")
+        (repo / ".git" / "info").mkdir(exist_ok=True)
+        (repo / ".git" / "info" / "attributes").write_text("* filter=x\n")
+        put(repo, "a.py", "changed\n")
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert result["changed_hash"] == "config"
+    assert not marker.exists()
+    assert not (repo / TARGET).exists()
+
+
+def test_sweep_leaves_tracked_matching_file_alone(repo: Path, tmp_path: Path) -> None:
+    tracked = "tests/test_issue_567_acceptance.md"
+    put(repo, tracked, "orig\n")
+    git(repo, "add", tracked)
+    git(repo, "commit", "-q", "-m", "tracked")
+
+    result = _run(tmp_path, None, after=lambda: put(repo, tracked, "edited\n"))
+    assert result["status"] == "skipped"
+    assert read(repo, tracked) == "edited\n"
+    assert staged(repo) == []
+
+
+def test_staged_rename_reverted(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        put(repo, TARGET)
+        git(repo, "mv", "a.py", "renamed.py")
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert read(repo, "a.py") == "orig\n"
+    assert not (repo / "renamed.py").exists()
+    assert staged(repo) == []
+
+
+def test_config_change_skips_sweep(repo: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "marker"
+    stray = "tests/test_issue_567_acceptance.py"
+
+    def after() -> None:
+        put(repo, stray)
+        git(repo, "config", "filter.x.clean", f"touch {marker}; cat")
+        (repo / ".git" / "info").mkdir(exist_ok=True)
+        (repo / ".git" / "info" / "attributes").write_text("* filter=x\n")
+        put(repo, "a.py", "changed\n")
+
+    result = _run(tmp_path, None, after=after)
+    assert result["status"] == "skipped"
+    assert result["changed_hash"] == "config"
+    assert not marker.exists()
+    assert (repo / stray).exists()
+
+
+def test_dirty_target_skip_keeps_config_signal(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        (repo / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
+
+    result = _run(tmp_path, TARGET, before=lambda: put(repo, TARGET), after=after)
+    assert result["status"] == "skipped"
+    assert result["reason"] == "target path has uncommitted changes"
+    assert result["changed_hash"] == "config"

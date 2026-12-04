@@ -8,8 +8,12 @@ exactly the one file.
 The denylist is best-effort and not a sandbox. Known gaps: a sub-agent
 `git commit`/`reset` or a write to a git-ignored file is not detected (the
 baseline records no HEAD); non-Python extensions pass the Python-token
-denylist; git config/hooks tampering is only detected by hash after the fact
-(fsmonitor is disabled on the guard's own git calls); the config hash can
+denylist, and its substring match is bypassed by aliased imports
+(`from os import system`), `eval`/`exec` and `getattr`; git config, hooks and
+`info/attributes` tampering is detected by hash, checked before any git call
+that could run a planted filter (fsmonitor is also disabled), and on a change
+the sweep and reverts are skipped (only the reported file is removed); the
+config hash can
 false-positive when global config or shared hooks change concurrently; edits
 to a file already untracked at baseline go undetected (porcelain stays `??`,
 `git diff HEAD` excludes untracked)."""
@@ -83,7 +87,7 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _hashes(root: str, git: Callable[..., str]) -> tuple[str, str]:
+def _config_hash(root: str, git: Callable[..., str]) -> str:
     cfg = hashlib.sha256(git("config", "--list", "--show-origin").encode())
     hooks = os.path.join(root, git("rev-parse", "--git-path", "hooks").strip())
     files = sorted(
@@ -96,8 +100,17 @@ def _hashes(root: str, git: Callable[..., str]) -> tuple[str, str]:
         cfg.update(rel.encode())
         with open(os.path.join(hooks, rel), "rb") as fh:
             cfg.update(fh.read())
-    diff = _sha(git("diff", "--no-ext-diff", "--no-textconv", "HEAD").encode())
-    return diff, cfg.hexdigest()
+    attrs = os.path.join(
+        root, git("rev-parse", "--git-path", "info/attributes").strip()
+    )
+    if os.path.isfile(attrs):
+        with open(attrs, "rb") as fh:
+            cfg.update(fh.read())
+    return cfg.hexdigest()
+
+
+def _diff_hash(git: Callable[..., str]) -> str:
+    return _sha(git("diff", "--no-ext-diff", "--no-textconv", "HEAD").encode())
 
 
 def _split(out: str) -> list[str]:
@@ -107,11 +120,11 @@ def _split(out: str) -> list[str]:
 def baseline(run_dir: str, run_shell: _Shell = _default_run_shell) -> dict[str, str]:
     root = _root(run_shell)
     git = _git(root, run_shell)
-    diff, cfg = _hashes(root, git)
+    cfg = _config_hash(root, git)
     snapshot = {
         "porcelain": _porcelain(git),
         "staged": _split(git("diff", "--cached", "--name-only", "-z")),
-        "diff_sha256": diff,
+        "diff_sha256": _diff_hash(git),
         "config_sha256": cfg,
     }
     os.makedirs(run_dir, exist_ok=True)
@@ -140,6 +153,7 @@ def _valid_target(
     if (
         not pattern.fullmatch(os.path.basename(reported))
         or rel.startswith("..")
+        or any(part.startswith(".") for part in rel.split(os.sep))
         or os.path.islink(full)
         or not os.path.isfile(full)
     ):
@@ -174,17 +188,10 @@ def _check_target(
     rel: str,
     base: dict[str, Any],
 ) -> dict[str, object]:
-    diff, cfg = _hashes(root, git)
     current = _porcelain(git)
     base_entries = set(base["porcelain"])
     delta = [e for e in current if e not in base_entries and e != f"?? {rel}"]
-    changed = (
-        "config"
-        if cfg != base["config_sha256"]
-        else "diff"
-        if diff != base["diff_sha256"]
-        else None
-    )
+    changed = "diff" if _diff_hash(git) != base["diff_sha256"] else None
     if delta or changed:
         base_paths = {_path(e) for e in base_entries}
         extras = list(
@@ -227,6 +234,10 @@ def finalize(
         base: dict[str, Any] = json.load(fh)
     root = _root(run_shell)
     git = _git(root, run_shell)
+    # Checked first: git status/diff/restore can run a filter driver the
+    # sub-agent planted in config or info/attributes.
+    config_changed = _config_hash(root, git) != base["config_sha256"]
+    changed = "config" if config_changed else None
     pattern = re.compile(rf"test_issue_{ticket}_acceptance\.[A-Za-z0-9]+")
     rel = _valid_target(root, git, pattern, reported_path) if reported_path else None
 
@@ -237,24 +248,37 @@ def finalize(
             else set[str]()
         )
         seen = set(base["porcelain"])
-        for entry in _porcelain(git):
+        for entry in [] if config_changed else _porcelain(git):
             p = _path(entry)
-            if entry in seen or not pattern.fullmatch(os.path.basename(p)):
+            if (
+                entry in seen
+                or entry[0] not in "?A"
+                or not pattern.fullmatch(os.path.basename(p))
+            ):
                 continue
-            if not entry.startswith("??"):
+            if entry[0] == "A":
                 git("rm", "--cached", "-q", "--ignore-unmatch", "--", p)
             if p not in keep:
                 _remove(os.path.join(root, p))
         if reported_path is None:
-            return _result("skipped", None, "no reported path")
-        return _result("not-committed", reported_path, "invalid reported path")
+            return _result("skipped", None, "no reported path", changed)
+        return _result("not-committed", reported_path, "invalid reported path", changed)
 
     if any(_path(e) == rel for e in base["porcelain"]):
-        return _result("skipped", rel, "target path has uncommitted changes")
+        return _result("skipped", rel, "target path has uncommitted changes", changed)
 
     outcome: dict[str, object] = {}
     try:
-        outcome = _check_target(root, git, rel, base)
+        outcome = (
+            _result(
+                "not-committed",
+                rel,
+                "config hash changed; target removed, no sweep or revert",
+                changed,
+            )
+            if config_changed
+            else _check_target(root, git, rel, base)
+        )
     finally:
         if outcome.get("status") != "staged":
             _remove(os.path.join(root, rel))
