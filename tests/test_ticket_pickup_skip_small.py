@@ -69,7 +69,8 @@ def test_improve_review_handles_skipped_small_record() -> None:
 
 def test_plan_review_skill_wires_skip_small() -> None:
     text = PLAN_REVIEW_SKILL.read_text(encoding="utf-8")
-    assert "from gate import evaluate_gate, evaluate_skip" in text
+    assert 'scripts/gate.py" --estimate-file' in text
+    assert "from gate import" not in text
     skip_line = "Plan review skipped: estimated <estimated_loc_total> LOC is below"
     assert skip_line in text
     # The skip block must sit before the proceed block, and the outcome must be

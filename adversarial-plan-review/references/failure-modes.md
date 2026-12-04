@@ -105,7 +105,7 @@ Estimate unavailable — proceeding ungated.
 
 Set `estimate = null`, `gated = false`, `overridden = false`, `estimator_failed = true`. Skip straight to Phase 1 — the change-size gate below does not apply.
 
-**Same fail-open treatment** applies when the `gate.py::evaluate_gate` subprocess itself exits non-zero or prints unparseable output.
+**Same fail-open treatment** applies when the `gate.py` CLI exits non-zero or prints unparseable output (it validates the estimate itself).
 
 ---
 
