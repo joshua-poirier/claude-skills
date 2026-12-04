@@ -303,6 +303,25 @@ def test_cli_report_bad_tier_stops_aborted(tmp_path: pathlib.Path) -> None:
     assert _read(tmp_path)["phase_state"].get("phase5") != "success"
 
 
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_report_unusable_run_json_keeps_decision(
+    tmp_path: pathlib.Path, corrupt: bool
+) -> None:
+    path = tmp_path / "run.json"
+    if corrupt:
+        path.write_text("{")
+    out = report(str(tmp_path), DEFAULT_TIER, "converged", "2")
+    assert (out["action"], out["outcome"], out["rounds"]) == ("stop", "converged", 2)
+    assert out["error"]
+    out = report(str(tmp_path), DEFAULT_TIER, "cap-reached", "5")
+    assert (out["action"], out["tier"]) == ("dispatch", ESCALATED_TIER)
+    assert out["error"]
+    if corrupt:
+        assert path.read_text() == "{"
+    else:
+        assert not path.exists()
+
+
 def test_report_unrecognised_outcome_is_aborted(tmp_path: pathlib.Path) -> None:
     _seed(tmp_path)
     assert report(str(tmp_path), DEFAULT_TIER, "bogus", "1")["outcome"] == "aborted"

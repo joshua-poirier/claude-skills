@@ -145,36 +145,52 @@ def report(
 ) -> dict[str, Any]:
     import run_state  # circular: run_state imports loop_tier at module top
 
+    if tier not in (DEFAULT_TIER, ESCALATED_TIER):
+        raise ValueError(f"unknown tier {tier!r}")
     try:
         clamped = max(0, min(ROUND_CAP, int(rounds)))
     except Exception:  # noqa: BLE001 — any unparseable count is 0
         clamped = 0
-    total = _stored_rounds(run_state._read_run(run_dir)) + clamped
-
     escalation = decide_escalation(tier)
-    if outcome == "cap-reached" and escalation["escalate"]:
-        _set_rounds(run_dir, total)
-        return {
+    escalate = outcome == "cap-reached" and escalation["escalate"]
+    final = outcome if outcome in ("converged", "cap-reached") else "aborted"
+
+    # run.json bookkeeping must never change the loop's decision.
+    error: str | None = None
+    try:
+        total = _stored_rounds(run_state._read_run(run_dir)) + clamped
+    except Exception as exc:  # noqa: BLE001
+        total, error = clamped, f"{type(exc).__name__}: {exc}"
+    else:
+        try:
+            if not escalate:
+                run_state.record_loop_decision(run_dir, tier, trigger, total, final)
+                run_state.update_phase(
+                    run_dir, "phase5", "success" if final == "converged" else "failure"
+                )
+            _set_rounds(run_dir, total)
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"
+
+    if escalate:
+        result: dict[str, Any] = {
             "action": "dispatch",
             "tier": ESCALATED_TIER,
             "trigger": escalation["trigger"],
             "round_cap": ROUND_CAP,
         }
-
-    final = outcome if outcome in ("converged", "cap-reached") else "aborted"
-    run_state.record_loop_decision(run_dir, tier, trigger, total, final)
-    run_state.update_phase(
-        run_dir, "phase5", "success" if final == "converged" else "failure"
-    )
-    _set_rounds(run_dir, total)
-    return {
-        "action": "stop",
-        "outcome": final,
-        "tier": tier,
-        "rounds": total,
-        "trigger": trigger,
-        "no_report": outcome == "no-report",
-    }
+    else:
+        result = {
+            "action": "stop",
+            "outcome": final,
+            "tier": tier,
+            "rounds": total,
+            "trigger": trigger,
+            "no_report": outcome == "no-report",
+        }
+    if error:
+        result["error"] = error
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
