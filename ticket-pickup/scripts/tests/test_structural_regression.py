@@ -307,3 +307,32 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
     for a, b in zip(lines, lines[1:], strict=False):
         if a.rstrip().endswith("\\"):
             assert not b.lstrip().startswith('python3 "${CLAUDE_PLUGIN_ROOT}'), a
+
+
+def test_phase5_is_driven_by_loop_tier_start_and_report() -> None:
+    """#566: Phase 5's tier/escalation/recording state machine lives in
+    loop_tier.py start/report (#565); SKILL.md only calls them."""
+    lines = SKILL_MD.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("## Phase 5 —"))
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## "))
+    assert end - start <= 150
+    section = "\n".join(lines[start:end])
+    assert 'scripts/loop_tier.py" start --run-dir' in section
+    assert 'scripts/loop_tier.py" report --run-dir' in section
+    assert "initial-tier" not in SKILL_MD
+    assert "record-loop-decision" not in SKILL_MD
+    for signal in (
+        "Loop review complete.",
+        "Loop review aborted — auto_commit.py",
+        "did not return a usable report",
+        "Loop review stopped — round cap reached",
+    ):
+        assert signal in section, signal
+    for literal in (
+        "--full-review",
+        "--profile",
+        "no_report",
+        "FAILSAFE: loop_tier unavailable",
+        "--purpose loop-review",
+    ):
+        assert literal in section, literal
