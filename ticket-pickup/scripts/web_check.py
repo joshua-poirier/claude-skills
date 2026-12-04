@@ -57,22 +57,30 @@ def gate(
         return result(False, "ticket has needs-desktop-check", warning)
     if not os.path.isfile(".claude/skills/web-check/SKILL.md"):
         return result(False, "no web-check skill in this repo", warning)
+    if base.startswith("-"):
+        raise ValueError(f"base must not start with '-': {base!r}")
     try:
-        files = run_shell(["git", "diff", "--name-only", f"{base}...HEAD", "--"])
+        files = run_shell(
+            ["git", "-c", "core.quotePath=false", "diff", "--name-only", "-z"]
+            + [f"{base}...HEAD", "--"]
+        )
     except RuntimeError:
-        return result(False, None, _FAILED_WARNING)
-    if not any(f.startswith(UI_PREFIXES) for f in files.splitlines()):
+        return result(False, None, " ".join(filter(None, [warning, _FAILED_WARNING])))
+    if not any(f.startswith(UI_PREFIXES) for f in files.split("\0")):
         return result(False, "no UI files in the diff", warning)
     return result(True, None, warning)
 
 
 def _sanitise(row: str) -> str:
-    row = re.sub(r"<[^>]*>", "", row)
-    row = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", row)
-    row = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", row)
-    row = re.sub(r"\[([^\]]*)\]\[[^\]]*\]", r"\1", row)
-    row = re.sub(r"https?://[^\s|]+", "", row, flags=re.I)
-    return row.replace("<", "").replace(">", "")
+    row = re.sub(r"</?[A-Za-z][^>]*>", "", row)
+    # Innermost links first, repeated, so nested markup cannot reassemble a link.
+    prev = None
+    while prev != row:
+        prev = row
+        row = re.sub(r"!?\[([^\[\]]*)\]\([^)]*\)", r"\1", row)
+        row = re.sub(r"\[([^\[\]]*)\]\[[^\]]*\]", r"\1", row)
+    row = re.sub(r"(?:https?:)?//[^\s|]+|www\.[^\s|]+", "", row, flags=re.I)
+    return row.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _cells(row: str) -> list[str]:
@@ -144,12 +152,14 @@ def splice_section(body: str, section: str) -> str:
     rest = "".join(kept)
     if not rest:
         return section
-    if rest.endswith(("\n\n", "\r\n\r\n")):
+    eol = "\r\n" if "\r\n" in rest else "\n"
+    section = section.replace("\r\n", "\n").replace("\n", eol)
+    if rest.endswith(eol * 2):
         gap = ""
-    elif rest.endswith("\n"):
-        gap = "\n"
+    elif rest.endswith(eol):
+        gap = eol
     else:
-        gap = "\n\n"
+        gap = eol * 2
     return rest + gap + section
 
 

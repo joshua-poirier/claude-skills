@@ -5,7 +5,7 @@ import web_check
 from web_check import gate, overall_token, record, splice_section
 
 LABELS = ("gh", "issue", "view")
-DIFF = ("git", "diff")
+DIFF = ("git", "-c")
 VIEW = ("gh", "pr", "view")
 EDIT = ("gh", "pr", "edit")
 
@@ -314,3 +314,64 @@ def test_splice_level_one_heading_ends_section():
     body = "## Web check\nold\n# Footer\ntext\n"
     out = splice_section(body, "## Web check\nnew\n")
     assert out == "# Footer\ntext\n\n## Web check\nnew\n"
+
+
+def test_splice_crlf_body_keeps_crlf_everywhere():
+    body = "intro\r\n## Other\r\ntail\r\n"
+    out = splice_section(body, "## Web check\n\nOverall: PASS\n")
+    assert (
+        out == "intro\r\n## Other\r\ntail\r\n\r\n## Web check\r\n\r\nOverall: PASS\r\n"
+    )
+
+
+def test_sanitise_nested_link_not_reassembled():
+    token, failed = overall_token(
+        table(
+            "| [[x](a)](//evil.example/p) | FAIL |",
+            "| [[y](a)](www.evil.example) | FAIL |",
+        )
+    )
+    assert token == "FAIL"
+    joined = "\n".join(failed)
+    assert "evil.example" not in joined
+    assert "](" not in joined
+
+
+def test_sanitise_keeps_comparison_prose():
+    _, failed = overall_token(table("| latency < 200ms and throughput > 10 | FAIL |"))
+    assert "200ms and throughput" in failed[0]
+    assert "<" not in failed[0] and ">" not in failed[0]
+
+
+def test_gate_rejects_option_like_base(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    shell = make_shell({LABELS: "", DIFF: "frontend/packages/ui/a.tsx\n"})
+    with pytest.raises(ValueError):
+        gate(1, "o/r", "--output=/tmp/x", run_shell=shell)
+    assert not any(c[:2] == ["git", "-c"] for c in shell.calls)
+
+
+def test_gate_keeps_label_warning_when_git_fails(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    out = run_gate(make_shell({LABELS: RuntimeError("x"), DIFF: RuntimeError("y")}))
+    assert out["run"] is False and out["reason"] is None
+    assert "label lookup failed; checking anyway." in str(out["warning"])
+    assert "web check failed; continuing." in str(out["warning"])
+
+
+def test_splice_crlf_section_not_doubled():
+    out = splice_section("intro\r\n", "## Web check\r\n\r\nOverall: PASS\r\n")
+    assert "\r\r" not in out
+    assert out == "intro\r\n\r\n## Web check\r\n\r\nOverall: PASS\r\n"
+
+
+def test_splice_body_only_section():
+    section = "## Web check\n\nOverall: PASS\n"
+    assert splice_section("## Web check\nold\n", section) == section
+
+
+def test_gate_diff_uses_unquoted_nul_paths(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    shell = make_shell({LABELS: "", DIFF: "frontend/apps/web/src/café.tsx\0"})
+    out = run_gate(shell)
+    assert out["run"] is True
