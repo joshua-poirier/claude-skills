@@ -1,0 +1,67 @@
+{
+  "schema_version": "1",
+  "run_id": "20261204T181320",
+  "ts": "2026-12-04T18:20:03Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "567-t14-ticket-pickup-add-acceptance_test_guardpy-for-the-persistence-steps-controller-checks",
+    "head_sha": "1ee7ae9",
+    "head_drifted": false,
+    "rounds_run": 2,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 2,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 9,
+      "open": 0,
+      "by_status": {
+        "accepted": 7,
+        "modified": 1,
+        "rejected": 0,
+        "deferred": 1,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "posted",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 1
+        },
+        {
+          "round": 2,
+          "ran": false,
+          "findings": 0,
+          "skip_reason": "controller-ruling-loop-stopping"
+        }
+      ]
+    }
+  }
+}
