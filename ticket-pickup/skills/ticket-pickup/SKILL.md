@@ -267,7 +267,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_claim.py" --ticket <ticket> --repo
 It prints one JSON line with `status` (`success`, `partial`, or `failed`),
 `assigned`, `moved` (project ids), and `errors`. Never block the run: if
 `status` is not `success`, print `Warning: could not fully claim #<ticket>:
-<errors>` and continue. A ticket on no project board is assigned only; a board
+<errors>`, record that line as a `warning` note (`--value-file`, Phase 2 step 4's `record-note` rule), and continue. A ticket on no project board is assigned only; a board
 without an "In Progress" Status option is reported in `errors`. Do not claim
 `--epic` — only the ticket being worked.
 
@@ -324,9 +324,9 @@ This phase runs in the current session.
    **`record-note` rule.** Later steps write this call as `record-note --key
    <k> ...`, meaning the full command above. Pass a fixed token or a value this
    skill computed itself (profile, `true`, a count, a closed outcome token such
-   as `PASS` or `committed: <path>`) as `--value="<v>"` (the `=` form, so a
+   as `PASS` or `not committed`) as `--value="<v>"` (the `=` form, so a
    leading `-` is not read as an option). Any value with text from a sub-agent,
-   a tool's output, or the ticket (every `warning`, the `rationale`, any
+   a tool's output, or the ticket (every `warning`, the `rationale`, `committed: <path>`, any
    `skipped: <reason>` whose reason came from one) is written first with the
    Write tool to `.context/runs/$RUN_ID/note-<key>.txt`, passed as
    `--value-file` with that path, then removed with `rm -f`; a `warning` note is
@@ -463,14 +463,14 @@ This phase runs in the current session.
       --value=decomposed-no-handoff` and `record-note --key sub_issue_count --value=<N>`
       (`<N>` = sub-issues created), and stop without a handoff.
       Without `--epic`, on `created`, `record-note --key variant --value=handed-off`
-      and `record-note --key sub_issue_count --value=<N>`, then print each
+      and `record-note --key sub_issue_count --value=<N>`, run the Terminal summary now (this run's `RUN_ID`), then print each
       created sub-issue's URL and:
       ```
       Ticket #<ticket> auto-decomposed into <N> sub-issue(s): <issue URLs, comma-separated>.
       Handing off to /epic-pickup --epic <ticket> — see its own terminal summary for the outcome.
       ```
-      then invoke `/epic-pickup --epic <ticket>`. Its outcome is this run's
-      terminal outcome; do not continue into Phase 3.
+      then invoke `/epic-pickup --epic <ticket>`. This run ends when it returns (print no second summary); its outcome is
+      this run's terminal outcome; do not continue into Phase 3.
    e. **`failed`:** nothing was created; stop. On `already-decomposed`, report:
       ```
       Error: ticket #<ticket> already has sub-issues — refusing to re-invoke
@@ -779,7 +779,7 @@ script writes `phase_state.phase5` itself and prints one JSON line:
 - `{"action": "skip", ...}`: a resumed run already hit the round cap at opus. Dispatch nothing; go to the progress signal
   with its `tier`, `rounds` and `trigger`, outcome `cap-reached`.
 - `{"action": "dispatch", ...}`: hold `<tier>`, `<trigger>`, and `<round_cap>`; if no `<profile>` was held, record its
-  `profile` and `rationale` notes exactly as in Phase 2 step 4. A `trigger` starting `FAILSAFE:` marks a fallback, not a risk profile or a stalled loop.
+  `profile` and `rationale` notes exactly as in Phase 2 step 4, skipping either one that is null. A `trigger` starting `FAILSAFE:` marks a fallback, not a risk profile or a stalled loop.
 
 The script catches its own errors and prints its own `FAILSAFE:` dispatch. Only if it cannot run at all (non-zero exit or
 unparsable output), treat it as a dispatch at `opus` with trigger `FAILSAFE: loop_tier unavailable — failing safe to full tier`
@@ -1081,7 +1081,7 @@ by the normal PR review flow; `git revert <sha>` removes it. This step runs
 strictly before any improve-review dispatch, so nothing else in this run pushes
 concurrently, and the committed file appears in the `git diff --stat` the
 context builder collates. On every path, including those above that end the step early, record the final token per
-Phase 2 step 4's rule (`record-note --key acceptance_test --value="<token>"`; `--value-file` for a `skipped: <reason>` from the sub-agent or `finalize`).
+Phase 2 step 4's rule (`record-note --key acceptance_test --value="<token>"`; `--value-file` for `committed: <path>` or a `skipped: <reason>` from the sub-agent or `finalize`).
 
 ### Web check [in-session, foreground, best-effort]
 
@@ -1779,7 +1779,7 @@ failed/skipped, `--improve-review` not passed, or — for 2b only — the
 plan-review record was stale/missing), or the wait itself failed to return
 (state that). If `--improve-review` was passed, record each outcome per the
 `record-note` rule: `record-note --key sibling_2a` / `record-note --key sibling_2b` with `--value="<N> issue(s) filed"`
-(`<N>` copied from its printed URLs, `0` when none), `--value="skipped: <reason>"`, or
+(`<N>` copied from its printed URLs, `0` when none), `--value="skipped: <reason>"` (`--value-file` when the reason came from the sibling's report), or
 `--value="wait failed"`; a failed wait gets no separate `warning` note.
 
 Print the acceptance criteria report (the re-rendered table).
@@ -1839,8 +1839,8 @@ Last, `record-note --key variant --value=complete` (Phase 2 step 4's rule).
 
 ## Terminal summary
 
-Phase 6 and both step 7d delegation stops (which recorded their own `variant`)
-end here. Render the summary from `run.json` and telemetry, appending
+Phase 6 and the step 7d `--epic` stop end here; the step 7d handoff runs this before invoking `/epic-pickup`
+(both 7d paths record their own `variant`). Render the summary from `run.json` and telemetry, appending
 `--epic <epic>` only when `--epic` was passed to this run and `--improve-review`
 only when it was passed:
 
