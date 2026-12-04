@@ -92,6 +92,18 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _read(path: str) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return b"\0unreadable"
+
+
+def _head(git: Callable[..., str]) -> str:
+    return git("rev-parse", "HEAD", "--symbolic-full-name", "HEAD").strip()
+
+
 def _config_hash(root: str, git: Callable[..., str]) -> str:
     cfg = hashlib.sha256(git("config", "--list", "--show-origin").encode())
     hooks = os.path.join(root, git("rev-parse", "--git-path", "hooks").strip())
@@ -103,14 +115,12 @@ def _config_hash(root: str, git: Callable[..., str]) -> str:
     )
     for rel in files:
         cfg.update(rel.encode())
-        with open(os.path.join(hooks, rel), "rb") as fh:
-            cfg.update(fh.read())
+        cfg.update(_read(os.path.join(hooks, rel)))
     attrs = os.path.join(
         root, git("rev-parse", "--git-path", "info/attributes").strip()
     )
     if os.path.isfile(attrs):
-        with open(attrs, "rb") as fh:
-            cfg.update(fh.read())
+        cfg.update(_read(attrs))
     return cfg.hexdigest()
 
 
@@ -139,7 +149,7 @@ def baseline(run_dir: str, run_shell: _Shell = _default_run_shell) -> dict[str, 
         "staged": _split(git("diff", "--cached", "--name-only", "-z")),
         "diff_sha256": _diff_hash(git),
         "config_sha256": cfg,
-        "head": git("rev-parse", "HEAD").strip(),
+        "head": _head(git),
     }
     os.makedirs(run_dir, exist_ok=True)
     with open(os.path.join(run_dir, _BASELINE), "w") as fh:
@@ -260,7 +270,7 @@ def finalize(
     # sub-agent planted in config or info/attributes.
     config_changed = _config_hash(root, git) != base["config_sha256"]
     changed = "config" if config_changed else None
-    head_moved = git("rev-parse", "HEAD").strip() != base["head"]
+    head_moved = _head(git) != base["head"]
     moved = "; HEAD moved since baseline" if head_moved else ""
     pattern = re.compile(rf"test_issue_{ticket}_acceptance\.[A-Za-z0-9]+")
     rel = _valid_target(root, git, pattern, reported_path) if reported_path else None

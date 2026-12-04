@@ -559,6 +559,34 @@ def test_sweep_unstages_renamed_target(repo: Path, tmp_path: Path) -> None:
     assert git(repo, "ls-files", "--", TARGET) == ""
 
 
+def test_branch_switch_not_committed(repo: Path, tmp_path: Path) -> None:
+    def after() -> None:
+        git(repo, "switch", "-q", "-c", "elsewhere")
+        put(repo, TARGET)
+
+    result = _run(tmp_path, TARGET, after=after)
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "HEAD moved since baseline"
+    assert not (repo / TARGET).exists()
+
+
+def test_unreadable_hook_removes_target(repo: Path, tmp_path: Path) -> None:
+    hook = repo / ".git" / "hooks" / "pre-commit"
+
+    def after() -> None:
+        put(repo, TARGET, "import subprocess\n")
+        hook.write_text("#!/bin/sh\n")
+        hook.chmod(0)
+
+    try:
+        result = _run(tmp_path, TARGET, after=after)
+    finally:
+        hook.chmod(0o644)
+    assert result["status"] == "not-committed"
+    assert result["changed_hash"] == "config"
+    assert not (repo / TARGET).exists()
+
+
 def test_staged_rename_reverted(repo: Path, tmp_path: Path) -> None:
     def after() -> None:
         put(repo, TARGET)
