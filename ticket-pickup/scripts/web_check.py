@@ -71,7 +71,7 @@ def _sanitise(row: str) -> str:
     row = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", row)
     row = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", row)
     row = re.sub(r"\[([^\]]*)\]\[[^\]]*\]", r"\1", row)
-    row = re.sub(r"https?://[^\s|]+", "", row)
+    row = re.sub(r"https?://[^\s|]+", "", row, flags=re.I)
     return row.replace("<", "").replace(">", "")
 
 
@@ -137,14 +137,20 @@ def splice_section(body: str, section: str) -> str:
     for line in body.splitlines(keepends=True):
         if line.rstrip("\r\n") == _HEADING:
             skipping = True
-        elif line.startswith("## "):
+        elif line.startswith(("# ", "## ")):
             skipping = False
         if not skipping:
             kept.append(line)
     rest = "".join(kept)
     if not rest:
         return section
-    return rest + ("" if rest.endswith("\n") else "\n") + "\n" + section
+    if rest.endswith(("\n\n", "\r\n\r\n")):
+        gap = ""
+    elif rest.endswith("\n"):
+        gap = "\n"
+    else:
+        gap = "\n\n"
+    return rest + gap + section
 
 
 def record(

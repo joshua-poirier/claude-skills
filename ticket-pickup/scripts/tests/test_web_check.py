@@ -164,7 +164,7 @@ def test_splice_replaces_existing_section():
     assert "## Other\ntail\n" in out
     assert out.count("## Web check") == 1
     assert "old" not in out
-    assert out.endswith("## Web check\n\nOverall: PASS\n")
+    assert out == "intro\n\n## Other\ntail\n\n## Web check\n\nOverall: PASS\n"
 
 
 def test_splice_ignores_similar_headings():
@@ -239,11 +239,14 @@ def test_record_sanitises_table(tmp_path, monkeypatch):
 def test_record_sanitises_leftovers(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     shell = make_shell({VIEW: "desc\n", EDIT: ""})
-    text = table("| <img src=x onerror=y https://evil.example/y [ref text][1] | PASS |")
+    text = table(
+        "| <img src=x onerror=y https://evil.example/y "
+        "HTTPS://EVIL.example/z [ref text][1] | PASS |"
+    )
     record(write_table(tmp_path, text), shell)
     written = (tmp_path / ".context/pr-body.md").read_text()
     assert "<" not in written
-    assert "https://evil.example" not in written
+    assert "evil.example" not in written.lower()
     assert "ref text" in written
 
 
@@ -298,3 +301,16 @@ def test_main_error_message_truncated(monkeypatch, capsys):
     err = json.loads(capsys.readouterr().out)["error"]
     assert "secret" not in err
     assert err == "RuntimeError: " + "x" * 200
+
+
+def test_splice_idempotent():
+    section = "## Web check\n\nOverall: PASS\n"
+    for body in ("intro\n\n## Web check\nold\n\n## Other\ntail\n", "x\n", "x"):
+        once = splice_section(body, section)
+        assert splice_section(once, section) == once
+
+
+def test_splice_level_one_heading_ends_section():
+    body = "## Web check\nold\n# Footer\ntext\n"
+    out = splice_section(body, "## Web check\nnew\n")
+    assert out == "# Footer\ntext\n\n## Web check\nnew\n"
