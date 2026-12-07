@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
+import textwrap
 import time
 import uuid
 from collections.abc import Iterator, Sequence
@@ -116,8 +117,11 @@ def test_parse_invalid_utilization_dropped(tmp_path: Path) -> None:
         "five_hour": {"utilization": 1.5},
         "seven_day": {"utilization": "0.2"},
         "other": {"utilization": True},
+        "neg": {"utilization": -0.1},
     }
-    assert parse_stream(_write_log(tmp_path, [_rate(windows)]))["remaining"] == {}
+    remaining = parse_stream(_write_log(tmp_path, [_rate(windows)]))["remaining"]
+    assert remaining == {"five_hour": 0.0}
+    assert usage_verdict(remaining) == "low"
 
 
 def test_parse_skips_garbage_lines(tmp_path: Path) -> None:
@@ -194,7 +198,7 @@ if record:
             {{"argv": sys.argv, "env": dict(os.environ), "stdin": sys.stdin.read()}},
             fh,
         )
-if pidfile:
+if pidfile and not os.environ.get("FAKE_CLAUDE_EXIT_NOW"):
     time.sleep(300)
 emit = os.environ.get("FAKE_CLAUDE_EMIT")
 if emit:
@@ -373,6 +377,17 @@ def test_launch_timeout_kills_grandchild(
     assert _gone(int(grandchild.read_text()))
 
 
+def test_launch_normal_exit_reaps_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT_NOW", "1")
+    result = _run(tmp_path, fake, timeout_s=30)
+    assert result["timed_out"] is False
+    assert result["exit_code"] == 0
+    assert _gone(int(grandchild.read_text()))
+
+
 def test_launch_interrupt_kills_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
 ) -> None:
@@ -539,6 +554,17 @@ def test_preflight_returns_remaining(
     )
     result = preflight(cwd, run_dir, binary=str(fake))
     assert result["remaining"] == {"five_hour": 72.0}
+    assert result["usage_exhausted"] is False
+
+
+def test_preflight_reports_usage_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rejected = _rate({}, status="rejected")
+    cwd, run_dir, fake = _pf_env(
+        tmp_path, monkeypatch, REQUIRED_ALLOW_RULES, events=[_INIT, rejected, _RESULT]
+    )
+    assert preflight(cwd, run_dir, binary=str(fake))["usage_exhausted"] is True
 
 
 def test_preflight_unwritable_run_dir(
@@ -658,14 +684,24 @@ def test_command_words_helper() -> None:
     assert _command_words("git x --status ok|failure") == ["git"]
 
 
+_FENCE = re.compile(r"^([ \t]*)```(?:bash|sh)\n(.*?)^\1```", re.S | re.M)
+
+
+def _bash_blocks(text: str) -> list[str]:
+    return [textwrap.dedent(m.group(2)) for m in _FENCE.finditer(text)]
+
+
+def test_bash_blocks_helper_reads_indented_fences() -> None:
+    text = "1. step\n\n   ```bash\n   cp a b\n   ```\n\n```sh\ngit x\n```\n"
+    assert _bash_blocks(text) == ["cp a b\n", "git x\n"]
+
+
 def test_skill_bash_commands_covered() -> None:
     skill_dir = PLUGIN_ROOT / "skills" / "ticket-pickup"
     files = [skill_dir / "SKILL.md", *sorted((skill_dir / "phases").glob("*.md"))]
     words: set[str] = set()
     for f in files:
-        for block in re.findall(
-            r"^```(?:bash|sh)\n(.*?)^```", f.read_text(), re.S | re.M
-        ):
+        for block in _bash_blocks(f.read_text()):
             words.update(_command_words(block))
     assert "python3" in words
     for word in sorted(words - AUTO_ALLOWED):

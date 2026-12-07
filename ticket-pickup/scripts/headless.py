@@ -1,13 +1,7 @@
-"""Launch, time out and parse headless `claude -p` runs without the defects of
-backlog/scripts/bug_loop.py: it buffers the whole stream through
-`capture_output`; on timeout it kills only `claude`, leaving `git`/`pytest`
-grandchildren alive so `communicate()` can block on their pipe; it reads only
-the `five_hour` window, so on claude 2.1.325-2.1.332, where the event carries
-only `seven_day`, it finds no usage; it treats `is_error: false` as success
-even when `permission_denials` is non-empty; and it does not record the
-session id."""
+"""Launch, time out and parse headless `claude -p` runs."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -50,8 +44,8 @@ def _remaining(rate_event: dict[str, Any]) -> dict[str, float]:
         util = _obj(window).get("utilization")
         if isinstance(util, bool) or not isinstance(util, int | float):
             continue
-        if 0 <= util <= 1:
-            out[name] = round((1 - util) * 100, 2)
+        if util >= 0:
+            out[name] = max(0.0, round((1 - util) * 100, 2))
     return out
 
 
@@ -139,10 +133,8 @@ def child_env() -> dict[str, str]:
 
 
 def _killpg(pid: int, sig: int) -> None:
-    try:
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(pid, sig)
-    except ProcessLookupError:
-        pass
 
 
 def launch(
@@ -199,7 +191,7 @@ def launch(
                 except subprocess.TimeoutExpired:
                     _killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
-                _killpg(proc.pid, signal.SIGKILL)
+            _killpg(proc.pid, signal.SIGKILL)
         except BaseException:
             _killpg(proc.pid, signal.SIGKILL)
             proc.wait()
@@ -221,6 +213,7 @@ REQUIRED_ALLOW_RULES: tuple[str, ...] = (
     "Bash(grep:*)",
     "Bash(uv:*)",
     "Bash(date:*)",
+    "Bash(cp:*)",
     "Edit",
     "Skill",
     "Agent",
@@ -323,6 +316,7 @@ def preflight(
     missing = [r for r in REQUIRED_ALLOW_RULES if not covers(allowed, r)]
     errors: list[str] = []
     remaining: dict[str, float] = {}
+    exhausted = False
     found = resolve_binary(binary)
     if found is None:
         errors.append(
@@ -333,6 +327,7 @@ def preflight(
         errors += probe_errors
         if parsed is not None:
             remaining = parsed["remaining"]
+            exhausted = parsed["usage_exhausted"]
             inside = run_dir.resolve().is_relative_to(cwd.resolve())
             for denial in parsed["permission_denials"]:
                 d = _obj(denial)
@@ -363,6 +358,7 @@ def preflight(
         "version": found["version"] if found else None,
         "missing_rules": missing,
         "remaining": remaining,
+        "usage_exhausted": exhausted,
         "errors": errors,
         "message": message,
     }
