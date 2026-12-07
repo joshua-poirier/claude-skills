@@ -54,7 +54,6 @@ def test_terminal_summary_marks_skipped_review() -> None:
 
 
 def test_improve_review_handles_skipped_small_record() -> None:
-    text = _text()
     src = (
         REPO_ROOT / "ticket-pickup" / "scripts" / "build_self_improvement.py"
     ).read_text(encoding="utf-8")
@@ -63,7 +62,9 @@ def test_improve_review_handles_skipped_small_record() -> None:
     assert src.index(
         "Plan-review record: skipped-small — no ledger/verdicts"
     ) < src.index("for path in (_LEDGER, _VERDICTS)")
-    sibling_2b = text[text.index("### Sibling 2b") :]
+    sibling_2b = (
+        REPO_ROOT / "ticket-pickup" / "agents" / "plan-review-improvement.md"
+    ).read_text(encoding="utf-8")
     assert "`Plan-review record: skipped-small — <reason>`" in sibling_2b
     # No reviewer ran, so 2b must not file reviewer-prompt gaps for any signal.
     assert "no-op for all three signals — the `--skip-below`" in sibling_2b
