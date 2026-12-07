@@ -1,0 +1,64 @@
+{
+  "schema_version": "1",
+  "run_id": "20261207T064118",
+  "ts": "2026-12-07T06:44:58Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "572-t19-ticket-pickup-cut-rationale-and-history-prose-from-steps-1-3-and-phases-1-3",
+    "head_sha": "970d2bf",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 4,
+      "open": 0,
+      "by_status": {
+        "accepted": 3,
+        "modified": 0,
+        "rejected": 0,
+        "deferred": 1,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "skipped:disabled",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    },
+    "guidance_sections": {
+      "general": 3
+    }
+  }
+}
