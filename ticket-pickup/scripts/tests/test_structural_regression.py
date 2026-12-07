@@ -25,7 +25,11 @@ SKILL_MD = (
 AGENT_MD = (
     pathlib.Path(__file__).parent.parent.parent / "agents" / "review-improvement.md"
 ).read_text()
-SKILL_2B = SKILL_MD.split("### Sibling 2b")[1]
+AGENT_2B_MD = (
+    pathlib.Path(__file__).parent.parent.parent
+    / "agents"
+    / "plan-review-improvement.md"
+).read_text()
 SUMMARY_PY = (pathlib.Path(__file__).parent.parent / "summary.py").read_text()
 
 
@@ -106,18 +110,22 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     otherwise every coverage gap gets refiled as a fresh duplicate on every
     --improve-review run (the exact regrowth the 2026-09-20 170-issue triage
     was meant to stop)."""
-    for doc in (AGENT_MD, SKILL_2B):
+    for doc in (AGENT_MD, AGENT_2B_MD):
         assert (
             doc.count("gh issue list --repo Lubricate-AI/claude-skills --state all")
             == 1
         )
         assert doc.count('--label "priority: medium"') == 1
         assert "recurrence.py" in doc
+    assert (
+        SKILL_MD.count("gh issue list --repo Lubricate-AI/claude-skills --state all")
+        == 0
+    )
     # `body` and `updatedAt` are load-bearing, not decoration: the judging
     # rules weight body-content overlap for closed hits and break
     # most-specific-match ties on last activity, and re-fetching them per hit
     # with `gh issue view` is outside the siblings' command carve-out.
-    for doc in (AGENT_MD, SKILL_2B):
+    for doc in (AGENT_MD, AGENT_2B_MD):
         assert doc.count("--json number,title,state,labels,url,body,updatedAt") == 1
     # ...but 20 full bodies plus raw label objects is ~130KB against this repo,
     # which overflows the Bash tool's inline-output cap and returns a ~2KB
@@ -125,7 +133,7 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     # aborts every gap — filing nothing and recording no recurrence. The `--jq`
     # projection (~23KB) is the only thing standing between the flow and that,
     # so `body` must never appear in the field list without it.
-    for doc in (AGENT_MD, SKILL_2B):
+    for doc in (AGENT_MD, AGENT_2B_MD):
         assert (
             doc.count(
                 "--jq '[.[] | {number,title,state,url,updatedAt,"
@@ -154,7 +162,7 @@ def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
         chunk.split("```")[0]
         for chunk in (
             AGENT_MD.split('python3 "<recurrence_py>"')[1:]
-            + SKILL_2B.split("scripts/recurrence.py")[1:]
+            + AGENT_2B_MD.split('python3 "<recurrence_py>"')[1:]
         )
     ]
     assert len(blocks) == 2, "expected one invocation block in each of siblings 2a/2b"
@@ -174,7 +182,7 @@ def test_reproducibility_bar_precedes_the_backlog_search_in_both_siblings() -> N
     # pairwise comparison, which is the one drift that matters least but is
     # also the easiest to rule out.
     assert SKILL_MD.count("### Sibling 2b") == 1
-    for section in (AGENT_MD, SKILL_2B):
+    for section in (AGENT_MD, AGENT_2B_MD):
         bar = section.find("Only carry forward gaps that are clearly reproducible")
         search = section.find("Before filing anything, search the backlog")
         assert bar != -1 and search != -1
@@ -188,14 +196,15 @@ def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
     a public tracker, with no automated undo."""
     for stem in ("recurrence-pr-url", "recurrence-source-url", "backlog-search"):
         assert AGENT_MD.count(f".context/{stem}-<n>.txt") == 2
-        assert SKILL_2B.count(f".context/{stem}-2b-<n>.txt") == 2
+        assert AGENT_2B_MD.count(f".context/{stem}-2b-<n>.txt") == 2
         assert f".context/{stem}.txt" not in AGENT_MD
-        assert f".context/{stem}.txt" not in SKILL_2B
+        assert f".context/{stem}.txt" not in AGENT_2B_MD
     # recurrence.py names its own comment scratch file after the issue number
     # alone, so the two siblings must not share a --tmp-dir either.
     assert AGENT_MD.count("--tmp-dir .context\n") == 1
-    assert SKILL_2B.count("--tmp-dir .context\n") == 0
-    assert SKILL_2B.count("--tmp-dir .context/2b") == 2
+    assert AGENT_2B_MD.count("--tmp-dir .context\n") == 0
+    assert AGENT_2B_MD.count("--tmp-dir .context/2b") == 2
+    assert SKILL_MD.count("--tmp-dir .context/2b") == 0
 
 
 def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
