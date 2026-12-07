@@ -112,7 +112,7 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
             == 1
         )
         assert doc.count('--label "priority: medium"') == 1
-        assert "recurrence.py" in doc or "<recurrence_py>" in doc
+        assert "recurrence.py" in doc
     # `body` and `updatedAt` are load-bearing, not decoration: the judging
     # rules weight body-content overlap for closed hits and break
     # most-specific-match ties on last activity, and re-fetching them per hit
@@ -121,7 +121,7 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
         assert doc.count("--json number,title,state,labels,url,body,updatedAt") == 1
     # ...but 20 full bodies plus raw label objects is ~130KB against this repo,
     # which overflows the Bash tool's inline-output cap and returns a ~2KB
-    # non-JSON preview. SKILL.md's own "output isn't valid JSON" rule then
+    # non-JSON preview. The siblings' own "output isn't valid JSON" rule then
     # aborts every gap — filing nothing and recording no recurrence. The `--jq`
     # projection (~23KB) is the only thing standing between the flow and that,
     # so `body` must never appear in the field list without it.
