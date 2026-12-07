@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -247,7 +248,6 @@ def test_resolve_binary_explicit_first(
 ) -> None:
     fake_claude(tmp_path, monkeypatch, "path")
     env_fake = fake_claude(tmp_path, monkeypatch, "env")
-    monkeypatch.setenv("CLAUDE_CODE_EXECPATH", str(env_fake))
     explicit = fake_claude(tmp_path, monkeypatch, "explicit")
     monkeypatch.setenv("CLAUDE_CODE_EXECPATH", str(env_fake))
     found = resolve_binary(str(explicit))
@@ -264,9 +264,10 @@ def test_resolve_binary_explicit_missing_returns_none(
 def test_resolve_binary_execpath_before_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_claude(tmp_path, monkeypatch, "path")
     env_fake = fake_claude(tmp_path, monkeypatch, "env")
+    path_fake = fake_claude(tmp_path, monkeypatch, "path")
     monkeypatch.setenv("CLAUDE_CODE_EXECPATH", str(env_fake))
+    assert shutil.which("claude") == str(path_fake)
     found = resolve_binary()
     assert found is not None
     assert found["path"] == str(env_fake)
@@ -366,14 +367,17 @@ def test_launch_interrupt_kills_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
 ) -> None:
     fake = fake_claude(tmp_path, monkeypatch)
-    real_wait = subprocess.Popen.wait  # type: ignore[attr-defined]
+    real_wait = subprocess.Popen[bytes].wait
     calls: list[int] = []
 
     def wait(self: subprocess.Popen[bytes], timeout: float | None = None) -> int:
         calls.append(1)
         if len(calls) == 1:
             deadline = time.monotonic() + 5
-            while not grandchild.exists() and time.monotonic() < deadline:
+            while (
+                not (grandchild.exists() and grandchild.read_text())
+                and time.monotonic() < deadline
+            ):
                 time.sleep(0.05)
             raise KeyboardInterrupt
         return real_wait(self, timeout)
