@@ -71,7 +71,7 @@ mkdir -p .context
 grep -q '.context/' .gitignore 2>/dev/null || echo '.context/' >> .gitignore
 ```
 
-Helper scripts are invoked as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"`. Claude Code replaces `${CLAUDE_PLUGIN_ROOT}` with this plugin's install directory in the skill text before you read it, including inside the sub-agent prompts below, so pass commands through as written; it is not a Bash environment variable. A missing script makes `python3` exit 2, so each call's "exits non-zero or prints unparseable output" fallback also covers a corrupted install. Every mutating `run_state.py`/`telemetry.py` subcommand (all but `find-resumable`, `summarize`, and `tokens`) always exits 0; when one prints `"status": "warning"` or `python3` exits non-zero, relay it as a warning and continue: run-state tracking and telemetry never block or fail a phase.
+Helper scripts are invoked as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py"`. Claude Code replaces `${CLAUDE_PLUGIN_ROOT}` with this plugin's install directory in the skill text before you read it, including inside sub-agent prompts in this file (phase files are not substituted: see the Phase-file loop), so pass commands through as written; it is not a Bash environment variable. A missing script makes `python3` exit 2, so each call's "exits non-zero or prints unparseable output" fallback also covers a corrupted install. Every mutating `run_state.py`/`telemetry.py` subcommand (all but `find-resumable`, `summarize`, and `tokens`) always exits 0; when one prints `"status": "warning"` or `python3` exits non-zero, relay it as a warning and continue: run-state tracking and telemetry never block or fail a phase.
 
 Compute the base SHA once, before any implementation work begins:
 
@@ -140,7 +140,7 @@ Run `start` just before the dispatch and `end` when it returns; for a background
 
 ## Phase-file loop
 
-Every phase lives in `${CLAUDE_SKILL_DIR}/phases/`: `phase-1.md`, `phase-2.md`, `phase-3.md`, `phase-4.md`, `phase-5.md`, `phase-6.md` (which continues in `phase-6b.md`; Phase 6 is not done until both are followed, so a resume into Phase 6 re-Reads both), and `summary.md` for the Terminal summary. At the start of each phase, Read its file and follow it, even if you read it earlier in this session.
+Every phase lives in `${CLAUDE_SKILL_DIR}/phases/`: `phase-1.md`, `phase-2.md`, `phase-3.md`, `phase-4.md`, `phase-5.md`, `phase-6.md` (which continues in `phase-6b.md`; Phase 6 is not done until both are followed, so Read both files at the start of Phase 6, before its first dispatch), and `summary.md` for the Terminal summary. At the start of each phase, Read its file and follow it, even if you read it earlier in this session.
 
 Phase files are read as-is, without this file's substitution: in their commands, in sub-agent prompts you dispatch from them (substitute before sending) and in prompt input values, replace each `{CLAUDE_PLUGIN_ROOT}` placeholder (with its leading `$`) with `${CLAUDE_PLUGIN_ROOT}` and each `{CLAUDE_SKILL_DIR}` placeholder (with its leading `$`) with `${CLAUDE_SKILL_DIR}`, before applying any phase instruction to change nothing else in a command. A command that still contains the literal `{CLAUDE_PLUGIN_ROOT}` is wrong: replace it before running. When a step cites a rule in another phase (e.g. Phase 2 step 4's `record-note` rule), Read that phase file.
 
