@@ -9,8 +9,15 @@ session id."""
 
 import json
 import os
+import shutil
+import signal
+import subprocess  # nosec B404
+import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, Literal, cast
+
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
 DEFAULT_SESSION_LIMIT = 25.0
 DEFAULT_WEEKLY_LIMIT = 5.0
@@ -91,3 +98,113 @@ def usage_verdict(
     ):
         return "low"
     return "ok"
+
+
+def _executable(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def resolve_binary(explicit: str | None = None) -> dict[str, str] | None:
+    if explicit is not None:
+        path = explicit if _executable(explicit) else None
+    else:
+        execpath = os.environ.get("CLAUDE_CODE_EXECPATH")
+        path = execpath if execpath and _executable(execpath) else None
+        path = path or shutil.which("claude")
+    if path is None:
+        return None
+    try:
+        proc = subprocess.run(  # nosec B603
+            [path, "--version"], capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return {"path": path, "version": proc.stdout.strip()}
+
+
+def child_env() -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k != "CLAUDE_CODE_SESSION_ID"
+        and not k.startswith(("CLAUDE_CODE_MESSAGING_", "CONDUCTOR_SESSION_"))
+    }
+    env["CLAUDE_PLUGIN_ROOT"] = str(PLUGIN_ROOT)
+    env["CLAUDE_SKILL_DIR"] = str(PLUGIN_ROOT / "skills" / "ticket-pickup")
+    return env
+
+
+def _killpg(pid: int, sig: int) -> None:
+    try:
+        os.killpg(pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def launch(
+    prompt_file: str | os.PathLike[str],
+    cwd: str | os.PathLike[str],
+    log_path: str | os.PathLike[str],
+    timeout_s: float,
+    model: str | None = None,
+    session_id: str | None = None,
+    *,
+    binary: str | None = None,
+    grace_s: float = 10.0,
+) -> dict[str, Any]:
+    if binary is None:
+        found = resolve_binary()
+        if found is None:
+            raise FileNotFoundError("no claude binary found")
+        binary = found["path"]
+    session_id = session_id or str(uuid.uuid4())
+    argv = [
+        binary,
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--session-id",
+        session_id,
+    ]
+    if model:
+        argv += ["--model", model]
+    timed_out = False
+    with (
+        open(prompt_file, "rb") as stdin,
+        open(log_path, "wb") as stdout,
+        open(f"{os.fspath(log_path)}.err", "wb") as stderr,
+    ):
+        proc = subprocess.Popen(  # nosec B603
+            argv,
+            cwd=cwd,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            env=child_env(),
+            start_new_session=True,
+        )
+        try:
+            try:
+                proc.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(grace_s)
+                except subprocess.TimeoutExpired:
+                    _killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                _killpg(proc.pid, signal.SIGKILL)
+        except BaseException:
+            _killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
+    return {
+        "session_id": session_id,
+        "exit_code": proc.returncode,
+        "timed_out": timed_out,
+        "log": os.fspath(log_path),
+    }

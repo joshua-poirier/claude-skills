@@ -1,9 +1,21 @@
 import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from headless import parse_stream, usage_verdict
+from headless import (
+    PLUGIN_ROOT,
+    launch,
+    parse_stream,
+    resolve_binary,
+    usage_verdict,
+)
 
 _RESULT: dict[str, Any] = {
     "type": "result",
@@ -18,7 +30,7 @@ _RESULT: dict[str, Any] = {
 _INIT: dict[str, Any] = {"type": "system", "subtype": "init", "session_id": "s-1"}
 
 
-def _write_log(tmp_path: Path, events: list[dict[str, Any] | str]) -> Path:
+def _write_log(tmp_path: Path, events: Sequence[dict[str, Any] | str]) -> Path:
     log = tmp_path / "stream.jsonl"
     log.write_text(
         "\n".join(e if isinstance(e, str) else json.dumps(e) for e in events) + "\n"
@@ -98,7 +110,7 @@ def test_parse_invalid_utilization_dropped(tmp_path: Path) -> None:
 
 
 def test_parse_skips_garbage_lines(tmp_path: Path) -> None:
-    events: list[dict[str, Any] | str] = [
+    events: Sequence[dict[str, Any] | str] = [
         "not json",
         "[1,2]",
         _INIT,
@@ -152,3 +164,221 @@ def test_parse_last_result_wins(tmp_path: Path) -> None:
 
 def test_parse_session_id_falls_back_to_result(tmp_path: Path) -> None:
     assert parse_stream(_write_log(tmp_path, [_RESULT]))["session_id"] == "s-1"
+
+
+_FAKE = """#!{py}
+import json, os, subprocess, sys, time
+if sys.argv[1:] == ["--version"]:
+    print("9.9.9 (Claude Code)")
+    sys.exit(0)
+pidfile = os.environ.get("FAKE_CLAUDE_GRANDCHILD_PIDFILE")
+if pidfile:
+    gc = subprocess.Popen(["sleep", "300"])
+    with open(pidfile, "w") as fh:
+        fh.write(str(gc.pid))
+record = os.environ.get("FAKE_CLAUDE_RECORD")
+if record:
+    with open(record, "w") as fh:
+        json.dump(
+            {{"argv": sys.argv, "env": dict(os.environ), "stdin": sys.stdin.read()}},
+            fh,
+        )
+if pidfile:
+    time.sleep(300)
+emit = os.environ.get("FAKE_CLAUDE_EMIT")
+if emit:
+    with open(emit) as fh:
+        for line in fh:
+            print(line.rstrip("\\n"), flush=True)
+write = os.environ.get("FAKE_CLAUDE_WRITE")
+if write:
+    with open(write, "w") as fh:
+        fh.write("ok\\n")
+sys.exit(int(os.environ.get("FAKE_CLAUDE_EXIT", "0")))
+"""
+
+
+def fake_claude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str = "bin"
+) -> Path:
+    bindir = tmp_path / name
+    bindir.mkdir()
+    path = bindir / "claude"
+    path.write_text(_FAKE.format(py=sys.executable))
+    path.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
+    return path
+
+
+@pytest.fixture
+def grandchild(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    pidfile = tmp_path / "gc.pid"
+    monkeypatch.setenv("FAKE_CLAUDE_GRANDCHILD_PIDFILE", str(pidfile))
+    yield pidfile
+    if pidfile.exists():
+        try:
+            os.kill(int(pidfile.read_text()), 9)
+        except (ProcessLookupError, ValueError):
+            pass
+
+
+def _gone(pid: int, within: float = 5.0) -> bool:
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def _run(
+    tmp_path: Path, fake: Path, prompt: str = "hello", **kw: Any
+) -> dict[str, Any]:
+    prompt_file = tmp_path / "prompt.txt"
+    prompt_file.write_text(prompt)
+    return launch(prompt_file, tmp_path, tmp_path / "out.jsonl", binary=str(fake), **kw)
+
+
+def test_resolve_binary_explicit_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_claude(tmp_path, monkeypatch, "path")
+    env_fake = fake_claude(tmp_path, monkeypatch, "env")
+    monkeypatch.setenv("CLAUDE_CODE_EXECPATH", str(env_fake))
+    explicit = fake_claude(tmp_path, monkeypatch, "explicit")
+    monkeypatch.setenv("CLAUDE_CODE_EXECPATH", str(env_fake))
+    found = resolve_binary(str(explicit))
+    assert found == {"path": str(explicit), "version": "9.9.9 (Claude Code)"}
+
+
+def test_resolve_binary_explicit_missing_returns_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_claude(tmp_path, monkeypatch)
+    assert resolve_binary(str(tmp_path / "nope")) is None
+
+
+def test_resolve_binary_execpath_before_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_claude(tmp_path, monkeypatch, "path")
+    env_fake = fake_claude(tmp_path, monkeypatch, "env")
+    monkeypatch.setenv("CLAUDE_CODE_EXECPATH", str(env_fake))
+    found = resolve_binary()
+    assert found is not None
+    assert found["path"] == str(env_fake)
+
+
+def test_resolve_binary_path_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    found = resolve_binary()
+    assert found is not None
+    assert found["path"] == str(fake)
+
+
+def test_resolve_binary_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
+    assert resolve_binary() is None
+
+
+def test_launch_normal_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    emit = _write_log(tmp_path, [_INIT, _RESULT])
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_EMIT", str(emit))
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    result = _run(tmp_path, fake, timeout_s=30)
+    assert result["timed_out"] is False
+    assert result["exit_code"] == 0
+    assert parse_stream(result["log"])["ok"] is True
+    assert str(uuid.UUID(result["session_id"])) == result["session_id"]
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--session-id") + 1] == result["session_id"]
+
+
+def test_launch_argv_is_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    text = "SECRET-PROMPT-TEXT --dangerously-skip-permissions"
+    _run(tmp_path, fake, text, timeout_s=30)
+    rec = json.loads(record.read_text())
+    argv: list[str] = rec["argv"]
+    for bad in (
+        "--dangerously-skip-permissions",
+        "bypassPermissions",
+        "--allowedTools",
+        "--allowed-tools",
+        "--no-session-persistence",
+    ):
+        assert bad not in argv
+    assert not any("SECRET-PROMPT-TEXT" in a for a in argv)
+    assert rec["stdin"] == text
+    assert {"-p", "stream-json", "--verbose"} <= set(argv)
+    assert "--model" not in argv
+    _run(tmp_path, fake, text, timeout_s=30, model="haiku")
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--model") + 1] == "haiku"
+
+
+def test_launch_scrubs_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "x")
+    monkeypatch.setenv("CLAUDE_CODE_MESSAGING_SOCKET", "x")
+    monkeypatch.setenv("CONDUCTOR_SESSION_ID", "x")
+    monkeypatch.setenv("KEEP_ME", "1")
+    _run(tmp_path, fake, timeout_s=30)
+    env = json.loads(record.read_text())["env"]
+    for gone in (
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CONDUCTOR_SESSION_ID",
+    ):
+        assert gone not in env
+    assert env["KEEP_ME"] == "1"
+    assert env["CLAUDE_PLUGIN_ROOT"] == str(PLUGIN_ROOT)
+    assert env["CLAUDE_SKILL_DIR"].endswith("skills/ticket-pickup")
+
+
+def test_launch_timeout_kills_grandchild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    start = time.monotonic()
+    result = _run(tmp_path, fake, timeout_s=3, grace_s=1)
+    assert time.monotonic() - start < 9
+    assert result["timed_out"] is True
+    assert grandchild.exists(), "fake claude never wrote the grandchild pidfile"
+    assert _gone(int(grandchild.read_text()))
+
+
+def test_launch_interrupt_kills_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    real_wait = subprocess.Popen.wait  # type: ignore[attr-defined]
+    calls: list[int] = []
+
+    def wait(self: subprocess.Popen[bytes], timeout: float | None = None) -> int:
+        calls.append(1)
+        if len(calls) == 1:
+            deadline = time.monotonic() + 5
+            while not grandchild.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            raise KeyboardInterrupt
+        return real_wait(self, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    with pytest.raises(KeyboardInterrupt):
+        _run(tmp_path, fake, timeout_s=30)
+    assert _gone(int(grandchild.read_text()))
