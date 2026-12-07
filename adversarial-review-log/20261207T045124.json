@@ -1,0 +1,66 @@
+{
+  "schema_version": "1",
+  "run_id": "20261207T045124",
+  "ts": "2026-12-07T04:57:26Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "origin/main",
+    "head_sha": "31423323c80840321fb0a18a05ee497f301b80c6",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 7,
+      "open": 0,
+      "by_status": {
+        "accepted": 1,
+        "modified": 0,
+        "rejected": 5,
+        "deferred": 1,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    },
+    "verification": "lint failed (pre-existing on origin/main, deferred AR-...-007); test passed",
+    "guidance_sections": {
+      "ruff-format-failure": 1,
+      "general": 3
+    }
+  }
+}

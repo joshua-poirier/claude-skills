@@ -22,6 +22,10 @@ SKILL_MD = (
     / "ticket-pickup"
     / "SKILL.md"
 ).read_text()
+AGENT_MD = (
+    pathlib.Path(__file__).parent.parent.parent / "agents" / "review-improvement.md"
+).read_text()
+SKILL_2B = SKILL_MD.split("### Sibling 2b")[1]
 SUMMARY_PY = (pathlib.Path(__file__).parent.parent / "summary.py").read_text()
 
 
@@ -102,30 +106,33 @@ def test_improve_review_siblings_search_backlog_before_filing() -> None:
     otherwise every coverage gap gets refiled as a fresh duplicate on every
     --improve-review run (the exact regrowth the 2026-09-20 170-issue triage
     was meant to stop)."""
-    assert (
-        SKILL_MD.count("gh issue list --repo Lubricate-AI/claude-skills --state all")
-        == 2
-    )
-    assert SKILL_MD.count('--label "priority: medium"') == 2
-    assert "recurrence.py" in SKILL_MD
+    for doc in (AGENT_MD, SKILL_2B):
+        assert (
+            doc.count("gh issue list --repo Lubricate-AI/claude-skills --state all")
+            == 1
+        )
+        assert doc.count('--label "priority: medium"') == 1
+        assert "recurrence.py" in doc
     # `body` and `updatedAt` are load-bearing, not decoration: the judging
     # rules weight body-content overlap for closed hits and break
     # most-specific-match ties on last activity, and re-fetching them per hit
     # with `gh issue view` is outside the siblings' command carve-out.
-    assert SKILL_MD.count("--json number,title,state,labels,url,body,updatedAt") == 2
+    for doc in (AGENT_MD, SKILL_2B):
+        assert doc.count("--json number,title,state,labels,url,body,updatedAt") == 1
     # ...but 20 full bodies plus raw label objects is ~130KB against this repo,
     # which overflows the Bash tool's inline-output cap and returns a ~2KB
-    # non-JSON preview. SKILL.md's own "output isn't valid JSON" rule then
+    # non-JSON preview. The siblings' own "output isn't valid JSON" rule then
     # aborts every gap — filing nothing and recording no recurrence. The `--jq`
     # projection (~23KB) is the only thing standing between the flow and that,
     # so `body` must never appear in the field list without it.
-    assert (
-        SKILL_MD.count(
-            "--jq '[.[] | {number,title,state,url,updatedAt,"
-            "labels:[.labels[].name],body:.body[:800]}]'"
+    for doc in (AGENT_MD, SKILL_2B):
+        assert (
+            doc.count(
+                "--jq '[.[] | {number,title,state,url,updatedAt,"
+                "labels:[.labels[].name],body:.body[:800]}]'"
+            )
+            == 1
         )
-        == 2
-    )
 
 
 def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
@@ -144,7 +151,11 @@ def test_skill_md_recurrence_invocations_pass_every_required_cli_flag() -> None:
     }
     assert required
     blocks = [
-        chunk.split("```")[0] for chunk in SKILL_MD.split("scripts/recurrence.py")[1:]
+        chunk.split("```")[0]
+        for chunk in (
+            AGENT_MD.split('python3 "<recurrence_py>"')[1:]
+            + SKILL_2B.split("scripts/recurrence.py")[1:]
+        )
     ]
     assert len(blocks) == 2, "expected one invocation block in each of siblings 2a/2b"
     for block in blocks:
@@ -162,9 +173,8 @@ def test_reproducibility_bar_precedes_the_backlog_search_in_both_siblings() -> N
     # let a bar hoisted out of 2b and into 2a's section still satisfy the
     # pairwise comparison, which is the one drift that matters least but is
     # also the easiest to rule out.
-    sections = SKILL_MD.split("### Sibling 2b")
-    assert len(sections) == 2
-    for section in sections:
+    assert SKILL_MD.count("### Sibling 2b") == 1
+    for section in (AGENT_MD, SKILL_2B):
         bar = section.find("Only carry forward gaps that are clearly reproducible")
         search = section.find("Before filing anything, search the backlog")
         assert bar != -1 and search != -1
@@ -177,13 +187,15 @@ def test_improve_review_siblings_use_disjoint_recurrence_temp_files() -> None:
     other's --pr-url/--source-url value and post it against the wrong issue on
     a public tracker, with no automated undo."""
     for stem in ("recurrence-pr-url", "recurrence-source-url", "backlog-search"):
-        assert SKILL_MD.count(f".context/{stem}-<n>.txt") == 2
-        assert SKILL_MD.count(f".context/{stem}-2b-<n>.txt") == 2
-        assert f".context/{stem}.txt" not in SKILL_MD
+        assert AGENT_MD.count(f".context/{stem}-<n>.txt") == 2
+        assert SKILL_2B.count(f".context/{stem}-2b-<n>.txt") == 2
+        assert f".context/{stem}.txt" not in AGENT_MD
+        assert f".context/{stem}.txt" not in SKILL_2B
     # recurrence.py names its own comment scratch file after the issue number
     # alone, so the two siblings must not share a --tmp-dir either.
-    assert SKILL_MD.count("--tmp-dir .context\n") == 1
-    assert SKILL_MD.count("--tmp-dir .context/2b") == 2
+    assert AGENT_MD.count("--tmp-dir .context\n") == 1
+    assert SKILL_2B.count("--tmp-dir .context\n") == 0
+    assert SKILL_2B.count("--tmp-dir .context/2b") == 2
 
 
 def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
