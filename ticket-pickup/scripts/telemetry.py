@@ -9,7 +9,9 @@ import os
 import pathlib
 import re
 import time
-from typing import Any
+from typing import Any, cast
+
+from headless import parse_stream
 
 _METRICS_FILENAME = "metrics.jsonl"
 _VALID_STATUSES = {"success", "failure", "timeout"}
@@ -128,6 +130,40 @@ def end_call(
     return record
 
 
+def record_child(
+    run_dir: str,
+    phase: str,
+    purpose: str,
+    model: str,
+    log: str,
+    started_at: str,
+    ended_at: str,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    """Append one headless child-session record built from its stream-json log.
+    session_id overrides the log's, for a child killed before it emitted one."""
+    elapsed_s = max(0.0, (_ts(ended_at) - _ts(started_at)).total_seconds())
+    parsed = parse_stream(log)
+    record: dict[str, Any] = {
+        "phase": phase,
+        "purpose": purpose,
+        "model": model,
+        "status": "success" if parsed["ok"] else "failure",
+        "elapsed_s": elapsed_s,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "session_id": session_id or parsed["session_id"],
+        "usage": parsed["usage"],
+        "model_usage": parsed["model_usage"],
+        "total_cost_usd": parsed["total_cost_usd"],
+    }
+    path = pathlib.Path(run_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    with (path / _METRICS_FILENAME).open("a") as f:
+        f.write(json.dumps(record) + "\n")
+    return record
+
+
 def _ts(s: str) -> datetime.datetime:
     dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
     if dt.tzinfo is None:  # naive vs aware datetimes cannot be compared
@@ -141,6 +177,39 @@ def _null(reason: str) -> dict[str, Any]:
 
 def _zero() -> dict[str, int]:
     return dict.fromkeys(_USAGE_KEYS, 0)
+
+
+def _usage_by_message(
+    files: list[pathlib.Path],
+) -> dict[Any, tuple[datetime.datetime, list[int]]]:
+    # message.id -> (earliest timestamp, per-counter max). A streamed
+    # response is written once per content block under one id, and only
+    # the later records carry the full output_tokens — first-wins dedup
+    # undercounts output by ~half on real transcripts.
+    by_id: dict[Any, tuple[datetime.datetime, list[int]]] = {}
+    for f in files:
+        with f.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                    m: dict[str, Any] = d.get("message") or {}
+                    mid: Any = m.get("id")
+                    if d.get("type") != "assistant" or not mid:
+                        continue
+                    when = _ts(d["timestamp"])
+                    usage: dict[str, Any] = m.get("usage") or {}
+                    # top-level usage omits server-side advisor calls; the
+                    # iterations list (when present) covers them too
+                    its: list[Any] = usage.get("iterations") or [usage]
+                    counts = [sum(int(i.get(k) or 0) for i in its) for k in _USAGE_KEYS]
+                    prev = by_id.get(mid)
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    continue  # one bad line never nulls the report
+                if prev is not None:
+                    when = min(when, prev[0])
+                    counts = [max(a, b) for a, b in zip(prev[1], counts, strict=True)]
+                by_id[mid] = (when, counts)
+    return by_id
 
 
 def tokens(
@@ -207,37 +276,7 @@ def tokens(
             "unattributed": _zero(),
             "untimed_calls": len(rows) - len(windows),
         }
-        # message.id -> (earliest timestamp, per-counter max). A streamed
-        # response is written once per content block under one id, and only
-        # the later records carry the full output_tokens — first-wins dedup
-        # undercounts output by ~half on real transcripts.
-        by_id: dict[Any, tuple[datetime.datetime, list[int]]] = {}
-        for f in [main, *sorted((main.parent / sid).rglob("*.jsonl"))]:
-            with f.open(encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    try:
-                        d = json.loads(line)
-                        m: dict[str, Any] = d.get("message") or {}
-                        mid: Any = m.get("id")
-                        if d.get("type") != "assistant" or not mid:
-                            continue
-                        when = _ts(d["timestamp"])
-                        usage: dict[str, Any] = m.get("usage") or {}
-                        # top-level usage omits server-side advisor calls; the
-                        # iterations list (when present) covers them too
-                        its: list[Any] = usage.get("iterations") or [usage]
-                        counts = [
-                            sum(int(i.get(k) or 0) for i in its) for k in _USAGE_KEYS
-                        ]
-                        prev = by_id.get(mid)
-                    except (KeyError, ValueError, TypeError, AttributeError):
-                        continue  # one bad line never nulls the report
-                    if prev is not None:
-                        when = min(when, prev[0])
-                        counts = [
-                            max(a, b) for a, b in zip(prev[1], counts, strict=True)
-                        ]
-                    by_id[mid] = (when, counts)
+        by_id = _usage_by_message([main, *sorted((main.parent / sid).rglob("*.jsonl"))])
         for when, counts in by_id.values():
             if run_start is not None and when < run_start:
                 continue  # earlier session activity, not this run
@@ -256,6 +295,37 @@ def tokens(
                     b[k] += n
         if not any(out["total"].values()):  # no usage found / transcript format changed
             return _null("no assistant usage records found in transcript")
+        out["controller"] = dict(out["total"])
+        out["children"] = _zero()
+        for row in rows:
+            if not isinstance(row, dict) or "session_id" not in row:
+                continue
+            r = cast("dict[str, Any]", row)
+            csid: Any = r["session_id"]
+            found = (
+                sorted(base.glob(f"*/{csid}.jsonl"))
+                if isinstance(csid, str) and re.fullmatch(r"[A-Za-z0-9_-]+", csid)
+                else []
+            )
+            if found:
+                t = found[0]
+                by_msg = _usage_by_message(
+                    [t, *sorted((t.parent / csid).rglob("*.jsonl"))]
+                )
+                counts = [sum(v[1][i] for v in by_msg.values()) for i in range(4)]
+            else:
+                raw = r.get("usage")
+                u = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+                counts = [v if type(v) is int else 0 for v in map(u.get, _USAGE_KEYS)]
+            buckets = [
+                out["children"],
+                out["total"],
+                out["by_phase"].setdefault(r.get("phase"), _zero()),
+                out["by_purpose"].setdefault(r.get("purpose"), _zero()),
+            ]
+            for k, n in zip(_USAGE_KEYS, counts, strict=True):
+                for b in buckets:
+                    b[k] += n
         return out
     except Exception as exc:  # noqa: BLE001 — fail soft, telemetry is never a gate
         return _null(f"{type(exc).__name__}: {exc}")
@@ -320,6 +390,19 @@ def main(argv: list[str] | None = None) -> int:
     p_call.add_argument("--started-at")
     p_call.add_argument("--ended-at")
 
+    p_child = sub.add_parser("record-child")
+    for flag in (
+        "--run-dir",
+        "--phase",
+        "--purpose",
+        "--model",
+        "--log",
+        "--started-at",
+        "--ended-at",
+    ):
+        p_child.add_argument(flag, required=True)
+    p_child.add_argument("--session-id")
+
     p_start = sub.add_parser("start")
     p_start.add_argument("--run-dir", required=True)
     p_start.add_argument("--phase", required=True)
@@ -368,6 +451,17 @@ def main(argv: list[str] | None = None) -> int:
                 args.status,
                 args.started_at,
                 args.ended_at,
+            )
+        elif args.command == "record-child":
+            result = record_child(
+                args.run_dir,
+                args.phase,
+                args.purpose,
+                args.model,
+                args.log,
+                args.started_at,
+                args.ended_at,
+                args.session_id,
             )
         elif args.command == "start":
             result = start_call(

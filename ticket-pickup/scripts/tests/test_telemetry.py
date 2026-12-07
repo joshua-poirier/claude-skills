@@ -3,9 +3,10 @@ import pathlib
 import re
 import subprocess
 import sys
+from typing import Any
 
 import pytest
-from telemetry import record_call, summarize, tokens
+from telemetry import record_call, record_child, summarize, tokens
 
 _COUNT_KEYS = ("call_count", "failure_count", "working_set_bytes")
 
@@ -725,3 +726,263 @@ def test_start_rejects_path_purpose(tmp_path: pathlib.Path) -> None:
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "warning"
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def _child_log(tmp_path: pathlib.Path, events: list[dict[str, Any]]) -> pathlib.Path:
+    log = tmp_path / f"child-{len(list(tmp_path.glob('child-*.jsonl')))}.jsonl"
+    log.write_text("\n".join(json.dumps(e) for e in events))
+    return log
+
+
+def _child_events(sid: str = "c1", **usage: int) -> list[dict[str, Any]]:
+    return [
+        {"type": "system", "subtype": "init", "session_id": sid},
+        {
+            "type": "result",
+            "is_error": False,
+            "usage": usage,
+            "modelUsage": {"m": {}},
+            "total_cost_usd": 0.5,
+        },
+    ]
+
+
+_CHILD_SPAN = ("2026-01-01T00:00:20Z", "2026-01-01T00:00:30Z")
+
+
+def _controller_only(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[pathlib.Path, pathlib.Path, dict[str, Any]]:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    base = tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+    return projects, run_dir, base
+
+
+def _tok(projects: pathlib.Path, run_dir: pathlib.Path) -> dict[str, Any]:
+    return tokens(str(run_dir), projects_dir=str(projects), cwd="/work/repo")
+
+
+def _add_child(
+    run_dir: pathlib.Path,
+    log: pathlib.Path,
+    session_id: str | None = None,
+    phase: str = "phase6",
+    purpose: str = "acceptance-criteria",
+) -> dict[str, Any]:
+    return record_child(
+        str(run_dir), phase, purpose, "sonnet", str(log), *_CHILD_SPAN, session_id
+    )
+
+
+def test_tokens_controller_only_unchanged(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir = _setup_transcripts(tmp_path, monkeypatch)
+    r = _tok(projects, run_dir)
+    assert r["total"] == {
+        "input_tokens": 110,
+        "output_tokens": 6,
+        "cache_creation_input_tokens": 3,
+        "cache_read_input_tokens": 7,
+    }
+    assert r["by_phase"]["phase4"] == {
+        **_ZERO,
+        "input_tokens": 10,
+        "output_tokens": 1,
+        "cache_creation_input_tokens": 3,
+    }
+    assert r["by_phase"]["phase5"] == {
+        **_ZERO,
+        "output_tokens": 5,
+        "cache_read_input_tokens": 7,
+    }
+    assert r["by_purpose"]["loop-review"] == r["by_phase"]["phase5"]
+    assert r["unattributed"] == {**_ZERO, "input_tokens": 100}
+    assert r["untimed_calls"] == 0
+    assert r["controller"] == r["total"]
+    assert r["children"] == _ZERO
+
+
+def test_record_child_writes_record(tmp_path: pathlib.Path) -> None:
+    log = _child_log(tmp_path, _child_events(input_tokens=3))
+    run = tmp_path / "run"
+    rec = record_child(
+        str(run),
+        "phase5",
+        "loop-review",
+        "sonnet",
+        str(log),
+        "2026-01-01T00:00:20Z",
+        "2026-01-01T00:00:30Z",
+    )
+    assert rec["session_id"] == "c1"
+    assert rec["status"] == "success"
+    assert rec["elapsed_s"] == 10.0
+    assert rec["usage"] == {"input_tokens": 3}
+    assert rec["total_cost_usd"] == 0.5
+    last = (run / "metrics.jsonl").read_text().splitlines()[-1]
+    assert json.loads(last) == rec
+
+
+def test_record_child_killed_uses_preassigned_session_id(
+    tmp_path: pathlib.Path,
+) -> None:
+    log = _child_log(tmp_path, [])
+    log.write_text("garbage")
+    rec = _add_child(tmp_path / "run", log, session_id="c9")
+    assert rec["session_id"] == "c9"
+    assert rec["status"] == "failure"
+    assert rec["usage"] is None
+
+
+def test_record_child_bad_timestamp_raises(tmp_path: pathlib.Path) -> None:
+    log = _child_log(tmp_path, _child_events())
+    with pytest.raises(ValueError):
+        record_child(
+            str(tmp_path / "run"),
+            "p",
+            "u",
+            "m",
+            str(log),
+            "nope",
+            "2026-01-01T00:00:30Z",
+        )
+
+
+def test_tokens_counts_child_transcript(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, base = _controller_only(tmp_path, monkeypatch)
+    child_dir = projects / "-work-child"
+    (child_dir / "c1" / "subagents").mkdir(parents=True)
+    (child_dir / "c1.jsonl").write_text(
+        _assistant("2026-01-01T00:00:21.000Z", "x", input_tokens=40)
+    )
+    (child_dir / "c1" / "subagents" / "agent-y.jsonl").write_text(
+        _assistant("2026-01-01T00:00:22.000Z", "y", output_tokens=2)
+    )
+    log = _child_log(tmp_path, [])
+    log.write_text("")
+    _add_child(run_dir, log, session_id="c1")
+    r = _tok(projects, run_dir)
+    assert r["children"] == {**_ZERO, "input_tokens": 40, "output_tokens": 2}
+    assert r["controller"] == base["total"]
+    assert r["total"]["input_tokens"] == 150
+    assert r["by_phase"]["phase6"] == r["children"]
+    assert r["by_purpose"]["acceptance-criteria"] == r["children"]
+
+
+def test_tokens_child_without_transcript_uses_usage(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, _ = _controller_only(tmp_path, monkeypatch)
+    _add_child(
+        run_dir,
+        _child_log(tmp_path, _child_events(input_tokens=7, cache_read_input_tokens=1)),
+    )
+    assert _tok(projects, run_dir)["children"] == {
+        **_ZERO,
+        "input_tokens": 7,
+        "cache_read_input_tokens": 1,
+    }
+
+
+def test_tokens_killed_child_without_transcript_counts_zero(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, base = _controller_only(tmp_path, monkeypatch)
+    log = _child_log(tmp_path, [])
+    log.write_text("garbage")
+    _add_child(run_dir, log, session_id="c9")
+    r = _tok(projects, run_dir)
+    assert r["children"] == _ZERO
+    assert r["controller"] == base["total"]
+    assert r["total"] == base["total"]
+
+
+def _raw_child_row(run_dir: pathlib.Path, **fields: Any) -> None:
+    row = {
+        "phase": "p",
+        "purpose": "u",
+        "started_at": _CHILD_SPAN[0],
+        "ended_at": _CHILD_SPAN[1],
+        **fields,
+    }
+    with (run_dir / "metrics.jsonl").open("a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+@pytest.mark.parametrize("bad", ["../x", "abc\n", 123])
+def test_tokens_child_invalid_session_id_never_globbed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, bad: Any
+) -> None:
+    projects, run_dir, _ = _controller_only(tmp_path, monkeypatch)
+    _raw_child_row(run_dir, session_id=bad, usage={"input_tokens": 5})
+    assert _tok(projects, run_dir)["children"]["input_tokens"] == 5
+
+
+def test_tokens_child_malformed_usage_counts_zero(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, _ = _controller_only(tmp_path, monkeypatch)
+    _raw_child_row(
+        run_dir,
+        session_id=None,
+        usage={"input_tokens": "x", "output_tokens": True},
+    )
+    assert _tok(projects, run_dir)["children"] == _ZERO
+
+
+def test_tokens_without_controller_transcript_still_null(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, _ = _controller_only(tmp_path, monkeypatch)
+    _add_child(run_dir, _child_log(tmp_path, _child_events(input_tokens=7)))
+    (projects / "-work-repo" / "sid.jsonl").unlink()
+    assert _tok(projects, run_dir)["tokens"] is None
+
+
+_CHILD_ARGS = [
+    "record-child",
+    "--run-dir",
+    "run",
+    "--phase",
+    "phase5",
+    "--purpose",
+    "loop-review",
+    "--model",
+    "sonnet",
+    "--log",
+    "child.jsonl",
+    "--started-at",
+    "2026-01-01T00:00:20Z",
+    "--ended-at",
+    "2026-01-01T00:00:30Z",
+]
+
+
+def test_cli_record_child_prints_record(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "child.jsonl").write_text(
+        "\n".join(json.dumps(e) for e in _child_events(input_tokens=3))
+    )
+    result = _run_cli(tmp_path, [*_CHILD_ARGS, "--session-id", "c1"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = json.loads(result.stdout)
+    assert out["session_id"] == "c1"
+    assert out["status"] == "success"
+    assert out["elapsed_s"] == 10.0
+
+
+def test_cli_record_child_bad_args_fails_soft(tmp_path: pathlib.Path) -> None:
+    missing_log = _CHILD_ARGS[:9] + _CHILD_ARGS[11:]
+    result = _run_cli(tmp_path, missing_log)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_cli_record_child_bad_timestamp_fails_soft(tmp_path: pathlib.Path) -> None:
+    args = [*_CHILD_ARGS]
+    args[args.index("--started-at") + 1] = "nope"
+    result = _run_cli(tmp_path, args)
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["status"] == "warning"
