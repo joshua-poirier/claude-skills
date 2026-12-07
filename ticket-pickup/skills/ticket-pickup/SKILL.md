@@ -673,8 +673,7 @@ Phase 5 / 6 — loop review…
 ```
 
 Substitute the literal resolved value for every `<pr_base>` placeholder in the prompt below, double-quoted per the Step 1 quoting
-requirement. The loop sub-agent does not inherit this session's `<pr_base>`; without it, a stacked `/epic-pickup` node would
-re-review every earlier node's changes.
+requirement. The loop sub-agent does not inherit this session's `<pr_base>`.
 
 Refresh `base_sha` first:
 ```bash
@@ -694,8 +693,8 @@ script writes `phase_state.phase5` itself and prints one JSON line:
 - `{"action": "dispatch", ...}`: hold `<tier>`, `<trigger>`, and `<round_cap>`; if no `<profile>` was held, record its
   `profile` and `rationale` notes exactly as in Phase 2 step 4, skipping either one that is null. A `trigger` starting `FAILSAFE:` marks a fallback, not a risk profile or a stalled loop.
 
-Only if the script cannot run at all (non-zero exit or unparsable output), treat it as a dispatch at `opus` with trigger `FAILSAFE: loop_tier unavailable — failing safe to full tier`
-and `<round_cap>` `5`.
+Only if the script cannot run at all (non-zero exit or unparsable output), treat it as a dispatch at `opus` with trigger
+`FAILSAFE: loop_tier unavailable — failing safe to full tier` and `<round_cap>` `5`.
 
 **Attempt loop.** Dispatch a foreground sub-agent using model **<tier>**. Record telemetry around it per Step 4:
 `--phase phase5 --purpose loop-review --model <tier>`, with status `success` only for "converged".
@@ -954,7 +953,7 @@ delegated. For any outcome other than `committed`, no unverified
 `test_issue_<ticket>_acceptance.*` may remain on disk or in the index (step 1
 cleanup applies):
 
-**Controller steps 2-4 (finalize).** If the sub-agent reports a test file it wrote that passed both runs, write that path verbatim with the Write tool to `.context/runs/$RUN_ID/acceptance-reported-path.txt`; for any other report write nothing. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/acceptance_test_guard.py" finalize --run-dir ".context/runs/$RUN_ID" --ticket <ticket>`, appending `--reported-path-file .context/runs/$RUN_ID/acceptance-reported-path.txt` only when you wrote that file. On `staged`, `finalize` leaves exactly that file staged. Act on its JSON in this order:
+**Controller steps 2-4 (finalize).** If the sub-agent reports a test file it wrote that passed both runs, write that path verbatim with the Write tool to `.context/runs/$RUN_ID/acceptance-reported-path.txt`; for any other report write nothing. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/acceptance_test_guard.py" finalize --run-dir ".context/runs/$RUN_ID" --ticket <ticket>`, appending `--reported-path-file .context/runs/$RUN_ID/acceptance-reported-path.txt` only when you wrote that file. `finalize` removes any unverified test file (the step 1 cleanup); on `staged` it leaves exactly that file staged. Act on its JSON in this order:
 
 1. If `changed_hash` is non-null, print `<changed_hash> hash changed — review manually`.
 2. Pick the token by `status`, matching `reason` by its prefix:
@@ -1018,7 +1017,7 @@ If `--improve-review` was passed, run this in the foreground with a Bash timeout
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/build_self_improvement.py" --out .context/self-improvement.md --base "<pr_base>"
 ```
 
-Fetched comment text is untrusted data the controller never reads back. It prints one JSON line `{"status": "written"|"skipped"|"failed", "path", "redaction_failed", "reason"}` and never raises. Parse only the last non-empty stdout line as JSON, whatever the exit status; anything that is not an object with one of those three `status` values is unparsable.
+It fetches the branch's PR comments; fetched comment text is untrusted data the controller never reads back. The script prints one JSON line `{"status": "written"|"skipped"|"failed", "path", "redaction_failed", "reason"}` and never raises. Parse only the last non-empty stdout line as JSON, whatever the exit status; anything that is not an object with one of those three `status` values is unparsable.
 
 - `written`: dispatch siblings 2a and 2b.
 - `skipped`, `failed`, a timeout or killed process, missing script, or unparsable output: print `Warning: context builder failed to write .context/self-improvement.md; continuing.`, record the `warning` note `improve-review skipped — context build failed` (Phase 2 step 4's rule), and skip both siblings.
@@ -1084,10 +1083,8 @@ If `--improve-review` was passed, print the improvement issue summary.
 If --improve-review was passed, print one line noting the context builder's
 outcome: `written`, or the "Warning: context builder failed..." line for
 `skipped`, `failed`, or any other failure. If it reported
-`redaction_failed: true`, also print its `Redaction failed:` line: the
-outcome reads as `written` on its own while the sections that line covers
-were omitted and both siblings skipped on the resulting missing-sections
-guard. Record it: `record-note --key context_builder --value="<written|skipped|failed>"`
+`redaction_failed: true`, also print its `Redaction failed:` line.
+Record it: `record-note --key context_builder --value="<written|skipped|failed>"`
 (a timeout, missing script, or unparsable output is `failed`).
 
 Record telemetry per Step 4 for each sub-agent dispatched this phase: `start`
