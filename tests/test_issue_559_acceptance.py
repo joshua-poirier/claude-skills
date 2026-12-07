@@ -2,19 +2,11 @@
 
 from __future__ import annotations
 
-import pathlib
-
-SKILL = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / "ticket-pickup"
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-)
+from tests._ticket_pickup_text import ticket_pickup_text
 
 
 def _text():
-    return SKILL.read_text(encoding="utf-8")
+    return ticket_pickup_text()
 
 
 def test_no_tmp_si_paths():

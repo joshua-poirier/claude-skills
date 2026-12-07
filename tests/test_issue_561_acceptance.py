@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests._ticket_pickup_text import ticket_pickup_text
+
 ROOT = Path(__file__).resolve().parent.parent
 AGENT = ROOT / "ticket-pickup" / "agents" / "plan-review-improvement.md"
-SKILL = ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 
 
 def _frontmatter() -> dict[str, str]:
@@ -19,7 +20,7 @@ def _frontmatter() -> dict[str, str]:
 
 
 def _sibling_2b_section() -> list[str]:
-    lines = SKILL.read_text(encoding="utf-8").splitlines()
+    lines = ticket_pickup_text().splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith("### Sibling 2b"))
     end = next(
         (

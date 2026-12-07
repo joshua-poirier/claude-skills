@@ -5,9 +5,10 @@ from __future__ import annotations
 import pathlib
 import re
 
+from tests._ticket_pickup_text import ticket_pickup_text
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 AGENT = ROOT / "ticket-pickup" / "agents" / "review-improvement.md"
-SKILL = ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 
 
 def _frontmatter():
@@ -30,7 +31,7 @@ def test_agent_declares_opus_model():
 def test_sibling_2a_section_is_short_and_dispatches_agent():
     # "The `### Sibling 2a` section of SKILL.md is at most 20 lines and contains
     # `ticket-pickup:review-improvement`."
-    lines = SKILL.read_text(encoding="utf-8").splitlines()
+    lines = ticket_pickup_text().splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith("### Sibling 2a"))
     end = next(
         (i for i in range(start + 1, len(lines)) if lines[i].startswith("#")),

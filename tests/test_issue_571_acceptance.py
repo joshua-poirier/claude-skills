@@ -1,17 +1,10 @@
-import pathlib
 import re
 
-SKILL = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / "ticket-pickup"
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-)
+from tests._ticket_pickup_text import ticket_pickup_text
 
 
 def _text():
-    return SKILL.read_text()
+    return ticket_pickup_text()
 
 
 def test_terminal_summary_section_is_short_and_names_summary_py():

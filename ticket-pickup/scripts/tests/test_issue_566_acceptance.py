@@ -1,12 +1,8 @@
-import pathlib
 import re
 
-SKILL_MD = (
-    pathlib.Path(__file__).parent.parent.parent
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-).read_text()
+from tests._ticket_pickup_text import ticket_pickup_text
+
+SKILL_MD = ticket_pickup_text()
 
 
 def _phase5() -> str:

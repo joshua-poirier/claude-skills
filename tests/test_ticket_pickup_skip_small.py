@@ -5,6 +5,8 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
+from tests._ticket_pickup_text import ticket_pickup_text
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 PLAN_REVIEW_SKILL = (
@@ -19,7 +21,7 @@ PLAN_REVIEW_SKILL = (
 @functools.cache  # safe: no test mutates SKILL.md
 def _text() -> str:
     assert SKILL.is_file(), f"expected file missing: {SKILL}"
-    return SKILL.read_text(encoding="utf-8")
+    return ticket_pickup_text()
 
 
 def _phase2() -> str:

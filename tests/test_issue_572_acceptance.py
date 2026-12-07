@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-SKILL = ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
+from tests._ticket_pickup_text import ticket_pickup_text
 
 
 def _span() -> list[str]:
-    lines = SKILL.read_text(encoding="utf-8").splitlines()
+    lines = ticket_pickup_text().splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.startswith("## Step 1"))
     end = next(i for i, ln in enumerate(lines) if ln.startswith("## Phase 4"))
     return lines[start:end]

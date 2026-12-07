@@ -16,12 +16,9 @@ import redact_secrets
 import run_state
 from classify_profile import PROFILES
 
-SKILL_MD = (
-    pathlib.Path(__file__).parent.parent.parent
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-).read_text()
+from tests._ticket_pickup_text import ticket_pickup_text
+
+SKILL_MD = ticket_pickup_text()
 AGENT_MD = (
     pathlib.Path(__file__).parent.parent.parent / "agents" / "review-improvement.md"
 ).read_text()
@@ -375,3 +372,37 @@ def test_phase5_is_driven_by_loop_tier_start_and_report() -> None:
         "--purpose loop-review",
     ):
         assert literal in section, literal
+
+
+_SKILL_DIR = pathlib.Path(__file__).parent.parent.parent / "skills" / "ticket-pickup"
+
+
+def _section(text: str, heading: str) -> str:
+    start = text.index(f"\n{heading}") + 1
+    end = text.find("\n## ", start)
+    return text[start:] if end == -1 else text[start:end]
+
+
+def test_skill_md_dispatches_phases_1_to_3_to_phase_files() -> None:
+    skill = (_SKILL_DIR / "SKILL.md").read_text()
+    assert "${CLAUDE_SKILL_DIR}/phases/" in skill
+    assert "current-phase" in skill
+    assert "--base <ref>" in skill
+    for n in (1, 2, 3):
+        assert not re.search(rf"^## Phase {n}\b", skill, re.MULTILINE), n
+    assert "--phase phase4 --status success" in _section(skill, "## Phase 4")
+    assert "replace each `{CLAUDE_PLUGIN_ROOT}` placeholder" in _section(
+        skill, "## Phase loop"
+    )
+
+
+def test_phase_file_script_calls_use_plugin_root() -> None:
+    phase_files = sorted((_SKILL_DIR / "phases").glob("phase-*.md"))
+    assert phase_files
+    for path in phase_files:
+        text = path.read_text()
+        for m in re.finditer(r'python3 "', text):
+            assert text.startswith('"${CLAUDE_PLUGIN_ROOT}/scripts/', m.end() - 1), (
+                path.name,
+                text[m.start() : m.start() + 60],
+            )

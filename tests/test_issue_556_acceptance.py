@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-import pathlib
 import re
 
-SKILL = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / "ticket-pickup"
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-)
+from tests._ticket_pickup_text import ticket_pickup_text
 
 
 def _text() -> str:
-    return SKILL.read_text(encoding="utf-8")
+    return ticket_pickup_text()
 
 
 def test_no_inline_warning_wrappers() -> None:

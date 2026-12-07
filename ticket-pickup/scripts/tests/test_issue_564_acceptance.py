@@ -1,18 +1,11 @@
-import pathlib
-
 import pytest
 
-SKILL = (
-    pathlib.Path(__file__).resolve().parents[2]
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-)
+from tests._ticket_pickup_text import ticket_pickup_text
 
 
 @pytest.fixture(scope="module")
 def text():
-    return SKILL.read_text()
+    return ticket_pickup_text()
 
 
 def test_skill_does_not_import_decide_from_breakdown(text):

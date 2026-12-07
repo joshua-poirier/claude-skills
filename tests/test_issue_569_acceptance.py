@@ -1,15 +1,8 @@
 """Acceptance checks for ticket #569: ticket-pickup Phase 6 uses the helper scripts."""
 
-from pathlib import Path
+from tests._ticket_pickup_text import ticket_pickup_text
 
-SKILL = (
-    Path(__file__).resolve().parent.parent
-    / "ticket-pickup"
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-)
-TEXT = SKILL.read_text(encoding="utf-8")
+TEXT = ticket_pickup_text()
 
 OUTCOME_TOKENS = (
     "skipped: no criteria marked Met",
