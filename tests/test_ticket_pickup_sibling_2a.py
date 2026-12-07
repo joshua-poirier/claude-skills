@@ -106,12 +106,12 @@ def test_agent_frontmatter_and_inputs():
     assert "model: opus" in fm
     text = _agent_text()
     assert "${" not in text
-    inputs = text.split("## Input", 1)[1].split("\n## ", 1)[0]
-    for name in ("recurrence_py", "pr_base", "ticket"):
-        assert name in inputs
-    assert (
-        "Run your instructions now using these inputs; do not ask questions." in inputs
+    inputs, sep, _ = text.split("## Input", 1)[1].partition(
+        "Run your instructions now using these inputs; do not ask questions."
     )
+    assert sep
+    for name in ("recurrence_py", "pr_base", "ticket"):
+        assert f"- `{name}`" in inputs
     for token in set(re.findall(r"<(recurrence_py|pr_base|ticket)>", text)):
         assert f"`{token}`" in inputs
 

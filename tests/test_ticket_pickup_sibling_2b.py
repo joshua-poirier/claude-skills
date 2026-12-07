@@ -90,12 +90,12 @@ def test_agent_frontmatter_and_inputs():
     assert "model: opus" in fm
     text = _agent_text()
     assert "${" not in text
-    inputs = text.split("## Input", 1)[1].split("\n## ", 1)[0]
-    for name in ("recurrence_py", "pr_base", "ticket"):
-        assert name in inputs
-    assert (
-        "Run your instructions now using these inputs; do not ask questions." in inputs
+    inputs, sep, _ = text.split("## Input", 1)[1].partition(
+        "Run your instructions now using these inputs; do not ask questions."
     )
+    assert sep
+    for name in ("recurrence_py", "pr_base", "ticket"):
+        assert f"- `{name}`" in inputs
 
 
 def test_agent_name_matches_stem_and_dispatch():
@@ -148,7 +148,11 @@ def test_sibling_2b_guards_malformed_truncated_file():
 def test_sibling_2b_guards_stale_plan_review_record():
     block = _agent_text()
     assert "Plan-review record: stale/missing" in block
-    assert "no-op" in block.lower()
+    assert "Likewise, if the Plan-Review Record section reads" in block
+    stale = block.split("Plan-review record: stale/missing", 1)[1].split(
+        "Likewise, if the Plan-Review Record section reads", 1
+    )[0]
+    assert "no-op" in stale.lower()
     assert "do not fall back to reading" in block.lower()
 
 
