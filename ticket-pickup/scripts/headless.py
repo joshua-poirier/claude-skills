@@ -9,6 +9,7 @@ session id."""
 
 import json
 import os
+from collections.abc import Iterator
 from typing import Any, Literal, cast
 
 DEFAULT_SESSION_LIMIT = 25.0
@@ -19,21 +20,18 @@ def _obj(value: object) -> dict[str, Any]:
     return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
 
 
-def _events(log: str | os.PathLike[str]) -> list[dict[str, Any]]:
+def _events(log: str | os.PathLike[str]) -> Iterator[dict[str, Any]]:
     try:
         with open(log, encoding="utf-8", errors="replace") as fh:
-            lines = fh.readlines()
+            for line in fh:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    yield _obj(event)
     except OSError:
-        return []
-    events: list[dict[str, Any]] = []
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            events.append(_obj(event))
-    return events
+        return
 
 
 def _remaining(rate_event: dict[str, Any]) -> dict[str, float]:

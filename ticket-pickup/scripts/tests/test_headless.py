@@ -141,3 +141,14 @@ def test_usage_verdict_table(remaining: dict[str, float], expected: str) -> None
 
 def test_usage_verdict_custom_limits() -> None:
     assert usage_verdict({"five_hour": 40}, session_limit=50) == "low"
+
+
+def test_parse_last_result_wins(tmp_path: Path) -> None:
+    bad = {**_RESULT, "is_error": True}
+    parsed = parse_stream(_write_log(tmp_path, [_INIT, _RESULT, bad]))
+    assert parsed["ok"] is False
+    assert parsed["is_error"] is True
+
+
+def test_parse_session_id_falls_back_to_result(tmp_path: Path) -> None:
+    assert parse_stream(_write_log(tmp_path, [_RESULT]))["session_id"] == "s-1"
