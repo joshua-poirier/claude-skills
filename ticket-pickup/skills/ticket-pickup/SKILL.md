@@ -39,21 +39,13 @@ Error: ticket number must be a positive integer (e.g. --ticket 697).
 Hold the resolved value — `<ref>` if `--base` was passed, `origin/main`
 otherwise — as `<pr_base>` for the rest of this run. If `--base` was
 passed, validate it BEFORE running any command with it: reject any value
-that does not match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` — note the first
-character is restricted to `[A-Za-z0-9_]`, excluding `-`, `.`, and `/`, so
-a leading `-` (which git would otherwise parse as an option rather than a
-ref) is rejected even though `-` is allowed elsewhere in the value. Do this
-allowlist check first — `<ref>`'s own verification command is itself a
-shell command built from `<ref>`, so running it against an unvalidated
-value would already execute any shell metacharacters embedded in `<ref>`.
-Only once `<ref>` passes the allowlist, verify it resolves via
-`git rev-parse --verify "<ref>" --` (always double-quoted, with the `--`
-separator placed AFTER `<ref>` — not before it: `git rev-parse --verify --
-"<ref>"` makes rev-parse treat `<ref>` as a pathspec instead of a revision
-and always fails, even for a legitimate ref — as defense in depth against
-any git-argument parsing quirk, even though the allowlist above already
-excludes a leading `-`); abort the run with a clear error before Phase 2
-begins if either check fails.
+that does not match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` (no leading `-`, `.`,
+or `/`). Do this allowlist check first, since the verification command is
+itself a shell command built from `<ref>`. Only once `<ref>` passes the
+allowlist, verify it resolves via `git rev-parse --verify "<ref>" --`
+(always double-quoted, with `--` AFTER `<ref>`; before it, rev-parse treats
+`<ref>` as a pathspec and always fails); abort the run with a clear error
+before Phase 2 begins if either check fails.
 
 **Quoting requirement — applies everywhere `<pr_base>` is used below.**
 `<pr_base>` (and any substring derived from it) is always double-quoted when embedded in an actual shell/git
@@ -61,8 +53,7 @@ command, e.g. `git diff "<pr_base>"...HEAD` — never interpolated bare.
 This applies at every one of the sites below, including inside a dispatched
 sub-agent prompt's own command text: sub-agents do not inherit this session
 variable, so before sending each dispatch prompt in Phase 6,
-substitute the literal resolved value for `<pr_base>` into its text (the
-same way `<path>` is already substituted per-file in those prompts) with
+substitute the literal resolved value for `<pr_base>` into its text with
 the same double-quoting applied to the substituted value. Every
 review/self-improvement diff command in Phases 3 and 6 below uses
 `<pr_base>` instead of a hardcoded `origin/main`.
@@ -124,28 +115,19 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
 - If the result has `"resumable": true`: a previous run for this ticket
   did not complete Phase 5 (loop review) and its `ticket.md` /
   `implementation-plan.md` still match what that run recorded, and `git HEAD`
-  hasn't moved since — nothing changed out from under it. Note: this match
-  compares HEAD, so it only succeeds when the previous run's feature branch
-  is still checked out at its recorded SHA — re-invoking `/ticket-pickup`
-  from `main` (or any other branch) will not find the run and starts fresh;
-  check out the feature branch first if a resume is wanted. (`epic` is not part
-  of this match — it's stored as metadata only, since a ticket's epic
-  assignment doesn't change mid-flight the way git/artifact state can.) Reuse
-  that run: set `RUN_ID` to the basename of its `run_dir` field, skip Phases
-  1–4 entirely (their artifacts and PR already exist and are unchanged), and
-  resume directly at **Phase 5**. Print:
+  hasn't moved since. Because HEAD is compared, a run started from another
+  branch starts fresh; check out the feature branch first to resume. (`epic`
+  is not matched; it is metadata only.) Reuse that run: set `RUN_ID` to the
+  basename of its `run_dir` field, skip Phases 1–4 entirely, and resume
+  directly at **Phase 5**. Print:
   ```
   Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously did not complete.
   ```
-  Continuation safety: resuming does not touch `auto_commit.py` or replay any
-  prior commit — Phase 5's loop calls `auto_commit.py` exactly as it would on
-  a fresh run, and `commit_with_retry` already no-ops (`status: "noop"`) when
-  nothing is staged, so re-entering the loop is safe whether or not the
-  aborted run left something staged.
+  Re-entering the loop is safe because `auto_commit.py` no-ops when nothing
+  is staged.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
   exited non-zero or printed unparseable output): proceed as a fresh run —
-  compute `RUN_ID` and create the run directory exactly as before, then
-  initialise `run.json`:
+  compute `RUN_ID` and create the run directory, then initialise `run.json`:
 
 ```bash
 TICKET_ID_SAFE="<ticket>"
@@ -162,30 +144,19 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" init --run-dir ".context/ru
 
 When `--epic` was not passed this run, substitute `<epic>` as the empty
 string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates
-false and the `--epic` segment is correctly omitted — `init`'s `--epic` is
-an `int` argument, so passing the literal text `<epic>` would make the test
-always true and make `init` print a warning and write no `run.json`, leaving
-every ticket run without `--epic` untracked.
+false and the `--epic` segment is omitted; `init`'s `--epic` is an `int`,
+so the literal text `<epic>` makes `init` warn and write no `run.json`.
 
 `RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by
 every telemetry call in Step 4, every run-state call below, and the phases
-that follow. `.context/` is already gitignored, so `.context/runs/` needs no
-separate gitignore entry. The ticket value is restricted to
-`[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back
-to the literal string `unknown` otherwise) to prevent path traversal, and the
-shell PID (`$$`) is appended so two runs starting within the same UTC second
-never collide. `.context/runs/` grows by one directory per run, with no
-pruning and no quarantine subdirectory — a rejected candidate is left in
-place, never moved — accepted as a known limitation, not addressed here.
-`RUN_ID` is computed once in Step 3 and held in the orchestrating agent's own
-context, not a persisted shell variable — its literal computed value must be
-substituted into every subsequent command that references it, the same way
-`<ticket>`/`github_repo` are already handled elsewhere in this document.
-This flow assumes a single writer per ticket: two
-concurrent `/ticket-pickup` invocations for the same ticket are not
-supported and are not guarded against (no lockfile, no mutual exclusion) —
-out of scope for this ticket absent evidence it's a real operational
-occurrence.
+that follow. The ticket value is restricted to `[A-Za-z0-9_-]` before being
+interpolated into a filesystem path (falls back to the literal string
+`unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is
+appended so two runs starting within the same UTC second never collide.
+`RUN_ID` is computed once in Step 3 and held in your own context, not a
+persisted shell variable — substitute its literal value into every later
+command that references it. One writer per ticket: concurrent
+`/ticket-pickup` invocations for the same ticket are unsupported.
 
 ---
 
@@ -220,19 +191,14 @@ Telemetry never blocks or fails a phase.
 Phase 1 / 6 — reading ticket(s) from <github_repo>…
 ```
 
-This is a fixed-format `gh` call with no model judgment involved, so it runs
-as a plain script in the orchestrating session rather than a sub-agent
-dispatch (T4, issue #431). Run it directly:
+Run `ticket_read.py` directly in this session, not as a sub-agent:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_read.py" --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
   $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" )
 ```
 
-Same `<epic>` empty-string substitution rule as Step 3's `run_state.py init`
-call: when `--epic` was not passed this run, substitute the empty string —
-never the literal placeholder text — so the `--epic` segment is correctly
-omitted.
+Substitute `<epic>` per Step 3's empty-string rule.
 
 It prints one JSON line: `{"status": "success", "path": ".context/ticket.md"}`
 on success, or `{"status": "failed", "error": "<message>"}` on a non-zero
@@ -267,8 +233,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_claim.py" --ticket <ticket> --repo
 It prints one JSON line with `status` (`success`, `partial`, or `failed`),
 `assigned`, `moved` (project ids), and `errors`. Never block the run: if
 `status` is not `success`, print `Warning: could not fully claim #<ticket>:
-<errors>`, record that line as a `warning` note (`--value-file`, Phase 2 step 4's `record-note` rule), and continue. A ticket on no project board is assigned only; a board
-without an "In Progress" Status option is reported in `errors`. Do not claim
+<errors>`, record that line as a `warning` note (`--value-file`, Phase 2 step 4's `record-note` rule), and continue. Do not claim
 `--epic` — only the ticket being worked.
 
 **Progress signal:**
@@ -361,12 +326,10 @@ This phase runs in the current session.
    ```
 5. Cheap plan-level over-engineering pass, before the far more expensive
    `adversarial-plan-review` loop below.
-   a. `.context/` is gitignored, so the plan never shows up in an ordinary
-      `git diff`, and its raw prose isn't the diff format the reviewer
-      expects. Build one (`git diff --no-index -- /dev/null
+   a. Build a diff of the plan (`git diff --no-index -- /dev/null
       .context/implementation-plan.md`; exit code 1 is expected) and invoke
       `ponytail:ponytail-review` against it. Drop `stdlib:`/`native:`
-      findings from the result — they rarely fit plan prose.
+      findings from the result.
 
       ponytail-review's output, including its closing `net: -<N> lines
       possible.` or `Lean already. Ship.` line, is an input to 5b/5c, not the
@@ -402,15 +365,9 @@ This phase runs in the current session.
    /adversarial-plan-review .context/implementation-plan.md --ticket <ticket> --reviewers <reviewers, comma-joined> [--allow-large] [--skip-below 60]
    ```
    Pass `--skip-below 60` only when `profile == "standard"` and neither
-   `--full-review` (an existing `/ticket-pickup` flag, in the Step 1 table)
-   nor `--no-skip-small` was passed to this invocation of `/ticket-pickup`.
-   The other three profiles never pass it: that is the security floor, so
-   tickets matching risk keywords are always reviewed. 60 LOC is a starting
-   threshold; `/adversarial-plan-review` records it in `run.json` as
-   `skip_below` so it can be tuned from the logs.
-   (The `architecture` profile's reviewer list is all five, which is
-   `--reviewers`'s own default — passing it explicitly here keeps this step
-   uniform across all four profiles rather than special-casing one of them.)
+   `--full-review` nor `--no-skip-small` was passed to this invocation of
+   `/ticket-pickup`. The other three profiles never pass it: that is the
+   security floor, so tickets matching risk keywords are always reviewed.
 7. Check the plan-review outcome before continuing.
 
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this
@@ -420,12 +377,10 @@ This phase runs in the current session.
    --key plan_review_skipped --value=true`, the `record-note` rule) and continue
    to Phase 3 (an absent review is not a failure here). If it printed a
    `## Change-Size Gate — decompose-required` block, resolve it automatically
-   via `breakdown.py` instead of stopping (epic #465 automated this
-   checkpoint; the decision is always printed first). The block means `--allow-large`
-   was not passed, or Step 6 would have cascaded it. `/adversarial-plan-review`
-   wrote the estimate to `.adversarial-plan-review/gate.json`, wiping it at the
-   start of each run, so it is never stale; `breakdown.py` reads, sorts and
-   validates it, so nothing is parsed from the printed block.
+   via `breakdown.py` instead of stopping (the decision is always printed
+   first). `/adversarial-plan-review` wrote a fresh estimate to
+   `.adversarial-plan-review/gate.json`, which `breakdown.py` reads, so
+   nothing is parsed from the printed block.
    a. Decide, with no `gh` calls:
       ```bash
       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/breakdown.py" --decide --gate-file .adversarial-plan-review/gate.json
@@ -450,8 +405,8 @@ This phase runs in the current session.
       ```bash
       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/breakdown.py" --gate-file .adversarial-plan-review/gate.json --plan-path .context/implementation-plan.md --repo <github_repo> --ticket <ticket> --tmp-dir ".context/runs/$RUN_ID"
       ```
-      It checks for existing sub-issues before creating anything; stderr
-      progress lines (and a traceback on `failed`) are expected. Key off the last stdout line's `status`, never the exit
+      Stderr progress lines (and a traceback on `failed`) are expected. Key
+      off the last stdout line's `status`, never the exit
       code: exit 1 is normal for `partial-failure` and `failed`, and (a)'s
       fallback does not apply here. If that line is not JSON with `status`
       `created`, `partial-failure` or `failed`, stop, report the raw output
@@ -495,17 +450,11 @@ This phase runs in the current session.
       `warning` note (the `record-note` rule).
 
    If it instead printed an `Error: working-tree integrity violation after
-   dispatching <agent-name>.` block, **stop here** too, for a different
-   reason: `/adversarial-plan-review`'s working-tree integrity guard detected
-   that a dispatched agent mutated git state it had no legitimate access to
-   (claude-skills#422) and aborted the run mid-flight. The plan is entirely
-   unreviewed, and — unlike the change-size gate — the working tree itself may
-   still hold whatever the rogue agent did, so this is not simply "re-run
-   later." Do NOT continue to Phase 3. Report this to the user rather than
-   falling through to "the plan file exists so continue"; the error block
-   already tells the operator what to do next — inspect `git log`, `git
-   worktree list`, and `git branch` before deciding how to proceed. Do not
-   attempt any cleanup yourself.
+   dispatching <agent-name>.` block, **stop here** too. The plan is entirely
+   unreviewed, and the working tree may still hold whatever the agent did. Do
+   NOT continue to Phase 3, even though the plan file exists. Report this to
+   the user, who should inspect `git log`, `git worktree list`, and `git
+   branch` before deciding how to proceed. Do not attempt any cleanup yourself.
 
    **Secondary confirmation.** Otherwise, read the durable record:
 
@@ -513,15 +462,9 @@ This phase runs in the current session.
    jq -r '.outcome' "adversarial-plan-review-log/$(jq -r '.run_id' .adversarial-plan-review/run.json).json"
    ```
 
-   - `decompose-required` — the per-task `### Split candidates` breakdown this
-     outcome needs to auto-resolve (step 7's paragraph above) is NOT
-     recoverable from this durable record; it only exists in the block that
-     was printed directly to this session (the primary signal). This bullet
-     is reached only if that primary-signal detection was somehow bypassed —
-     the normal case handles `decompose-required` directly, above, and never
-     falls through to here for this outcome. In that fallback case, do not
-     guess at a decomposition: report that the plan gated and stop, do not
-     continue to Phase 3 — the pre-automation behavior.
+   - `decompose-required` — reached only if the primary signal was missed.
+     The per-task breakdown is not in this record; do not guess at a
+     decomposition: report that the plan gated and stop before Phase 3.
    - `integrity-violation` — as above: stop, do not continue to Phase 3.
    - `revised` — the plan-reviser updated `.context/implementation-plan.md` in
      place. `no-findings` / `dry-run` / `skipped-small` — the plan was left
@@ -530,13 +473,11 @@ This phase runs in the current session.
      --key plan_review_skipped --value=true` as above). Any of the four: continue
      to Phase 3.
    - no readable record (missing file, unreadable JSON, `jq` non-zero) — the
-     record write is best-effort and the log path is repo-root-relative, so a
-     missing record does not by itself mean the gate did not fire; the primary
-     signal above is authoritative. Having already confirmed neither the gate
-     banner nor the integrity-violation error block was printed, continue to
-     Phase 3 only if `.context/implementation-plan.md` exists, and record the
-     `warning` note `plan-review outcome could not be confirmed from the
-     record` (the `record-note` rule).
+     primary signal above is authoritative. Having already confirmed neither
+     the gate banner nor the integrity-violation error block was printed,
+     continue to Phase 3 only if `.context/implementation-plan.md` exists,
+     and record the `warning` note `plan-review outcome could not be
+     confirmed from the record` (the `record-note` rule).
 
 Record run state for this phase:
 
@@ -554,19 +495,13 @@ reaching Phase 3: `integrity-violation`, any step 7a fall-back-to-stop
 decompose (step 7f/7e), or a failed override re-run (step 7c). Any other
 stop that does not reach Phase 3, apart from the two delegation stops named
 next — including step 7d's unparseable-`breakdown.py`-output stop and the
-secondary-confirmation `decompose-required` fallback below — is a `failure`
-too: this list fails closed, so a stop path added later defaults to
-`failure` rather than silently reporting `success`. Record `success` only
+secondary-confirmation `decompose-required` fallback above — is a `failure`
+too (when in doubt, `failure`, never `success`). Record `success` only
 when the phase continued into Phase 3, or on either of step 7d's deliberate
 delegation stops (the decompose-and-handoff path, and the `--epic`
-stop-after-created branch), where Phase 2 itself completed correctly even
-though this run's overall work is now delegated elsewhere. Skip
-`record-artifact-hash` if `.context/implementation-plan.md` does not exist.
-Step 3 always writes the plan before step 6 invokes the plan review, so no
-step 7 path can now reach this point without one; the guard is retained for
-the `integrity-violation` stop, where a rogue agent has mutated the working
-tree and may have removed the plan file itself — which is precisely what
-that guard detects.
+stop-after-created branch). Skip `record-artifact-hash` if
+`.context/implementation-plan.md` does not exist (an `integrity-violation`
+agent may have removed it).
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
@@ -591,11 +526,8 @@ Launch the archive step in the background, then proceed with implementation in t
 
 ### Archive plan [background, mechanical]
 
-This is a fixed-format `gh` call with no model judgment involved (including
-the >65,000-char split-into-parts logic), so it runs as a backgrounded shell
-command in the orchestrating session rather than a sub-agent dispatch (T4,
-issue #431). Archiving is informational, never a gate: if the command exits
-non-zero, log a warning and skip archiving for this run.
+This runs as a backgrounded shell command in this session, not as a
+sub-agent.
 
 Launch it as a background shell command via the `Bash` tool with
 `run_in_background: true`; note the returned shell id so its output can be
@@ -606,12 +538,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/archive_plan.py" --ticket <ticket> --repo
   --plan-file .context/implementation-plan.md --tmp-dir ".context/runs/$RUN_ID"
 ```
 
-It handles GitHub's 65,536-char per-comment limit itself: a plan at or under
-~65,000 characters posts as a single comment via `--body-file`; a larger plan
-is split into sequential part files under `.context/runs/$RUN_ID/` (e.g.
-`.context/runs/$RUN_ID/plan-part-1.md`), each prefixed with an `Implementation Plan (part
-N/M):` header line, and posted individually — unchanged from the prior
-sub-agent's behavior. It prints one JSON line on completion:
+It handles GitHub's 65,536-char per-comment limit itself, splitting a larger
+plan into comments each prefixed with an `Implementation Plan (part N/M):`
+header line. It prints one JSON line on completion:
 `{"status": "success", "urls": [...]}` or `{"status": "failed", "error":
 "<message>"}`, and its exit code matches (`0`/`1`).
 
@@ -626,17 +555,15 @@ Invoke the `superpowers:subagent-driven-development` skill, passing `.context/im
 
 Once implementation completes, invoke `superpowers:finishing-a-development-branch`
 to commit, push, and open a PR. Provide `<pr_base>` as the base branch up
-front — this pre-answers the skill's own Step 2 ("Determine base branch")
-confirmation, which otherwise guesses `main`/`master` via `git merge-base`
-and would guess wrong for a stacked node whose real parent is the previous
-node's branch, not `main`. Before doing so, sanity-check that `<pr_base>`
-is a plausible parent for the current branch: `git merge-base
---is-ancestor "<pr_base>" HEAD` must succeed and `git diff "<pr_base>"...HEAD
---stat` must be non-empty. If either check fails, abort the run with an
-error naming `<pr_base>` instead of opening a PR against a wrong base. This
-run is unattended: do not present that skill's options menu and do not wait
-for a reply — skip straight to executing "2. Push and Create Pull Request"
-as a pre-made choice, exactly as if the user had already answered.
+front, so the skill does not guess `main`/`master` for a stacked node.
+Before doing so, sanity-check that `<pr_base>` is a plausible parent for
+the current branch: `git merge-base --is-ancestor "<pr_base>" HEAD` must
+succeed and `git diff "<pr_base>"...HEAD --stat` must be non-empty. If
+either check fails, abort the run with an error naming `<pr_base>` instead
+of opening a PR against a wrong base. This run is unattended: do not
+present that skill's options menu and do not wait for a reply — skip
+straight to executing "2. Push and Create Pull Request" as a pre-made
+choice, exactly as if the user had already answered.
 
 Pass `finishing-a-development-branch` the PR body requirement up front (or
 apply it afterwards with `gh pr edit --body-file`): the body must carry
@@ -650,9 +577,8 @@ check.
 
 Wait for the background archive command to finish after implementation
 completes, then retrieve its stdout via the background-output tool using the
-noted shell id and parse the JSON line the same way `main()`'s output is
-parsed elsewhere. Log its result (the posted comment URL(s), or the warning
-above on failure).
+noted shell id and parse the JSON line. Log its result (the posted comment
+URL(s), or the warning above on failure).
 
 Record run state:
 
@@ -671,15 +597,10 @@ Plan archived to issue #<ticket>.
 
 ### Scope drift check [mechanical, after the PR is opened]
 
-Nothing else checks that the implementation stayed inside the files the plan
-declared. Once the PR is open (the Implementation block above) and the archive
-command has finished — `archive_plan.py` only posts the plan to GitHub, so
-`.context/implementation-plan.md` is still at its path — compare the branch's
-changed files against the plan's `**Files:**` blocks. If the command exits
-non-zero, print `Warning: scope drift check failed; continuing.` and treat
-`undeclared` as unavailable. `<pr_base>`
-is the validated value from Step 1 (never empty), double-quoted per its
-quoting requirement:
+Once the PR is open (the Implementation block above) and the archive command
+has finished, compare the branch's changed files against the plan's
+`**Files:**` blocks. `<pr_base>` is the validated value from Step 1 (never
+empty), double-quoted per its quoting requirement:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scope_drift.py" --plan .context/implementation-plan.md --base "<pr_base>"
@@ -706,9 +627,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-scope-drift --run-di
 This check is report-only: it never blocks the run or reverts anything, and it
 reports everything — `.context/` and lockfile churn included; the Phase 6
 acceptance agent judges what counts as scope creep. A resumed run (Phases 1-4
-skipped) holds no `undeclared` list, so treat it as unavailable there too. A
-`run.json` with no `scope_drift` key therefore means the check was unavailable
-or the run predates it.
+skipped) holds no `undeclared` list, so treat it as unavailable there too.
 
 ---
 
