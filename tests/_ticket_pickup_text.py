@@ -13,10 +13,9 @@ _SKILL_DIR = (
 
 def ticket_pickup_text() -> str:
     skill = (_SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
-    phases = "".join(
-        p.read_text(encoding="utf-8")
-        for p in sorted((_SKILL_DIR / "phases").glob("phase-*.md"))
-    )
+    files = sorted((_SKILL_DIR / "phases").glob("phase-*.md"))
+    files.append(_SKILL_DIR / "phases" / "summary.md")
+    phases = "".join(p.read_text(encoding="utf-8") for p in files)
     match = re.search(r"\n## Phase [0-9]", skill)
     if match is None:
         return skill + phases

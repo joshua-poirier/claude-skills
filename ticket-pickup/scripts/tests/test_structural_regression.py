@@ -390,9 +390,9 @@ def test_skill_md_dispatches_phases_1_to_3_to_phase_files() -> None:
     assert "--base <ref>" in skill
     for n in (1, 2, 3):
         assert not re.search(rf"^## Phase {n}\b", skill, re.MULTILINE), n
-    assert "--phase phase4 --status success" in _section(skill, "## Phase 4")
+    assert "--phase phase4 --status success" in _section(SKILL_MD, "## Phase 4")
     assert "replace each `{CLAUDE_PLUGIN_ROOT}` placeholder" in _section(
-        skill, "## Phase loop"
+        skill, "## Phase-file loop"
     )
 
 
