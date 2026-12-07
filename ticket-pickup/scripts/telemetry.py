@@ -303,6 +303,10 @@ def tokens(
             if not isinstance(row, dict) or "session_id" not in row:
                 continue
             r = cast("dict[str, Any]", row)
+            if not isinstance(r.get("phase"), str) or not isinstance(
+                r.get("purpose"), str
+            ):
+                continue
             csid: Any = r["session_id"]
             found = (
                 sorted(base.glob(f"*/{csid}.jsonl"))
@@ -322,7 +326,7 @@ def tokens(
                     ]
                 except OSError:
                     counts = None
-            if counts is None:
+            if counts is None or not any(counts):
                 raw = r.get("usage")
                 u = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
                 counts = [v if type(v) is int else 0 for v in map(u.get, _USAGE_KEYS)]

@@ -998,3 +998,26 @@ def test_tokens_child_unreadable_transcript_falls_back_to_usage(
     r = _tok(projects, run_dir)
     assert r["children"] == {**_ZERO, "input_tokens": 7}
     assert r["controller"] == base["total"]
+
+
+def test_tokens_child_row_without_phase_is_ignored(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, base = _controller_only(tmp_path, monkeypatch)
+    with (run_dir / "metrics.jsonl").open("a") as f:
+        f.write(json.dumps({"session_id": "c1", "usage": {"input_tokens": 5}}) + "\n")
+    r = _tok(projects, run_dir)
+    assert None not in r["by_phase"]
+    assert r["children"] == _ZERO
+    assert r["total"] == base["total"]
+
+
+def test_tokens_child_transcript_without_usage_falls_back_to_usage(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, _ = _controller_only(tmp_path, monkeypatch)
+    child_dir = projects / "-work-child"
+    child_dir.mkdir()
+    (child_dir / "c1.jsonl").write_text(json.dumps({"type": "user"}))
+    _add_child(run_dir, _child_log(tmp_path, _child_events("c1", input_tokens=99)))
+    assert _tok(projects, run_dir)["children"]["input_tokens"] == 99
