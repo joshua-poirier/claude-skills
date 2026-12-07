@@ -23,6 +23,8 @@ import functools
 import re
 from pathlib import Path
 
+from tests._ticket_pickup_text import ticket_pickup_text
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 
@@ -34,7 +36,7 @@ _HEADING = "### Sibling 2a"
 @functools.cache  # safe: no test mutates SKILL.md
 def _full_text() -> str:
     assert SKILL.is_file(), f"expected file missing: {SKILL}"
-    return SKILL.read_text(encoding="utf-8")
+    return ticket_pickup_text()
 
 
 @functools.cache  # safe: no test mutates the agent file

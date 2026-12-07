@@ -10,6 +10,8 @@ from __future__ import annotations
 import functools
 from pathlib import Path
 
+from tests._ticket_pickup_text import ticket_pickup_text
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 EPIC = REPO_ROOT / "epic-pickup" / "skills" / "epic-pickup" / "SKILL.md"
@@ -22,6 +24,8 @@ _HEADING = "### Web check"
 @functools.cache  # safe: no test mutates the SKILL.md files
 def _text(path: Path) -> str:
     assert path.is_file(), f"expected file missing: {path}"
+    if path == SKILL:
+        return ticket_pickup_text()
     return path.read_text(encoding="utf-8")
 
 

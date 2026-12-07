@@ -3,16 +3,10 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-SKILL = (
-    Path(__file__).resolve().parent.parent
-    / "ticket-pickup"
-    / "skills"
-    / "ticket-pickup"
-    / "SKILL.md"
-)
-TEXT = SKILL.read_text(encoding="utf-8")
+from tests._ticket_pickup_text import ticket_pickup_text
+
+TEXT = ticket_pickup_text()
 
 
 def test_no_base_dir_placeholder() -> None:

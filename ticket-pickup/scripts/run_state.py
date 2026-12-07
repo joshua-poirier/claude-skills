@@ -47,6 +47,9 @@ def init_run(
     ticket: int,
     epic: int | None,
     base_sha: str,
+    github_repo: str | None = None,
+    pr_base: str | None = None,
+    flags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Write a fresh run.json. Only called once per run directory — RUN_ID
     already embeds a timestamp + PID, so a fresh run never collides with an
@@ -58,6 +61,9 @@ def init_run(
         "ticket": ticket,
         "epic": epic,
         "base_sha": base_sha,
+        "github_repo": github_repo,
+        "pr_base": pr_base,
+        "flags": flags or [],
         "phase_state": {},
         "artifact_hashes": {},
     }
@@ -231,6 +237,40 @@ def record_note(run_dir: str, key: str, value: str) -> dict[str, Any]:
     return record
 
 
+_PHASE_ORDER = (
+    ("phase1", "phase1"),
+    ("phase2", "phase2"),
+    ("phase3", "phase3archive"),
+    ("phase4", "phase4"),
+    ("phase5", "phase5"),
+    ("phase6", "phase6"),
+)
+# Archive is informational, a non-converged loop still runs Phase 6, and a
+# failed acceptance dispatch still prints the summary; a phase1/phase2
+# failure means the run stopped there.
+_CONTINUES_AFTER_FAILURE = {"phase3archive", "phase5", "phase6"}
+_STOPPED_VARIANTS = {"handed-off", "decomposed-no-handoff"}
+
+
+def current_phase(run_dir: str) -> dict[str, Any]:
+    """Return the next phase to run and the unchanged phase_state."""
+    record = _read_run(run_dir)
+    state = record["phase_state"]
+    if record.get("notes", {}).get("variant") in _STOPPED_VARIANTS:
+        return {"next": "summary", "phase_state": state}
+    keys = [key for _, key in _PHASE_ORDER]
+    for i, (name, key) in enumerate(_PHASE_ORDER):
+        status = state.get(key)
+        done = (
+            status == "success"
+            or (status == "failure" and key in _CONTINUES_AFTER_FAILURE)
+            or any(later in state for later in keys[i + 1 :])
+        )
+        if not done:
+            return {"next": name, "phase_state": state}
+    return {"next": "summary", "phase_state": state}
+
+
 _REQUIRED_RESUME_ARTIFACTS = ("ticket.md", "implementation-plan.md")
 
 
@@ -316,7 +356,7 @@ def find_resumable_run(
     return None
 
 
-_READ_ONLY = {"find-resumable"}
+_READ_ONLY = {"find-resumable", "current-phase"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -332,6 +372,9 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--ticket", required=True, type=int)
     p_init.add_argument("--epic", type=int, default=None)
     p_init.add_argument("--base-sha", required=True)
+    p_init.add_argument("--github-repo", default=None)
+    p_init.add_argument("--pr-base", default=None)
+    p_init.add_argument("--flag", action="append", default=None)
 
     p_phase = sub.add_parser("update-phase")
     p_phase.add_argument("--run-dir", required=True)
@@ -374,6 +417,9 @@ def main(argv: list[str] | None = None) -> int:
     p_note_value.add_argument("--value")
     p_note_value.add_argument("--value-file")
 
+    p_current = sub.add_parser("current-phase")
+    p_current.add_argument("--run-dir", required=True)
+
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
     p_find.add_argument("--ticket", required=True, type=int)
@@ -397,7 +443,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "init":
             result = init_run(
-                args.run_dir, args.source, args.ticket, args.epic, args.base_sha
+                args.run_dir,
+                args.source,
+                args.ticket,
+                args.epic,
+                args.base_sha,
+                args.github_repo,
+                args.pr_base,
+                args.flag,
             )
         elif args.command == "update-phase":
             result = update_phase(args.run_dir, args.phase, args.status)
@@ -420,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.value_file is not None:
                 value = pathlib.Path(args.value_file).read_text().strip()
             result = record_note(args.run_dir, args.key, value)
+        elif args.command == "current-phase":
+            result = current_phase(args.run_dir)
         else:  # find-resumable
             found = find_resumable_run(args.context_dir, args.ticket, args.base_sha)
             result = (
