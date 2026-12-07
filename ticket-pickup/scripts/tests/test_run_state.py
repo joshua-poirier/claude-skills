@@ -950,12 +950,12 @@ def test_record_note_value_and_value_file_exclusive(
     assert "notes" not in json.loads((pathlib.Path(d) / "run.json").read_text())
 
 
-def test_current_phase_fresh_run_is_phase1(tmp_path):
+def test_current_phase_fresh_run_is_phase1(tmp_path: pathlib.Path) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     assert current_phase(str(tmp_path)) == {"next": "phase1", "phase_state": {}}
 
 
-def test_current_phase_phase5_started(tmp_path):
+def test_current_phase_phase5_started(tmp_path: pathlib.Path) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     for p in ("phase1", "phase2", "phase3archive", "phase4"):
         update_phase(str(tmp_path), p, "success")
@@ -963,14 +963,16 @@ def test_current_phase_phase5_started(tmp_path):
     assert current_phase(str(tmp_path))["next"] == "phase5"
 
 
-def test_current_phase_all_success_is_summary(tmp_path):
+def test_current_phase_all_success_is_summary(tmp_path: pathlib.Path) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     for p in ("phase1", "phase2", "phase3archive", "phase4", "phase5", "phase6"):
         update_phase(str(tmp_path), p, "success")
     assert current_phase(str(tmp_path))["next"] == "summary"
 
 
-def test_current_phase_archive_failure_still_completes_phase3(tmp_path):
+def test_current_phase_archive_failure_still_completes_phase3(
+    tmp_path: pathlib.Path,
+) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     update_phase(str(tmp_path), "phase1", "success")
     update_phase(str(tmp_path), "phase2", "success")
@@ -978,7 +980,9 @@ def test_current_phase_archive_failure_still_completes_phase3(tmp_path):
     assert current_phase(str(tmp_path))["next"] == "phase4"
 
 
-def test_current_phase_missing_phase4_entry_resolves_from_later_phase(tmp_path):
+def test_current_phase_missing_phase4_entry_resolves_from_later_phase(
+    tmp_path: pathlib.Path,
+) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     for p in ("phase1", "phase2", "phase3archive"):
         update_phase(str(tmp_path), p, "success")
@@ -986,7 +990,9 @@ def test_current_phase_missing_phase4_entry_resolves_from_later_phase(tmp_path):
     assert current_phase(str(tmp_path))["next"] == "phase5"
 
 
-def test_current_phase_failed_phase2_is_next_and_visible(tmp_path):
+def test_current_phase_failed_phase2_is_next_and_visible(
+    tmp_path: pathlib.Path,
+) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     update_phase(str(tmp_path), "phase1", "success")
     update_phase(str(tmp_path), "phase2", "failure")
@@ -995,7 +1001,9 @@ def test_current_phase_failed_phase2_is_next_and_visible(tmp_path):
     assert out["phase_state"]["phase2"] == "failure"
 
 
-def test_current_phase_phase5_failure_continues_to_phase6(tmp_path):
+def test_current_phase_phase5_failure_continues_to_phase6(
+    tmp_path: pathlib.Path,
+) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     for p in ("phase1", "phase2", "phase3archive", "phase4"):
         update_phase(str(tmp_path), p, "success")
@@ -1004,7 +1012,9 @@ def test_current_phase_phase5_failure_continues_to_phase6(tmp_path):
 
 
 @pytest.mark.parametrize("variant", ["handed-off", "decomposed-no-handoff"])
-def test_current_phase_decompose_variant_is_summary(tmp_path, variant):
+def test_current_phase_decompose_variant_is_summary(
+    tmp_path: pathlib.Path, variant: str
+) -> None:
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     update_phase(str(tmp_path), "phase1", "success")
     update_phase(str(tmp_path), "phase2", "success")
@@ -1012,14 +1022,16 @@ def test_current_phase_decompose_variant_is_summary(tmp_path, variant):
     assert current_phase(str(tmp_path))["next"] == "summary"
 
 
-def test_current_phase_cli_missing_run_json_fails(tmp_path, capsys):
+def test_current_phase_cli_missing_run_json_fails(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     rc = main(["current-phase", "--run-dir", str(tmp_path / "nope")])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert rc == 1
     assert out["status"] == "failed"
 
 
-def test_init_cli_records_pr_base_repo_and_flags(tmp_path):
+def test_init_cli_records_pr_base_repo_and_flags(tmp_path: pathlib.Path) -> None:
     d = str(tmp_path / "run")
     rc = main(
         [

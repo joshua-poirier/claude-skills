@@ -218,13 +218,18 @@ and continue from its `next` (`summary` means the Terminal summary). If
 or `phase2`: Phase 4 records only `success` in `phase_state`, and phases 3, 5
 and 6 count as done after `failure`), the run stopped there on purpose: report
 it and stop; do not re-run it.
+Phases 3 and 6 are recorded only when they end, so `next` can name a phase
+that was cut off mid-way: re-Read its file, but skip each step whose effect
+already exists (the plan comment on the ticket, commits on the branch, an open
+PR per `gh pr view`, issues already filed) instead of repeating it. If that
+phase had already aborted (e.g. Phase 3's merge-base or empty-diff check),
+report it and stop.
 Re-read the run variables from `.context/runs/$RUN_ID/run.json`. Values a phase
 held only in context (Phase 2's `profile`/`reviewers`, Phase 3's `undeclared`
 list) are not saved: after a compaction re-Read the current phase file,
 re-run its classification step if `profile` is needed, and treat `undeclared`
-as unavailable. If `RUN_ID` itself is lost, it is the last
-`.context/runs/*-ticket-<ticket>-*` directory in descending name order (names
-start with a timestamp); if none exists, stop and report.
+as unavailable. If `RUN_ID` itself is lost, it is the newest
+`.context/runs/*-ticket-<ticket>-*` directory (names start with a timestamp); if none exists, stop and report.
 
 ---
 
