@@ -110,8 +110,7 @@ def test_agent_frontmatter_and_inputs():
     for name in ("recurrence_py", "pr_base", "ticket"):
         assert name in inputs
     assert (
-        "Run your instructions now using these inputs; do not ask questions."
-        in inputs
+        "Run your instructions now using these inputs; do not ask questions." in inputs
     )
     for token in set(re.findall(r"<(recurrence_py|pr_base|ticket)>", text)):
         assert f"`{token}`" in inputs
