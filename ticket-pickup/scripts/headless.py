@@ -11,7 +11,7 @@ import subprocess  # nosec B404
 import uuid
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, BinaryIO, Literal, cast
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
@@ -132,6 +132,13 @@ def child_env() -> dict[str, str]:
     return env
 
 
+def _private_log(path: str | os.PathLike[str]) -> BinaryIO:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    os.fchmod(fd, 0o600)
+    return os.fdopen(fd, "wb")
+
+
 def _killpg(pid: int, sig: int) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(pid, sig)
@@ -168,8 +175,8 @@ def launch(
     timed_out = False
     with (
         open(prompt_file, "rb") as stdin,
-        open(log_path, "wb") as stdout,
-        open(f"{os.fspath(log_path)}.err", "wb") as stderr,
+        _private_log(log_path) as stdout,
+        _private_log(f"{os.fspath(log_path)}.err") as stderr,
     ):
         proc = subprocess.Popen(  # nosec B603
             argv,
@@ -289,7 +296,8 @@ def _probe(
         run_dir.mkdir(parents=True, exist_ok=True)
         out.unlink(missing_ok=True)
         prompt = run_dir / "preflight-prompt.md"
-        prompt.write_text(_PROBE_PROMPT.format(out=out), encoding="utf-8")
+        with _private_log(prompt) as fh:
+            fh.write(_PROBE_PROMPT.format(out=out).encode())
         launched = launch(
             prompt, cwd, run_dir / "preflight.log", timeout_s, "haiku", binary=path
         )
@@ -332,9 +340,11 @@ def preflight(
             for denial in parsed["permission_denials"]:
                 d = _obj(denial)
                 rule = rule_for(d)
-                if isinstance(d.get("tool_name"), str) and rule not in missing:
-                    missing.append(rule)
                 error = f"preflight child was denied {d.get('tool_name')}"
+                if rule not in REQUIRED_ALLOW_RULES:
+                    error += f" (needs {rule}, outside the required rules)"
+                elif rule not in missing:
+                    missing.append(rule)
                 if d.get("tool_name") == "Write" and not inside:
                     error += (
                         " (run_dir is outside the working directory; headless"

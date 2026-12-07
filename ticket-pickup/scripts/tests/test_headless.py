@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess  # nosec B404
 import sys
 import textwrap
@@ -112,7 +113,7 @@ def test_parse_uses_last_rate_limit_event(tmp_path: Path) -> None:
     }
 
 
-def test_parse_invalid_utilization_dropped(tmp_path: Path) -> None:
+def test_parse_utilization_clamps_above_one_drops_invalid(tmp_path: Path) -> None:
     windows = {
         "five_hour": {"utilization": 1.5},
         "seven_day": {"utilization": "0.2"},
@@ -182,10 +183,13 @@ def test_parse_session_id_falls_back_to_result(tmp_path: Path) -> None:
 
 
 _FAKE = """#!{py}
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 if sys.argv[1:] == ["--version"]:
     print("9.9.9 (Claude Code)")
-    sys.exit(0)
+    sys.exit(int(os.environ.get("FAKE_CLAUDE_VERSION_EXIT", "0")))
+if os.environ.get("FAKE_CLAUDE_TRAP_TERM"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(300)
 pidfile = os.environ.get("FAKE_CLAUDE_GRANDCHILD_PIDFILE")
 if pidfile:
     gc = subprocess.Popen(["sleep", "300"])
@@ -377,6 +381,93 @@ def test_launch_timeout_kills_grandchild(
     assert _gone(int(grandchild.read_text()))
 
 
+def test_launch_escalates_to_sigkill_when_sigterm_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CLAUDE_TRAP_TERM", "1")
+    start = time.monotonic()
+    result = _run(tmp_path, fake, timeout_s=2, grace_s=1)
+    assert time.monotonic() - start < 8
+    assert result["timed_out"] is True
+    assert result["exit_code"] == -signal.SIGKILL
+
+
+def test_launch_default_binary_from_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_claude(tmp_path, monkeypatch)
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("hi")
+    result = launch(prompt, tmp_path, tmp_path / "out.jsonl", 30)
+    assert result["exit_code"] == 0
+
+
+def test_launch_logs_are_owner_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    result = _run(tmp_path, fake, timeout_s=30)
+    for path in (result["log"], f"{result['log']}.err"):
+        assert os.stat(path).st_mode & 0o777 == 0o600
+
+
+def test_launch_tightens_existing_log_permissions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    log = tmp_path / "out.jsonl"
+    log.write_text("old")
+    log.chmod(0o644)
+    _run(tmp_path, fake, timeout_s=30)
+    assert log.stat().st_mode & 0o777 == 0o600
+
+
+def test_launch_without_binary_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.delenv("CLAUDE_CODE_EXECPATH", raising=False)
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("hi")
+    with pytest.raises(FileNotFoundError):
+        launch(prompt, tmp_path, tmp_path / "out.jsonl", 30)
+
+
+def test_launch_uses_given_session_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    result = _run(tmp_path, fake, timeout_s=30, session_id="abc")
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--session-id") + 1] == "abc"
+    assert result["session_id"] == "abc"
+
+
+def test_launch_refuses_symlinked_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    target = tmp_path / "target"
+    target.write_text("keep")
+    (tmp_path / "out.jsonl").symlink_to(target)
+    with pytest.raises(OSError):
+        _run(tmp_path, fake, timeout_s=30)
+    assert target.read_text() == "keep"
+
+
+def test_resolve_binary_version_failure_returns_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CLAUDE_VERSION_EXIT", "1")
+    assert resolve_binary(str(fake)) is None
+
+
 def test_launch_normal_exit_reaps_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
 ) -> None:
@@ -514,6 +605,51 @@ def test_preflight_live_denial_halts(
     result = preflight(cwd, run_dir, binary=str(fake))
     assert result["ok"] is False
     assert result["missing_rules"] == ["Bash(gh:*)"]
+
+
+def test_preflight_denial_outside_required_rules_not_suggested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    denial = {"tool_name": "Bash", "tool_input": {"command": "bash -c 'curl x'"}}
+    cwd, run_dir, fake = _pf_env(
+        tmp_path,
+        monkeypatch,
+        REQUIRED_ALLOW_RULES,
+        events=[_INIT, {**_RESULT, "permission_denials": [denial]}],
+    )
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is False
+    assert result["missing_rules"] == []
+    assert "Add to" not in result["message"]
+    assert any("outside the required rules" in e for e in result["errors"])
+
+
+def test_preflight_refuses_symlinked_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd, run_dir, fake = _pf_env(tmp_path, monkeypatch, REQUIRED_ALLOW_RULES)
+    run_dir.mkdir()
+    target = tmp_path / "target"
+    target.write_text("keep")
+    (run_dir / "preflight-prompt.md").symlink_to(target)
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is False
+    assert any("preflight probe failed" in e for e in result["errors"])
+    assert target.read_text() == "keep"
+
+
+def test_cli_preflight_prints_one_json_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cwd, run_dir, fake = _pf_env(tmp_path, monkeypatch, REQUIRED_ALLOW_RULES)
+    monkeypatch.chdir(cwd)
+    code = main(["preflight", "--run-dir", str(run_dir), "--binary", str(fake)])
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert len(lines) == 1
+    assert json.loads(lines[0])["ok"] is True
 
 
 def test_preflight_missing_file_halts(
