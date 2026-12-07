@@ -832,13 +832,36 @@ def test_bash_blocks_helper_reads_indented_fences() -> None:
     assert _bash_blocks(text) == ["cp a b\n", "git x\n"]
 
 
+_ANY_FENCE = re.compile(r"^([ \t]*)```.*?^\1```", re.S | re.M)
+_INLINE = re.compile(r"`([^`\n]+)`")
+_NOT_COMMANDS = {"end", "record-note", "env"}
+
+
+def _inline_commands(text: str) -> list[str]:
+    return [
+        word
+        for span in _INLINE.findall(_ANY_FENCE.sub("", text))
+        if " -" in span
+        for word in _command_words(span)
+        if word[0].islower() and word not in _NOT_COMMANDS
+    ]
+
+
+def test_inline_commands_helper() -> None:
+    text = "Run `rm -f x`, then `gh x | xargs -0 git rm`; see `Plan -` and `end -s`.\n"
+    text += "```\n`cp -r a b`\n```\n"
+    assert _inline_commands(text) == ["rm", "gh", "xargs"]
+
+
 def test_skill_bash_commands_covered() -> None:
     skill_dir = PLUGIN_ROOT / "skills" / "ticket-pickup"
     files = [skill_dir / "SKILL.md", *sorted((skill_dir / "phases").glob("*.md"))]
     words: set[str] = set()
     for f in files:
-        for block in _bash_blocks(f.read_text()):
+        text = f.read_text()
+        for block in _bash_blocks(text):
             words.update(_command_words(block))
+        words.update(_inline_commands(text))
     assert "python3" in words
     for word in sorted(words - AUTO_ALLOWED):
         assert covers(REQUIRED_ALLOW_RULES, f"Bash({word}:*)"), word

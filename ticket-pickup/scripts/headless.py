@@ -221,6 +221,8 @@ REQUIRED_ALLOW_RULES: tuple[str, ...] = (
     "Bash(uv:*)",
     "Bash(date:*)",
     "Bash(cp:*)",
+    "Bash(rm:*)",
+    "Bash(xargs:*)",
     "Edit",
     "Skill",
     "Agent",
