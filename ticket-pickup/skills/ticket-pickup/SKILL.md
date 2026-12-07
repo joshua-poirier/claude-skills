@@ -191,7 +191,7 @@ Telemetry never blocks or fails a phase.
 Phase 1 / 6 — reading ticket(s) from <github_repo>…
 ```
 
-Run it directly in this session, not as a sub-agent:
+Run `ticket_read.py` directly in this session, not as a sub-agent:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_read.py" --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
@@ -233,8 +233,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_claim.py" --ticket <ticket> --repo
 It prints one JSON line with `status` (`success`, `partial`, or `failed`),
 `assigned`, `moved` (project ids), and `errors`. Never block the run: if
 `status` is not `success`, print `Warning: could not fully claim #<ticket>:
-<errors>`, record that line as a `warning` note (`--value-file`, Phase 2 step 4's `record-note` rule), and continue. A ticket on no project board is assigned only; a board
-without an "In Progress" Status option is reported in `errors`. Do not claim
+<errors>`, record that line as a `warning` note (`--value-file`, Phase 2 step 4's `record-note` rule), and continue. Do not claim
 `--epic` — only the ticket being worked.
 
 **Progress signal:**
@@ -406,8 +405,8 @@ This phase runs in the current session.
       ```bash
       python3 "${CLAUDE_PLUGIN_ROOT}/scripts/breakdown.py" --gate-file .adversarial-plan-review/gate.json --plan-path .context/implementation-plan.md --repo <github_repo> --ticket <ticket> --tmp-dir ".context/runs/$RUN_ID"
       ```
-      It checks for existing sub-issues before creating anything; stderr
-      progress lines (and a traceback on `failed`) are expected. Key off the last stdout line's `status`, never the exit
+      Stderr progress lines (and a traceback on `failed`) are expected. Key
+      off the last stdout line's `status`, never the exit
       code: exit 1 is normal for `partial-failure` and `failed`, and (a)'s
       fallback does not apply here. If that line is not JSON with `status`
       `created`, `partial-failure` or `failed`, stop, report the raw output
@@ -500,10 +499,9 @@ secondary-confirmation `decompose-required` fallback above — is a `failure`
 too (when in doubt, `failure`, never `success`). Record `success` only
 when the phase continued into Phase 3, or on either of step 7d's deliberate
 delegation stops (the decompose-and-handoff path, and the `--epic`
-stop-after-created branch), where Phase 2 itself completed correctly even
-though this run's overall work is now delegated elsewhere. Skip
-`record-artifact-hash` if `.context/implementation-plan.md` does not exist
-(an `integrity-violation` agent may have removed it).
+stop-after-created branch). Skip `record-artifact-hash` if
+`.context/implementation-plan.md` does not exist (an `integrity-violation`
+agent may have removed it).
 
 **Model recommendation:** Opus produces the strongest plan. Use Sonnet when the ticket is small or well-specified and speed matters more than depth.
 
@@ -529,8 +527,7 @@ Launch the archive step in the background, then proceed with implementation in t
 ### Archive plan [background, mechanical]
 
 This runs as a backgrounded shell command in this session, not as a
-sub-agent. Archiving is informational, never a gate: if the command exits
-non-zero, log a warning and skip archiving for this run.
+sub-agent.
 
 Launch it as a background shell command via the `Bash` tool with
 `run_in_background: true`; note the returned shell id so its output can be
@@ -560,13 +557,13 @@ Once implementation completes, invoke `superpowers:finishing-a-development-branc
 to commit, push, and open a PR. Provide `<pr_base>` as the base branch up
 front, so the skill does not guess `main`/`master` for a stacked node.
 Before doing so, sanity-check that `<pr_base>` is a plausible parent for
-the current branch: `git merge-base
---is-ancestor "<pr_base>" HEAD` must succeed and `git diff "<pr_base>"...HEAD
---stat` must be non-empty. If either check fails, abort the run with an
-error naming `<pr_base>` instead of opening a PR against a wrong base. This
-run is unattended: do not present that skill's options menu and do not wait
-for a reply — skip straight to executing "2. Push and Create Pull Request"
-as a pre-made choice, exactly as if the user had already answered.
+the current branch: `git merge-base --is-ancestor "<pr_base>" HEAD` must
+succeed and `git diff "<pr_base>"...HEAD --stat` must be non-empty. If
+either check fails, abort the run with an error naming `<pr_base>` instead
+of opening a PR against a wrong base. This run is unattended: do not
+present that skill's options menu and do not wait for a reply — skip
+straight to executing "2. Push and Create Pull Request" as a pre-made
+choice, exactly as if the user had already answered.
 
 Pass `finishing-a-development-branch` the PR body requirement up front (or
 apply it afterwards with `gh pr edit --body-file`): the body must carry
