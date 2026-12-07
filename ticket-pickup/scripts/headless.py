@@ -250,7 +250,9 @@ def covers(rules: Iterable[str], needed: str) -> bool:
 
 
 def rule_for(denial: dict[str, Any]) -> str:
-    tool = str(denial.get("tool_name"))
+    tool = denial.get("tool_name")
+    if not isinstance(tool, str) or not tool:
+        return "<unknown tool>"
     if tool in _EDIT_TOOLS:
         return "Edit"
     if tool != "Bash":
@@ -335,7 +337,7 @@ def preflight(
             for denial in parsed["permission_denials"]:
                 d = _obj(denial)
                 rule = rule_for(d)
-                if rule not in missing:
+                if isinstance(d.get("tool_name"), str) and rule not in missing:
                     missing.append(rule)
                 error = f"preflight child was denied {d.get('tool_name')}"
                 if d.get("tool_name") == "Write" and not inside:
@@ -367,12 +369,12 @@ def preflight(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="headless")
+    parser = argparse.ArgumentParser(prog="headless", add_help=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    p_pre = sub.add_parser("preflight")
+    p_pre = sub.add_parser("preflight", add_help=False)
     p_pre.add_argument("--run-dir", required=True)
     p_pre.add_argument("--binary")
-    p_parse = sub.add_parser("parse")
+    p_parse = sub.add_parser("parse", add_help=False)
     p_parse.add_argument("--log", required=True)
     return parser
 

@@ -407,6 +407,7 @@ def test_rule_for() -> None:
     assert rule_for(bash(None)) == "Bash"
     assert rule_for({"tool_name": "Write"}) == "Edit"
     assert rule_for({"tool_name": "Skill"}) == "Skill"
+    assert rule_for({}) == "<unknown tool>"
 
 
 def test_covers() -> None:
@@ -559,6 +560,11 @@ def _one_json_line(out: str) -> dict[str, Any]:
 
 def test_cli_bad_args_prints_json(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["preflight"]) == 2
+    assert _one_json_line(capsys.readouterr().out)["status"] == "failed"
+
+
+def test_cli_help_prints_one_json_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--help"]) == 2
     assert _one_json_line(capsys.readouterr().out)["status"] == "failed"
 
 
