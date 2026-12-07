@@ -173,6 +173,7 @@ def test_reproducibility_bar_precedes_the_backlog_search_in_both_siblings() -> N
     # let a bar hoisted out of 2b and into 2a's section still satisfy the
     # pairwise comparison, which is the one drift that matters least but is
     # also the easiest to rule out.
+    assert SKILL_MD.count("### Sibling 2b") == 1
     for section in (AGENT_MD, SKILL_2B):
         bar = section.find("Only carry forward gaps that are clearly reproducible")
         search = section.find("Before filing anything, search the backlog")
