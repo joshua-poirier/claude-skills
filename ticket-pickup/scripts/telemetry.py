@@ -216,7 +216,9 @@ def tokens(
     run_dir: str, projects_dir: str | None = None, cwd: str | None = None
 ) -> dict[str, Any]:
     """Sum Claude Code transcript usage (main session plus sub-agent files)
-    per record_call window, deduplicated by message.id (per-counter max
+    per timed metrics record (record_call or record_child: controller
+    activity while a child runs belongs to that child's phase),
+    deduplicated by message.id (per-counter max
     across the id's records, attributed by its earliest timestamp).
     Overlapping windows (backgrounded dispatches): first matching record wins
     — ponytail: no proportional split, upgrade only if overlap skews a
