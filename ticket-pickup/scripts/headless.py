@@ -7,13 +7,15 @@ only `seven_day`, it finds no usage; it treats `is_error: false` as success
 even when `permission_denials` is non-empty; and it does not record the
 session id."""
 
+import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess  # nosec B404
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -208,3 +210,192 @@ def launch(
         "timed_out": timed_out,
         "log": os.fspath(log_path),
     }
+
+
+REQUIRED_ALLOW_RULES: tuple[str, ...] = (
+    "Bash(python3:*)",
+    "Bash(git:*)",
+    "Bash(gh:*)",
+    "Bash(jq:*)",
+    "Bash(mkdir:*)",
+    "Bash(grep:*)",
+    "Bash(uv:*)",
+    "Bash(date:*)",
+    "Edit",
+    "Skill",
+    "Agent",
+)
+
+MANAGED_SETTINGS_PATHS = (
+    Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
+    Path("/etc/claude-code/managed-settings.json"),
+)
+
+_BASH_RULE = re.compile(r"Bash\((.+):\*\)")
+_EDIT_TOOLS = {"Write", "MultiEdit", "NotebookEdit"}
+
+_PROBE_PROMPT = (
+    "Use the Bash tool to run each of these commands, one call each: "
+    "git rev-parse HEAD, gh auth status, python3 --version. Then use the Write "
+    "tool to write their combined output to {out}. Do nothing else."
+)
+
+
+def covers(rules: Iterable[str], needed: str) -> bool:
+    granted = set(rules)
+    if needed in granted:
+        return True
+    m = _BASH_RULE.fullmatch(needed)
+    return bool(m) and bool(granted & {"Bash", "Bash(*)", f"Bash({m.group(1)} *)"})
+
+
+def rule_for(denial: dict[str, Any]) -> str:
+    tool = str(denial.get("tool_name"))
+    if tool in _EDIT_TOOLS:
+        return "Edit"
+    if tool != "Bash":
+        return tool
+    command = _obj(denial.get("tool_input")).get("command")
+    for token in command.split() if isinstance(command, str) else []:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", token):
+            return f"Bash({token}:*)"
+    return "Bash"
+
+
+def settings_paths(cwd: Path) -> list[Path]:
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return [
+        config / "settings.json",
+        cwd / ".claude" / "settings.json",
+        cwd / ".claude" / "settings.local.json",
+        *MANAGED_SETTINGS_PATHS,
+    ]
+
+
+def allowed_rules(paths: list[Path]) -> list[str]:
+    rules: list[str] = []
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        allow = _obj(_obj(data).get("permissions")).get("allow")
+        if isinstance(allow, list):
+            rules += [r for r in cast("list[object]", allow) if isinstance(r, str)]
+    return rules
+
+
+def _probe(
+    cwd: Path, run_dir: Path, path: str, timeout_s: float
+) -> tuple[dict[str, Any] | None, list[str]]:
+    errors: list[str] = []
+    out = run_dir.resolve() / "preflight.txt"
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        out.unlink(missing_ok=True)
+        prompt = run_dir / "preflight-prompt.md"
+        prompt.write_text(_PROBE_PROMPT.format(out=out), encoding="utf-8")
+        launched = launch(
+            prompt, cwd, run_dir / "preflight.log", timeout_s, "haiku", binary=path
+        )
+    except OSError as exc:
+        return None, [f"preflight probe failed: {type(exc).__name__}: {exc}"]
+    parsed = parse_stream(launched["log"])
+    if launched["timed_out"]:
+        errors.append(f"preflight child timed out after {timeout_s:g}s")
+    if parsed["is_error"] is not False:
+        errors.append(f"preflight child failed (subtype={parsed['subtype']})")
+    if not out.exists():
+        errors.append("preflight.txt was not written")
+    return parsed, errors
+
+
+def preflight(
+    cwd: Path,
+    run_dir: Path,
+    *,
+    binary: str | None = None,
+    timeout_s: float = 300,
+) -> dict[str, Any]:
+    allowed = allowed_rules(settings_paths(cwd))
+    missing = [r for r in REQUIRED_ALLOW_RULES if not covers(allowed, r)]
+    errors: list[str] = []
+    remaining: dict[str, float] = {}
+    found = resolve_binary(binary)
+    if found is None:
+        errors.append(
+            "no claude binary found (checked --binary, $CLAUDE_CODE_EXECPATH, PATH)"
+        )
+    else:
+        parsed, probe_errors = _probe(cwd, run_dir, found["path"], timeout_s)
+        errors += probe_errors
+        if parsed is not None:
+            remaining = parsed["remaining"]
+            inside = run_dir.resolve().is_relative_to(cwd.resolve())
+            for denial in parsed["permission_denials"]:
+                d = _obj(denial)
+                rule = rule_for(d)
+                if rule not in missing:
+                    missing.append(rule)
+                error = f"preflight child was denied {d.get('tool_name')}"
+                if d.get("tool_name") == "Write" and not inside:
+                    error += (
+                        " (run_dir is outside the working directory; headless"
+                        " claude denies writes there regardless of Edit rules)"
+                    )
+                errors.append(error)
+    ok = not errors and not missing
+    message: str | None = None
+    if not ok:
+        lines = list(errors)
+        if missing:
+            allow = json.dumps(missing)
+            lines.append(
+                f'Add to "permissions": {{"allow": {allow}}} '
+                "in .claude/settings.local.json"
+            )
+        message = "\n".join(lines)
+    return {
+        "ok": ok,
+        "binary": found["path"] if found else None,
+        "version": found["version"] if found else None,
+        "missing_rules": missing,
+        "remaining": remaining,
+        "errors": errors,
+        "message": message,
+    }
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="headless")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_pre = sub.add_parser("preflight")
+    p_pre.add_argument("--run-dir", required=True)
+    p_pre.add_argument("--binary")
+    p_parse = sub.add_parser("parse")
+    p_parse.add_argument("--log", required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = _build_parser().parse_args(argv)
+    except SystemExit:
+        print(json.dumps({"status": "failed", "error": "invalid arguments"}))
+        return 2
+    try:
+        if args.command == "preflight":
+            result = preflight(Path.cwd(), Path(args.run_dir), binary=args.binary)
+            code = 0 if result["ok"] else 1
+        else:
+            result = parse_stream(args.log)
+            code = 0
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop
+        print(json.dumps({"status": "failed", "error": f"{type(exc).__name__}: {exc}"}))
+        return 1
+    print(json.dumps(result))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

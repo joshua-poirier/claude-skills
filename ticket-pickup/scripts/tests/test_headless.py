@@ -1,7 +1,8 @@
 import json
 import os
+import re
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 import uuid
@@ -9,12 +10,21 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+import headless
 import pytest
 from headless import (
+    MANAGED_SETTINGS_PATHS,
     PLUGIN_ROOT,
+    REQUIRED_ALLOW_RULES,
+    allowed_rules,
+    covers,
     launch,
+    main,
     parse_stream,
+    preflight,
     resolve_binary,
+    rule_for,
+    settings_paths,
     usage_verdict,
 )
 
@@ -386,3 +396,271 @@ def test_launch_interrupt_kills_group(
     with pytest.raises(KeyboardInterrupt):
         _run(tmp_path, fake, timeout_s=30)
     assert _gone(int(grandchild.read_text()))
+
+
+def test_rule_for() -> None:
+    def bash(cmd: str | None) -> dict[str, Any]:
+        return {"tool_name": "Bash", "tool_input": {"command": cmd} if cmd else {}}
+
+    assert rule_for(bash("gh auth status")) == "Bash(gh:*)"
+    assert rule_for(bash("FOO=1 git log")) == "Bash(git:*)"
+    assert rule_for(bash(None)) == "Bash"
+    assert rule_for({"tool_name": "Write"}) == "Edit"
+    assert rule_for({"tool_name": "Skill"}) == "Skill"
+
+
+def test_covers() -> None:
+    assert covers(["Bash"], "Bash(gh:*)")
+    assert covers(["Bash(*)"], "Bash(gh:*)")
+    assert covers(["Bash(gh *)"], "Bash(gh:*)")
+    assert not covers(["Bash(git:*)"], "Bash(gh:*)")
+    assert not covers(["Bash"], "Edit")
+
+
+def test_allowed_rules_tolerates_bad_files(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text("{nope")
+    wrong = tmp_path / "wrong.json"
+    wrong.write_text(json.dumps({"permissions": {"allow": "Bash"}}))
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps({"permissions": {"allow": ["Edit"]}}))
+    assert allowed_rules([bad, wrong, tmp_path / "missing.json", good]) == ["Edit"]
+
+
+def test_settings_paths_include_managed(tmp_path: Path) -> None:
+    paths = settings_paths(tmp_path)
+    assert tuple(paths[-len(MANAGED_SETTINGS_PATHS) :]) == MANAGED_SETTINGS_PATHS
+
+
+def _pf_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow: Sequence[str],
+    *,
+    write: bool = True,
+    events: Sequence[dict[str, Any]] = (_INIT, _RESULT),
+) -> tuple[Path, Path, Path]:
+    monkeypatch.setattr(headless, "MANAGED_SETTINGS_PATHS", ())
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    cwd = tmp_path / "work"
+    (cwd / ".claude").mkdir(parents=True)
+    (cwd / ".claude" / "settings.local.json").write_text(
+        json.dumps({"permissions": {"allow": list(allow)}})
+    )
+    run_dir = cwd / "run"
+    emit = tmp_path / "emit.jsonl"
+    emit.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    monkeypatch.setenv("FAKE_CLAUDE_EMIT", str(emit))
+    monkeypatch.delenv("FAKE_CLAUDE_WRITE", raising=False)
+    if write:
+        monkeypatch.setenv("FAKE_CLAUDE_WRITE", str(run_dir / "preflight.txt"))
+    fake = fake_claude(tmp_path, monkeypatch)
+    return cwd, run_dir, fake
+
+
+def test_preflight_missing_gh_rule_halts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allow = [r for r in REQUIRED_ALLOW_RULES if r != "Bash(gh:*)"]
+    cwd, run_dir, fake = _pf_env(tmp_path, monkeypatch, allow)
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is False
+    assert result["missing_rules"] == ["Bash(gh:*)"]
+    assert '"Bash(gh:*)"' in result["message"]
+    assert ".claude/settings.local.json" in result["message"]
+
+
+def test_preflight_broad_bash_rule_covers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd, run_dir, fake = _pf_env(
+        tmp_path, monkeypatch, ["Bash", "Edit", "Skill", "Agent"]
+    )
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is True
+    assert result["missing_rules"] == []
+    assert result["binary"] == str(fake)
+    assert result["message"] is None
+
+
+def test_preflight_live_denial_halts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    denial = {"tool_name": "Bash", "tool_input": {"command": "gh auth status"}}
+    cwd, run_dir, fake = _pf_env(
+        tmp_path,
+        monkeypatch,
+        REQUIRED_ALLOW_RULES,
+        events=[_INIT, {**_RESULT, "permission_denials": [denial]}],
+    )
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is False
+    assert result["missing_rules"] == ["Bash(gh:*)"]
+
+
+def test_preflight_missing_file_halts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd, run_dir, fake = _pf_env(
+        tmp_path, monkeypatch, REQUIRED_ALLOW_RULES, write=False
+    )
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is False
+    assert any("preflight.txt" in e for e in result["errors"])
+
+
+def test_preflight_no_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cwd, run_dir, _ = _pf_env(tmp_path, monkeypatch, REQUIRED_ALLOW_RULES)
+    result = preflight(cwd, run_dir, binary=str(tmp_path / "nope"))
+    assert result["ok"] is False
+    assert result["binary"] is None
+    assert result["remaining"] == {}
+    assert any("no claude binary" in e for e in result["errors"])
+
+
+def test_preflight_uses_haiku(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cwd, run_dir, fake = _pf_env(tmp_path, monkeypatch, REQUIRED_ALLOW_RULES)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    preflight(cwd, run_dir, binary=str(fake))
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--model") + 1] == "haiku"
+
+
+def test_preflight_returns_remaining(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rate = _rate({"five_hour": {"utilization": 0.28}})
+    cwd, run_dir, fake = _pf_env(
+        tmp_path, monkeypatch, REQUIRED_ALLOW_RULES, events=[_INIT, rate, _RESULT]
+    )
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["remaining"] == {"five_hour": 72.0}
+
+
+def test_preflight_unwritable_run_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd, _, fake = _pf_env(tmp_path, monkeypatch, REQUIRED_ALLOW_RULES)
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    result = preflight(cwd, blocker / "run", binary=str(fake))
+    assert result["ok"] is False
+    assert any("preflight probe failed" in e for e in result["errors"])
+
+
+def _one_json_line(out: str) -> dict[str, Any]:
+    lines = out.splitlines()
+    assert len(lines) == 1
+    return json.loads(lines[0])
+
+
+def test_cli_bad_args_prints_json(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["preflight"]) == 2
+    assert _one_json_line(capsys.readouterr().out)["status"] == "failed"
+
+
+def test_cli_parse_prints_one_json_line(tmp_path: Path) -> None:
+    log = _write_log(tmp_path, [_INIT, _RESULT])
+    proc = subprocess.run(  # nosec B603
+        [sys.executable, str(PLUGIN_ROOT / "scripts" / "headless.py"), "parse"]
+        + ["--log", str(log)],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
+    assert "ok" in _one_json_line(proc.stdout)
+
+
+def test_cli_never_crashes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["parse", "--log", str(tmp_path)]) in (0, 1)
+    _one_json_line(capsys.readouterr().out)
+
+    def boom(_log: object) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(headless, "parse_stream", boom)
+    assert main(["parse", "--log", "x"]) == 1
+    out = _one_json_line(capsys.readouterr().out)
+    assert out["status"] == "failed"
+    assert "RuntimeError" in out["error"]
+
+
+AUTO_ALLOWED = {
+    "cat", "ls", "head", "tail", "wc", "pwd", "sort", "uniq", "diff", "stat", "which",
+}  # fmt: skip
+_BUILTINS = {
+    "[", "[[", "case", "esac", "in", "if", "then", "else", "elif", "fi", "for",
+    "while", "do", "done", "echo", "printf", "cd", "set", "export", "test", "true",
+    "false", "exit", "return", "read", "local",
+}  # fmt: skip
+_KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "time"}
+_HEREDOC = re.compile(r"<<-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))")
+_SPLIT = re.compile(r"\|\||&&|;;|;|(?<=\s)\||\$\(|`")
+
+
+def _command_words(block: str) -> list[str]:
+    logical: list[str] = []
+    pending = ""
+    for raw in block.splitlines():
+        pending += raw[:-1] + " " if raw.endswith("\\") else raw
+        if not raw.endswith("\\"):
+            logical.append(pending)
+            pending = ""
+    words: list[str] = []
+    terminator: str | None = None
+    for line in logical:
+        if terminator is not None:
+            if line.strip() == terminator:
+                terminator = None
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        heredoc = _HEREDOC.search(line)
+        if heredoc:
+            terminator = next(g for g in heredoc.groups() if g)
+        for segment in _SPLIT.split(line):
+            tokens = segment.strip().lstrip("({!").split()
+            if tokens and tokens[0].endswith(")"):
+                tokens = tokens[1:]
+            while tokens and re.fullmatch(r"[A-Za-z_]\w*=.*", tokens[0]):
+                tokens = tokens[1:]
+            while tokens and tokens[0] in _KEYWORDS:
+                tokens = tokens[1:]
+            if (
+                tokens
+                and re.fullmatch(r"[A-Za-z0-9_.-]+", tokens[0])
+                and tokens[0] not in _BUILTINS
+            ):
+                words.append(tokens[0])
+    return words
+
+
+def test_command_words_helper() -> None:
+    block = (
+        'X="$(date -u)" && git log | jq . || echo no\ncase "$a" in\n  *x*) Y=1 ;;\nesac'
+    )
+    assert _command_words(block) == ["date", "git", "jq"]
+    block = 'if gh x; then git y; fi\nfor f in a; do jq . "$f"; done'
+    assert _command_words(block) == ["gh", "git", "jq"]
+    assert _command_words("git x --status ok|failure") == ["git"]
+
+
+def test_skill_bash_commands_covered() -> None:
+    skill_dir = PLUGIN_ROOT / "skills" / "ticket-pickup"
+    files = [skill_dir / "SKILL.md", *sorted((skill_dir / "phases").glob("*.md"))]
+    words: set[str] = set()
+    for f in files:
+        for block in re.findall(
+            r"^```(?:bash|sh)\n(.*?)^```", f.read_text(), re.S | re.M
+        ):
+            words.update(_command_words(block))
+    assert "python3" in words
+    for word in sorted(words - AUTO_ALLOWED):
+        assert covers(REQUIRED_ALLOW_RULES, f"Bash({word}:*)"), word
