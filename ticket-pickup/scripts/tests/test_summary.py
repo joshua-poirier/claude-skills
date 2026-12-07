@@ -186,6 +186,36 @@ def test_tokens_lines_render() -> None:
     assert _TELEMETRY in render(_record(), _SUMMARY, 7, 3, False)
 
 
+_ZERO = dict.fromkeys(_USAGE, 0)
+
+
+def _with_tokens(**extra: Any) -> dict[str, Any]:
+    return {**_SUMMARY, "tokens": {**_SUMMARY["tokens"], **extra}}
+
+
+def test_child_token_lines_render() -> None:
+    ones = dict.fromkeys(_USAGE, 1)
+    children = {**_ZERO, "input_tokens": 5}
+    out = render(
+        _record(), _with_tokens(controller=ones, children=children), 7, 3, False
+    )
+    expected = [
+        f"    total          — {_USAGE_TEXT}",
+        "    controller     — in 1 / out 1 / cache-create 1 / cache-read 1",
+        "    children       — in 5 / out 0 / cache-create 0 / cache-read 0",
+        f"    phase2         — {_USAGE_TEXT}",
+    ]
+    assert "\n".join(expected) + "\n" in out
+
+
+def test_no_children_renders_as_today() -> None:
+    baseline = render(_record(), _SUMMARY, 7, 3, False)
+    zero = _with_tokens(controller=_USAGE, children=_ZERO)
+    out = render(_record(), zero, 7, 3, False)
+    assert out == baseline
+    assert "controller" not in out and "children" not in out
+
+
 def test_tokens_null_renders_reason() -> None:
     summary = {**_SUMMARY, "tokens": {"tokens": None, "reason": "no session"}}
     out = render(_record(), summary, 7, 3, False)

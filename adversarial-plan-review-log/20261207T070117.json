@@ -1,0 +1,76 @@
+{
+  "schema_version": "1",
+  "run_id": "20261207T070117",
+  "ts": "2026-12-07T07:07:36Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/roseau/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 11,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 5,
+        "low": 6,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 8,
+      "modified": 1,
+      "rejected": 2,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261207T070117-007",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "record-child is the only writer of session_id, and record-call rows don't carry it. A guard against a hypothetical future row type is speculative (YAGNI), and the plan already defines child records as the rows carrying session_id.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261207T070117-011",
+        "verdict": "rejected",
+        "root_cause_category": "risk-no-monitoring",
+        "justification": "The plan deliberately mirrors record-call's existing fail-soft posture. A new 'dropped' payload field would diverge from that. Where warnings go belongs to the caller wiring in T47/T53, which is out of scope here.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 246,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

@@ -67,6 +67,13 @@ def _telemetry_block(summary: dict[str, Any] | None) -> list[str]:
         return lines
     lines.append("  Tokens:")
     lines.append(_token_line("total", tokens.get("total")))
+    children = _dict(tokens.get("children"))
+    if any(
+        isinstance(v, int) and not isinstance(v, bool) and v > 0
+        for v in children.values()
+    ):
+        lines.append(_token_line("controller", tokens.get("controller")))
+        lines.append(_token_line("children", children))
     by_phase = _dict(tokens.get("by_phase"))
     for phase in sorted(by_phase):
         lines.append(_token_line(_text(phase), by_phase[phase]))
