@@ -224,7 +224,9 @@ def tokens(
     run's start (the UTC timestamp prefix of the run dir name, i.e. RUN_ID)
     are skipped, so earlier activity in the same session — e.g. a prior
     /epic-pickup node — is not billed to this run; no bound when the name
-    has no such prefix. Never raises; any failure is
+    has no such prefix. Child records (record_child) add their own transcript's
+    usage (or the record's usage when unreadable) to their phase/purpose and
+    to the controller/children/total split. Never raises; any failure is
     {"tokens": None, "reason": ...}."""
     try:
         sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
@@ -307,13 +309,20 @@ def tokens(
                 if isinstance(csid, str) and re.fullmatch(r"[A-Za-z0-9_-]+", csid)
                 else []
             )
+            counts: list[int] | None = None
             if found:
                 t = found[0]
-                by_msg = _usage_by_message(
-                    [t, *sorted((t.parent / csid).rglob("*.jsonl"))]
-                )
-                counts = [sum(v[1][i] for v in by_msg.values()) for i in range(4)]
-            else:
+                try:
+                    by_msg = _usage_by_message(
+                        [t, *sorted((t.parent / csid).rglob("*.jsonl"))]
+                    )
+                    counts = [
+                        sum(v[1][i] for v in by_msg.values())
+                        for i in range(len(_USAGE_KEYS))
+                    ]
+                except OSError:
+                    counts = None
+            if counts is None:
                 raw = r.get("usage")
                 u = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
                 counts = [v if type(v) is int else 0 for v in map(u.get, _USAGE_KEYS)]

@@ -986,3 +986,15 @@ def test_cli_record_child_bad_timestamp_fails_soft(tmp_path: pathlib.Path) -> No
     result = _run_cli(tmp_path, args)
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "warning"
+
+
+def test_tokens_child_unreadable_transcript_falls_back_to_usage(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    projects, run_dir, base = _controller_only(tmp_path, monkeypatch)
+    (projects / "-work-child" / "c1.jsonl").mkdir(parents=True)
+    log = _child_log(tmp_path, _child_events("c1", input_tokens=7))
+    _add_child(run_dir, log)
+    r = _tok(projects, run_dir)
+    assert r["children"] == {**_ZERO, "input_tokens": 7}
+    assert r["controller"] == base["total"]
