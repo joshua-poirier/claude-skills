@@ -215,8 +215,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" current-phase --run-dir ".c
 
 and continue from its `next` (`summary` means the Terminal summary). If
 `phase_state` already shows `failure` for `next` (only possible for `phase1`
-or `phase2`), the run stopped there on purpose: report it and stop; do not
-re-run it.
+or `phase2`: Phase 4 records only `success` in `phase_state`, and phases 3, 5
+and 6 count as done after `failure`), the run stopped there on purpose: report
+it and stop; do not re-run it.
 Re-read the run variables from `.context/runs/$RUN_ID/run.json`. Values a phase
 held only in context (Phase 2's `profile`/`reviewers`, Phase 3's `undeclared`
 list) are not saved: after a compaction re-Read the current phase file,
