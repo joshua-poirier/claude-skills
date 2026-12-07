@@ -454,8 +454,8 @@ This phase runs in the current session.
    dispatching <agent-name>.` block, **stop here** too. The plan is entirely
    unreviewed, and the working tree may still hold whatever the agent did. Do
    NOT continue to Phase 3, even though the plan file exists. Report this to
-   the user: inspect `git log`, `git worktree list`, and `git branch` before
-   deciding how to proceed. Do not attempt any cleanup yourself.
+   the user, who should inspect `git log`, `git worktree list`, and `git
+   branch` before deciding how to proceed. Do not attempt any cleanup yourself.
 
    **Secondary confirmation.** Otherwise, read the durable record:
 
