@@ -11,7 +11,7 @@ SKILL_MD = (
 ).read_text()
 
 HEADING = "## Drift check against main"
-SECTION = SKILL_MD[SKILL_MD.index(HEADING) :]
+SECTION = SKILL_MD[SKILL_MD.index(HEADING) :].split("\n## ")[0]
 
 
 def test_section_wired_into_step4_and_step6() -> None:

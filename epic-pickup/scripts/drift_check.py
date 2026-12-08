@@ -9,7 +9,8 @@ import sys
 from collections.abc import Callable
 
 _ALLOWLIST = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
-_TIMEOUT_SECONDS = 60
+_FETCH_TIMEOUT_SECONDS = 120
+_LOCAL_TIMEOUT_SECONDS = 30
 _Run = Callable[[list[str]], tuple[int, str]]
 _MAIN = "refs/remotes/origin/main"
 
@@ -19,8 +20,11 @@ def _default_run(cmd: list[str]) -> tuple[int, str]:
         result = subprocess.run(  # nosec B603 B607
             cmd,
             capture_output=True,
-            text=True,
-            timeout=_TIMEOUT_SECONDS,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_FETCH_TIMEOUT_SECONDS
+            if cmd[1:2] == ["fetch"]
+            else _LOCAL_TIMEOUT_SECONDS,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         )
     except (subprocess.TimeoutExpired, OSError):
@@ -39,12 +43,12 @@ def _check(
     emit: Callable[[str], None],
     counts: dict[str, int],
 ) -> None:
-    counts["total"] = len(branches)
     if run(["git", "fetch", "origin"])[0] != 0:
         emit("Drift: unknown — could not fetch origin")
         return
+    counts["total"] = len(branches)
     for b in branches:
-        if not _ALLOWLIST.match(b):
+        if not _ALLOWLIST.fullmatch(b):
             emit(f"check failed: {b} (invalid branch name)")
             counts["failed"] += 1
             continue

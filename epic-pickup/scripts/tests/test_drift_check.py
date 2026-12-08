@@ -124,7 +124,7 @@ def test_invalid_name(tmp_path: pathlib.Path) -> None:
         calls.append(cmd)
         return real(cmd)
 
-    names = ["bad name", "-x", "$(touch pwned)"]
+    names = ["bad name", "-x", "$(touch pwned)", "ok\n"]
     lines, _ = drift_check.check(names, run)
     for n in names:
         assert f"check failed: {n} (invalid branch name)" in lines
@@ -243,3 +243,21 @@ def test_blank_csv_items_dropped(
     monkeypatch.setattr(drift_check, "_default_run", run)
     drift_check.main(["--branches", "a,,b,"])
     assert _json_line(capsys.readouterr().out)["total"] == 2
+
+
+@pytest.mark.parametrize("exc", [subprocess.TimeoutExpired(["git"], 1), OSError("x")])
+def test_default_run_never_raises(monkeypatch: pytest.MonkeyPatch, exc) -> None:
+    def boom(*args, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(drift_check.subprocess, "run", boom)
+    assert drift_check._default_run(["git", "fetch", "origin"]) == (-1, "")
+
+
+def test_main_reads_sys_argv(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    monkeypatch.setattr(drift_check, "_default_run", lambda cmd: (1, ""))
+    monkeypatch.setattr(drift_check.sys, "argv", ["drift_check.py", "--branches", "a"])
+    assert drift_check.main() == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[-2] == "Drift: unknown — could not fetch origin"
+    assert json.loads(out[-1]) == {"conflicts": 0, "failed": 0, "total": 0}
