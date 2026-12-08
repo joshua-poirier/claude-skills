@@ -42,9 +42,9 @@ def test_context_builder_runs_verification_before_dispatch():
 
 def test_context_builder_documents_recapture_retry():
     # A one-liner stub mentioning keywords passes the basic guards but leaves
-    # the recapture-once logic undefined. Pin that the retry is described.
-    text = _read(BUILD_CONTEXT).lower()
-    assert "recapture" in text or "re-run" in text
+    # the recapture-once logic undefined. Pin the initial capture plus one retry.
+    text = _read(BUILD_CONTEXT)
+    assert text.count("payload, mismatch, divergences = capture(raw)") == 2
 
 
 def test_context_builder_documents_script_failure_handling():
