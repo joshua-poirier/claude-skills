@@ -26,8 +26,8 @@ DOMAINS = REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md
 CONTEXT_BUILDER_SKILL = (
     REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
 )
-CONTROLLER_SKILL = (
-    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+BUILD_REVIEWER_INPUTS = (
+    REPO_ROOT / "adversarial-review" / "scripts" / "build_reviewer_inputs.py"
 )
 META_CRITIC = REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md"
 
@@ -62,9 +62,9 @@ def test_context_builder_skill_documents_ruff_format_failures() -> None:
 
 
 def test_controller_skill_documents_ruff_format_failures() -> None:
-    """review-loop-controller/SKILL.md must document forwarding ruff_format_failures."""
-    assert "ruff_format_failures" in _read(CONTROLLER_SKILL), (
-        "review-loop-controller/SKILL.md must document forwarding ruff_format_failures "
+    """build_reviewer_inputs.py must forward ruff_format_failures."""
+    assert "ruff_format_failures" in _read(BUILD_REVIEWER_INPUTS), (
+        "build_reviewer_inputs.py must forward ruff_format_failures "
         "to reviewers (issue #227)"
     )
 

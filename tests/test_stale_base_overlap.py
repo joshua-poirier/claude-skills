@@ -26,8 +26,8 @@ DOMAINS = REPO_ROOT / "adversarial-review" / "references" / "reviewer-domains.md
 CONTEXT_BUILDER_SKILL = (
     REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
 )
-CONTROLLER_SKILL = (
-    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+BUILD_REVIEWER_INPUTS = (
+    REPO_ROOT / "adversarial-review" / "scripts" / "build_reviewer_inputs.py"
 )
 META_CRITIC = REPO_ROOT / "adversarial-review" / "agents" / "meta-critic.md"
 
@@ -59,8 +59,8 @@ def test_context_builder_skill_documents_stale_base_overlaps() -> None:
 
 
 def test_controller_skill_documents_stale_base_overlaps() -> None:
-    assert "stale_base_overlaps" in _read(CONTROLLER_SKILL), (
-        "review-loop-controller/SKILL.md must document forwarding "
+    assert "stale_base_overlaps" in _read(BUILD_REVIEWER_INPUTS), (
+        "build_reviewer_inputs.py must forward "
         "stale_base_overlaps to reviewers (issue #256)"
     )
 

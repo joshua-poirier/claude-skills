@@ -136,7 +136,7 @@ The Phase D architecture input does NOT include the "fallback path" (full unfilt
 }
 ```
 
-This mirrors the main-round condition (Reviewer Dispatch section in SKILL.md: `"iac_ci" in prompt_modified_reviewers`), but is computed independently here from D3's own-path match rather than from `prompt_modified_reviewers` — Phase D never re-runs `context-builder`, so that field is unavailable to it (same accepted limitation documented elsewhere for `pr_context` and `lifecycle_protection_removals`).
+This mirrors the main-round condition (applied by `scripts/build_reviewer_inputs.py`: `"iac_ci" in prompt_modified_reviewers`), but is computed independently here from D3's own-path match rather than from `prompt_modified_reviewers` — Phase D never re-runs `context-builder`, so that field is unavailable to it (same accepted limitation documented elsewhere for `pr_context` and `lifecycle_protection_removals`).
 
 **Model selection for Phase D:**
 
@@ -179,7 +179,7 @@ Dispatch the meta-critic in the foreground using the "Dispatch mechanics" table 
 }
 ```
 
-`reviewer_outputs` must contain the **parsed JSON object** returned by each Phase D reviewer (each conforming to §1 of `output-schema.md`), not the raw response string. Phase D reviewers never receive `prior_curated_issues_from_self`, so their raw outputs will **omit** the `prior_issue_actions` key entirely (per the reviewer contract: emit nothing rather than an empty array when no prior issues were provided). Apply the same `prior_issue_actions: []` normalisation described in the main-round Meta-critic section in SKILL.md (it applies universally to every meta-critic invocation) before constructing this input — the example above shows the post-normalisation shape.
+`reviewer_outputs` must contain the **parsed JSON object** returned by each Phase D reviewer (each conforming to §1 of `output-schema.md`), not the raw response string. Phase D reviewers never receive `prior_curated_issues_from_self`, so their raw outputs will **omit** the `prior_issue_actions` key entirely (per the reviewer contract: emit nothing rather than an empty array when no prior issues were provided). Inject `prior_issue_actions: []` into each entry that lacks the key before constructing this input — the example above shows the post-normalisation shape.
 
 `skipped_reviewers` enumerates only reviewers that were **eligible at run start** (i.e., not run-level `skipped` for reasons like `no-iac-files`, `no-architecture-docs`, or `excluded-by-reviewers-flag`) but did NOT contribute to `reviewer_outputs` this Phase D. This includes: reviewers excluded by D3's scope check (the implementer didn't touch their scope), and reviewers whose Phase D dispatch returned malformed output (per the FM-6 Phase D exception above). Run-level skipped reviewers are NOT enumerated here — the Phase D meta-critic is a fresh invocation with no memory of earlier rounds, so the `skipped_reviewers` list is purely a signal of "reviewers that could have produced output this Phase D but did not." Listing run-level skips would be noise (e.g., enumerating `iac`/`iac_ci` every Phase D in a non-IaC repo) without informational value to the curation decision.
 

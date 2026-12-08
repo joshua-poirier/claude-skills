@@ -38,12 +38,12 @@ If `DiffPayload.files` is non-empty:
    }
    ```
 
-   This shape matches what Phase A1b (in SKILL.md) reads — it loads `['files']` from this envelope. When `DiffPayload['files']` is empty (covered by the parent `If DiffPayload.files is non-empty:` guard above), this file is NOT written. The "no file present" condition signals "no implementer changes this round" to next round's Phase A.
+   This shape matches what `build_reviewer_inputs.py` reads — it loads `['files']` from this envelope. When `DiffPayload['files']` is empty (covered by the parent `If DiffPayload.files is non-empty:` guard above), this file is NOT written. The "no file present" condition signals "no implementer changes this round" to next round's Phase A.
 
    **Post-implementation review gate (see Pre-flight in SKILL.md).** Two actions ALWAYS run
    regardless of this gate: the untracked-file staging (C4 preamble, before the
    `If DiffPayload.files is non-empty:` guard) and the micro-diff persistence
-   (step 1 above) — Phase A1b, Phase D, and the new-code gate depend on the
+   (step 1 above) — `build_reviewer_inputs.py`, Phase D, and the new-code gate depend on the
    persisted micro-diff. The *review* below (steps 2–8: vocabulary load, agent
    dispatch, finding integration) runs only when `post_implementation_review ==
    true`. If `post_implementation_review == false`, skip steps 2–8 entirely, emit

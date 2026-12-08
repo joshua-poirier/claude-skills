@@ -345,7 +345,8 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - Compute `snippet_fingerprint` and `canonical_key` for every curated issue.
 - Assign stable, monotonic `id` values to curated issues.
 - Resolve model per reviewer and round using `resolve_model(config["models"], reviewer, round)` from `scripts/parse_config.py` (the `models` block is already deep-merged with built-in defaults per-key) and pass it to each Agent dispatch.
-- After each apply-mode implementer phase, persist the parsed implementer micro-diff to `.adversarial-review/implementer-micro-diff-round-N.json` when non-empty, and pass it to next-round reviewers (generalist, security, architecture — scope-filtered for the latter) as the `implementer_changes_this_round` field.
+- Build main-round reviewer and meta-critic inputs with `scripts/build_reviewer_inputs.py` and validate reviewer outputs with its `meta-critic` subcommand.
+- After each apply-mode implementer phase, persist the parsed implementer micro-diff to `.adversarial-review/implementer-micro-diff-round-N.json` when non-empty, which `build_reviewer_inputs.py` passes to next-round reviewers (generalist, security, architecture — scope-filtered for the latter) as the `implementer_changes_this_round` field.
 
 ### Must NOT do
 - Delegate convergence decisions to any agent or other skill.
