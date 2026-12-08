@@ -23,11 +23,15 @@ _GENERALIST_DIFF_KEYS = (
 _ATTR_STRIP = str.maketrans("", "", '"<>\n\r')
 
 
-def strip_tags(text: str, tag: str) -> str:
-    """Remove `<tag>` and `</tag>` case-insensitively, repeating until stable."""
-    pattern = re.compile(
-        re.escape(f"<{tag}>") + "|" + re.escape(f"</{tag}>"), re.IGNORECASE
-    )
+def strip_tags(text: str, *tags: str) -> str:
+    """Remove opening/closing forms of every tag, case-insensitively, until stable.
+
+    Whitespace, attribute and unterminated variants are removed too, matching
+    read_repo_conventions._ENVELOPE_TAG; all tags share one pass so removing one
+    cannot splice another back together.
+    """
+    names = "|".join(re.escape(t) for t in tags)
+    pattern = re.compile(rf"<[\s/]*(?:{names})(?:[^>]*>)?", re.IGNORECASE)
     while True:
         stripped = pattern.sub("", text)
         if stripped == text:
@@ -45,10 +49,9 @@ def _attr(value: str) -> str:
 
 def sanitize_pr_context(pr: dict[str, Any]) -> dict[str, Any]:
     """Truncate, tag-strip and envelope-wrap the PR title and body."""
-    title = strip_tags(_text(pr.get("title")), "untrusted_pr_title")
-    title = strip_tags(title, "untrusted_pr_body")
-    body = strip_tags(_text(pr.get("body"))[:1500], "untrusted_pr_title")
-    body = strip_tags(body, "untrusted_pr_body")
+    tags = ("untrusted_pr_title", "untrusted_pr_body")
+    title = strip_tags(_text(pr.get("title")), *tags)
+    body = strip_tags(_text(pr.get("body"))[:1500], *tags)
     return {
         **pr,
         "title": f"<untrusted_pr_title>{title}</untrusted_pr_title>",
@@ -67,6 +70,7 @@ def sanitize_skill_docs(docs: list[Any]) -> list[dict[str, Any]]:
         out.append(
             {
                 **doc,
+                "path": path,
                 "content": (
                     f'<untrusted_skill_doc path="{path}">{content}'
                     "</untrusted_skill_doc>"
@@ -195,13 +199,15 @@ def build_inputs(
 def _read_optional(path: Path) -> Any:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
     run_dir = Path(args.run_dir)
     n: int = args.round
+    if n < 1:
+        raise ValueError("--round must be at least 1")
     reviewers = list(
         dict.fromkeys(r.strip() for r in args.reviewers.split(",") if r.strip())
     )
