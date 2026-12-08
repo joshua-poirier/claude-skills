@@ -1,0 +1,71 @@
+{
+  "schema_version": "1",
+  "run_id": "20261208T170333",
+  "ts": "2026-12-08T17:13:37Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "origin/main",
+    "head_sha": "f57d76380621282fe5aa1813997b6958d2c85a72",
+    "head_drifted": false,
+    "rounds_run": 2,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 2,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 12,
+      "open": 0,
+      "by_status": {
+        "accepted": 6,
+        "modified": 2,
+        "rejected": 4,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "posted",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        },
+        {
+          "round": 2,
+          "ran": false,
+          "findings": 0,
+          "skip_reason": "no-implementer-changes"
+        }
+      ]
+    },
+    "guidance_sections": {
+      "general": 4,
+      "pr-description-consistency": 3
+    }
+  }
+}
