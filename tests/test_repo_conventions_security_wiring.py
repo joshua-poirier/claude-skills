@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "adversarial-review"
-CB = (ROOT / "skills/context-builder/SKILL.md").read_text(encoding="utf-8")
 CTRL = (ROOT / "skills/review-loop-controller/SKILL.md").read_text(encoding="utf-8")
 GEN = (ROOT / "agents/reviewer-generalist.md").read_text(encoding="utf-8")
 SEC = (ROOT / "agents/reviewer-security.md").read_text(encoding="utf-8")

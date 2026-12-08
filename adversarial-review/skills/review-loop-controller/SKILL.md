@@ -216,7 +216,7 @@ implementer_changes_this_round = json.loads(p.read_text())['files'] if (N >= 2 a
 
 The variable is consumed by the Reviewer Dispatch section below.
 
-**Step A2:** If context-builder stopped or `status` is not `ok`, stop the round; on `status == "empty"` print the FM-2 message (`Nothing to review — diff against '<base_ref>' is empty.`) per `references/failure-modes.md`. Before stopping, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit).
+**Step A2:** If context-builder stopped or `status` is not `ok`, stop the round. On `status == "empty"` print the FM-2 message (`Nothing to review — diff against '<base_ref>' is empty.`) per `references/failure-modes.md`, then mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit). On any other non-ok status, leave the tasks as "Other aborts" specifies.
 
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty AND `"architecture" not in prompt_modified_reviewers` → mark architecture `skipped` (reason: `no-architecture-docs`)
