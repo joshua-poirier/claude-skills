@@ -200,4 +200,4 @@ Warning: failed to write run-metrics log; continuing.
 
 **Condition:** The plan file has no `**Goal:**` header line, so the controller has no text to extract as `plan.goal` for the `reviewer-scope` Phase 2 payload.
 
-**Action:** **Unspecified.** `SKILL.md` does not currently define what happens here (what value `plan.goal` takes, or whether the run should warn, fail, or substitute a default) — unlike every other entry in this file, this is a documented gap, not a resolved fail-open path. Closing it requires a controller-behavior decision in `SKILL.md` itself, which is out of scope for this doc-parity ticket (#393); this entry exists so the gap is visible rather than silently undocumented.
+**Action:** The controller omits `plan.goal` from the `scope` payload, and `reviewer-scope` infers the goal from the plan's title and overview, saying in each `explanation` that the goal was inferred.

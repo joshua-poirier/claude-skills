@@ -57,7 +57,9 @@ def _security_section_body(text: str, filename: str) -> str:
         f"preceding heading is {prev_heading!r}"
     )
 
-    assert idx + 1 < len(headings), f"{filename}: '## Security' has no following heading"
+    assert idx + 1 < len(headings), (
+        f"{filename}: '## Security' has no following heading"
+    )
     next_heading = headings[idx + 1][0]
     expected_next = AGENT_NEXT_HEADING[filename]
     assert next_heading == expected_next, (
@@ -84,4 +86,23 @@ def test_security_section_body_names_the_untrusted_fields() -> None:
         for substring in required_substrings:
             assert substring in body, (
                 f"{filename}: '## Security' body missing expected reference to {substring!r}"
+            )
+
+
+def test_security_section_names_plan_path_as_source() -> None:
+    for filename in AGENT_NEXT_HEADING:
+        text = (AGENTS_DIR / filename).read_text()
+        body = _security_section_body(text, filename)
+        assert "plan.path" in body, (
+            f"{filename}: '## Security' body must name plan.path"
+        )
+        assert "you receive all your input inline" not in body, (
+            f"{filename}: stale inline-input wording"
+        )
+        assert "Read the file at `plan.path`" in text, (
+            f"{filename}: Input must tell the agent to Read plan.path"
+        )
+        if "reviewer-domains.md" in text:
+            assert "reference files this prompt names" in body, (
+                f"{filename}: Security forbids the reviewer-domains.md read its rules require"
             )
