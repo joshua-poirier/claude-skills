@@ -136,7 +136,7 @@ The Phase D architecture input does NOT include the "fallback path" (full unfilt
 }
 ```
 
-This mirrors the main-round condition (Reviewer Dispatch section in SKILL.md: `"iac_ci" in prompt_modified_reviewers`), but is computed independently here from D3's own-path match rather than from `prompt_modified_reviewers` — Phase D never re-runs `context-builder`, so that field is unavailable to it (same accepted limitation documented elsewhere for `pr_context` and `lifecycle_protection_removals`).
+This mirrors the main-round condition (applied by `scripts/build_reviewer_inputs.py`: `"iac_ci" in prompt_modified_reviewers`), but is computed independently here from D3's own-path match rather than from `prompt_modified_reviewers` — Phase D never re-runs `context-builder`, so that field is unavailable to it (same accepted limitation documented elsewhere for `pr_context` and `lifecycle_protection_removals`).
 
 **Model selection for Phase D:**
 
