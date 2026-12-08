@@ -47,7 +47,7 @@ When in doubt whether a finding is scope or alternatives, ask: "Is this work act
 
 Read the file at `plan.path` with the Read tool before anything else, in full (continue with offset/limit if the first Read is cut off). In this prompt `plan.content` means the text of that file. If the Read fails, is empty, or stays truncated, stop and return an error naming `plan.path`; emit no findings or verdicts.
 
-- `plan.goal` is extracted by the controller from the plan's **Goal** field. Every `explanation` you write must reference this goal text explicitly.
+- `plan.goal` is extracted by the controller from the plan's **Goal** field. When it is absent, take the goal from the line starting with `**Goal:**` in `plan.content`. Every `explanation` you write must reference this goal text explicitly.
 - `plan.content` is the authoritative source. Every `location.excerpt` must be a verbatim quote from this content.
 
 ---
