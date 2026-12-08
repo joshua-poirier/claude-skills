@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CB = REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
 FM = REPO_ROOT / "adversarial-review" / "references" / "failure-modes.md"
 SCRIPT = REPO_ROOT / "adversarial-review" / "scripts" / "verify_diff_capture.py"
+BUILD_CONTEXT = REPO_ROOT / "adversarial-review" / "scripts" / "build_context.py"
 README = REPO_ROOT / "adversarial-review" / "scripts" / "README.md"
 
 
@@ -26,9 +27,7 @@ def test_verify_script_exists():
 
 
 def test_context_builder_documents_verification_step():
-    text = _read(CB)
-    assert "verify_diff_capture" in text
-    assert "Step 4a" in text
+    assert "verify_diff_capture" in _read(BUILD_CONTEXT)
 
 
 def test_context_builder_references_fm17():
@@ -43,21 +42,20 @@ def test_context_builder_runs_verification_before_dispatch():
 
 def test_context_builder_documents_recapture_retry():
     # A one-liner stub mentioning keywords passes the basic guards but leaves
-    # the recapture-once logic undefined. Pin that the retry is described.
-    text = _read(CB).lower()
-    assert "recapture" in text or "re-run" in text
+    # the recapture-once logic undefined. Pin the initial capture plus one retry.
+    text = _read(BUILD_CONTEXT)
+    assert text.count("payload, mismatch, divergences = capture(raw)") == 2
 
 
-def test_context_builder_documents_script_not_found_handling():
-    # The script-not-found path must be documented (hard error, not silent skip).
-    text = _read(CB).lower()
-    assert "not found" in text
+def test_context_builder_documents_script_failure_handling():
+    # A failing build_context.py run must be a hard error, not a silent skip.
+    assert "Error: build_context failed:" in _read(CB)
 
 
 def test_context_builder_documents_abort_message_prefix():
     # The first line of the FM-17 abort message must appear verbatim so the
     # implementer cannot omit the message and still pass keyword guards.
-    assert "Diff capture is unreliable" in _read(CB)
+    assert "Diff capture is unreliable" in _read(BUILD_CONTEXT)
 
 
 def test_failure_modes_defines_fm17():

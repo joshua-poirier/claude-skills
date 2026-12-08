@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "adversarial-review"
-CB = (ROOT / "skills/context-builder/SKILL.md").read_text(encoding="utf-8")
 CTRL = (ROOT / "skills/review-loop-controller/SKILL.md").read_text(encoding="utf-8")
 GEN = (ROOT / "agents/reviewer-generalist.md").read_text(encoding="utf-8")
 SEC = (ROOT / "agents/reviewer-security.md").read_text(encoding="utf-8")
@@ -57,8 +56,8 @@ def test_security_prompt_carries_add_only_rule_verbatim():
 
 
 def test_context_builder_passes_configured_docs():
-    step = CB[CB.index("## Step 9j") : CB.index("## Step 9k")]
-    assert 'docs=<config["conventions"]["docs"]>' in step
+    script = (ROOT / "scripts/build_context.py").read_text(encoding="utf-8")
+    assert 'config["conventions"]["docs"]' in script
 
 
 def test_readme_documents_conventions_docs():
