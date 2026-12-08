@@ -1,9 +1,21 @@
+import builtins
 import json
+import os
 import subprocess
 
 import epic_node
+import epic_state
 import pytest
-from epic_node import prepare, slugify
+from epic_node import (
+    baseline,
+    capability,
+    confirm,
+    lock,
+    main,
+    prepare,
+    slugify,
+    unlock,
+)
 
 R = "o/r"
 STATUS = ("git", "status", "--porcelain")
@@ -341,3 +353,257 @@ def test_main_unexpected_exception_prints_internal_error(monkeypatch, capsys):
     assert parsed["status"] == "halt"
     assert parsed["reason"] == "internal-error"
     assert parsed["detail"] is None
+
+
+def test_lock_twice_second_is_held_with_first_timestamp(tmp_path):
+    d = str(tmp_path)
+    assert lock(d, 553, now="2026-01-01T00:00:00Z") == {"status": "locked"}
+    info = (tmp_path / "epic-553.lock" / "info").read_text()
+    assert "started=2026-01-01T00:00:00Z" in info
+    assert lock(d, 553, now="2026-02-02T00:00:00Z") == {
+        "status": "halt",
+        "reason": "held",
+        "since": "2026-01-01T00:00:00Z",
+    }
+
+
+def test_lock_creates_missing_context_dir(tmp_path):
+    assert lock(str(tmp_path / "a" / "b"), 1)["status"] == "locked"
+
+
+def test_lock_held_without_info_reports_since_none(tmp_path):
+    (tmp_path / "epic-553.lock").mkdir()
+    assert lock(str(tmp_path), 553) == {
+        "status": "halt",
+        "reason": "held",
+        "since": None,
+    }
+
+
+def test_lock_mkdir_failed(tmp_path):
+    f = tmp_path / "file"
+    f.write_text("")
+    assert lock(str(f), 553) == {"status": "halt", "reason": "mkdir-failed"}
+
+
+def test_lock_info_write_failure_cleans_up(tmp_path, monkeypatch):
+    real_open = builtins.open
+
+    def fake_open(path, *a, **kw):
+        if str(path).endswith("info"):
+            raise OSError("disk full")
+        return real_open(path, *a, **kw)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    assert lock(str(tmp_path), 553) == {"status": "halt", "reason": "mkdir-failed"}
+    assert not (tmp_path / "epic-553.lock").exists()
+
+
+def test_unlock_missing_lock_exits_zero(tmp_path, capsys):
+    d = str(tmp_path)
+    assert main(["unlock", "--context-dir", d, "--epic", "553"]) == 0
+    lock(d, 553)
+    assert unlock(d, 553) == {"status": "unlocked"}
+    assert not (tmp_path / "epic-553.lock").exists()
+
+
+def make_skill(root, version, text):
+    f = root / "ticket-pickup" / version / "skills" / "ticket-pickup" / "SKILL.md"
+    f.parent.mkdir(parents=True)
+    f.write_text(text)
+    return str(f)
+
+
+def skill_glob(root):
+    return str(root / "ticket-pickup" / "*" / "skills" / "ticket-pickup" / "SKILL.md")
+
+
+def test_capability_picks_highest_version(tmp_path):
+    make_skill(tmp_path, "1.9.0", "--base <ref>")
+    new = make_skill(tmp_path, "1.10.0", "--base <ref>")
+    assert capability(skill_glob(tmp_path)) == {"status": "ok", "path": new}
+
+
+def test_capability_no_base_flag(tmp_path):
+    make_skill(tmp_path, "1.9.0", "--base <ref>")
+    new = make_skill(tmp_path, "1.10.0", "nothing")
+    assert capability(skill_glob(tmp_path)) == {
+        "status": "halt",
+        "reason": "no-base-flag",
+        "path": new,
+    }
+
+
+def test_capability_not_found(tmp_path):
+    assert capability(skill_glob(tmp_path)) == {"status": "halt", "reason": "not-found"}
+
+
+def runs(tmp_path):
+    r = tmp_path / ".context" / "runs"
+    r.mkdir(parents=True, exist_ok=True)
+    return r
+
+
+def test_baseline_writes_sorted_matching_dirs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = runs(tmp_path)
+    for n in ("20260101T000000Z-ticket-577-2", "20260101T000000Z-ticket-577-1"):
+        (r / n).mkdir()
+    (r / "20260101T000000Z-ticket-5770-3").mkdir()
+    (r / "20260101T000000Z-ticket-577-4").write_text("")
+    out = baseline(577)
+    assert out["count"] == 2
+    lines = open(out["path"]).read().splitlines()
+    assert lines == [
+        os.path.join(".context/runs", "20260101T000000Z-ticket-577-1"),
+        os.path.join(".context/runs", "20260101T000000Z-ticket-577-2"),
+    ]
+
+
+def test_baseline_no_matches_writes_empty_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    out = baseline(577)
+    assert out["count"] == 0
+    assert open(out["path"]).read() == ""
+
+
+URL = "https://github.com/o/r/pull/9"
+GOOD = {"phase_state": {"phase6": "success"}, "loop_review": {"outcome": "converged"}}
+FIXED = {"status", "reason", "phase6", "loop_outcome", "branch", "pr_url"}
+
+
+def new_run(tmp_path, name, content):
+    d = runs(tmp_path) / name
+    d.mkdir()
+    if content is not None:
+        (d / "run.json").write_text(json.dumps(content))
+    return d
+
+
+def shell(branch="577-foo", url=URL):
+    return FakeShell(
+        {
+            SHOW: branch,
+            ("gh", "pr", "view", branch.strip(), "--repo", R)
+            + ("--json", "url", "-q", ".url"): url,
+        }
+    )
+
+
+def do_confirm(tmp_path, sh):
+    return confirm(
+        str(tmp_path / "ctx"), 553, 577, R, sh, runs_dir=str(tmp_path / ".context/runs")
+    )
+
+
+def seed(tmp_path):
+    epic_state.init(str(tmp_path / "ctx"), 553, [577])
+
+
+def test_confirm_ignores_run_dir_in_baseline(tmp_path):
+    d = new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    (tmp_path / "ctx").mkdir()
+    (tmp_path / "ctx" / "baseline-577").write_text(str(d))
+    sh = shell()
+    assert do_confirm(tmp_path, sh)["reason"] == "no-run-json"
+    assert sh.calls == []
+
+
+def test_confirm_node_failed_echoes_values(tmp_path):
+    bad = {
+        "phase_state": {"phase6": "success"},
+        "loop_review": {"outcome": "cap-reached"},
+    }
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", bad)
+    out = do_confirm(tmp_path, shell())
+    assert out == {
+        "status": "halt",
+        "reason": "node-failed",
+        "phase6": "success",
+        "loop_outcome": "cap-reached",
+        "branch": None,
+        "pr_url": None,
+    }
+
+
+def test_confirm_unexpected_run_json_shapes(tmp_path):
+    d = new_run(tmp_path, "20260101T000000Z-ticket-577-1", [])
+    assert do_confirm(tmp_path, shell())["reason"] == "no-run-json"
+    for shape in ({"phase_state": None}, {"phase_state": []}):
+        (d / "run.json").write_text(json.dumps(shape))
+        out = do_confirm(tmp_path, shell())
+        assert out["reason"] == "node-failed"
+        assert set(out) == FIXED
+
+
+def test_confirm_run_json_not_json(tmp_path):
+    d = new_run(tmp_path, "20260101T000000Z-ticket-577-1", None)
+    (d / "run.json").write_text("{nope")
+    assert do_confirm(tmp_path, shell())["reason"] == "no-run-json"
+
+
+def test_confirm_run_shell_runtime_error_unresolved(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    sh = FakeShell({SHOW: fail()})
+    assert do_confirm(tmp_path, sh)["reason"] == "unresolved-branch-or-pr"
+    assert not any(c[0] == "gh" for c in sh.calls)
+    view = ("gh", "pr", "view", "577-foo", "--repo", R)
+    sh = FakeShell({SHOW: "577-foo", view + ("--json", "url", "-q", ".url"): fail()})
+    assert do_confirm(tmp_path, sh)["reason"] == "unresolved-branch-or-pr"
+
+
+@pytest.mark.parametrize("branch", ["-x", "HEAD\n", "", "577-$(touch x)"])
+def test_confirm_bad_branch_unresolved_without_gh(tmp_path, branch):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    seed(tmp_path)
+    sh = FakeShell({SHOW: branch})
+    assert do_confirm(tmp_path, sh)["reason"] == "unresolved-branch-or-pr"
+    assert not any(c[0] == "gh" for c in sh.calls)
+    assert epic_state.load(str(tmp_path / "ctx"), 553)["completed"] == {}
+
+
+def test_confirm_bad_pr_url_unresolved(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    out = do_confirm(tmp_path, shell(url="https://evil.example/pull/1"))
+    assert out["reason"] == "unresolved-branch-or-pr"
+
+
+def test_confirm_happy_path_marks_complete(tmp_path):
+    seed(tmp_path)
+    old = new_run(tmp_path, "20250101T000000Z-ticket-577-1", GOOD)
+    baseline(577, str(tmp_path / "ctx"), str(tmp_path / ".context/runs"))
+    assert old.exists()
+    new_run(tmp_path, "20260101T000000Z-ticket-577-2", GOOD)
+    assert do_confirm(tmp_path, shell()) == {
+        "status": "complete",
+        "branch": "577-foo",
+        "pr_url": URL,
+    }
+    done = epic_state.load(str(tmp_path / "ctx"), 553)["completed"]["577"]
+    assert done == {"branch": "577-foo", "pr_url": URL}
+
+
+def test_confirm_mark_complete_failed(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    out = do_confirm(tmp_path, shell())
+    assert out["reason"] == "mark-complete-failed"
+    assert set(out) == FIXED
+
+
+def test_confirm_picks_newest_new_run_dir(tmp_path):
+    seed(tmp_path)
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", {"phase_state": {}})
+    new_run(tmp_path, "20260102T000000Z-ticket-577-2", GOOD)
+    assert do_confirm(tmp_path, shell())["status"] == "complete"
+
+
+def test_main_rejects_malformed_repo(tmp_path):
+    argv = ["confirm", "--context-dir", str(tmp_path), "--epic", "1"]
+    with pytest.raises(SystemExit) as exc:
+        main(argv + ["--ticket", "2", "--repo", "--bad"])
+    assert exc.value.code == 2
+
+
+def test_main_new_subcommands_print_one_json_line(tmp_path, capsys):
+    assert main(["capability", "--skill-glob", str(tmp_path / "none*")]) == 1
+    assert json.loads(capsys.readouterr().out)["reason"] == "not-found"
