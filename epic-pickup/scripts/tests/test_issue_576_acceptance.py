@@ -121,7 +121,9 @@ def test_branch_and_base_are_separate_argv_elements():
     rev = ("git", "rev-list", "--count", f"{base}..{BAD}")
     view = ("gh", "issue", "view", "576", "--repo", REPO)
     view += ("--json", "title", "-q", ".title")
-    shell, calls = make_shell({view: "Add Node\n", rev: "0\n"}, [BAD + "\n", new + "\n"])
+    shell, calls = make_shell(
+        {view: "Add Node\n", rev: "0\n"}, [BAD + "\n", new + "\n"]
+    )
     prepare(576, REPO, base, shell)
     assert calls
     for c in calls:
