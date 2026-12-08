@@ -8,6 +8,7 @@ import os
 import re
 import subprocess  # nosec B404
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,6 +44,7 @@ _CODE_EXTENSIONS = (
     ".sql .yml .yaml .toml .json"
 ).split()
 _GLOB_CHARS = set("*?[{")
+_SKILL_DOC_LINE_CAP = 500
 
 
 def _git(args: list[str]) -> str:
@@ -57,7 +59,7 @@ def _git(args: list[str]) -> str:
     return result.stdout
 
 
-def _read_run(run_path: Path) -> tuple[str, int]:
+def _read_run(run_path: Path) -> tuple[str, int, str]:
     try:
         run = json.loads(run_path.read_text())
         base_ref = run["base_ref"]
@@ -68,7 +70,8 @@ def _read_run(run_path: Path) -> tuple[str, int]:
         raise ValueError(f"{run_path}: invalid base_ref {base_ref!r}")
     if isinstance(round_num, bool) or not isinstance(round_num, int) or round_num < 1:
         raise ValueError(f"{run_path}: invalid current_round {round_num!r}")
-    return base_ref, round_num
+    mode: object = run.get("mode", "apply")
+    return base_ref, round_num, mode if isinstance(mode, str) else "apply"
 
 
 def _abort(mode: str, message: str) -> tuple[dict[str, Any], None]:
@@ -198,9 +201,242 @@ def _prompt_contents(repo_root: str, names: list[str]) -> dict[str, str]:
     return contents
 
 
+def _pr_context(repo_root: str, log: list[str]) -> dict[str, Any] | None:
+    result = subprocess.run(  # nosec B603 B607
+        ["gh", "pr", "view", "--json", "number,title,body,state"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        cwd=repo_root,
+    )
+    step = "[context-builder] Step 9e: pr_context"
+    if result.returncode != 0:
+        log.append(f"{step} omitted — gh exited {result.returncode}")
+        return None
+    pr = json.loads(result.stdout)
+    if pr["state"] != "OPEN":
+        log.append(f"{step} omitted — PR state is {pr['state']}")
+        return None
+    log.append(f"{step} fetched PR #{pr['number']}")
+    return {k: pr[k] for k in ("number", "title", "body")}
+
+
+def _referenced_skill_docs(
+    payload: dict[str, Any], repo_root: str, log: list[str]
+) -> list[dict[str, str]]:
+    from detect_skill_references import (
+        detect_skill_references,  # pyright: ignore[reportUnknownVariableType]
+    )
+
+    tag = "[skill-reference-detect]"
+    root = Path(repo_root)
+    resolved_root = root.resolve()
+    # git ls-files honours .gitignore and never descends into nested worktrees.
+    listing = _git(
+        [
+            "-C",
+            repo_root,
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ":(glob)**/skills/*/SKILL.md",
+        ]
+    )
+    found: dict[str, list[str]] = {}
+    for rel in sorted(set(filter(None, listing.split("\0")))):
+        hit = root / rel
+        if hit.is_symlink() or not hit.resolve().is_relative_to(resolved_root):
+            log.append(f"{tag} skipped {rel}: symlink or outside repo")
+            continue
+        found.setdefault(hit.parent.name, []).append(rel)
+    skill_map: dict[str, str] = {}
+    for name, paths in found.items():
+        if len(paths) > 1:
+            log.append(
+                f"{tag} ambiguous skill name '{name}' ({', '.join(paths)}) — "
+                "excluded from skill_map"
+            )
+        else:
+            skill_map[name] = paths[0]
+    in_diff = {f["path"] for f in payload["files"]}
+    docs: list[dict[str, str]] = []
+    names: list[str] = []
+    for name in detect_skill_references(payload, skill_map):
+        path = skill_map[name]
+        if path in in_diff:
+            continue
+        try:
+            text = (root / path).read_text("utf-8")
+        except (OSError, UnicodeDecodeError):
+            log.append(f"{tag} could not read {path} — skipping this entry")
+            continue
+        lines = text.splitlines()
+        if len(lines) > _SKILL_DOC_LINE_CAP:
+            total = len(lines)
+            lines = [
+                *lines[:_SKILL_DOC_LINE_CAP],
+                f"...(truncated, {total} lines total)",
+            ]
+            text = "\n".join(lines)
+        docs.append({"path": path, "content": text})
+        names.append(name)
+    if docs:
+        log.append(
+            f"{tag} referenced_skill_docs fetched {len(docs)} skill(s): "
+            + ", ".join(names)
+        )
+    return docs
+
+
+def _enrich(
+    context: dict[str, Any],
+    raw_diff: str,
+    config: dict[str, Any],
+    repo_root: str,
+    mode: str,
+    base_ref: str,
+    log: list[str],
+) -> list[str]:
+    payload = context["diff_payload"]
+
+    def acceptance_criteria() -> Any:
+        from extract_acceptance_criteria import (
+            extract_linked_issue_number,
+            get_acceptance_criteria,
+        )
+
+        number = extract_linked_issue_number(_git(["log", "-n", "20", "--pretty=%B"]))
+        return None if number is None else get_acceptance_criteria(number)
+
+    def shared_symbols() -> Any:
+        from normalize_diff import extract_shared_symbols
+
+        return extract_shared_symbols(payload)
+
+    def dependency_gaps() -> Any:
+        from check_python_dependencies import (
+            check_python_dependencies,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return check_python_dependencies(payload)  # pyright: ignore[reportUnknownVariableType]
+
+    def lifecycle_protection_removals() -> Any:
+        from check_lifecycle_protection_removal import (
+            check_lifecycle_protection_removal,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return check_lifecycle_protection_removal(raw_diff)  # pyright: ignore[reportUnknownVariableType]
+
+    def ruff_format_failures() -> Any:
+        from check_ruff_format import (
+            check_ruff_format,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return check_ruff_format(  # pyright: ignore[reportUnknownVariableType]
+            payload,
+            repo_root=repo_root,
+            autofix=config["ruff_format_autofix"] and mode != "dry-run",
+        )
+
+    def stale_base_overlaps() -> Any:
+        from check_stale_base_overlap import (
+            check_stale_base_overlap,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return check_stale_base_overlap(payload, base_ref)  # pyright: ignore[reportUnknownVariableType]
+
+    def target_conflicts() -> Any:
+        from check_target_conflict import (
+            check_target_conflict,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return check_target_conflict(  # pyright: ignore[reportUnknownVariableType]
+            payload,
+            config_path=f"{repo_root}/.adversarial-review.yaml",
+            repo_root=repo_root,
+        )
+
+    def reference_files() -> Any:
+        from discover_reference_files import (
+            discover_reference_files,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return discover_reference_files(payload, repo_root=repo_root)  # pyright: ignore[reportUnknownVariableType]
+
+    def removed_symbol_callers() -> Any:
+        from removed_symbol_callers import (
+            find_removed_symbol_callers,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return find_removed_symbol_callers(  # pyright: ignore[reportUnknownVariableType]
+            raw_diff,
+            repo_root=repo_root,
+            changed_paths={f["path"] for f in payload["files"] if f.get("path")},
+        )
+
+    def changelog_inconsistencies() -> Any:
+        from changelog_checker import run_changelog_checks
+
+        return run_changelog_checks([f["path"] for f in payload["files"]])
+
+    def referenced_skill_docs() -> Any:
+        return _referenced_skill_docs(payload, repo_root, log)
+
+    def pr_context() -> Any:
+        return _pr_context(repo_root, log)
+
+    def ci_status() -> Any:
+        from ci_status import (
+            get_ci_status,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return get_ci_status(repo_root=repo_root)  # pyright: ignore[reportUnknownVariableType]
+
+    def repo_conventions() -> Any:
+        from read_repo_conventions import (
+            read_repo_conventions,  # pyright: ignore[reportUnknownVariableType]
+        )
+
+        return read_repo_conventions(  # pyright: ignore[reportUnknownVariableType]
+            repo_root=repo_root, docs=config["conventions"]["docs"]
+        )
+
+    table: list[tuple[Callable[[], Any], dict[str, Any]]] = [
+        (acceptance_criteria, payload),
+        (shared_symbols, payload),
+        (dependency_gaps, payload),
+        (lifecycle_protection_removals, payload),
+        (stale_base_overlaps, payload),
+        (target_conflicts, payload),
+        (reference_files, payload),
+        (removed_symbol_callers, payload),
+        (changelog_inconsistencies, context),
+        (referenced_skill_docs, context),
+        (pr_context, context),
+        (ci_status, context),
+        (repo_conventions, context),
+        (ruff_format_failures, payload),
+    ]
+    set_keys: set[str] = set()
+    for fn, target in table:
+        key = fn.__name__
+        try:
+            result = fn()
+        except Exception as exc:
+            log.append(f"[{key}] error: {exc} — skipping enrichment")
+            continue
+        if result or (key == "ci_status" and result == []):
+            target[key] = result
+            set_keys.add(key)
+    return sorted(set_keys)
+
+
 def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
     run_path = Path(run_dir)
-    base_ref, round_num = _read_run(run_path / "run.json")
+    base_ref, round_num, mode = _read_run(run_path / "run.json")
     config = parse_config(repo_root)
     diff_cmd = ["diff", *_DIFF_FLAGS]
 
@@ -299,6 +535,7 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
         "architecture_docs": docs,
         "architecture_scope_map": scope_map,
     }
+    enrichments = _enrich(context, raw, config, repo_root, mode, base_ref, log)
     context_path = run_path / f"context-round-{round_num}.json"
     context_path.write_text(json.dumps(context, indent=1))
     return {
@@ -311,6 +548,7 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
         **detected,
         "architecture_scope_map": scope_map,
         "architecture_docs_count": len(docs),
+        "enrichments": enrichments,
         "log": log,
     }, context
 

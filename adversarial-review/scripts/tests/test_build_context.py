@@ -25,6 +25,10 @@ def _no_offenders(_base: str) -> list[str]:
     return []
 
 
+def _no_enrichments(*_a: object) -> list[str]:
+    return []
+
+
 def _offenders(_base: str) -> list[str]:
     return ["a.py", "b.py"]
 
@@ -108,6 +112,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
         }
 
     monkeypatch.setattr(build_context, "parse_config", config)
+    monkeypatch.setitem(vars(build_context), "_enrich", _no_enrichments)
     monkeypatch.setattr(build_context, "parse_diff", e.parse)
     monkeypatch.setattr(build_context, "verify_diff_capture", e.verify)
     return e
