@@ -299,6 +299,8 @@ Increment `agent_dispatches` by 1 before dispatching the meta-critic.
 
 Dispatch the meta-critic agent in the foreground (wait for result).
 
+Write its final message verbatim (strip one surrounding ```json/``` fence if present; change nothing else) to `.adversarial-review/outputs/round-<N>/meta-critic.json`.
+
 If meta-critic returns malformed JSON — fail the round per FM-8 of `references/failure-modes.md`:
 
 ```
@@ -312,42 +314,19 @@ The run aborts. No ledger update is applied for this round. Leave `round_tasks['
 
 ## Round N — Phase B: Ledger update
 
-**B1: Compute snippet fingerprints** — for each curated issue from the meta-critic, use `adversarial-review/scripts/normalize_diff.py` `diff_snippet()` and `snippet_fingerprint()` to compute `snippet_fingerprint` for the issue location.
-
-**B2: Compute canonical keys** — for each curated issue, use `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` to compute `canonical_key` from `file`, `root_cause_category`, and the `snippet_fingerprint` computed in B1. Do not compute this hash by hand. `file` originates from the reviewed diff and is untrusted, so invoke via a one-line subprocess call passing the three values NUL-delimited on stdin (never embedded as literal Python-source strings or shell-argv tokens, and never newline-delimited — git permits literal newline bytes in file paths, which would misalign a newline-split), so paths containing quotes, backticks, newlines, or other shell metacharacters still compute correctly and cannot break out of the constructed command — mirroring the `count_added_lines` subprocess convention (Phase C5 Step 1), which pipes untrusted diff content via stdin for the same reason. Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header:
+Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header:
 
 ```bash
-canonical_key=$(printf '%s\0' "$file" "$root_cause_category" "$snippet_fingerprint" | python3 -c "
-import sys
-sys.path.insert(0, '<skill_base_dir>/../../scripts')
-from normalize_diff import canonical_key
-file, root_cause_category, snippet_fingerprint = sys.stdin.read().split('\0')[:3]
-print(canonical_key(file, root_cause_category, snippet_fingerprint))
-")
+python3 "<skill_base_dir>/../../scripts/ledger.py" reconcile --run-dir .adversarial-review --round <N> \
+  --min-severity <min_severity> \
+  --curated .adversarial-review/outputs/round-<N>/meta-critic.json \
+  --diff .adversarial-review/context-round-<N>.json \
+  --reviewer-outputs .adversarial-review/inputs/round-<N>/meta-critic.json
 ```
 
-Unlike `count_added_lines` (where a subprocess failure only disables a heuristic), `canonical_key` is correctness-critical: it is the sole join key for ledger exact-match dedup. If this command exits non-zero or prints nothing, do NOT fall back to an empty or default key — abort the round and report `Error: canonical_key subprocess failed (round <N>, issue <i>): <error>` per FM-8 of `references/failure-modes.md`, the same way a malformed meta-critic response is handled.
+The script's one-line JSON is read from **stdout** (`failure_mode`, `error`). Exit 1 with `failure_mode: "FM-8"` → abort the round with the "Meta-critic error (round <N>): output could not be parsed. Raw output follows." message above and leave `round_tasks['metacritic']` `in_progress`. Any other non-zero exit → abort with `Error: ledger reconcile failed (round <N>): <error>` (stderr if stdout is empty).
 
-**B3: Assign stable IDs and reconcile ledger** — follow the full algorithm in `references/iteration-policy.md` §Ledger Reconciliation Stage 1, executed in this order:
-
-1. **Exact carry-forward:** new curated issue matches a prior ledger entry by `canonical_key` → carry forward the prior `id`; preserve provenance; set `status=open`; update `last_seen_round`.
-2. **Reviewer-directed continuity:** process `prior_issue_actions[]` from each re-running reviewer:
-   - `still_applies` → keep issue alive under same `id`; if reviewer also emitted a new raw finding, carry `id` even when `canonical_key` changed.
-   - `superseded` → same as `still_applies`; continuity transfers to the curated issue built from `replacement_source_issue_id`.
-   - `withdrawn` → remove that reviewer as an active source for the prior issue.
-   - When attributable reviewers disagree: `still_applies` or `superseded` from any one reviewer keeps the issue alive.
-3. **Reviewer-driven closure:**
-   - All attributable re-running reviewers withdrew with no replacement → `status=withdrawn`.
-   - Prior `accepted` or `modified` issue; attributable reviewers re-ran and did not re-affirm → `status=resolved` (implementer fixed it).
-   - Prior `rejected` or `deferred` → NOT resolved by reviewer silence; stays as-is unless explicitly withdrawn.
-
-Exact-match `canonical_key` wins when both paths would apply to the same new issue.
-
-New issues (no prior match) get `id = AR-<run_id>-<seq>` where `seq` is zero-padded to 3 digits, incrementing per issue within the run (e.g. `AR-20260504T153022-001`). Set `first_seen_round = N`, `last_seen_round = N`, `status=open`. Copy `guidance_section` from the meta-critic's curated issue onto the ledger entry when present; on exact carry-forward keep the prior entry's value.
-
-**B4: Write ledger** — write the full updated array to `.adversarial-review/ledger.json`.
-
-**B5: Recompute convergence** — per `references/iteration-policy.md` §Convergence. A reviewer is `converged` when no `open` curated issue at or above `min_severity` is attributable to it.
+On success, load `.adversarial-review/ledger.json` as `ledger`; a reviewer is `converged` when its count in `open_blocking_by_reviewer` is 0 or absent. The algorithm is in `references/iteration-policy.md` §Ledger Reconciliation and §Convergence.
 
 ---
 

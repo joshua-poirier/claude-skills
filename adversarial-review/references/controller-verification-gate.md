@@ -67,12 +67,21 @@
             #    part of the issue schema — the controller already recorded it in
             #    _verification_block_counts above). The meta-critic dedups and
             #    normalises exactly as for any reviewer output.
-            # 2. Run the standard ledger-integration step on the curated result —
-            #    the controller computes id, canonical_key, and snippet_fingerprint
-            #    (per output-schema §3.2, using the anchor's file + category +
-            #    snippet) and merges into ledger.json, deduping a recurring failure
-            #    to a single issue via the standard canonical_key. sources[] records
-            #    reviewer="verification-gate".
+            # 2. Write the gate's meta-critic output verbatim (strip one surrounding
+            #    ```json/``` fence if present; change nothing else) to
+            #    .adversarial-review/outputs/round-<N>/verification-meta-critic.json
+            #    and run (same --add-only command as Phase D's D6):
+            #      python3 "<skill_base_dir>/../../scripts/ledger.py" reconcile \
+            #        --run-dir .adversarial-review --round <N> --min-severity <min_severity> \
+            #        --curated .adversarial-review/outputs/round-<N>/verification-meta-critic.json \
+            #        --diff .adversarial-review/context-round-<N>.json --add-only
+            #    (no reviewer-outputs flag). A recurring failure dedups to a single
+            #    issue via the standard canonical_key. sources[] records
+            #    reviewer="verification-gate". Any non-zero exit (including FM-8)
+            #    is a warning: log it and skip the gate's ledger integration,
+            #    same as D6, and say "not recorded in the ledger" in the Emit below;
+            #    the consecutive-block guard above still bounds the forced rounds.
+            #    On success, load .adversarial-review/ledger.json as `ledger`.
             # 3. Recompute reviewer convergence: the new open high issue(s) make the
             #    run non-converged.
             Set converged = false   # the new open high issue(s) un-converge the run
@@ -112,7 +121,7 @@ print(json.dumps(results))
 
 - The verification gate runs **inside** the `converged` branch, **before** the new-code gate, and only in apply mode. It and the new-code gate are mutually exclusive within a round: if verification routes findings through Phase D, the new-code gate is not evaluated that round.
 - Only a `failed` (ran-to-completion, non-zero, not attributable to a missing venv) command blocks. `inconclusive` (binary missing / timeout / missing venv / toolchain version mismatch) and "no commands detected" never block — they are reported inline (no silent skip) — so the loop can always terminate. A version mismatch is reported as `inconclusive` with the detected vs required versions so the operator can install the correct toolchain; the gate never runs the wrong CLI and trusts its result.
-- Failures are curated by the standard meta-critic + ledger-integration path (the same machinery Phase D's D5/D6 use, in `controller-phase-d.md`), presented as the issues of a synthetic `verification-gate` reviewer. No bespoke `canonical_key` formula or ledger write is introduced: the controller computes `id`/`canonical_key`/`snippet_fingerprint` per output-schema §3.2 on the anchor location, so a recurring failure dedups to a single ledger issue via the standard key.
+- Failures are curated by the standard meta-critic + ledger-integration path (the same machinery Phase D's D5/D6 use, in `controller-phase-d.md`), presented as the issues of a synthetic `verification-gate` reviewer. No bespoke `canonical_key` formula or ledger write is introduced: `ledger.py reconcile --add-only` computes `id`/`canonical_key`/`snippet_fingerprint` on the anchor location, so a recurring failure dedups to a single ledger issue via the standard key.
 - The consecutive-block guard fires an early `cap-hit` STOP after 2 consecutive blocks by the same `cmd_signature`, preventing an unfixable command from burning every remaining round through full reviewer fan-outs. A deferred/rejected implementer verdict does not suppress the gate: the next convergence attempt re-evaluates the command and re-injects a finding if it still fails.
 - `max_rounds` remains the outer hard backstop.
 - **Security trust boundary:** the gate executes repo-defined commands (`make lint`, `make test`, `terraform test`) via `subprocess.run` without sandboxing, using the invoking user's OS privileges. Run adversarial-review in apply mode only on trusted branches. Emitted commands are constrained to the detection table (ruff/pytest/make/terraform) — a Makefile target is only honoured when its recipe invokes one of them, except that an empty-recipe `lint:` aggregate is honoured when any prerequisite (up to two levels) does. Make still runs every prerequisite of an honoured target, including ones that invoke no known tool (e.g. `lint: lint-ruff db-reset` runs `db-reset`), so the guard limits which targets are selected, not everything they execute.

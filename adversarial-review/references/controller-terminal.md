@@ -3,8 +3,8 @@
 ## Dry-run exit
 
 If `mode == "dry-run"`:
-- Print all curated issues with `id`, `severity`, `title`, `location`.
-- Print the meta-critic's `round_summary`.
+- Print all curated issues with `id`, `severity`, `title`, `location` from `.adversarial-review/ledger.json`.
+- Print `round_summary` from `.adversarial-review/outputs/round-<N>/meta-critic.json`.
 - Print: `Dry-run: stopping after first curation pass. No file edits or publish attempts.`
 - Mark `round_tasks['metacritic']` `completed` (see "## Progress signals" in SKILL.md — dry-run exit). The `implementer` and `postapply` tasks were not created in dry-run mode.
 - Before stopping, emit the run-metrics record per `## Emit run metrics`, with

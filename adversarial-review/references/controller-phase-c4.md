@@ -137,11 +137,23 @@ If `DiffPayload.files` is non-empty:
 
    b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`. If `diff_snippet()` returns an empty list (file or line range not found in the diff), drop the issue and emit a warning: `Warning: post-apply reviewer emitted location not found in diff (round <N>, issue <i>). Dropping.`
 
-   c. Compute `canonical_key` using `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` (same as Phase B2 in SKILL.md — e.g. `sha1:abc123...`), invoked the same stdin-based way as Phase B2.
+   c. Compute `canonical_key` using `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` (e.g. `sha1:abc123...`). Do not compute this hash by hand. `file` originates from the reviewed diff and is untrusted, so pass the three values NUL-delimited on stdin (never as literal Python-source strings or shell-argv tokens, and never newline-delimited — git permits newline bytes in file paths). Replace `<skill_base_dir>` with the "Base directory for this skill" path from your runtime context header:
+
+      ```bash
+      canonical_key=$(printf '%s\0' "$file" "$root_cause_category" "$snippet_fingerprint" | python3 -c "
+      import sys
+      sys.path.insert(0, '<skill_base_dir>/../../scripts')
+      from normalize_diff import canonical_key
+      file, root_cause_category, snippet_fingerprint = sys.stdin.read().split('\0')[:3]
+      print(canonical_key(file, root_cause_category, snippet_fingerprint))
+      ")
+      ```
+
+      `canonical_key` is correctness-critical (the sole join key for exact-match dedup). If this command exits non-zero or prints nothing, do NOT fall back to an empty or default key — abort the round and report `Error: canonical_key subprocess failed (round <N>, issue <i>): <error>` per FM-8 of `references/failure-modes.md`.
 
    d. If `canonical_key` is in `seen_canonical_keys` — skip this issue (already tracked, either from a prior ledger entry or an earlier issue in this batch).
 
-   e. Assign a new `id = AR-<run_id>-<seq>` where `seq` continues the run-wide sequence counter (the same counter used in Phase B3 in SKILL.md — do not reset it), zero-padded to 3 digits (e.g. `AR-20260504T153022-007`).
+   e. Assign a new `id = AR-<run_id>-<seq>` where `seq` is one above the highest existing `AR-<run_id>-<seq>` in the ledger, as `ledger.py` assigns, zero-padded to 3 digits (e.g. `AR-20260504T153022-007`).
 
    f. Create a curated issue:
       ```json

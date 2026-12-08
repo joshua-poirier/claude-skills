@@ -185,14 +185,18 @@ Dispatch the meta-critic in the foreground using the "Dispatch mechanics" table 
 
 Use `resolve_model(config["models"], "meta_critic", N)`. If the meta-critic returns malformed JSON, log a warning and skip D6 (FM-8 Phase D exception). A valid response with zero curated issues is a normal no-op — skip D6 silently.
 
+Write the meta-critic's final message verbatim (strip one surrounding ```json/``` fence if present; change nothing else) to `.adversarial-review/outputs/round-<N>/phase-d-meta-critic.json`.
+
 **D6: Integrate new findings into ledger**
 
-For each curated issue from D5:
+```bash
+python3 "<skill_base_dir>/../../scripts/ledger.py" reconcile --run-dir .adversarial-review --round <N> \
+  --min-severity <min_severity> \
+  --curated .adversarial-review/outputs/round-<N>/phase-d-meta-critic.json \
+  --diff .adversarial-review/implementer-micro-diff-round-<N>.json \
+  --add-only
+```
 
-1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic (SKILL.md).
-2. If `canonical_key` matches an existing ledger entry — skip (issue already tracked; do not duplicate).
-3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B/C4 issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`). `sources[]` carries the reviewer attribution from the meta-critic's curated output (preserves which Phase D reviewer raised it). Copy `guidance_section` from the curated issue onto the entry when present.
+`--add-only` adds curated issues whose `canonical_key` is not already in the ledger and skips tracked ones; ids continue the ledger's monotonic sequence. Any non-zero exit (including FM-8; read `failure_mode` and `error` from the stdout JSON) is a warning: log it and skip D6 (the FM-8 Phase D exception).
 
-Write the updated ledger to `.adversarial-review/ledger.json`.
-
-Recompute convergence using the B5 formula (SKILL.md): a reviewer is `converged` when no `open` curated issue at or above `min_severity` is attributable to it. Apply this formula now — if new open issues were added in step 3, the attributable reviewers will no longer be converged and the run will continue to round N+1.
+On success, load `.adversarial-review/ledger.json` as `ledger`, then recompute convergence from `open_blocking_by_reviewer` in the output (it covers the whole ledger even under `--add-only`): a reviewer is `converged` when its count is 0 or absent. If new open issues were added, the attributable reviewers will no longer be converged and the run will continue to round N+1.
