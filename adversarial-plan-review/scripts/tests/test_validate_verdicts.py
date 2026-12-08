@@ -362,10 +362,16 @@ def test_cli_ledger_edge_cases(
     assert go({"verdicts": [_v("accepted", issue_id="A")]}, [{"id": "A"}]) == 2
     assert go([]) == 2
     assert go({"x": 1}) == 2
-    assert go({"verdicts": ["s"]}) == 2
-    assert go({"verdicts": [{"issue_id": "A"}]}) == 2
-    assert go({"verdicts": [{"issue_id": 1, "verdict": "accepted"}]}) == 2
     capsys.readouterr()
+    for bad in ("s", {"issue_id": "A"}, {"issue_id": 1, "verdict": "accepted"}):
+        summary.unlink(missing_ok=True)
+        assert go({"verdicts": [bad]}) == 0
+        assert _out(capsys)["missing_verdicts"] == [{"id": "A", "title": "ta"}]
+        assert not summary.exists()
+
+    assert go({"verdicts": ["s", {"issue_id": "A"}, _v("accepted", issue_id="A")]}) == 0
+    assert _out(capsys)["verdict_counts"]["accepted"] == 1
+    assert "**A** [accepted]" in summary.read_text(encoding="utf-8")
 
     assert go({"verdicts": [_v("accepted", issue_id="A")]}) == 0
     assert "**A** [accepted]" in summary.read_text(encoding="utf-8")

@@ -9,6 +9,10 @@ Fail-soft contract: the library layer raises on structurally invalid input
 (non-list `verdicts`); each individual malformed verdict fails closed
 (`evidence_ok: false`) without affecting the others. The CLI layer turns
 read/parse/shape errors into exit code 2 so the caller can warn and continue.
+
+With `--ledger`, also report ledger issues lacking a known verdict and the
+verdict counts; `--summary-out` then writes the Plan Revision Summary
+(header from `--run-json`) when none are missing.
 """
 
 from __future__ import annotations
@@ -86,7 +90,7 @@ def validate_verdicts(
 _BUCKETS = ("accepted", "modified", "rejected", "deferred")
 
 
-def _check_shapes(verdicts: list[Any], ledger: list[Any]) -> None:
+def _check_ledger_shape(ledger: list[Any]) -> None:
     for rec in ledger:
         if not (
             isinstance(rec, dict)
@@ -94,23 +98,26 @@ def _check_shapes(verdicts: list[Any], ledger: list[Any]) -> None:
             and isinstance(rec.get("title"), str)  # pyright: ignore[reportUnknownMemberType]
         ):
             raise ValueError("ledger records need string id and title")
-    for v in verdicts:
-        if not (
-            isinstance(v, dict)
-            and isinstance(v.get("issue_id"), str)  # pyright: ignore[reportUnknownMemberType]
-            and isinstance(v.get("verdict"), str)  # pyright: ignore[reportUnknownMemberType]
-        ):
-            raise ValueError("verdicts need string issue_id and verdict")
+
+
+def _well_formed(verdicts: list[Any]) -> list[dict[str, Any]]:
+    # malformed entries count as no verdict, so their issue surfaces as missing
+    return [
+        v  # pyright: ignore[reportUnknownVariableType]
+        for v in verdicts
+        if isinstance(v, dict)
+        and isinstance(v.get("issue_id"), str)  # pyright: ignore[reportUnknownMemberType]
+        and isinstance(v.get("verdict"), str)  # pyright: ignore[reportUnknownMemberType]
+    ]
 
 
 def _counts(verdicts: list[dict[str, Any]]) -> dict[str, int]:
     return {b: sum(v["verdict"] == b for v in verdicts) for b in _BUCKETS}
 
 
-def check_ledger(
-    verdicts: list[dict[str, Any]], ledger: list[dict[str, Any]]
-) -> dict[str, Any]:
-    _check_shapes(verdicts, ledger)
+def check_ledger(verdicts: list[Any], ledger: list[dict[str, Any]]) -> dict[str, Any]:
+    _check_ledger_shape(ledger)
+    verdicts = _well_formed(verdicts)
     # an issue whose only verdicts are unknown values has no usable verdict
     seen = {v["issue_id"] for v in verdicts if v["verdict"] in _BUCKETS}
     return {
@@ -121,7 +128,8 @@ def check_ledger(
     }
 
 
-def render_summary(verdicts: list[dict[str, Any]], run: dict[str, Any]) -> str:
+def render_summary(verdicts: list[Any], run: dict[str, Any]) -> str:
+    verdicts = _well_formed(verdicts)
     n = _counts(verdicts)
     lines = [
         "## Plan Revision Summary",
