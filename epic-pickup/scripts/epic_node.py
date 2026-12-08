@@ -2,18 +2,26 @@
 the base, and gets the node onto an allowlisted `<N>-<slug>` branch."""
 
 import argparse
+import glob
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
+
+import epic_state
 
 _ALLOWLIST_TEXT = "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
 ALLOWLIST = re.compile(_ALLOWLIST_TEXT)
 _SHELL_TIMEOUT_SECONDS = 60
 _Shell = Callable[[list[str]], str]
+_PR_URL = re.compile(r"https://github\.com/.+/pull/[0-9]+")
+_OK = {"ready", "locked", "unlocked", "ok", "written", "complete"}
+_REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
 def _default_run_shell(cmd: list[str]) -> str:
@@ -191,6 +199,157 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
     }
 
 
+def _lock_dir(context_dir: str, epic: int) -> str:
+    return os.path.join(context_dir, f"epic-{epic}.lock")
+
+
+def lock(context_dir: str, epic: int, now: str | None = None) -> dict[str, Any]:
+    path = _lock_dir(context_dir, epic)
+    stamp = now or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        os.makedirs(context_dir, exist_ok=True)
+    except OSError:
+        return {"status": "halt", "reason": "mkdir-failed"}
+    try:
+        os.mkdir(path)
+    except FileExistsError:
+        since = None
+        try:
+            with open(os.path.join(path, "info")) as fh:
+                for line in fh.read().splitlines():
+                    if line.startswith("started="):
+                        since = line[len("started=") :]
+        except OSError:
+            pass
+        return {"status": "halt", "reason": "held", "since": since}
+    except OSError:
+        return {"status": "halt", "reason": "mkdir-failed"}
+    try:
+        with open(os.path.join(path, "info"), "w") as fh:
+            fh.write(f"pid={os.getpid()}\nstarted={stamp}\n")
+    except OSError:
+        shutil.rmtree(path, ignore_errors=True)
+        return {"status": "halt", "reason": "mkdir-failed"}
+    return {"status": "locked"}
+
+
+def unlock(context_dir: str, epic: int) -> dict[str, Any]:
+    shutil.rmtree(_lock_dir(context_dir, epic), ignore_errors=True)
+    return {"status": "unlocked"}
+
+
+def _natural_key(path: str) -> list[Any]:
+    return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"(\d+)", path))]
+
+
+def capability(skill_glob: str) -> dict[str, Any]:
+    matches = glob.glob(skill_glob)
+    if not matches:
+        return {"status": "halt", "reason": "not-found"}
+    path = max(matches, key=_natural_key)
+    try:
+        with open(path) as fh:
+            has_flag = "--base <ref>" in fh.read()
+    except (OSError, UnicodeDecodeError):
+        has_flag = False
+    if not has_flag:
+        return {"status": "halt", "reason": "no-base-flag", "path": path}
+    return {"status": "ok", "path": path}
+
+
+def _run_dirs(runs_dir: str, ticket: int) -> list[str]:
+    pattern = os.path.join(glob.escape(runs_dir), f"*-ticket-{ticket}-*")
+    return sorted(d for d in glob.glob(pattern) if os.path.isdir(d))
+
+
+def baseline(
+    ticket: int,
+    context_dir: str = ".context/epic-pickup",
+    runs_dir: str = ".context/runs",
+) -> dict[str, Any]:
+    dirs = _run_dirs(runs_dir, ticket)
+    os.makedirs(context_dir, exist_ok=True)
+    path = os.path.join(context_dir, f"baseline-{ticket}")
+    with open(path, "w") as fh:
+        fh.write("\n".join(dirs))
+    return {"status": "written", "path": path, "count": len(dirs)}
+
+
+def _confirm_halt(reason: str, **values: Any) -> dict[str, Any]:
+    keys = ("phase6", "loop_outcome", "branch", "pr_url")
+    return {"status": "halt", "reason": reason, **{k: values.get(k) for k in keys}}
+
+
+def _field(parent: Any, key: str) -> Any:
+    return parent.get(key) if isinstance(parent, dict) else None
+
+
+def confirm(
+    context_dir: str,
+    epic: int,
+    ticket: int,
+    repo: str,
+    run_shell: _Shell,
+    runs_dir: str = ".context/runs",
+) -> dict[str, Any]:
+    try:
+        with open(os.path.join(context_dir, f"baseline-{ticket}")) as fh:
+            seen = {line for line in fh.read().splitlines() if line}
+    except OSError:
+        return _confirm_halt("no-run-json")
+    fresh = sorted(
+        (d for d in _run_dirs(runs_dir, ticket) if d not in seen), reverse=True
+    )
+    run: Any = None
+    if fresh:
+        try:
+            with open(os.path.join(fresh[0], "run.json")) as fh:
+                run = json.load(fh)
+        except (OSError, ValueError):
+            run = None
+    if not isinstance(run, dict):
+        return _confirm_halt("no-run-json")
+
+    phase6 = _field(run.get("phase_state"), "phase6")
+    outcome = _field(run.get("loop_review"), "outcome")
+    if not (phase6 == "success" and outcome == "converged"):
+        return _confirm_halt("node-failed", phase6=phase6, loop_outcome=outcome)
+    seen_values = {"phase6": phase6, "loop_outcome": outcome}
+
+    branch = pr_url = ""
+    try:
+        branch = run_shell(["git", "branch", "--show-current"]).strip()
+        if (
+            branch != "HEAD"
+            and branch.startswith(f"{ticket}-")
+            and ALLOWLIST.fullmatch(branch)
+        ):
+            pr_url = run_shell(
+                ["gh", "pr", "view", branch, "--repo", repo]
+                + ["--json", "url", "-q", ".url"]
+            ).strip()
+    except RuntimeError:
+        pass
+    if not _PR_URL.fullmatch(pr_url):
+        return _confirm_halt(
+            "unresolved-branch-or-pr", **seen_values, branch=branch, pr_url=pr_url
+        )
+
+    try:
+        epic_state.mark_complete(context_dir, epic, ticket, branch, pr_url)
+    except Exception:  # noqa: BLE001
+        return _confirm_halt(
+            "mark-complete-failed", **seen_values, branch=branch, pr_url=pr_url
+        )
+    return {"status": "complete", "branch": branch, "pr_url": pr_url}
+
+
+def _repo_arg(value: str) -> str:
+    if not _REPO.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"invalid repo: {value!r}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="epic_node")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -198,14 +357,45 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ticket", required=True, type=int)
     p.add_argument("--repo", required=True)
     p.add_argument("--base", required=True)
+    for name in ("lock", "unlock", "confirm"):
+        q = sub.add_parser(name)
+        q.add_argument("--context-dir", required=True)
+        q.add_argument("--epic", required=True, type=int)
+        if name == "confirm":
+            q.add_argument("--ticket", required=True, type=int)
+            q.add_argument("--repo", required=True, type=_repo_arg)
+    q = sub.add_parser("capability")
+    q.add_argument("--skill-glob", required=True)
+    q = sub.add_parser("baseline")
+    q.add_argument("--ticket", required=True, type=int)
+    q.add_argument("--context-dir", default=".context/epic-pickup")
     args = parser.parse_args(argv)
 
     try:
-        result = prepare(args.ticket, args.repo, args.base, _default_run_shell)
+        if args.command == "prepare":
+            result = prepare(args.ticket, args.repo, args.base, _default_run_shell)
+        elif args.command == "lock":
+            result = lock(args.context_dir, args.epic)
+        elif args.command == "unlock":
+            result = unlock(args.context_dir, args.epic)
+        elif args.command == "capability":
+            result = capability(args.skill_glob)
+        elif args.command == "baseline":
+            result = baseline(args.ticket, args.context_dir)
+        else:
+            result = confirm(
+                args.context_dir,
+                args.epic,
+                args.ticket,
+                args.repo,
+                _default_run_shell,
+            )
     except Exception as exc:  # noqa: BLE001 — never-crash backstop
         result = _halt("internal-error", f"{type(exc).__name__}: {exc}")
+        if args.command == "unlock":
+            result = {"status": "unlocked"}
     print(json.dumps(result))
-    return 0 if result["status"] == "ready" else 1
+    return 0 if result["status"] in _OK else 1
 
 
 if __name__ == "__main__":
