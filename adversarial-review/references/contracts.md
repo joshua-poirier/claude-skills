@@ -246,13 +246,12 @@ This page summarises the responsibility, constraints, and interface of every age
 **Runs:** Once per round, on the main thread, before reviewer dispatch.
 
 ### Must do
-- Run `git diff <base_ref>` and parse the result into a normalised diff payload.
-- Enforce `limits.max_changed_files` and `limits.max_diff_lines`.
-- Load architecture docs and resolve the scope map.
-- Load or derive the security path globs list.
-- Detect IaC files in the diff and return `iac_detected: bool` in the output payload.
-- Detect modification of `adversarial-review/agents/reviewer-iac.md` and return `iac_prompt_modified: bool` in the output payload.
-- Verify and repair architecture-doc content against the working tree (Step 6a); flag unrepairable docs `content_integrity: suspect`.
+- Run `adversarial-review/scripts/build_context.py`, which captures and verifies the diff, enforces the size limits and hard gates, resolves architecture docs, the scope map and security path globs, detects IaC and prompt changes, and runs the optional enrichments.
+- Print the script's `log` lines and return its summary line to the controller.
+- On `status` `"empty"` or `"abort"`, print `message` verbatim and stop without dispatching any reviewer; on a non-zero exit or unparseable output, stop with `Error: build_context failed: <stderr>`.
+
+### Output
+The summary line is one JSON object: `status` (`"ok"`, `"empty"`, `"abort"`), `message` (non-ok statuses), `context_path` (`ok` only; `.adversarial-review/context-round-<N>.json`, relative to the repo root), `round`, `files`, `diff_lines`, `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`, `architecture_scope_map`, `architecture_docs_count`, `enrichments` and `log`. The controller Reads the other fields from `context_path`, which can contain `diff_payload` (nested `acceptance_criteria`, `shared_symbols`, `dependency_gaps`, `lifecycle_protection_removals`, `ruff_format_failures`, `stale_base_overlaps`, `target_conflicts`, `reference_files`, `removed_symbol_callers`), `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`, `architecture_docs`, `architecture_scope_map`, `changelog_inconsistencies`, `referenced_skill_docs`, `pr_context`, `ci_status` and `repo_conventions`.
 
 ### Must NOT do
 - Compute `snippet_fingerprint` or `canonical_key`.
@@ -266,7 +265,7 @@ This page summarises the responsibility, constraints, and interface of every age
 }
 ```
 
-**Note:** context-builder also obtains `architecture.docs`, `architecture.path_globs`, and `security_path_globs` by running `adversarial-review/scripts/parse_config.py` (which resolves `.adversarial-review.yaml` deterministically, falling back to built-in defaults per-key; context-builder never reads or interprets the YAML itself), then discovers and loads the files itself — they are not passed in as inputs.
+**Note:** `build_context.py` also obtains `architecture.docs`, `architecture.path_globs`, and `security_path_globs` through `adversarial-review/scripts/parse_config.py` (which resolves `.adversarial-review.yaml` deterministically, falling back to built-in defaults per-key; context-builder never reads or interprets the YAML itself), then discovers and loads the files itself — they are not passed in as inputs.
 
 ### Output: diff_payload structure
 
@@ -325,7 +324,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 #### architecture_docs[].content_integrity (optional, per-entry)
 
 - **Type**: string — one of `"repaired"` | `"suspect"` — or omitted.
-- **Source**: `verify_architecture_docs` (context-builder Step 6a).
+- **Source**: `verify_architecture_docs` (`build_context.py`, former context-builder Step 6a).
   - Omitted: doc verified clean (content matched working-tree file after normalisation).
   - `"repaired"`: content diverged from disk and was overwritten with the authoritative on-disk text. Content is trustworthy; the field is a durable audit signal only.
   - `"suspect"`: doc could not be re-read to verify/repair (absent, unreadable, or path-traversal). Content is unreliable.

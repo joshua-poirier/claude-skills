@@ -14,6 +14,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CB = REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
+BUILD_CONTEXT = REPO_ROOT / "adversarial-review" / "scripts" / "build_context.py"
 CTRL = (
     REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
 )
@@ -32,9 +33,10 @@ def _read(p: Path) -> str:
 
 
 def test_context_builder_runs_gh_pr_view():
-    text = _read(CB)
-    assert "gh pr view" in text
-    assert "--json number,title,body,state" in text
+    text = _read(BUILD_CONTEXT)
+    assert '"gh", "pr", "view"' in text
+    assert "--json" in text
+    assert "number,title,body,state" in text
 
 
 def test_context_builder_documents_pr_context_field():
@@ -42,33 +44,10 @@ def test_context_builder_documents_pr_context_field():
 
 
 def test_context_builder_omits_pr_context_silently_when_no_pr():
-    text = _read(CB)
-    lower = text.lower()
+    text = _read(BUILD_CONTEXT)
     assert "pr_context" in text
-    assert "omit" in lower
-    assert "no open pr" in lower or "non-zero" in lower
-
-
-def test_context_builder_step9e_omit_terms_in_proximity():
-    """Pin that non-zero, omit, and pr_context all appear in the Step 9e block.
-
-    Split on '## Step ' headings and assert all three terms appear together in
-    the block that starts with 'Step 9e', so a future edit cannot move the
-    omission prose outside that section without breaking this guard.
-    """
-    text = _read(CB)
-    # Split into per-step sections
-    sections = text.split("## Step ")
-    step9e_blocks = [s for s in sections if s.startswith("9e")]
-    assert step9e_blocks, "Step 9e section not found in context-builder SKILL.md"
-    block = step9e_blocks[0].lower()
-    assert "non-zero" in block or "exits non-zero" in block
-    assert "omit" in block
-    assert "pr_context" in block
-
-
-def test_context_builder_references_issue_79():
-    assert "#79" in _read(CB)
+    assert "omitted — gh exited" in text
+    assert "omitted — PR state is" in text
 
 
 # --- controller threading ----------------------------------------------------

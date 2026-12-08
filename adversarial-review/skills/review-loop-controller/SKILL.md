@@ -193,7 +193,7 @@ If `current != head_sha`:
 - If `strict_head` is `true`: abort the run immediately with exit code 1. Do not proceed to Phase A1 or any subsequent phase. Leave any `in_progress` `round_tasks` entry unchanged before aborting (see "## Progress signals" — Exit handling, "Strict-head abort").
 - If `strict_head` is `false`: emit the warning and continue to Step A1 normally.
 
-**Step A1:** Invoke the `context-builder` skill. Receive `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`. The following optional enrichment fields may also be present:
+**Step A1:** Invoke the `context-builder` skill. It returns the summary line; the payload is at `context_path` (relative to the repo root). Where later sections refer to `diff_payload`, `architecture_docs` or another context field, Read that field from `context_path`. The context holds `diff_payload`, `architecture_docs`, `architecture_scope_map`, `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`. The following optional enrichment fields may also be present:
 - `acceptance_criteria` — a list of strings nested **inside** `diff_payload` (i.e., `diff_payload["acceptance_criteria"]`), populated from a linked issue if one was found.
 - `changelog_inconsistencies` — a list of strings at the **top level** of the context-builder output (alongside `diff_payload`, `architecture_docs`, etc.), populated by Step 6b changelog checks.
 - `pr_context` — an object at the **top level** of the context-builder output (alongside `diff_payload`), present only when an open PR exists for the current branch (issue #79). It carries `number`, `title`, and `body`. Treat it as absent when not present. It is consumed **only** by the generalist reviewer.
@@ -216,13 +216,7 @@ implementer_changes_this_round = json.loads(p.read_text())['files'] if (N >= 2 a
 
 The variable is consumed by the Reviewer Dispatch section below.
 
-**Step A2:** If `diff_payload.files` is empty — exit cleanly per FM-2 of `references/failure-modes.md`:
-
-```
-Nothing to review — diff against '<base_ref>' is empty.
-```
-
-Before stopping, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit).
+**Step A2:** If context-builder stopped or `status` is not `ok`, stop the round; on `status == "empty"` print the FM-2 message (`Nothing to review — diff against '<base_ref>' is empty.`) per `references/failure-modes.md`. Before stopping, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit).
 
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty AND `"architecture" not in prompt_modified_reviewers` → mark architecture `skipped` (reason: `no-architecture-docs`)

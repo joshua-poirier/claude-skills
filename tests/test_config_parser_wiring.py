@@ -25,6 +25,13 @@ CONSUMERS = (
 PARSE_CONFIG = REPO_ROOT / "adversarial-review" / "scripts" / "parse_config.py"
 
 
+def _invocation(path: Path) -> str:
+    script = (
+        "build_context" if path.parent.name == "context-builder" else "parse_config"
+    )
+    return rf"python3 .*{script}\.py"
+
+
 def _read(path: Path) -> str:
     assert path.is_file(), f"expected file missing: {path}"
     return path.read_text(encoding="utf-8")
@@ -34,8 +41,8 @@ def test_consumers_invoke_the_parser_as_a_runnable_command() -> None:
     """A named function alone is not actionable — the skill needs a command."""
     for path in CONSUMERS:
         text = _read(path)
-        assert re.search(r"python3 .*parse_config\.py", text), (
-            f"{path.name} must give a runnable parse_config.py invocation, not "
+        assert re.search(_invocation(path), text), (
+            f"{path.name} must give a runnable config-script invocation, not "
             "just name the function (issue #388)"
         )
 
@@ -113,7 +120,7 @@ def test_consumers_resolve_repo_root_before_calling_the_parser() -> None:
             "--show-toplevel || exit 1` — an empty repo_root makes "
             "parse_config.py silently emit all-defaults and exit 0 (issue #388)"
         )
-        invocation = re.search(r"python3 .*parse_config\.py", text)
+        invocation = re.search(_invocation(path), text)
         assert invocation and binding.start() < invocation.start(), (
             f"{path.name} must bind repo_root BEFORE the parse_config.py "
             "invocation that consumes it (issue #388)"

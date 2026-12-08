@@ -57,8 +57,8 @@ def test_security_prompt_carries_add_only_rule_verbatim():
 
 
 def test_context_builder_passes_configured_docs():
-    step = CB[CB.index("## Step 9j") : CB.index("## Step 9k")]
-    assert 'docs=<config["conventions"]["docs"]>' in step
+    script = (ROOT / "scripts/build_context.py").read_text(encoding="utf-8")
+    assert 'config["conventions"]["docs"]' in script
 
 
 def test_readme_documents_conventions_docs():
