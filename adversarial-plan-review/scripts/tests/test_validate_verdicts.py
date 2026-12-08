@@ -209,3 +209,177 @@ def test_cli_missing_verdicts_file_returns_2(
     argv[1] = str(tmp_path / "nope.json")
     assert main(argv) == 2
     assert capsys.readouterr().err.strip()
+
+
+def _ledger_cli(
+    tmp_path: Path,
+    verdicts: Any,
+    ledger: Any,
+    run: str | None = None,
+    summary: Path | None = None,
+) -> list[str]:
+    argv = _cli(tmp_path, json.dumps(verdicts))
+    lf = tmp_path / "ledger.json"
+    lf.write_text(json.dumps(ledger))
+    argv += ["--ledger", str(lf)]
+    if run is not None:
+        rf = tmp_path / "run.json"
+        rf.write_text(run)
+        argv += ["--run-json", str(rf)]
+    if summary is not None:
+        argv += ["--summary-out", str(summary)]
+    return argv
+
+
+def _out(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
+    return json.loads(capsys.readouterr().out)
+
+
+def test_cli_without_ledger_keys_unchanged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = _cli(tmp_path, json.dumps({"verdicts": [_v("accepted")]}))
+    assert main(argv) == 0
+    assert set(_out(capsys)) == {"unsupported_rejections", "verdict_detail"}
+
+
+def test_cli_ledger_missing_verdict_no_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "s.md"
+    ledger = [{"id": "A", "title": "ta"}, {"id": "B", "title": "tb"}]
+    verdicts = {"verdicts": [_v("accepted", issue_id="A")]}
+    argv = _ledger_cli(tmp_path, verdicts, ledger, "{}", summary)
+    assert main(argv) == 0
+    out = _out(capsys)
+    assert out["missing_verdicts"] == [{"id": "B", "title": "tb"}]
+    assert "summary" not in out
+    assert not summary.exists()
+
+
+def test_cli_ledger_counts_and_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    verdicts = [
+        _v("accepted", issue_id="APR-1-002", title="t2", implementer_notes="n2"),
+        _v("rejected", issue_id="APR-1-001", title="t1", justification="j1"),
+        _v("modified", issue_id="APR-1-004", title="t4", implementer_notes="n4"),
+        _v("deferred", issue_id="APR-1-003", title="t3", justification="j3"),
+    ]
+    ledger = [{"id": v["issue_id"], "title": v["title"]} for v in verdicts]
+    summary = tmp_path / "s.md"
+    run = json.dumps({"run_id": "R", "plan_path": "/p.md"})
+    argv = _ledger_cli(tmp_path, {"verdicts": verdicts}, ledger, run, summary)
+    assert main(argv) == 0
+    out = _out(capsys)
+    assert out["verdict_counts"] == {
+        "accepted": 1,
+        "modified": 1,
+        "rejected": 1,
+        "deferred": 1,
+    }
+    assert out["missing_verdicts"] == []
+    assert out["summary"] == str(summary)
+    assert summary.read_text(encoding="utf-8") == (
+        "## Plan Revision Summary\n"
+        "Run: R | Plan: /p.md\n"
+        "\n"
+        "Accepted: 1 | Modified: 1 | Pushed-back: 1 | Deferred: 1\n"
+        "\n"
+        "### Per-Finding Verdicts\n"
+        "\n"
+        "**APR-1-001** [rejected] t1\n"
+        "  j1\n"
+        "\n"
+        "**APR-1-002** [accepted] t2\n"
+        "  n2\n"
+        "\n"
+        "**APR-1-003** [deferred] t3\n"
+        "  j3\n"
+        "\n"
+        "**APR-1-004** [modified] t4\n"
+        "  n4\n"
+        "\n"
+        "---\n"
+        "Verdicts written to .adversarial-plan-review/verdicts-round-1.json\n"
+    )
+
+
+def test_cli_bad_ledger_or_run_json_returns_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    verdicts = {"verdicts": [_v("accepted", issue_id="A")]}
+    argv = _ledger_cli(tmp_path, verdicts, [])
+    argv[-1] = str(tmp_path / "nope.json")
+    assert main(argv) == 2
+    assert main(_ledger_cli(tmp_path, verdicts, [], "{not json")) == 2
+    assert main(_ledger_cli(tmp_path, verdicts, [], "[]")) == 2
+    assert capsys.readouterr().err.strip()
+
+
+def test_cli_run_json_requires_ledger(tmp_path: Path) -> None:
+    argv = _cli(tmp_path, json.dumps({"verdicts": []}), "--run-json", "x")
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2
+
+
+def test_cli_ledger_edge_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger = [{"id": "A", "title": "ta"}]
+    summary = tmp_path / "s.md"
+
+    def go(verdicts: Any, led: Any = ledger, out: Path | None = summary) -> int:
+        return main(_ledger_cli(tmp_path, verdicts, led, "{}", out))
+
+    extra = {"verdicts": [_v("accepted", issue_id="A"), _v("rejected", issue_id="Z")]}
+    assert go(extra) == 0
+    o = _out(capsys)
+    assert o["missing_verdicts"] == []
+    assert o["verdict_counts"]["rejected"] == 1
+    assert "**Z** [rejected]" in summary.read_text(encoding="utf-8")
+
+    dup = {"verdicts": [_v("accepted", issue_id="A"), _v("modified", issue_id="A")]}
+    assert go(dup) == 0
+    o = _out(capsys)
+    assert o["missing_verdicts"] == []
+    assert o["verdict_counts"]["accepted"] == 1
+    assert o["verdict_counts"]["modified"] == 1
+
+    summary.unlink()
+    assert go({"verdicts": [_v("weird", issue_id="A")]}) == 0
+    o = _out(capsys)
+    assert sum(o["verdict_counts"].values()) == 0
+    assert o["missing_verdicts"] == [{"id": "A", "title": "ta"}]
+    assert not summary.exists()
+
+    assert (
+        go({"verdicts": [_v("weird", issue_id="A"), _v("accepted", issue_id="A")]}) == 0
+    )
+    assert "**A** [weird] \n\n" in summary.read_text(encoding="utf-8")
+
+    assert go({"verdicts": [_v("accepted", issue_id="A")]}, [{"id": "A"}]) == 2
+    assert go([]) == 2
+    assert go({"x": 1}) == 2
+    capsys.readouterr()
+    for bad in ("s", {"issue_id": "A"}, {"issue_id": 1, "verdict": "accepted"}):
+        summary.unlink(missing_ok=True)
+        assert go({"verdicts": [bad]}) == 0
+        assert _out(capsys)["missing_verdicts"] == [{"id": "A", "title": "ta"}]
+        assert not summary.exists()
+
+    assert go({"verdicts": ["s", {"issue_id": "A"}, _v("accepted", issue_id="A")]}) == 0
+    assert _out(capsys)["verdict_counts"]["accepted"] == 1
+    assert "**A** [accepted]" in summary.read_text(encoding="utf-8")
+
+    assert go({"verdicts": [_v("accepted", issue_id="A")]}) == 0
+    assert "**A** [accepted]" in summary.read_text(encoding="utf-8")
+    capsys.readouterr()
+
+    assert go({"verdicts": []}) == 0
+    o = _out(capsys)
+    assert o["missing_verdicts"] == [{"id": "A", "title": "ta"}]
+    assert "summary" not in o
+
+    assert go({"verdicts": [_v("accepted", issue_id="A")]}, out=tmp_path) == 2
