@@ -158,7 +158,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         os.chdir(args.repo_root)
-        summary, _ = build(args.repo_root, args.run_dir)
+        repo_root = _git(["rev-parse", "--show-toplevel"]).strip()
+        os.chdir(repo_root)
+        summary, _ = build(repo_root, args.run_dir)
     except Exception as exc:
         print(json.dumps({"status": "error", "message": str(exc)}))
         return 1

@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,8 @@ class Env:
 
     def git(self, args: list[str]) -> str:
         self.git_calls.append(args)
+        if args[0] == "rev-parse":
+            return self.root + "\n"
         if "--name-only" in args:
             return self.names
         for flag in (
@@ -275,6 +279,24 @@ def test_main_prints_one_json_line(
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["status"] == "empty"
+
+
+def test_main_resolves_repo_toplevel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # nosec
+    (tmp_path / "sub").mkdir()
+    seen: list[tuple[str, str]] = []
+
+    def fake_build(root: str, run_dir: str) -> tuple[dict[str, Any], None]:
+        seen.append((root, os.getcwd()))
+        return {"status": "empty"}, None
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(build_context, "build", fake_build)
+    assert build_context.main(["--repo-root", "sub"]) == 0
+    top = str(tmp_path.resolve())
+    assert seen == [(top, top)]
 
 
 def test_help_exits_zero() -> None:
