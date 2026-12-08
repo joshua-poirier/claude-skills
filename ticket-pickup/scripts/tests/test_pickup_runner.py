@@ -545,3 +545,22 @@ def test_phase4_run_id_traversal_rejected(tmp_path: Path) -> None:
     )
     assert go(tmp_path, shell, launch)[1] == 1
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_archive_failure_not_rerun_on_resume(tmp_path: Path) -> None:
+    run_dir = make_run(
+        tmp_path,
+        {**P2, "phase3": "failure", "phase3archive": "started"},
+        runner={"steps": {"archive": "failure"}},
+    )
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert shell.ran("archive_plan.py") == 0
+    assert rec(run_dir)["phase_state"]["phase3archive"] == "failure"
+
+
+@pytest.mark.parametrize("run_id", ["../x", "a.b", ""])
+def test_invalid_run_id_halts(run_id: str) -> None:
+    with pytest.raises(pickup_runner.Halt) as exc:
+        pickup_runner.run_dir_for(run_id, ".context")
+    assert exc.value.reason == "invalid-run-id"

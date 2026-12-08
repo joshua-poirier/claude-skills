@@ -63,7 +63,7 @@ PROMPT = (
 
 _REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class Halt(Exception):
@@ -383,7 +383,7 @@ def _phase3(ctx: Ctx) -> None:
     _locked(d, run_state.update_phase, "phase3archive", "started")
     with ThreadPoolExecutor(max_workers=1) as pool:
         archive = None
-        if steps.get("archive") != "success":
+        if steps.get("archive") not in ("success", "failure"):
             update_runner(d, steps={"archive": "started"})
             argv = [
                 "python3",
