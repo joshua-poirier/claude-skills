@@ -199,6 +199,7 @@ def test_recreate_name_failure_halts():
     result = run(shell)
     assert result["reason"] == "recreate-failed"
     assert result["message"] == recreate_message("576-foo")
+    assert "boom" in result["detail"]
 
 
 def test_title_without_ascii_alnum_yields_node():
@@ -246,6 +247,7 @@ def test_checkout_failed_halts():
     result = run(shell, "575-prev")
     assert result["reason"] == "checkout-failed"
     assert result["message"] == msg.format(b="575-prev")
+    assert "boom" in result["detail"]
     assert not any(c[0] == "gh" for c in shell.calls)
 
     shell = FakeShell({("git", "fetch", "origin", "main"): fail()})
@@ -293,6 +295,7 @@ def test_linked_branch_checkout_failed_halts():
     result = run(shell)
     assert result["reason"] == "linked-branch-checkout-failed"
     assert result["message"] == LINKED_MSG.format(p="576-good")
+    assert "boom" in result["detail"]
 
 
 def test_dash_leading_linked_candidate_not_checked_out():
@@ -310,6 +313,7 @@ def test_develop_failed_halts():
         "Halt: could not create/checkout a branch for node #576 off main "
         "(`gh issue develop` failed)."
     )
+    assert "boom" in result["detail"]
 
 
 def test_main_prints_one_json_line_and_exit_code(monkeypatch, capsys):

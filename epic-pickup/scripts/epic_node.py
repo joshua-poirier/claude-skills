@@ -54,6 +54,7 @@ def _recreate(
     ticket: int, repo: str, base: str, branch: str, run_shell: _Shell
 ) -> dict[str, Any]:
     name = f"{ticket}-?"
+    detail = None
     try:
         title = run_shell(
             ["gh", "issue", "view", str(ticket), "--repo", repo]
@@ -68,8 +69,8 @@ def _recreate(
             ALLOWLIST.fullmatch(name) is not None
             and run_shell(["git", "branch", "--show-current"]).strip() == name
         )
-    except RuntimeError:
-        ok = False
+    except RuntimeError as exc:
+        ok, detail = False, str(exc)
     if ok:
         return {"name": name}
     return _halt(
@@ -81,6 +82,7 @@ def _recreate(
         f'"{ticket}" --repo "{repo}" --name "{ticket}-<ascii-slug>" '
         f'--base "{base}" --checkout. Do not rename {branch} — renaming a PR\'s '
         f"head branch closes the PR.",
+        detail,
     )
 
 
@@ -103,11 +105,12 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
             run_shell(["git", "checkout", "--detach", "origin/main"])
         else:
             run_shell(["git", "checkout", base])
-    except RuntimeError:
+    except RuntimeError as exc:
         return _halt(
             "checkout-failed",
             f"Halt: could not check out base branch {base} for node #{ticket} "
             "(git checkout/fetch failed).",
+            str(exc),
         )
 
     try:
@@ -126,7 +129,7 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
             if picked.startswith("-"):
                 raise RuntimeError("option-like branch name")
             run_shell(["git", "checkout", picked])
-        except RuntimeError:
+        except RuntimeError as exc:
             return _halt(
                 "linked-branch-checkout-failed",
                 f"Halt: branch {picked} is already linked to #{ticket} from a "
@@ -134,6 +137,7 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
                 f'{base}; if not, unlink it (gh issue develop "{ticket}" '
                 f'--repo "{repo}" --remove-branch "{picked}") or delete it, '
                 f"then retry.",
+                str(exc),
             )
     else:
         try:
@@ -141,11 +145,12 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
                 ["gh", "issue", "develop", str(ticket), "--repo", repo]
                 + ["--base", base, "--checkout"]
             )
-        except RuntimeError:
+        except RuntimeError as exc:
             return _halt(
                 "develop-failed",
                 f"Halt: could not create/checkout a branch for node #{ticket} "
                 f"off {base} (`gh issue develop` failed).",
+                str(exc),
             )
 
     branch = run_shell(["git", "branch", "--show-current"]).strip()
