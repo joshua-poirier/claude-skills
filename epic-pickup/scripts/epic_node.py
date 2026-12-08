@@ -1,0 +1,212 @@
+"""Per-node branch setup for /epic-pickup: verifies a clean tree, checks out
+the base, and gets the node onto an allowlisted `<N>-<slug>` branch."""
+
+import argparse
+import json
+import os
+import re
+import subprocess  # nosec B404
+import sys
+from collections.abc import Callable
+from typing import Any
+
+_ALLOWLIST_TEXT = "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
+ALLOWLIST = re.compile(_ALLOWLIST_TEXT)
+_SHELL_TIMEOUT_SECONDS = 60
+_Shell = Callable[[list[str]], str]
+
+
+def _default_run_shell(cmd: list[str]) -> str:
+    try:
+        result = subprocess.run(  # nosec B603 B607
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=_SHELL_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Command {cmd} timed out after {_SHELL_TIMEOUT_SECONDS}s"
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(f"Command {cmd} could not be run: {exc}") from exc
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def slugify(title: str) -> str:
+    lowered = re.sub(r"[A-Z]", lambda m: m.group().lower(), title)
+    slug = re.sub(r"[^a-z0-9]+", "-", lowered).strip("-")
+    return slug[:50].rstrip("-")
+
+
+def _halt(
+    reason: str, message: str, detail: str | list[str] | None = None
+) -> dict[str, Any]:
+    return {"status": "halt", "reason": reason, "message": message, "detail": detail}
+
+
+def _recreate(
+    ticket: int, repo: str, base: str, branch: str, run_shell: _Shell
+) -> dict[str, Any]:
+    name = f"{ticket}-?"
+    detail = None
+    try:
+        title = run_shell(
+            ["gh", "issue", "view", str(ticket), "--repo", repo]
+            + ["--json", "title", "-q", ".title"]
+        ).strip()
+        name = f"{ticket}-{slugify(title) or 'node'}"
+        run_shell(
+            ["gh", "issue", "develop", str(ticket), "--repo", repo]
+            + ["--name", name, "--base", base, "--checkout"]
+        )
+        ok = (
+            ALLOWLIST.fullmatch(name) is not None
+            and run_shell(["git", "branch", "--show-current"]).strip() == name
+        )
+    except RuntimeError as exc:
+        ok, detail = False, str(exc)
+    if ok:
+        return {"name": name}
+    return _halt(
+        "recreate-failed",
+        f"Halt: could not recreate branch {branch} for node #{ticket} as {name} "
+        f"(gh issue view/develop failed, or {name} already exists or is invalid). "
+        f"The working tree may still be on {branch}; {branch} stays linked/on the "
+        f"remote (not deleted). Recover manually: gh issue develop "
+        f'"{ticket}" --repo "{repo}" --name "{ticket}-<ascii-slug>" '
+        f'--base "{base}" --checkout. Do not rename {branch} — renaming a PR\'s '
+        f"head branch closes the PR.",
+        detail,
+    )
+
+
+def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, Any]:
+    porcelain = run_shell(["git", "status", "--porcelain"])
+    if porcelain.strip():
+        paths = [line[3:] for line in porcelain.splitlines() if line.strip()]
+        return _halt(
+            "dirty-tree",
+            f"Halt: working tree is not clean (dirty paths: {', '.join(paths)}).",
+            paths,
+        )
+
+    base_ref = "origin/main" if base == "main" else base
+    try:
+        if base != "main" and not ALLOWLIST.fullmatch(base):
+            raise RuntimeError("base fails the ref-name allowlist")
+        if base == "main":
+            run_shell(["git", "fetch", "origin", "main"])
+            run_shell(["git", "checkout", "--detach", "origin/main"])
+        else:
+            run_shell(["git", "checkout", base])
+    except RuntimeError as exc:
+        return _halt(
+            "checkout-failed",
+            f"Halt: could not check out base branch {base} for node #{ticket} "
+            "(git checkout/fetch failed).",
+            str(exc),
+        )
+
+    try:
+        listing = run_shell(
+            ["gh", "issue", "develop", str(ticket), "--repo", repo, "--list"]
+        )
+    except RuntimeError:
+        listing = ""
+    candidates = [line.split("\t")[0] for line in listing.splitlines() if line.strip()]
+    picked = next((c for c in candidates if ALLOWLIST.fullmatch(c)), None)
+    if picked is None and candidates:
+        picked = candidates[0]
+
+    if picked is not None:
+        try:
+            if picked.startswith("-"):
+                raise RuntimeError("option-like branch name")
+            run_shell(["git", "checkout", picked])
+        except RuntimeError as exc:
+            return _halt(
+                "linked-branch-checkout-failed",
+                f"Halt: branch {picked} is already linked to #{ticket} from a "
+                f"prior attempt but could not be checked out. Verify it targets "
+                f'{base}; if not, unlink it (gh issue develop "{ticket}" '
+                f'--repo "{repo}" --remove-branch "{picked}") or delete it, '
+                f"then retry.",
+                str(exc),
+            )
+    else:
+        try:
+            run_shell(
+                ["gh", "issue", "develop", str(ticket), "--repo", repo]
+                + ["--base", base, "--checkout"]
+            )
+        except RuntimeError as exc:
+            return _halt(
+                "develop-failed",
+                f"Halt: could not create/checkout a branch for node #{ticket} "
+                f"off {base} (`gh issue develop` failed).",
+                str(exc),
+            )
+
+    branch = run_shell(["git", "branch", "--show-current"]).strip()
+    if not branch.startswith(f"{ticket}-"):
+        return _halt(
+            "unexpected-branch-name",
+            f"Halt: checked-out branch {branch} does not match the expected "
+            f"{ticket}-<title-slug> convention for node #{ticket}.",
+        )
+
+    recreated_from = None
+    if not ALLOWLIST.fullmatch(branch):
+        try:
+            ahead = run_shell(
+                ["git", "rev-list", "--count", f"{base_ref}..{branch}"]
+            ).strip()
+        except RuntimeError:
+            ahead = ""
+        if ahead != "0":
+            return _halt(
+                "bad-name-has-commits",
+                f"Halt: branch {branch} for node #{ticket} fails the ref-name "
+                f"allowlist {_ALLOWLIST_TEXT} but already has commits, so it was "
+                f"not recreated. Do not rename it — renaming a PR's head branch "
+                f"closes the PR. Recreate the branch under an ASCII name and "
+                f"open a replacement PR.",
+            )
+        recreated = _recreate(ticket, repo, base, branch, run_shell)
+        if recreated.get("status") == "halt":
+            return recreated
+        recreated_from, branch = branch, recreated["name"]
+
+    return {
+        "status": "ready",
+        "branch": branch,
+        "ticket_base": base_ref,
+        "recreated_from": recreated_from,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="epic_node")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--ticket", required=True, type=int)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--base", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        result = prepare(args.ticket, args.repo, args.base, _default_run_shell)
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop
+        result = _halt("internal-error", f"{type(exc).__name__}: {exc}")
+    print(json.dumps(result))
+    return 0 if result["status"] == "ready" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
