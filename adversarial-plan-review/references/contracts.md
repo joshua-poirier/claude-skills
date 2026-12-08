@@ -149,8 +149,6 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 { plan: { path, round: 1 }, round: 1 }
 ```
 
-**Note:** No `plan.round` field (unlike `feasibility`/`completeness`) — see `output-schema.md` for the exact per-reviewer payload shape differences the controller constructs.
-
 ---
 
 ## reviewer-scope
