@@ -1,4 +1,6 @@
+import io
 import json
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
 
@@ -130,8 +132,6 @@ def _setup(
 
 
 def _meta(tmp_path: Path, *extra: str) -> tuple[int, dict[str, Any]]:
-    import io
-    from contextlib import redirect_stdout
 
     buf = io.StringIO()
     with redirect_stdout(buf):
@@ -265,8 +265,6 @@ def test_meta_errors(tmp_path: Path) -> None:
     (tmp_path / "inputs" / "round-1").mkdir(parents=True)
     (tmp_path / "inputs" / "round-1" / "generalist.json").write_text("{bad")
     assert _meta(tmp_path)[0] == 1
-    import io
-    from contextlib import redirect_stdout
 
     with redirect_stdout(io.StringIO()):
         assert (
