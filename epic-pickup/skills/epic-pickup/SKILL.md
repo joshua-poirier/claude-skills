@@ -165,6 +165,8 @@ python3 <base_dir>/../../scripts/epic_node.py capability --skill-glob '<base_dir
 - `not-found`: `Halt: no ticket-pickup SKILL.md found via <base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md — check the marketplace cache layout matches this glob.`
 - `no-base-flag`: `Halt: installed ticket-pickup does not declare a --base <ref> flag (version skew, see issue #462). Update the ticket-pickup plugin, then retry.`
 
+On either halt, run `unlock` before stopping.
+
 Then repeat the steps below. `<M>` is the number of nodes already complete. `<total>` is the length of `order`. `<remaining tickets>` is every ticket in `order` from `<N>` on.
 
 1. Run `python3 <base_dir>/../../scripts/epic_state.py --context-dir .context/epic-pickup --epic <epic> next-node`. If it prints `{"next_node": null}`, go to Step 6. Otherwise `<N>` is the current node.

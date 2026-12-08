@@ -30,7 +30,7 @@ def test_capability_probe_runs_before_the_node_loop() -> None:
     assert STEP5 < probe_idx < loop_idx
 
 
-def test_probe_globs_every_cached_version() -> None:
+def test_skill_names_the_cached_version_glob() -> None:
     """Version ordering is covered by the capability tests in test_epic_node.py."""
     assert "ticket-pickup/*/skills/ticket-pickup/SKILL.md" in SKILL_MD
 
