@@ -1,6 +1,6 @@
 # context-builder limitations
 
-Limitations and known limitations of the enrichment and verification steps that `adversarial-review/scripts/build_context.py` now runs for the `context-builder` skill. Moved verbatim from the former step-by-step `context-builder/SKILL.md`; step numbers refer to that former procedure.
+Limitations and known limitations of the enrichment and verification steps of the former `context-builder` procedure, most of which `adversarial-review/scripts/build_context.py` now runs (it does not run Step 6a). Moved verbatim from the former step-by-step `context-builder/SKILL.md`; step numbers refer to that former procedure.
 
 ## Step 6a — Verify architecture-doc capture (repair or flag)
 

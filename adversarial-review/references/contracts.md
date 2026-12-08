@@ -248,22 +248,17 @@ This page summarises the responsibility, constraints, and interface of every age
 ### Must do
 - Run `adversarial-review/scripts/build_context.py`, which captures and verifies the diff, enforces the size limits and hard gates, resolves architecture docs, the scope map and security path globs, detects IaC and prompt changes, and runs the optional enrichments.
 - Print the script's `log` lines and return its summary line to the controller.
-- On `status` `"empty"` or `"abort"`, print `message` verbatim and stop without dispatching any reviewer; on a non-zero exit or unparseable output, stop with `Error: build_context failed: <stderr>`.
+- On `status` `"empty"` or `"abort"`, print `message` verbatim and stop without dispatching any reviewer; on a non-zero exit or unparsable output, stop with `Error: build_context failed: <stderr>`.
 
 ### Output
-The summary line is one JSON object: `status` (`"ok"`, `"empty"`, `"abort"`, or `"error"` when the script raised and exits 1), `message` (non-ok statuses), `context_path` (`ok` only; `.adversarial-review/context-round-<N>.json`, relative to the repo root), `round`, `files`, `diff_lines`, `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`, `architecture_scope_map`, `architecture_docs_count`, `enrichments` and `log`. The controller Reads the other fields from `context_path`, which can contain `diff_payload` (nested `acceptance_criteria`, `shared_symbols`, `dependency_gaps`, `lifecycle_protection_removals`, `ruff_format_failures`, `stale_base_overlaps`, `target_conflicts`, `reference_files`, `removed_symbol_callers`), `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`, `architecture_docs`, `architecture_scope_map`, `changelog_inconsistencies`, `referenced_skill_docs`, `pr_context`, `ci_status` and `repo_conventions`.
+The summary line is one JSON object: `status` (`"ok"`, `"empty"`, `"abort"`, or `"error"` when the script raised and exits 1), `message` (non-ok statuses), `failure_mode` (`"abort"` only), `context_path` (`ok` only; `.adversarial-review/context-round-<N>.json`, relative to the repo root), `round`, `files`, `diff_lines`, `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`, `architecture_scope_map`, `architecture_docs_count`, `enrichments` and `log`. The controller Reads the other fields from `context_path`, which can contain `diff_payload` (nested `acceptance_criteria`, `shared_symbols`, `dependency_gaps`, `lifecycle_protection_removals`, `ruff_format_failures`, `stale_base_overlaps`, `target_conflicts`, `reference_files`, `removed_symbol_callers`), `security_path_globs`, `iac_detected`, `iac_prompt_modified`, `iac_ci_detected`, `prompt_modified_reviewers`, `prompt_defense_missing`, `architecture_docs`, `architecture_scope_map`, `changelog_inconsistencies`, `referenced_skill_docs`, `pr_context`, `ci_status` and `repo_conventions`.
 
 ### Must NOT do
 - Compute `snippet_fingerprint` or `canonical_key`.
 - Load the issue ledger.
 
 ### Input (at a glance)
-```
-{
-  base_ref,
-  limits: { max_changed_files, max_diff_lines }
-}
-```
+None. `build_context.py` reads `base_ref` from `run.json` and `limits` from the resolved config.
 
 **Note:** `build_context.py` also obtains `architecture.docs`, `architecture.path_globs`, and `security_path_globs` through `adversarial-review/scripts/parse_config.py` (which resolves `.adversarial-review.yaml` deterministically, falling back to built-in defaults per-key; context-builder never reads or interprets the YAML itself), then discovers and loads the files itself — they are not passed in as inputs.
 
@@ -324,7 +319,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 #### architecture_docs[].content_integrity (optional, per-entry)
 
 - **Type**: string — one of `"repaired"` | `"suspect"` — or omitted.
-- **Source**: `verify_architecture_docs` (`build_context.py`, former context-builder Step 6a).
+- **Source**: `verify_architecture_docs.py` (former context-builder Step 6a). `build_context.py` does not call it and reads architecture docs straight from disk, so the field is not currently produced.
   - Omitted: doc verified clean (content matched working-tree file after normalisation).
   - `"repaired"`: content diverged from disk and was overwritten with the authoritative on-disk text. Content is trustworthy; the field is a durable audit signal only.
   - `"suspect"`: doc could not be re-read to verify/repair (absent, unreadable, or path-traversal). Content is unreliable.

@@ -18,7 +18,7 @@ python3 "<base_dir>/../../scripts/build_context.py" --repo-root "$repo_root"
 
 The script prints one JSON summary line on stdout. Parse it and branch on `status`:
 
-- Non-zero exit or unparseable output: stop and report `Error: build_context failed: <stderr>`. When stderr is empty, use the `message` from the stdout JSON (the script prints `{"status": "error", "message": ...}` there). Do NOT fall back to hand-assembling the diff or hand-reading the YAML; stop before dispatching any reviewer.
+- Non-zero exit or unparsable output: stop and report `Error: build_context failed: <stderr>`. When stderr is empty, use the `message` from the stdout JSON (the script prints `{"status": "error", "message": ...}` there). Do NOT fall back to hand-assembling the diff or hand-reading the YAML; stop before dispatching any reviewer.
 - `status == "empty"` or `"abort"`: print `message` verbatim and stop before dispatching any reviewer.
 - `status == "ok"` with a `context_path`: print each `log` line, then return the summary line to the controller. The payload is at `context_path`.
 - Any other status, or `"ok"` without `context_path`: treat as the failure case above.
