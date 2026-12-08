@@ -95,9 +95,14 @@ def test_report_omits_empty_tiers_and_builds_rerun(tmp_path):
     go(tmp_path, items, out="all")
     last = (tmp_path / "all" / "findings-report.md").read_text().splitlines()[-1]
     assert last == "Re-run: /adversarial-plan-review p.md"
+    go(tmp_path, [issue("C", "low", reviewer="scope")], reviewers=["risk"], out="none")
+    last = (tmp_path / "none" / "findings-report.md").read_text().splitlines()[-1]
+    assert last == "Re-run: /adversarial-plan-review p.md"
 
 
 def test_empty_curated(tmp_path, capsys):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "findings-report.md").write_text("stale")
     assert go(tmp_path, []) == 0
     res = json.loads(capsys.readouterr().out)
     assert load(tmp_path, "ledger.json") == load(tmp_path, "findings.json") == []

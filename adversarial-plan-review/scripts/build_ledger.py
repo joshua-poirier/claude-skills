@@ -131,7 +131,9 @@ def main(argv: list[str] | None = None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         _dump(out / "ledger.json", ledger)
         _dump(out / "findings.json", findings)
-        if report is not None:
+        if report is None:
+            (out / "findings-report.md").unlink(missing_ok=True)
+        else:
             (out / "findings-report.md").write_text(report, encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f"build_ledger: {exc}", file=sys.stderr)
