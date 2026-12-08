@@ -83,13 +83,80 @@ def validate_verdicts(
     return {"unsupported_rejections": unsupported, "verdict_detail": detail}
 
 
+_BUCKETS = ("accepted", "modified", "rejected", "deferred")
+
+
+def _check_shapes(verdicts: list[Any], ledger: list[Any]) -> None:
+    for rec in ledger:
+        if not (
+            isinstance(rec, dict)
+            and isinstance(rec.get("id"), str)  # pyright: ignore[reportUnknownMemberType]
+            and isinstance(rec.get("title"), str)  # pyright: ignore[reportUnknownMemberType]
+        ):
+            raise ValueError("ledger records need string id and title")
+    for v in verdicts:
+        if not (
+            isinstance(v, dict)
+            and isinstance(v.get("issue_id"), str)  # pyright: ignore[reportUnknownMemberType]
+            and isinstance(v.get("verdict"), str)  # pyright: ignore[reportUnknownMemberType]
+        ):
+            raise ValueError("verdicts need string issue_id and verdict")
+
+
+def check_ledger(
+    verdicts: list[dict[str, Any]], ledger: list[dict[str, Any]]
+) -> dict[str, Any]:
+    _check_shapes(verdicts, ledger)
+    seen = {v["issue_id"] for v in verdicts}
+    return {
+        "missing_verdicts": [
+            {"id": r["id"], "title": r["title"]} for r in ledger if r["id"] not in seen
+        ],
+        "verdict_counts": {
+            b: sum(v["verdict"] == b for v in verdicts) for b in _BUCKETS
+        },
+    }
+
+
+def render_summary(verdicts: list[dict[str, Any]], run: dict[str, Any]) -> str:
+    n = {b: sum(v["verdict"] == b for v in verdicts) for b in _BUCKETS}
+    lines = [
+        "## Plan Revision Summary",
+        f"Run: {run.get('run_id', '')} | Plan: {run.get('plan_path', '')}",
+        "",
+        f"Accepted: {n['accepted']} | Modified: {n['modified']} | "
+        f"Pushed-back: {n['rejected']} | Deferred: {n['deferred']}",
+        "",
+        "### Per-Finding Verdicts",
+        "",
+    ]
+    for v in sorted(verdicts, key=lambda v: v["issue_id"]):
+        kind = v["verdict"]
+        lines.append(f"**{v['issue_id']}** [{kind}] {v.get('title', '')}")
+        if kind in ("accepted", "modified"):
+            lines.append(f"  {v.get('implementer_notes') or ''}")
+        elif kind in ("rejected", "deferred"):
+            lines.append(f"  {v.get('justification') or ''}")
+        lines.append("")
+    lines += [
+        "---",
+        "Verdicts written to .adversarial-plan-review/verdicts-round-1.json",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--verdicts", required=True)
     ap.add_argument("--plan", required=True)
     ap.add_argument("--ticket-body")
     ap.add_argument("--repo-root", default=".")
+    ap.add_argument("--ledger")
+    ap.add_argument("--run-json")
+    ap.add_argument("--summary-out")
     args = ap.parse_args(argv)
+    if (args.run_json or args.summary_out) and not args.ledger:
+        ap.error("--run-json and --summary-out require --ledger")
     try:
         data: Any = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
         plan = Path(args.plan).read_text(encoding="utf-8")
@@ -102,6 +169,22 @@ def main(argv: list[str] | None = None) -> int:
         result = validate_verdicts(
             data.get("verdicts"), plan, ticket, Path(args.repo_root)
         )
+        if args.ledger:
+            ledger: Any = json.loads(Path(args.ledger).read_text(encoding="utf-8"))
+            run: Any = (
+                json.loads(Path(args.run_json).read_text(encoding="utf-8"))
+                if args.run_json
+                else {}
+            )
+            if not isinstance(ledger, list) or not isinstance(run, dict):
+                raise ValueError("ledger must be a list and run.json an object")
+            result.update(check_ledger(data["verdicts"], ledger))  # pyright: ignore[reportUnknownArgumentType]
+            if args.summary_out and not result["missing_verdicts"]:
+                Path(args.summary_out).write_text(
+                    render_summary(data["verdicts"], run),  # pyright: ignore[reportUnknownArgumentType]
+                    encoding="utf-8",
+                )
+                result["summary"] = args.summary_out
     # JSONDecodeError and UnicodeDecodeError are ValueErrors
     except (OSError, ValueError, AttributeError) as exc:
         print(f"validate_verdicts: {exc}", file=sys.stderr)
