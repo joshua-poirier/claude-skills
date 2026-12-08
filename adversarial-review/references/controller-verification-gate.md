@@ -78,7 +78,8 @@
             #    issue via the standard canonical_key. sources[] records
             #    reviewer="verification-gate". Any non-zero exit (including FM-8)
             #    is a warning: log it and skip the gate's ledger integration,
-            #    same as D6.
+            #    same as D6; the consecutive-block guard below still bounds the forced
+#    rounds. On success, load .adversarial-review/ledger.json as `ledger`.
             # 3. Recompute reviewer convergence: the new open high issue(s) make the
             #    run non-converged.
             Set converged = false   # the new open high issue(s) un-converge the run

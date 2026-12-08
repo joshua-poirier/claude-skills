@@ -326,7 +326,7 @@ python3 "<skill_base_dir>/../../scripts/ledger.py" reconcile --run-dir .adversar
 
 The script's one-line JSON is read from **stdout** (`failure_mode`, `error`). Exit 1 with `failure_mode: "FM-8"` → abort the round with the "Meta-critic error (round <N>): output could not be parsed. Raw output follows." message above and leave `round_tasks['metacritic']` `in_progress`. Any other non-zero exit → abort with `Error: ledger reconcile failed (round <N>): <error>`.
 
-On success a reviewer is `converged` when its count in `open_blocking_by_reviewer` is 0 or absent. The algorithm is in `references/iteration-policy.md` §Ledger Reconciliation and §Convergence.
+On success, load `.adversarial-review/ledger.json` as `ledger`; a reviewer is `converged` when its count in `open_blocking_by_reviewer` is 0 or absent. The algorithm is in `references/iteration-policy.md` §Ledger Reconciliation and §Convergence.
 
 ---
 

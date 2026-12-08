@@ -70,4 +70,9 @@ def test_add_only_sites_and_outputs():
     terminal = _read(REFS / "controller-terminal.md")
     dry = terminal[terminal.index("## Dry-run exit") :].split("\n## ", 2)[0]
     assert "ledger.json" in dry
-    assert "warn" in gate.lower() and "skip" in gate.lower()
+    assert "skip the gate's ledger integration" in gate
+    for text in (_read(SKILL), phase_d, gate):
+        after = text[text.index(RECONCILE) :]
+        assert "load `.adversarial-review/ledger.json` as `ledger`" in after or (
+            "load .adversarial-review/ledger.json as `ledger`" in after
+        )
