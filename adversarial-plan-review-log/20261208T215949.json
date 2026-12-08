@@ -32,7 +32,15 @@
       "rejected": 1,
       "deferred": 0
     },
-    "verdict_detail": [],
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261208T215949-006",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "Not silent: the plan already lists unknown verdicts in the summary with their raw bracketed value, so a human sees them. A new unknown_verdicts key and SKILL.md warning add interface surface beyond the ticket's specified keys for a case plan-reviser's schema should not produce.",
+        "evidence_ok": true
+      }
+    ],
     "unsupported_rejections": 0,
     "gate": {
       "estimated_loc_total": 200,

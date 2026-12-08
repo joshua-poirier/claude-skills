@@ -103,23 +103,26 @@ def _check_shapes(verdicts: list[Any], ledger: list[Any]) -> None:
             raise ValueError("verdicts need string issue_id and verdict")
 
 
+def _counts(verdicts: list[dict[str, Any]]) -> dict[str, int]:
+    return {b: sum(v["verdict"] == b for v in verdicts) for b in _BUCKETS}
+
+
 def check_ledger(
     verdicts: list[dict[str, Any]], ledger: list[dict[str, Any]]
 ) -> dict[str, Any]:
     _check_shapes(verdicts, ledger)
-    seen = {v["issue_id"] for v in verdicts}
+    # an issue whose only verdicts are unknown values has no usable verdict
+    seen = {v["issue_id"] for v in verdicts if v["verdict"] in _BUCKETS}
     return {
         "missing_verdicts": [
             {"id": r["id"], "title": r["title"]} for r in ledger if r["id"] not in seen
         ],
-        "verdict_counts": {
-            b: sum(v["verdict"] == b for v in verdicts) for b in _BUCKETS
-        },
+        "verdict_counts": _counts(verdicts),
     }
 
 
 def render_summary(verdicts: list[dict[str, Any]], run: dict[str, Any]) -> str:
-    n = {b: sum(v["verdict"] == b for v in verdicts) for b in _BUCKETS}
+    n = _counts(verdicts)
     lines = [
         "## Plan Revision Summary",
         f"Run: {run.get('run_id', '')} | Plan: {run.get('plan_path', '')}",

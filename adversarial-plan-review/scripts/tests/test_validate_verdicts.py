@@ -347,11 +347,17 @@ def test_cli_ledger_edge_cases(
     assert o["verdict_counts"]["accepted"] == 1
     assert o["verdict_counts"]["modified"] == 1
 
+    summary.unlink()
     assert go({"verdicts": [_v("weird", issue_id="A")]}) == 0
     o = _out(capsys)
     assert sum(o["verdict_counts"].values()) == 0
-    text = summary.read_text(encoding="utf-8")
-    assert "**A** [weird] \n\n---" in text
+    assert o["missing_verdicts"] == [{"id": "A", "title": "ta"}]
+    assert not summary.exists()
+
+    assert (
+        go({"verdicts": [_v("weird", issue_id="A"), _v("accepted", issue_id="A")]}) == 0
+    )
+    assert "**A** [weird] \n\n" in summary.read_text(encoding="utf-8")
 
     assert go({"verdicts": [_v("accepted", issue_id="A")]}, [{"id": "A"}]) == 2
     assert go([]) == 2
