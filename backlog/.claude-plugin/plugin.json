@@ -1,7 +1,7 @@
 {
   "name": "backlog",
   "description": "Backlog hygiene skills — /backlog-labels syncs bug/enhancement/independent/priority labels across open tickets; /backlog-groom reports (and with --close, closes) tickets that are obsolete or duplicate; /backlog-pickup works the ready backlog through /ticket-pickup, N tickets at a time in Conductor workspaces",
-  "version": "1.92.1",
+  "version": "1.93.0",
   "author": {
     "name": "Lubricate-AI"
   },
