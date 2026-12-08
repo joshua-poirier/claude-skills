@@ -22,8 +22,8 @@ GENERALIST = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-generalist.
 CONTEXT_BUILDER_SKILL = (
     REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
 )
-CONTROLLER_SKILL = (
-    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+BUILD_REVIEWER_INPUTS = (
+    REPO_ROOT / "adversarial-review" / "scripts" / "build_reviewer_inputs.py"
 )
 
 
@@ -47,8 +47,8 @@ def test_context_builder_skill_documents_referenced_skill_docs() -> None:
 
 
 def test_controller_skill_documents_referenced_skill_docs() -> None:
-    assert "referenced_skill_docs" in _read(CONTROLLER_SKILL), (
-        "review-loop-controller/SKILL.md must document forwarding "
+    assert "referenced_skill_docs" in _read(BUILD_REVIEWER_INPUTS), (
+        "build_reviewer_inputs.py must forward "
         "referenced_skill_docs to the generalist reviewer (issue #157)"
     )
 

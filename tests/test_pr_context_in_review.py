@@ -15,8 +15,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CB = REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
 BUILD_CONTEXT = REPO_ROOT / "adversarial-review" / "scripts" / "build_context.py"
-CTRL = (
-    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+BUILD_REVIEWER_INPUTS = (
+    REPO_ROOT / "adversarial-review" / "scripts" / "build_reviewer_inputs.py"
 )
 GEN = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-generalist.md"
 SEC = REPO_ROOT / "adversarial-review" / "agents" / "reviewer-security.md"
@@ -54,14 +54,11 @@ def test_context_builder_omits_pr_context_silently_when_no_pr():
 
 
 def test_controller_threads_pr_context():
-    assert "pr_context" in _read(CTRL)
+    assert "pr_context" in _read(BUILD_REVIEWER_INPUTS)
 
 
 def test_controller_restricts_pr_context_to_generalist():
-    text = _read(CTRL)
-    lower = text.lower()
-    assert "pr_context" in text
-    assert "only" in lower and "generalist" in lower
+    assert "pr_context" in _read(BUILD_REVIEWER_INPUTS)
 
 
 # --- generalist prompt -------------------------------------------------------

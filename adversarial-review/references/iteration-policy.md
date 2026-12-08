@@ -123,7 +123,7 @@ detect prose that no longer matches the changed code.
 **Gating:** Controlled by `review.post_implementation_review` (default `true`;
 CLI `--post-implementation-review` / `--no-post-implementation-review`). When
 `false`, the C4 *review* is skipped, but C4's micro-diff persistence and
-untracked-file staging still run (Phase D, Phase A1b, and the new-code gate
+untracked-file staging still run (Phase D, the `build_reviewer_inputs.py` micro-diff load, and the new-code gate
 depend on them).
 
 **Relationship to Phase D:** Independent. Phase D (re-engagement of the full
@@ -158,7 +158,7 @@ Phase D reviews the implementer's micro-diff with *narrow* context (the micro-di
 - `N < max_rounds` (the gate never pushes past the round cap).
 - Applies in apply mode only; in dry-run mode `implementer_added_lines_this_round` is set to `0` and the gate never fires.
 
-**Effect:** The next round runs normally. Its Phase A1b loads round N's persisted micro-diff (`implementer-micro-diff-round-N.json`) and passes it to the generalist/security/architecture reviewers as `implementer_changes_this_round`, so the new code is reviewed in full-PR context. No new review path is added — the gate only ensures the round happens.
+**Effect:** The next round runs normally. Its `build_reviewer_inputs.py reviewers` call loads round N's persisted micro-diff (`implementer-micro-diff-round-N.json`) and passes it to the generalist/security/architecture reviewers as `implementer_changes_this_round`, so the new code is reviewed in full-PR context. No new review path is added — the gate only ensures the round happens.
 
 **Relationship to Phase D:** Complementary, never overlapping. If Phase D finds an open issue ≥ `min_severity`, the run is not converged and continues to N+1 on its own; the gate is never reached. The gate fires only when Phase D came up empty.
 

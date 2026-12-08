@@ -78,7 +78,7 @@ def test_limitations_moved():
 def test_controller_and_docs_wiring():
     ctrl = CONTROLLER.read_text()
     assert "payload is at `context_path`" in ctrl
-    assert "Read that field from `context_path`" in ctrl
+    assert "Read individual fields from `context_path`" in ctrl
     assert 'status == "empty"' in ctrl
     assert "Nothing to review" in ctrl
     assert "`files == 0`" in ctrl

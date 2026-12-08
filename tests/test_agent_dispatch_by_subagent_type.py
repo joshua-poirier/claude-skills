@@ -68,5 +68,7 @@ def test_dispatch_rules_are_stated() -> None:
 def test_repair_turn_follows_json_input_only() -> None:
     for path in (CONTROLLER, FAILURE_MODES):
         text = _read(path)
-        assert re.search(r"append(ed)? after the JSON input", text)
+        assert re.search(
+            r"append(s|ed)?( its prompt)? after the file-pointer prompt", text
+        )
         assert "normal prompt" not in text
