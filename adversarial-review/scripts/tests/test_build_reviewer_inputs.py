@@ -6,7 +6,7 @@ from typing import Any
 import build_reviewer_inputs as bri
 import pytest
 
-_ALL: list[str] = list(bri.REVIEWERS)
+_ALL: list[str] = ["generalist", "security", "iac", "iac_ci"]
 
 
 def _bare_context() -> dict[str, Any]:
