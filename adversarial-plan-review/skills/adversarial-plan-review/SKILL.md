@@ -636,7 +636,7 @@ Warning: <N> rejected verdict(s) without supporting evidence: <issue ids>
 
 Read the file named by `summary` and print it verbatim, then emit run metrics per "## Emit run metrics" (outcome = revised).
 
-If validation still fails after the re-run, or the snapshot `cp` failed: print `Warning: could not validate verdict evidence; continuing.`, delete `validation.json`, hold `verdict_detail = []` and `unsupported_rejections = null`, check for missing verdicts by hand against `ledger.json` (`references/failure-modes.md` §12), and print `## Plan Revision Summary` followed by one `**<issue_id>** [<verdict>] <title>` line per verdict.
+If validation still fails after the re-run, or the snapshot `cp` failed: print `Warning: could not validate verdict evidence; continuing.`, delete `validation.json`, hold `verdict_detail = []` and `unsupported_rejections = null`, check for missing verdicts by hand against `ledger.json` (`references/failure-modes.md` §12), and print `## Plan Revision Summary` followed by one `**<issue_id>** [<verdict>] <title>` line per verdict, then emit run metrics (outcome = revised).
 
 ---
 
