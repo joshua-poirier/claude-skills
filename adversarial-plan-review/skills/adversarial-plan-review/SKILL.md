@@ -518,7 +518,7 @@ Apply the Working-tree integrity guard (see "## Working-tree integrity guard") i
    ```
 
    `--raised` values are the issue counts of the triage output and of each configured specialist's output (`0` for a skipped reviewer), as bare integers. Pass `--ticket` only when the run had one.
-3. If the exit is non-zero, stdout is not a JSON line, `total`, `by_severity` or `report` is missing, or the `report` file is unreadable, print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop.
+3. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop.
 4. Parse the JSON line; hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`).
 
 ### Empty findings guard
@@ -593,7 +593,7 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
     "title": "<ticket_context.title>",
     "body": "<ticket_context.body>"
   },
-  "findings_path": "<absolute path of .adversarial-plan-review/findings.json>",
+  "findings_path": "<the `findings` path from build_ledger.py's JSON line>",
   "run": {
     "run_id": "<run_id>",
     "mode": "apply",
