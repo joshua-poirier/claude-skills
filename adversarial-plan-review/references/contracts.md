@@ -170,7 +170,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 { plan: { path, round: 1, goal? }, round: 1 }
 ```
 
-**Note:** `plan.goal` is extracted by the controller from the plan's `**Goal:**` line and omitted when no line starts with it; scope then reads the goal from its own Read.
+**Note:** `plan.goal` is extracted by the controller from the plan's `**Goal:**` line and omitted when no line contains it; scope then infers the goal from the plan's title and overview.
 
 ---
 

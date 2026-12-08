@@ -200,4 +200,4 @@ Warning: failed to write run-metrics log; continuing.
 
 **Condition:** The plan file has no `**Goal:**` header line, so the controller has no text to extract as `plan.goal` for the `reviewer-scope` Phase 2 payload.
 
-**Action:** The controller omits `plan.goal` from the `scope` payload (it matches only a line starting with `**Goal:**`), and `reviewer-scope` takes the goal from its own Read of `plan.path`.
+**Action:** The controller omits `plan.goal` from the `scope` payload, and `reviewer-scope` infers the goal from the plan's title and overview, saying in each `explanation` that the goal was inferred.

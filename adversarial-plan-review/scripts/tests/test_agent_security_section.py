@@ -102,3 +102,7 @@ def test_security_section_names_plan_path_as_source() -> None:
         assert "Read the file at `plan.path`" in text, (
             f"{filename}: Input must tell the agent to Read plan.path"
         )
+        if "reviewer-domains.md" in text:
+            assert "reference files this prompt names" in body, (
+                f"{filename}: Security forbids the reviewer-domains.md read its rules require"
+            )

@@ -50,7 +50,7 @@ Ensure the path is correct and the file is readable, then retry:
 
 Do not attempt to continue after this failure.
 
-If the check passes, do not read the plan. Every agent Reads it itself from `plan_path`, the absolute path stored in `run.json` (Step 4).
+If the check passes, resolve the path with `realpath -- "<plan-file>"` and use its output as `plan_path` in `run.json` (Step 4). Do not read the plan. Every agent Reads it itself from `plan_path`.
 
 ---
 
@@ -449,7 +449,7 @@ Send every configured reviewer this base payload:
 }
 ```
 
-`scope` also gets `plan.goal`: the text after `**Goal:**` on the first plan line that starts with it, found with the Grep tool (not a shell command). When no line matches, omit `plan.goal`; scope reads the goal from its own Read. `completeness` also gets `ticket_context` (key omitted when null) and `triage_findings`. No other reviewer receives ticket or triage text.
+`scope` also gets `plan.goal`: the text after `**Goal:**` on the first plan line containing it, found with the Grep tool (not a shell command). When no line matches, omit `plan.goal`. `completeness` also gets `ticket_context` (key omitted when null) and `triage_findings`. No other reviewer receives ticket or triage text.
 
 Wait for **all** parallel agents to return before proceeding to Phase 3.
 
