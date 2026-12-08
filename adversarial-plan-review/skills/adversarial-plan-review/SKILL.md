@@ -563,14 +563,14 @@ Phase 4 / 4 — plan reviser applying accepted findings…
 
 This signal is reached only when Phase 4 runs — it is naturally skipped on the `--dry-run` exit and on the empty-findings guard (both of which stop before this point), so no conditional is needed.
 
-Snapshot the plan for the evidence check below (plan-reviser edits the file in place, so the pre-revision text must be captured now). Run:
+Snapshot the plan for the validation below (plan-reviser edits the file in place, so the pre-revision text must be captured now). Run:
 
 ```bash
-mkdir -p .adversarial-plan-review && rm -f .adversarial-plan-review/plan-pre-revision.md .adversarial-plan-review/verdicts-for-validation.json .adversarial-plan-review/ticket-body.txt
+mkdir -p .adversarial-plan-review && rm -f .adversarial-plan-review/plan-pre-revision.md .adversarial-plan-review/verdicts-for-validation.json .adversarial-plan-review/validation.json .adversarial-plan-review/ticket-body.txt
 cp '<plan_path>' .adversarial-plan-review/plan-pre-revision.md
 ```
 
-Substitute `<plan_path>` single-quoted, escaping any embedded `'` as `'\''` so `$(...)`, backticks and `"` in the path are not expanded. If `cp` exits non-zero, mark the evidence check as failed (see "### Evidence check on rejected verdicts") and still dispatch plan-reviser. When `ticket_context` is non-null, also write `ticket_context.body` verbatim to `.adversarial-plan-review/ticket-body.txt` with the Write tool (never a shell command — the body is untrusted text).
+Substitute `<plan_path>` single-quoted, escaping any embedded `'` as `'\''` so `$(...)`, backticks and `"` in the path are not expanded. If `cp` exits non-zero, mark the evidence check as failed (see "### Validate verdicts") and still dispatch plan-reviser. When `ticket_context` is non-null, also write `ticket_context.body` verbatim to `.adversarial-plan-review/ticket-body.txt` with the Write tool (never a shell command — the body is untrusted text).
 
 Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
@@ -605,15 +605,21 @@ Omit `ticket_context` entirely when it is null (no `--ticket`, or the fetch fail
 
 `findings.json` holds only the plan-reviser fields (no `canonical_key`, `excerpt_fingerprint`, `status`, `sources`, round fields).
 
-Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
+Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; the mechanical checks below read that file; the return value is the fallback.
 
-Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before the completeness check below; substitute `<agent-name>` = `plan-reviser`, and append `--exclude "<plan_path>"` to the `diff` command (this site's one legitimate write — see the guard section).
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before validating verdicts below; substitute `<agent-name>` = `plan-reviser`, and append `--exclude "<plan_path>"` to the `diff` command (this site's one legitimate write — see the guard section).
 
-### Completeness check — fail-fast on missing verdicts
+### Validate verdicts
 
-Cross-reference every `id` in `ledger.json` against `issue_id` in each element of `verdicts[]` in the agent's return value.
+Resolve the target repo root and run the validator. Substitute `<skill_base_dir>` as in "## Emit run metrics"; `<target_repo_root>` is the output of `git rev-parse --show-toplevel` in the reviewed repo (not the plugin root). Single-quote every substituted path, escaping embedded `'` as `'\''`. Include `--ticket-body` only when `ticket-body.txt` was written:
 
-If any issue ID is missing a verdict, **fail immediately** with this exact message:
+```bash
+python3 '<skill_base_dir>/../../scripts/validate_verdicts.py' --verdicts .adversarial-plan-review/verdicts-round-1.json --plan .adversarial-plan-review/plan-pre-revision.md [--ticket-body .adversarial-plan-review/ticket-body.txt] --repo-root '<target_repo_root>' --ledger .adversarial-plan-review/ledger.json --run-json .adversarial-plan-review/run.json --summary-out .adversarial-plan-review/revision-summary.md > .adversarial-plan-review/validation.json
+```
+
+Print `validation.json`. On any non-zero exit, write `{"verdicts": [...]}` — the `verdicts` array parsed from plan-reviser's return value — to `.adversarial-plan-review/verdicts-for-validation.json` with the Write tool and re-run once with `--verdicts` pointing at it.
+
+If `missing_verdicts` is non-empty, **fail immediately** with this exact message (ids and titles from `missing_verdicts`):
 
 ```
 Error: plan-reviser did not return verdicts for the following issue(s):
@@ -622,51 +628,15 @@ Error: plan-reviser did not return verdicts for the following issue(s):
 Review the plan-reviser output and re-run to complete the revision.
 ```
 
-Do not proceed if any verdict is missing.
-
-### Evidence check on rejected verdicts
-
-Warn-only: this check never blocks the run or re-dispatches plan-reviser. If the snapshot `cp` above failed, or plan-reviser's return value had no parseable `verdicts` array, skip straight to the failure handling below.
-
-Write `{"verdicts": [...]}` — the `verdicts` array parsed from plan-reviser's **return value**, the same one the summary below is printed from — to `.adversarial-plan-review/verdicts-for-validation.json` with the Write tool. Then resolve the target repo root and run the validator. Substitute `<skill_base_dir>` as in "## Emit run metrics"; `<target_repo_root>` is the output of `git rev-parse --show-toplevel` in the reviewed repo (not the plugin root). Single-quote every substituted path, escaping embedded `'` as `'\''`. Include `--ticket-body` only when `ticket-body.txt` was written:
-
-```bash
-python3 '<skill_base_dir>/../../scripts/validate_verdicts.py' --verdicts .adversarial-plan-review/verdicts-for-validation.json --plan .adversarial-plan-review/plan-pre-revision.md [--ticket-body .adversarial-plan-review/ticket-body.txt] --repo-root '<target_repo_root>'
-```
-
-Parse the single JSON line and hold `verdict_detail` and `unsupported_rejections` for "## Emit run metrics". If `unsupported_rejections > 0`, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
+Otherwise hold `verdict_detail` and `unsupported_rejections` for "## Emit run metrics". The evidence check is warn-only and never blocks the run. If `unsupported_rejections > 0`, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
 
 ```
 Warning: <N> rejected verdict(s) without supporting evidence: <issue ids>
 ```
 
-If the command exits non-zero (exit code 2 included) or its output is not parseable, print `Warning: could not validate verdict evidence; continuing.` and hold `verdict_detail = []`, `unsupported_rejections = null`.
+Read the file named by `summary` and print it verbatim, then emit run metrics per "## Emit run metrics" (outcome = revised).
 
-### Print verdict summary
-
-After confirming all verdicts are present, print:
-
-```
-## Plan Revision Summary
-Run: <run_id> | Plan: <plan_path>
-
-Accepted: <N> | Modified: <N> | Pushed-back: <N> | Deferred: <N>
-
-### Per-Finding Verdicts
-
-**<id>** [<verdict>] <title>
-  <implementer_notes if verdict=accepted or modified>
-  <justification if verdict=rejected or deferred>
-
-[one entry per finding, in ID order]
-
----
-Verdicts written to .adversarial-plan-review/verdicts-round-1.json
-```
-
-Use "Pushed-back" in the summary counts header (maps to the plan-reviser's `rejected` verdict value). Use the raw verdict value (`rejected`) in per-finding detail lines where the bracket notation `[<verdict>]` is used.
-
-Then emit run metrics per "## Emit run metrics" (outcome = revised).
+If validation still fails after the re-run, or the snapshot `cp` failed: print `Warning: could not validate verdict evidence; continuing.`, delete `validation.json`, hold `verdict_detail = []` and `unsupported_rejections = null`, check for missing verdicts by hand against `ledger.json` (`references/failure-modes.md` §12), and print `## Plan Revision Summary` followed by one `**<issue_id>** [<verdict>] <title>` line per verdict.
 
 ---
 

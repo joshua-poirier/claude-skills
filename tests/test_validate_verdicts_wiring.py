@@ -43,3 +43,7 @@ def test_emit_run_metrics_records_verdict_detail() -> None:
     section = text[heading.start() :]
     assert "verdict_detail" in section
     assert "unsupported_rejections" in section
+
+
+def test_skill_validates_against_ledger() -> None:
+    assert "--ledger" in _read()
