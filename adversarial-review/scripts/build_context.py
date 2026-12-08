@@ -22,6 +22,7 @@ _DIFF_FLAGS = [
     "--no-ext-diff",
     "--no-textconv",
     "--no-relative",
+    "--submodule=short",
     "--src-prefix=a/",
     "--dst-prefix=b/",
 ]
