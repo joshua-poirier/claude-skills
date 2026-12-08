@@ -5,12 +5,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any, cast
 
 from check_deletion_integrity import check_deletion_integrity
+from detect_iac import detect_iac, detect_iac_prompt_modified
+from detect_iac_ci import detect_iac_ci
+from detect_prompt_modified import (
+    AGENT_PROMPT_PATHS,
+    DEFENSE_ANCHOR_PHRASES,
+    detect_prompt_defense_missing,
+    detect_prompt_modified,
+)
 from normalize_diff import DiffPayload, parse_diff
 from parse_config import parse_config
 from verify_diff_capture import (
@@ -27,6 +36,13 @@ _DIFF_FLAGS = [
     "--dst-prefix=b/",
 ]
 _CONFIG_HINT = "`.adversarial-review.yaml`"
+_REVIEWER_NAMES = {"generalist", "security", "architecture", "iac", "iac_ci"}
+_BACKTICK_SPAN = re.compile(r"`([^`]+)`")
+_CODE_EXTENSIONS = (
+    ".py .ts .tsx .js .jsx .go .rs .java .rb .kt .swift .cpp .c .h .hpp .scala "
+    ".sql .yml .yaml .toml .json"
+).split()
+_GLOB_CHARS = set("*?[{")
 
 
 def _git(args: list[str]) -> str:
@@ -71,6 +87,106 @@ def _divergence_message(records: list[dict[str, Any]]) -> str:
         "size-driven truncation will recur on every run. Otherwise, re-run "
         "/adversarial-review once to retry a transient capture error."
     )
+
+
+def discover_architecture_docs(
+    repo_root: str, patterns: list[str]
+) -> tuple[list[dict[str, str]], list[str]]:
+    root = Path(repo_root)
+    resolved_root = root.resolve()
+    log: list[str] = []
+    found: dict[str, Path] = {}
+    for pattern in patterns:
+        if pattern.startswith("/") or ".." in pattern.split("/"):
+            log.append(
+                f"[context-builder] Step 6: skipped architecture doc pattern "
+                f"{pattern}: outside repo"
+            )
+            continue
+        # Python 3.12 yields only directories for a trailing "**".
+        glob = f"{pattern}/*" if pattern.endswith("/**") else pattern
+        try:
+            hits = list(root.glob(glob))
+        except (ValueError, NotImplementedError, OSError) as exc:
+            log.append(
+                f"[context-builder] Step 6: skipped architecture doc pattern "
+                f"{pattern}: {exc}"
+            )
+            continue
+        for hit in hits:
+            if hit.is_file() and hit.resolve().is_relative_to(resolved_root):
+                found[hit.relative_to(root).as_posix()] = hit
+    docs: list[dict[str, str]] = []
+    for rel in sorted(found):
+        try:
+            docs.append({"path": rel, "content": found[rel].read_text("utf-8")})
+        except (OSError, UnicodeDecodeError) as exc:
+            log.append(
+                f"[context-builder] Step 6: skipped unreadable architecture doc "
+                f"{rel}: {exc}"
+            )
+    return docs, log
+
+
+def _strip_token(token: str) -> str:
+    prev = None
+    while token != prev:
+        prev = token
+        token = token.strip("(),;:\"'").rstrip(".")
+    return token
+
+
+def _is_generic_glob(token: str) -> bool:
+    leading = 0
+    for seg in token.removeprefix("./").split("/"):
+        if _GLOB_CHARS & set(seg):
+            break
+        leading += 1
+    return leading < 2
+
+
+def derive_scope_map(
+    docs: list[dict[str, str]], path_globs: list[str]
+) -> tuple[list[str], list[str]]:
+    scope: list[str] = []
+    rejected: list[str] = []
+    seen: set[str] = set()
+    for doc in docs:
+        content = doc["content"]
+        bare = _BACKTICK_SPAN.sub(" ", content).split()
+        candidates = _BACKTICK_SPAN.findall(content) + [_strip_token(t) for t in bare]
+        for token in candidates:
+            if token in seen:
+                continue
+            seen.add(token)
+            if "://" in token or token.startswith("/"):
+                continue
+            parts = token.split("/")
+            if "*" in token or "?" in token:
+                if _is_generic_glob(token):
+                    rejected.append(token)
+                else:
+                    scope.append(token)
+            elif "/" not in token:
+                continue
+            elif token.endswith("/"):
+                if len(parts) >= 3 and all(parts[:-1]):
+                    scope.append(token + "**")
+            elif all(parts) and token.endswith(tuple(_CODE_EXTENSIONS)):
+                scope.append(token)
+    return list(dict.fromkeys([*scope, *path_globs])), rejected
+
+
+def _prompt_contents(repo_root: str, names: list[str]) -> dict[str, str]:
+    contents: dict[str, str] = {}
+    for name in names:
+        try:
+            contents[name] = (Path(repo_root) / AGENT_PROMPT_PATHS[name]).read_text(
+                "utf-8"
+            )
+        except (OSError, UnicodeDecodeError):
+            continue
+    return contents
 
 
 def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -139,7 +255,41 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
         )
 
     globs = config["security_path_globs"]
-    context = {"diff_payload": payload, "security_path_globs": globs}
+    modified = detect_prompt_modified(payload, AGENT_PROMPT_PATHS)
+    prompt_defense_missing = sorted(
+        detect_prompt_defense_missing(
+            modified,
+            DEFENSE_ANCHOR_PHRASES,
+            _prompt_contents(repo_root, modified),
+        )
+    )
+    arch = config["architecture"]
+    docs, log = discover_architecture_docs(repo_root, arch["docs"])
+    scope_map, rejected = derive_scope_map(docs, arch["path_globs"])
+    if rejected:
+        line = "[context-builder] Step 7: rejected generic glob token(s): " + ", ".join(
+            rejected
+        )
+        if not scope_map:
+            line += (
+                " — scope map empty, architecture will be skipped; set "
+                "architecture.path_globs to restore coverage"
+            )
+        log.append(line)
+    detected = {
+        "iac_detected": detect_iac(payload),
+        "iac_prompt_modified": detect_iac_prompt_modified(payload),
+        "iac_ci_detected": detect_iac_ci(payload),
+        "prompt_modified_reviewers": [n for n in modified if n in _REVIEWER_NAMES],
+        "prompt_defense_missing": prompt_defense_missing,
+    }
+    context = {
+        "diff_payload": payload,
+        "security_path_globs": globs,
+        **detected,
+        "architecture_docs": docs,
+        "architecture_scope_map": scope_map,
+    }
     context_path = run_path / f"context-round-{round_num}.json"
     context_path.write_text(json.dumps(context, indent=1))
     return {
@@ -149,7 +299,10 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
         "files": files,
         "diff_lines": lines,
         "security_path_globs": globs,
-        "log": [],
+        **detected,
+        "architecture_scope_map": scope_map,
+        "architecture_docs_count": len(docs),
+        "log": log,
     }, context
 
 
