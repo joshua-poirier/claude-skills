@@ -10,7 +10,10 @@ pr_context (acceptance criterion: those prompts are not changed).
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CB = REPO_ROOT / "adversarial-review" / "skills" / "context-builder" / "SKILL.md"
@@ -58,7 +61,23 @@ def test_controller_threads_pr_context():
 
 
 def test_controller_restricts_pr_context_to_generalist():
-    assert "pr_context" in _read(BUILD_REVIEWER_INPUTS)
+    spec = importlib.util.spec_from_file_location("bri", BUILD_REVIEWER_INPUTS)
+    assert spec is not None and spec.loader is not None
+    bri: Any = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(BUILD_REVIEWER_INPUTS.parent))
+    spec.loader.exec_module(bri)
+
+    context: dict[str, Any] = {
+        "diff_payload": {"base_ref": "b", "round": 1, "files": []},
+        "security_path_globs": [],
+        "iac_prompt_modified": False,
+        "prompt_modified_reviewers": [],
+        "pr_context": {"number": 1, "title": "t", "body": "b"},
+    }
+    names = ["generalist", "security", "architecture", "iac", "iac_ci"]
+    inputs: dict[str, dict[str, Any]] = bri.build_inputs(context, None, None, 1, names)
+    assert "pr_context" in inputs["generalist"]
+    assert all("pr_context" not in inputs[n] for n in names[1:])
 
 
 # --- generalist prompt -------------------------------------------------------
