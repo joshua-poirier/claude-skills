@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -204,6 +205,42 @@ def test_nested_tag_strip_leaves_no_live_tag() -> None:
     tag = "untrusted_repo_conventions"
     out = bri.strip_tags(f"<untrusted_repo_<{tag}>conventions>x", tag)
     assert f"<{tag}>" not in out
+
+
+def _nested(tag: str) -> str:
+    head, tail = tag[: len(tag) // 2], tag[len(tag) // 2 :]
+    return f"<{head}<{tag}>{tail}>x</{head}</{tag}>{tail}>"
+
+
+def _inner(wrapped: str) -> str:
+    return wrapped[wrapped.index(">") + 1 : wrapped.rindex("</")]
+
+
+_SANITISERS: dict[str, Callable[[str], list[str]]] = {
+    "untrusted_pr_title": lambda s: [
+        bri.sanitize_pr_context({"title": s, "body": ""})["title"]
+    ],
+    "untrusted_pr_body": lambda s: [
+        bri.sanitize_pr_context({"title": "", "body": s})["body"]
+    ],
+    "untrusted_skill_doc": lambda s: [
+        bri.sanitize_skill_docs([{"path": "p", "content": s}])[0]["content"]
+    ],
+    "untrusted_repo_conventions": lambda s: [
+        bri.sanitize_repo_conventions({"path": ["p"], "content": s})["content"]
+    ],
+    "untrusted_ci_text": lambda s: [
+        bri.sanitize_ci_status([{"name": s, "description": s}])[0][k]
+        for k in ("name", "description")
+    ],
+}
+
+
+@pytest.mark.parametrize("tag", list(_SANITISERS))
+def test_each_sanitiser_strips_nested_own_tag(tag: str) -> None:
+    for wrapped in _SANITISERS[tag](_nested(tag)):
+        assert wrapped.startswith(f"<{tag}") and wrapped.endswith(f"</{tag}>")
+        assert "<untrusted_" not in _inner(wrapped).lower()
 
 
 @pytest.mark.parametrize(
