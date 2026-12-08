@@ -25,8 +25,8 @@ GUARD_BACK_REFERENCE = "Apply the Working-tree integrity guard"
 # twice (before dispatch, after return) = 10. This must be an exact count,
 # not a floor: a floor would silently tolerate two dropped dispatch-site
 # guards. The phrase is distinct from the bare heading, which also appears
-# in the "Pick outcome" list entry and the "Emit routing" bullet — neither
-# of those is a dispatch-site bracket, so they must NOT be counted here.
+# in the "Pick outcome" list entry — that is not a dispatch-site bracket, so
+# it must NOT be counted here.
 EXPECTED_GUARD_REFERENCES = 10
 
 
