@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any, cast
 
-REVIEWERS = ("generalist", "security", "iac", "iac_ci")
+from detect_prompt_modified import AGENT_PROMPT_PATHS
+from validate_shapes import validate_reviewer_issue
+
+REVIEWERS = ("generalist", "security", "iac", "iac_ci", "architecture")
+ARCH_FALLBACK_NOTE = (
+    "Note: scope map filter matched zero files in this diff. "
+    "Reviewing full diff against architecture docs as a best-effort pass."
+)
 
 _GENERALIST_DIFF_KEYS = (
     "shared_symbols",
@@ -130,6 +138,60 @@ def _prior_issues(ledger: list[Any] | None, reviewer: str) -> list[Any]:
     ]
 
 
+def _dict_entries(items: Any) -> list[dict[str, Any]]:
+    entries: list[Any] = cast("list[Any]", items) if isinstance(items, list) else []
+    return [e for e in entries if isinstance(e, dict)]
+
+
+def _scope_filter(files: list[dict[str, Any]], patterns: list[Any]) -> list[Any]:
+    return [
+        f
+        for f in files
+        if any(fnmatch.fnmatch(_text(f.get("path")), str(p)) for p in patterns)
+    ]
+
+
+def _scope_patterns(context: dict[str, Any]) -> list[Any]:
+    patterns: Any = context.get("architecture_scope_map")
+    return cast("list[Any]", patterns) if isinstance(patterns, list) else []
+
+
+def architecture_scope_genuinely_matched(context: dict[str, Any]) -> bool:
+    """Report whether the scope map alone matched any diff file."""
+    files = _dict_entries(context["diff_payload"].get("files"))
+    return bool(_scope_filter(files, _scope_patterns(context)))
+
+
+def _build_architecture(
+    context: dict[str, Any], micro_diff_files: list[Any] | None, out: dict[str, Any]
+) -> None:
+    all_files = _dict_entries(context["diff_payload"].get("files"))
+    patterns = _scope_patterns(context)
+    filtered = _scope_filter(all_files, patterns)
+    diff = out["diff"]
+    if filtered:
+        diff["files"] = filtered
+    else:
+        diff["files"] = all_files
+        diff["notes"] = ARCH_FALLBACK_NOTE
+    if "architecture" in context.get("prompt_modified_reviewers", []):
+        out["review_mode"] = "prompt-content"
+        prompt = AGENT_PROMPT_PATHS["architecture"]
+
+        def is_prompt(f: dict[str, Any]) -> bool:
+            return prompt in (f.get("path"), f.get("renamed_from"))
+
+        if not any(is_prompt(f) for f in _dict_entries(diff["files"])):
+            match = next((f for f in all_files if is_prompt(f)), None)
+            if match is not None:
+                diff["files"] = [*diff["files"], match]
+    if micro_diff_files:
+        micro = _scope_filter(_dict_entries(micro_diff_files), patterns)
+        if micro:
+            out["implementer_changes_this_round"] = micro
+    out["architecture_docs"] = context.get("architecture_docs") or []
+
+
 def _build_one(
     reviewer: str,
     context: dict[str, Any],
@@ -176,6 +238,8 @@ def _build_one(
         "prompt_modified_reviewers", []
     ):
         out["review_mode"] = "prompt-content"
+    elif reviewer == "architecture":
+        _build_architecture(context, micro_diff_files, out)
     return out
 
 
@@ -208,9 +272,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     n: int = args.round
     if n < 1:
         raise ValueError("--round must be at least 1")
-    reviewers = list(
-        dict.fromkeys(r.strip() for r in args.reviewers.split(",") if r.strip())
-    )
+    reviewers = _split(args.reviewers)
     if not reviewers:
         raise ValueError("--reviewers must name at least one reviewer")
     context = json.loads((run_dir / f"context-round-{n}.json").read_text())
@@ -231,7 +293,111 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         path = (out_dir / f"{name}.json").resolve()
         path.write_text(json.dumps(obj, indent=1))
         paths[name] = str(path)
-    return {"status": "ok", "inputs": paths}
+    result: dict[str, Any] = {"status": "ok", "inputs": paths}
+    if "architecture" in reviewers:
+        result["architecture_scope_genuinely_matched"] = (
+            architecture_scope_genuinely_matched(context)
+        )
+    return result
+
+
+def _action_ids(actions: list[Any]) -> set[Any]:
+    return {a.get("issue_id") for a in _dict_entries(actions)}
+
+
+def _dangling_replacement(payload: dict[str, Any]) -> bool:
+    issues, actions = payload.get("issues"), payload.get("prior_issue_actions")
+    if not isinstance(issues, list) or not isinstance(actions, list):
+        return False
+    known = {i.get("source_issue_id") for i in _dict_entries(issues)}
+    return any(
+        a.get("disposition") == "superseded"
+        and a.get("replacement_source_issue_id") not in known
+        for a in _dict_entries(actions)
+    )
+
+
+def classify_output(
+    input_obj: dict[str, Any], raw: str | None
+) -> tuple[str, str | None, dict[str, Any] | None]:
+    """Classify a reviewer output file as (status, error, normalised_output)."""
+    if raw is None or not raw.strip():
+        return "missing-output", "output file missing or empty", None
+    try:
+        payload: Any = json.loads(raw)
+    except ValueError as exc:
+        return "malformed-json", str(exc), None
+    if not isinstance(payload, dict):
+        return "malformed-json", "output is not a JSON object", None
+    data = cast("dict[str, Any]", payload)
+    missing = "missing prior_issue_actions entries"
+    if _dangling_replacement(data):
+        return "missing-prior-issue-actions", missing, None
+    try:
+        validate_reviewer_issue(data)
+    except Exception as exc:
+        return "malformed-json", str(exc), None
+    actions: Any = data.get("prior_issue_actions") or []
+    prior = _dict_entries(input_obj.get("prior_curated_issues_from_self"))
+    if {p.get("id") for p in prior} - _action_ids(actions):
+        return "missing-prior-issue-actions", missing, None
+    data.setdefault("prior_issue_actions", [])
+    return "ok", None, data
+
+
+def build_meta_critic(
+    run_dir: Path, round_num: int, skipped: list[str]
+) -> dict[str, Any]:
+    """Classify each reviewer output and write the meta-critic input file."""
+    if round_num < 1:
+        raise ValueError("--round must be at least 1")
+    context = json.loads((run_dir / f"context-round-{round_num}.json").read_text())
+    in_dir = run_dir / "inputs" / f"round-{round_num}"
+    if not in_dir.is_dir():
+        raise ValueError(f"missing inputs directory: {in_dir}")
+    statuses: dict[str, dict[str, str]] = {}
+    ok: list[dict[str, Any]] = []
+    for path in sorted(in_dir.glob("*.json")):
+        name = path.stem
+        if name == "meta-critic":
+            continue
+        input_obj: Any = json.loads(path.read_text())
+        out_path = run_dir / "outputs" / f"round-{round_num}" / path.name
+        raw: str | None = None
+        try:
+            raw = out_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            pass
+        except UnicodeDecodeError as exc:
+            statuses[name] = {"status": "malformed-json", "error": str(exc)}
+            continue
+        status, error, out = classify_output(
+            cast("dict[str, Any]", input_obj) if isinstance(input_obj, dict) else {},
+            raw,
+        )
+        statuses[name] = {"status": status}
+        if error is not None:
+            statuses[name]["error"] = error
+        if out is not None:
+            ok.append(out)
+    target = (in_dir / "meta-critic.json").resolve()
+    target.write_text(
+        json.dumps(
+            {
+                "round": round_num,
+                "diff": context["diff_payload"],
+                "reviewer_outputs": ok,
+                "skipped_reviewers": skipped,
+                "prompt_defense_missing": context.get("prompt_defense_missing", []),
+            },
+            indent=1,
+        )
+    )
+    return {"status": "ok", "meta_critic_input": str(target), "reviewers": statuses}
+
+
+def _split(csv: str) -> list[str]:
+    return list(dict.fromkeys(r.strip() for r in csv.split(",") if r.strip()))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -241,12 +407,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run-dir", required=True)
     p.add_argument("--round", type=int, required=True)
     p.add_argument("--reviewers", required=True)
+    m = sub.add_parser("meta-critic")
+    m.add_argument("--run-dir", required=True)
+    m.add_argument("--round", type=int, required=True)
+    m.add_argument("--skipped", default="")
     try:
         try:
             args = parser.parse_args(argv)
         except SystemExit as exc:
             raise ValueError("invalid arguments") from exc
-        result = _run(args)
+        if args.command == "meta-critic":
+            result = build_meta_critic(
+                Path(args.run_dir), args.round, _split(args.skipped)
+            )
+        else:
+            result = _run(args)
     except Exception as exc:
         print(json.dumps({"status": "error", "message": str(exc)}))
         return 1
