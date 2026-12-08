@@ -173,7 +173,7 @@ def test_exact_carry_forward(status: str) -> None:
     assert len(by_id) == 1
     assert (e["status"], e["first_seen_round"], e["last_seen_round"]) == ("open", 1, 2)
     assert e["guidance_section"] == "old-gs"
-    assert e["sources"] == prior["sources"]
+    assert e["sources"] == prior["sources"] + c["sources"]
     assert e["severity"] == "critical"
     assert summary["carried"] == ["AR-R-003"]
     assert summary["added"] == []
@@ -404,3 +404,37 @@ def test_main_without_reviewer_outputs_resolves_nothing(
     assert out["resolved"] == []
     saved = json.loads((tmp_path / "ledger.json").read_text())
     assert saved[0]["status"] == "accepted"
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_superseded_wins_over_other_reviewers_still_applies(order: int) -> None:
+    c = _curated(4, sid="s9", category="logic-error")
+    c["sources"] = [{"reviewer": "security", "source_issue_id": "s9", "round": 2}]
+    prior = _entry(1, "accepted", reviewers=("generalist", "security"))
+    outputs = [
+        _out("generalist", ("AR-R-001", "still_applies", None)),
+        _out("security", ("AR-R-001", "superseded", "s9")),
+    ][::order]
+    by_id, summary = _run([prior], [c], outputs)
+    assert list(by_id) == ["AR-R-001"]
+    assert by_id["AR-R-001"]["canonical_key"] == _key(c)
+    assert summary["added"] == []
+
+
+def test_withdrawn_reviewer_dropped_from_unclaimed_open_entry() -> None:
+    prior = _entry(1, "open", reviewers=("generalist", "security"))
+    outputs = [_out("generalist", ("AR-R-001", "withdrawn", None)), _out("security")]
+    by_id, summary = _run([prior], [], outputs)
+    assert by_id["AR-R-001"]["status"] == "open"
+    assert [s["reviewer"] for s in by_id["AR-R-001"]["sources"]] == ["security"]
+    assert summary["open_blocking_by_reviewer"] == {"security": 1}
+
+
+def test_exact_carry_forward_merges_new_sources_and_drops_withdrawer() -> None:
+    c = _curated(2, sid="s9")
+    c["sources"] = [{"reviewer": "security", "source_issue_id": "s9", "round": 2}]
+    prior = _entry(1, "accepted", key=_key(c))
+    outputs = [_out("generalist", ("AR-R-001", "withdrawn", None)), _out("security")]
+    by_id, summary = _run([prior], [c], outputs)
+    assert by_id["AR-R-001"]["sources"] == c["sources"]
+    assert summary["open_blocking_by_reviewer"] == {"security": 1}

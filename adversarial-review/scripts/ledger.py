@@ -52,6 +52,16 @@ def _has_source(record: dict[str, Any], reviewer: str, source_issue_id: Any) -> 
     )
 
 
+def _merge_sources(
+    existing: list[dict[str, Any]], gone: set[str], incoming: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    kept = [s for s in existing if s.get("reviewer") not in gone]
+    seen = {(s.get("reviewer"), s.get("source_issue_id")) for s in kept}
+    return kept + [
+        s for s in incoming if (s.get("reviewer"), s.get("source_issue_id")) not in seen
+    ]
+
+
 def reconcile(
     ledger: list[dict[str, Any]],
     curated: list[dict[str, Any]],
@@ -71,6 +81,22 @@ def reconcile(
         by_key[entry["canonical_key"]].append(entry)
     by_id = {e["id"]: e for e in new}
 
+    withdrew: defaultdict[str, set[str]] = defaultdict(set)
+    directed: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    for out in reviewer_outputs:
+        actions: list[dict[str, Any]] = out.get("prior_issue_actions") or []
+        for action in actions:
+            entry = by_id.get(action.get("issue_id"))
+            if entry is None or entry["status"] in _TERMINAL:
+                continue
+            disposition = action.get("disposition")
+            if disposition == "withdrawn":
+                withdrew[entry["id"]].add(out["reviewer"])
+            elif disposition in ("still_applies", "superseded"):
+                directed.append((out["reviewer"], action, entry))
+    # A still_applies listed first must not block another reviewer's superseded.
+    directed.sort(key=lambda d: d[1]["disposition"] != "superseded")
+
     claimed: set[str] = set()
     carried: list[str] = []
     pending: list[int] = []
@@ -86,6 +112,9 @@ def reconcile(
             continue
         entry.update(
             {k: v for k, v in rec.items() if k not in ("guidance_section", "sources")},
+            sources=_merge_sources(
+                entry["sources"], withdrew[entry["id"]], rec["sources"]
+            ),
             status="open",
             last_seen_round=round_num,
         )
@@ -95,75 +124,50 @@ def reconcile(
     withdrawn: list[str] = []
     if not add_only:
         taken: set[int] = set()
-        withdrew: defaultdict[str, set[str]] = defaultdict(set)
-        alive: list[dict[str, Any]] = []
-        for out in reviewer_outputs:
-            reviewer = out["reviewer"]
-            actions: list[dict[str, Any]] = out.get("prior_issue_actions") or []
-            for action in actions:
-                entry = by_id.get(action.get("issue_id"))
-                if entry is None or entry["status"] in _TERMINAL:
-                    continue
-                disposition = action.get("disposition")
-                if disposition == "withdrawn":
-                    withdrew[entry["id"]].add(reviewer)
-                    continue
-                if (
-                    disposition not in ("still_applies", "superseded")
-                    or entry["id"] in claimed
-                ):
-                    continue
-                claimed.add(entry["id"])
-                replacement = action.get("replacement_source_issue_id")
-                n = next(
-                    (
-                        k
-                        for k in pending
-                        if disposition == "superseded"
-                        and k not in taken
-                        and _has_source(records[k], reviewer, replacement)
-                    ),
-                    None,
-                )
-                if n is not None:
-                    taken.add(n)
-                    rec = records[n]
-                    seen = {
-                        (s.get("reviewer"), s.get("source_issue_id"))
-                        for s in entry["sources"]
-                    }
-                    sources = entry["sources"] + [
-                        s
-                        for s in rec["sources"]
-                        if (s["reviewer"], s["source_issue_id"]) not in seen
-                    ]
-                    entry.pop("guidance_section", None)
-                    entry.update(rec, sources=sources)
-                if entry["status"] in ("open", "accepted", "modified"):
-                    entry["status"] = "open"
-                entry["last_seen_round"] = round_num
-                alive.append(entry)
-                carried.append(entry["id"])
-        pending = [n for n in pending if n not in taken]
-        for entry in alive:
+        for reviewer, action, entry in directed:
+            if entry["id"] in claimed:
+                continue
+            claimed.add(entry["id"])
+            replacement = action.get("replacement_source_issue_id")
+            n = next(
+                (
+                    k
+                    for k in pending
+                    if action["disposition"] == "superseded"
+                    and k not in taken
+                    and _has_source(records[k], reviewer, replacement)
+                ),
+                None,
+            )
             gone = withdrew[entry["id"]]
-            entry["sources"] = [
-                s for s in entry["sources"] if s.get("reviewer") not in gone
-            ]
+            if n is None:
+                entry["sources"] = _merge_sources(entry["sources"], gone, [])
+            else:
+                taken.add(n)
+                rec = records[n]
+                sources = _merge_sources(entry["sources"], gone, rec["sources"])
+                entry.pop("guidance_section", None)
+                entry.update(rec, sources=sources)
+            if entry["status"] in ("open", "accepted", "modified"):
+                entry["status"] = "open"
+            entry["last_seen_round"] = round_num
+            carried.append(entry["id"])
+        pending = [n for n in pending if n not in taken]
 
         rerun = {o["reviewer"] for o in reviewer_outputs}
         for entry in new:
             if entry["id"] in claimed or entry["status"] in _TERMINAL:
                 continue
+            gone = withdrew[entry["id"]]
             attributable = {s.get("reviewer") for s in entry["sources"]} & rerun
-            if not attributable:
-                continue
-            if attributable <= withdrew[entry["id"]]:
+            if attributable and attributable <= gone:
                 entry["status"] = "withdrawn"
                 withdrawn.append(entry["id"])
-            elif entry["status"] in ("accepted", "modified"):
+                continue
+            if attributable and entry["status"] in ("accepted", "modified"):
                 entry["status"] = "resolved"
                 resolved.append(entry["id"])
+            entry["sources"] = _merge_sources(entry["sources"], gone, [])
 
     id_re = re.compile(rf"AR-{re.escape(run_id)}-(\d+)")
     seq = max(
