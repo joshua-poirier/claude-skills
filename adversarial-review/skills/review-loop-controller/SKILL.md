@@ -269,7 +269,7 @@ Each reviewer's prompt is exactly:
 
 **Record the genuine-scope-match flag.** Set `architecture.scope_genuinely_matched` from `architecture_scope_genuinely_matched` in the script output (true when the scope map matched a diff file, false on the best-effort fallback; key absent: leave it unset/false). A retry reuses the same input file and does not change it. The flag separates a genuine-scope-match architecture block (`degraded`) from a fallback-only block (`converged-with-blocked-reviewers`); see Terminal summary and `references/iteration-policy.md` §Convergence.
 
-Clear `.adversarial-review/outputs/round-<N>/` before dispatching, so a stale file from an earlier attempt cannot pass validation. When a reviewer returns, Write its final message verbatim to `.adversarial-review/outputs/round-<N>/<reviewer>.json`. Do not correct it.
+Clear `.adversarial-review/outputs/round-<N>/` before dispatching, so a stale file from an earlier attempt cannot pass validation. When a reviewer returns, Write its final message verbatim to `.adversarial-review/outputs/round-<N>/<reviewer>.json` (`<reviewer>` is the snake_case `inputs` key, e.g. `iac_ci`). Do not correct it.
 
 For each reviewer, call the Agent tool with `subagent_type` from the table, `model=resolve_model(config["models"], reviewer_name, N)`, the file-pointer prompt, and `run_in_background=true`.
 
