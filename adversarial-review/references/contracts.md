@@ -334,7 +334,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 
 **Phases:**
 - **Phase A** — Determine eligible reviewers for the round.
-- **Phase B** — Receive reviewer and meta-critic outputs; compute fingerprints and canonical keys; assign stable IDs; reconcile the ledger; recompute convergence.
+- **Phase B** — Receive reviewer and meta-critic outputs; run `scripts/ledger.py reconcile`, which computes fingerprints and canonical keys, assigns stable IDs, and reconciles the ledger; recompute convergence.
 - **Phase C** — Read verdicts from implement-review; apply verdict-driven transitions; recompute reviewer eligibility and convergence.
 - **Phase D** — Dispatch every reviewer whose scope was touched by the implementer this round on the implementer diff (parallel fan-out; any of generalist/security/architecture/iac/iac_ci whose scope matches — generalist gates on a materiality threshold with an own-prompt-path escape hatch, issue #179 / SI-4), curate via the meta-critic, and integrate any new findings into the ledger as open issues — all before convergence is evaluated. See `references/controller-phase-d.md` D3 for the dispatch-set rule.
 
@@ -342,8 +342,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - Own the convergence decision exclusively.
 - Enforce the round cap.
 - Control the publish attempt (gating all comment publication).
-- Compute `snippet_fingerprint` and `canonical_key` for every curated issue.
-- Assign stable, monotonic `id` values to curated issues.
+- Run `scripts/ledger.py reconcile`, which computes `snippet_fingerprint` and `canonical_key` and assigns stable, monotonic `id` values for every curated issue.
 - Resolve model per reviewer and round using `resolve_model(config["models"], reviewer, round)` from `scripts/parse_config.py` (the `models` block is already deep-merged with built-in defaults per-key) and pass it to each Agent dispatch.
 - Build main-round reviewer and meta-critic inputs with `scripts/build_reviewer_inputs.py` and validate reviewer outputs with its `meta-critic` subcommand.
 - After each apply-mode implementer phase, persist the parsed implementer micro-diff to `.adversarial-review/implementer-micro-diff-round-N.json` when non-empty, which `build_reviewer_inputs.py` passes to next-round reviewers (generalist, security, architecture — scope-filtered for the latter) as the `implementer_changes_this_round` field.

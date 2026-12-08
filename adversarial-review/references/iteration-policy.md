@@ -102,7 +102,7 @@ Reviewers in the Phase D dispatch set receive a micro-diff input only — they d
 
 **Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped. Source attribution from the meta-critic's curated output is preserved (i.e., a Phase D security finding is attributed to `security`).
 
-**Effect on convergence:** If Phase D adds any open issue at or above `min_severity`, the attributable reviewers will no longer be converged (per the B5 formula) and the run continues to round N+1.
+**Effect on convergence:** If Phase D adds any open issue at or above `min_severity`, the attributable reviewers will no longer be converged (per §Convergence) and the run continues to round N+1.
 
 **Non-fatal errors:** If a Phase D reviewer returns malformed output, a warning is logged and that reviewer's output is excluded from the meta-critic (FM-6 Phase D exception). If the Phase D meta-critic returns malformed output, a warning is logged and ledger integration is skipped (FM-8 Phase D exception). A valid meta-critic response with zero curated issues is a normal no-op — no warning, no ledger update. In all Phase D error cases, the convergence check proceeds with whatever ledger state exists at that point. Phase D failures NEVER mark a reviewer `blocked` for the rest of the run.
 
