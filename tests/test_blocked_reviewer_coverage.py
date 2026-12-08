@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTROLLER = (
     REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
 )
+TERMINAL = REPO_ROOT / "adversarial-review" / "references" / "controller-terminal.md"
 FM = REPO_ROOT / "adversarial-review" / "references" / "failure-modes.md"
 POLICY = REPO_ROOT / "adversarial-review" / "references" / "iteration-policy.md"
 SCHEMA = REPO_ROOT / "adversarial-review" / "references" / "output-schema.md"
@@ -127,14 +128,14 @@ def test_fm6_documents_blocked_primary_incomplete():
 
 
 def test_controller_outcome_table_has_incomplete():
-    assert "incomplete" in _terminal_summary_section(_read(CONTROLLER))
+    assert "incomplete" in _terminal_summary_section(_read(TERMINAL))
 
 
 def test_controller_incomplete_takes_precedence():
     # incomplete must be evaluated before the converged-* / cap-hit outcomes,
     # otherwise a clean-looking outcome can win first. Anchor to the Terminal
     # summary section so earlier prose mentions cannot satisfy the ordering.
-    section = _terminal_summary_section(_read(CONTROLLER))
+    section = _terminal_summary_section(_read(TERMINAL))
     i_incomplete = section.find("incomplete")
     i_clean = section.find("converged-clean")
     assert i_incomplete != -1 and i_clean != -1
@@ -148,13 +149,13 @@ def test_controller_incomplete_takes_precedence():
 
 
 def test_controller_headline_has_coverage_loss_line():
-    assert "Coverage loss:" in _terminal_summary_section(_read(CONTROLLER))
+    assert "Coverage loss:" in _terminal_summary_section(_read(TERMINAL))
 
 
 def test_coverage_loss_is_outside_details_block():
     # The coverage-loss line must be in the headline, not buried in <details>.
     # Anchor to the Terminal summary so a <details> elsewhere can't fool it.
-    section = _terminal_summary_section(_read(CONTROLLER))
+    section = _terminal_summary_section(_read(TERMINAL))
     cov = section.find("Coverage loss:")
     details = section.find("<details>")
     assert cov != -1 and details != -1
@@ -245,7 +246,7 @@ def test_policy_run_outcomes_lists_degraded():
 
 
 def test_controller_outcome_enum_has_degraded():
-    section = _terminal_summary_section(_read(CONTROLLER))
+    section = _terminal_summary_section(_read(TERMINAL))
     # present in both the Outcome: enum line and the ordered evaluation
     assert "degraded" in section
     assert "degraded" in _ordered_eval_list(section)
@@ -253,7 +254,7 @@ def test_controller_outcome_enum_has_degraded():
 
 def test_controller_degraded_ordering():
     # Anchored to the numbered condition markers, not bare find() (feas-002).
-    lst = _ordered_eval_list(_terminal_summary_section(_read(CONTROLLER)))
+    lst = _ordered_eval_list(_terminal_summary_section(_read(TERMINAL)))
     i_incomplete = lst.find("1. `incomplete`")
     i_degraded = lst.find("2. `degraded`")
     i_caphit = lst.find("3. `cap-hit`")
@@ -267,7 +268,7 @@ def test_controller_degraded_ordering():
 
 
 def test_controller_incomplete_outranks_degraded():
-    lst = _ordered_eval_list(_terminal_summary_section(_read(CONTROLLER)))
+    lst = _ordered_eval_list(_terminal_summary_section(_read(TERMINAL)))
     assert lst.find("1. `incomplete`") < lst.find("2. `degraded`")
 
 
@@ -281,7 +282,7 @@ def test_fm6_documents_degraded_nonprimary():
 def test_policy_degraded_requires_genuine_scope_match():
     # The degraded rule must exclude the architecture best-effort fallback path.
     # Pin that the fallback exclusion is documented next to `degraded`.
-    lst_item = _ordered_eval_list(_terminal_summary_section(_read(CONTROLLER)))
+    lst_item = _ordered_eval_list(_terminal_summary_section(_read(TERMINAL)))
     # within the degraded condition (item 2 up to item 3) the fallback must be excluded
     i_deg = lst_item.find("2. `degraded`")
     i_cap = lst_item.find("3. `cap-hit`")
@@ -299,7 +300,7 @@ def test_converged_with_blocked_narrowed_to_nonmatch():
     # Independent pin (risk-004): the narrowing must be present in BOTH files,
     # anchored to the converged-with-blocked-reviewers definition itself.
     for label, text in (
-        ("controller", _terminal_summary_section(_read(CONTROLLER))),
+        ("controller", _terminal_summary_section(_read(TERMINAL))),
         ("policy", _read(POLICY)),
     ):
         idx = text.find("converged-with-blocked-reviewers")

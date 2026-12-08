@@ -200,7 +200,7 @@ This page summarises the responsibility, constraints, and interface of every age
   diff,
   reviewer_outputs[],
   skipped_reviewers[],
-  prompt_defense_missing[]   // always present, list (possibly empty); main-round: unfiltered pass-through from context-builder. Phase D: recomputed by the controller from the D2 micro-diff (context-builder is not re-run there) — see review-loop-controller D5.
+  prompt_defense_missing[]   // always present, list (possibly empty); main-round: unfiltered pass-through from context-builder. Phase D: recomputed by the controller from the D2 micro-diff (context-builder is not re-run there) — see `references/controller-phase-d.md` D5.
 }
 ```
 
@@ -342,7 +342,7 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - **Phase A** — Determine eligible reviewers for the round.
 - **Phase B** — Receive reviewer and meta-critic outputs; compute fingerprints and canonical keys; assign stable IDs; reconcile the ledger; recompute convergence.
 - **Phase C** — Read verdicts from implement-review; apply verdict-driven transitions; recompute reviewer eligibility and convergence.
-- **Phase D** — Dispatch every reviewer whose scope was touched by the implementer this round on the implementer diff (parallel fan-out; any of generalist/security/architecture/iac/iac_ci whose scope matches — generalist gates on a materiality threshold with an own-prompt-path escape hatch, issue #179 / SI-4), curate via the meta-critic, and integrate any new findings into the ledger as open issues — all before convergence is evaluated. See `skills/review-loop-controller/SKILL.md` Phase D D3 for the dispatch-set rule.
+- **Phase D** — Dispatch every reviewer whose scope was touched by the implementer this round on the implementer diff (parallel fan-out; any of generalist/security/architecture/iac/iac_ci whose scope matches — generalist gates on a materiality threshold with an own-prompt-path escape hatch, issue #179 / SI-4), curate via the meta-critic, and integrate any new findings into the ledger as open issues — all before convergence is evaluated. See `references/controller-phase-d.md` D3 for the dispatch-set rule.
 
 ### Must do
 - Own the convergence decision exclusively.

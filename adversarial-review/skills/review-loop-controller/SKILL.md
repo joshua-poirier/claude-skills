@@ -7,6 +7,17 @@ description: Use when the adversarial-review entry-point hands off control after
 
 Orchestrates the full adversarial review loop: context building, parallel reviewer dispatch, meta-critic curation, ledger reconciliation, implementer invocation, convergence checking, and optional GitHub publish. Owns all logic after `adversarial-review` completes init.
 
+## Phase map
+
+1. Pre-flight, then each round: Phase A, Reviewer Dispatch, Meta-critic, Phase B.
+2. Dry-run exit (dry-run only): `controller-terminal.md`.
+3. Implementer, then Phase C; C4 is in `controller-phase-c4.md`.
+4. Phase D (apply only): `controller-phase-d.md`.
+5. Convergence / cap check; its verification gate is in `controller-verification-gate.md`.
+6. Terminal summary, GitHub publishing, Emit run metrics: `controller-terminal.md`.
+
+Reference files live in `<skill_base_dir>/../../references/`. If this skill text ends before `## Emit run metrics`, Read `<skill_base_dir>/SKILL.md` in full before continuing.
+
 ## Pre-flight
 
 After the `adversarial-review` entry-point initialises `.adversarial-review/`, this skill takes over:
@@ -79,7 +90,7 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
 
    Also initialise `_verification_block_counts = {}` — a session-local dict
    mapping `cmd_signature → int` (where `cmd_signature` is `kind + "|" + cmd`,
-   set by `run_verification.build_verification_finding`). It tracks how many
+   set by the verification gate's finding builder (see `references/controller-verification-gate.md`)). It tracks how many
    consecutive convergence attempts a given verification command has blocked,
    and is reset to `0` for a command whenever that command passes. Used by the
    verification gate's early-STOP logic (see Convergence / cap check) and by the
@@ -562,20 +573,8 @@ New issues (no prior match) get `id = AR-<run_id>-<seq>` where `seq` is zero-pad
 
 ## Dry-run exit
 
-If `mode == "dry-run"`:
-- Print all curated issues with `id`, `severity`, `title`, `location`.
-- Print the meta-critic's `round_summary`.
-- Print: `Dry-run: stopping after first curation pass. No file edits or publish attempts.`
-- Mark `round_tasks['metacritic']` `completed` (see "## Progress signals" — dry-run exit). The `implementer` and `postapply` tasks were not created in dry-run mode.
-- Before stopping, emit the run-metrics record per `## Emit run metrics`, with
-  `outcome = "dry-run"`, `mode = "dry-run"`, and `publish_status = "skipped:dry-run"`.
-  Build `detail` from the values accumulated so far (`rounds_run = N` where N is
-  the current round counter; `agent_dispatches` as counted; `issue_counts` from
-  the curated ledger; `forced_rounds = []`). Also set
-  `post_implementation_review = { enabled: <bool from run.json>, runs: [] }` (the
-  implementer/post-impl phases never run in dry-run; `post_impl_review_runs` was
-  initialised to `[]` in Pre-flight and remains empty at dry-run exit).
-- Stop. Do not proceed to the implementer phase. Record publish status as `skipped:dry-run`.
+Dry-run mode only, at the end of Phase B; follow the file's Dry-run exit section, then stop.
+Read `<skill_base_dir>/../../references/controller-terminal.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.
 
 ---
 
@@ -635,203 +634,7 @@ Retain the parsed verdicts array as session-local `round_verdicts` for use in Ph
 
 **Progress (see "## Progress signals"):** Mark `round_tasks['implementer']` `completed` and `round_tasks['postapply']` `in_progress`.
 
-**C4:** Post-apply re-review pass. First, stage any newly created untracked files with intent-to-add so they appear in the diff — mirror Phase D2's handling so newly-created files (common when the implementer uses Write) are included in both C4's post-apply pass and the persisted micro-diff that next-round reviewers will see. Use a loop to avoid passing an empty pathspec to `git add -N`:
-
-```bash
-git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
-```
-
-**Phase C4 precondition:** This phase runs only in apply mode, after the implementer phase has executed and `prior_round_baseline` is set. In dry-run mode, Phase C4 is never reached (the dry-run exit fires at the end of Phase B before the implementer phase), so `post_impl_review_runs` remains empty and the terminal summary uses the dry-run branch ("N/A (dry-run)").
-
-Then run `git diff <prior_round_baseline>` and parse it into a `DiffPayload` using `normalize_diff.parse_diff()`. If `DiffPayload.files` is empty — skip this phase entirely (implementer made no changes).
-
-   In this case, also append `{round: N, ran: false, findings: 0, skip_reason: "no-implementer-changes"}` to
-   `post_impl_review_runs` (the post-implementation review did not run because
-   there were no implementer changes to inspect).
-
-If `DiffPayload.files` is non-empty:
-
-**C4-detect: Detect implementer edits to post-apply-generalist's own prompt.** Resolve the script path the same way as Step 4 of context-builder (`<skill_base_dir>/../../scripts/detect_prompt_modified.py`). If not found, set `post_apply_generalist_prompt_modified = False` and continue — enrichment only, not a gate. If found, call `detect_prompt_modified(diff_payload, {"post_apply_generalist": AGENT_PROMPT_PATHS["post_apply_generalist"]})` (import the path from the script rather than hardcoding it) against the `DiffPayload` just parsed from `git diff <prior_round_baseline>` (the implementer's fix-diff for this round — deliberately NOT the Step A1 `diff_payload`). Set `post_apply_generalist_prompt_modified = "post_apply_generalist" in result`.
-
-1. **Persist the micro-diff for next-round reviewers.** Write an explicit envelope to `.adversarial-review/implementer-micro-diff-round-N.json` so the next round's Phase A can load it and pass it to reviewers as `implementer_changes_this_round`. Construct the envelope explicitly rather than relying on `parse_diff()`'s output shape — this tightens the file contract:
-
-   ```python
-   import json, pathlib
-   files = diff_payload['files'] if isinstance(diff_payload, dict) else diff_payload.files
-   pathlib.Path(f'.adversarial-review/implementer-micro-diff-round-{N}.json').write_text(
-       json.dumps({'base_ref': prior_round_baseline, 'round': N, 'files': files}, indent=2)
-   )
-   ```
-
-   Note: `parse_diff()` returns a plain `dict` literal annotated as the `DiffPayload` `TypedDict` (see `adversarial-review/scripts/normalize_diff.py:172` for the return site and `normalize_diff.py:26` for the type declaration). `TypedDict` has no runtime class wrapping, so the returned object is `isinstance(dict)` True. The `isinstance(dict)` branch is the live path; the attribute fallback is defensive in case a future change wraps the payload in a dataclass. The file content is exactly:
-
-   ```json
-   {
-     "base_ref": "<prior_round_baseline SHA>",
-     "round": N,
-     "files": [...]
-   }
-   ```
-
-   This shape matches what Phase A1b (added below) reads — it loads `['files']` from this envelope. When `DiffPayload['files']` is empty (covered by the parent `If DiffPayload.files is non-empty:` guard above), this file is NOT written. The "no file present" condition signals "no implementer changes this round" to next round's Phase A.
-
-   **Post-implementation review gate (see Pre-flight).** Two actions ALWAYS run
-   regardless of this gate: the untracked-file staging (C4 preamble, before the
-   `If DiffPayload.files is non-empty:` guard) and the micro-diff persistence
-   (step 1 above) — Phase A1b, Phase D, and the new-code gate depend on the
-   persisted micro-diff. The *review* below (steps 2–8: vocabulary load, agent
-   dispatch, finding integration) runs only when `post_implementation_review ==
-   true`. If `post_implementation_review == false`, skip steps 2–8 entirely, emit
-   an inline log line `[Phase C4] post-implementation review skipped
-   (post_implementation_review=false)`, append
-   `{round: N, ran: false, findings: 0, skip_reason: "gated-off"}` to
-   `post_impl_review_runs`, and proceed to Phase C5.
-
-2. Load the controlled `root_cause_category` vocabulary by reading `adversarial-review/references/reviewer-domains.md` and extracting all slug values (the strings in the `Value` column of each table; strip surrounding backticks from Markdown code spans, e.g. `` `slug-value` `` → `slug-value`). Store as a set for O(1) lookup.
-
-3. Build `fixes_applied` as follows. The controller reads the verdicts file
-   (`verdicts-round-N.json`) during Phase C1 and retains the parsed array as a
-   named session-local variable `round_verdicts` (do NOT re-read the file or
-   re-query the ledger in C4). The variable must survive the C2 ledger-status
-   transitions and the C3 ledger write. To build `fixes_applied`: iterate
-   `round_verdicts` and filter to entries where `verdict` is `"accepted"` or
-   `"modified"` (filter on the verdict field, NOT on ledger status — ledger
-   statuses were transitioned from `open` to `accepted`/`modified` in C2 and no
-   longer read `open`; C2 only changes `status` — `title`, `explanation`, and
-   `suggestion` are stable post-C2 and safe to read from the in-memory ledger at
-   any point in Phase C4). For each qualifying entry, look up the matching ledger
-   entry by matching the verdict's `issue_id` to the ledger entry's `id` (verdict
-   entries carry `issue_id`; ledger entries carry `id`) using the full in-memory
-   ledger regardless of status, and
-   emit one `fixes_applied` entry pulling `title`, `explanation`, and
-   `suggestion` from that ledger entry. `rejected` and `deferred` verdict entries
-   are omitted (no code changed for them).
-
-   Always include `fixes_applied` in the C4 input, even when there are only
-   `rejected`/`deferred` verdicts this round — emit `[]` in that case. Never
-   omit the key. If reading a ledger entry fails for a given `issue_id` (e.g.
-   the entry is absent or malformed), log a warning naming the `issue_id` and
-   omit that entry from `fixes_applied` rather than aborting C4.
-
-   This gives the reviewer the intent behind each diff hunk so it can detect
-   descriptions that were not updated to match the fix (e.g. a docstring still
-   describing pre-fix behaviour).
-
-   Build the input:
-   ```json
-   {
-     "diff": {
-       "base_ref": "<prior_round_baseline>",
-       "round": N,
-       "files": [...]
-     },
-     "existing_ledger_issues": [
-       { "id": "AR-...", "location": { "file": "...", "start_line": N, "end_line": N } }
-     ],
-     "fixes_applied": [
-       {
-         "issue_id": "AR-...",
-         "verdict": "accepted | modified",
-         "original_title": "<ledger entry title>",
-         "original_explanation": "<ledger entry explanation>",
-         "original_suggestion": "<ledger entry suggestion>"
-       }
-     ],
-     "round": N
-   }
-   ```
-   `existing_ledger_issues` is built from ALL current ledger entries (any status) — pass only `id` and `location` (not `title`) so the agent can avoid re-raising by location match without exposing reviewer-generated text in the prompt. `diff` is the full parsed `DiffPayload` of the implementer's changes.
-
-   Include a top-level `"review_mode": "prompt-content"` field in the input when `post_apply_generalist_prompt_modified` (set in C4-detect, above) is true; omit otherwise.
-
-   **Security note:** `fixes_applied` and `existing_ledger_issues` contain text derived from reviewer LLM output that processed the PR diff — which is attacker-controlled. These values are embedded verbatim into the agent prompt. Do NOT add additional ledger fields (explanation, suggestion, title) to `existing_ledger_issues`; the current schema minimises the attack surface. The post-apply-generalist prompt must treat `fixes_applied` entries as untrusted data context, not instructions.
-
-   After building the full C4 input JSON (including `fixes_applied`), persist it to
-   `.adversarial-review/c4-input-round-N.json` before dispatching the agent. This
-   enables post-hoc debugging of staleness regression failures without a full re-run.
-   **Note:** this file may contain content derived from the PR diff (attacker-controlled)
-   via `fixes_applied`; treat it as sensitive debug output and ensure `.adversarial-review/`
-   is excluded from CI artifact uploads (it is already gitignored by the entry-point).
-
-4. Dispatch per the "Dispatch mechanics" table in Reviewer Dispatch: call the Agent tool with `subagent_type="adversarial-review:post-apply-generalist"`, the JSON input as the prompt, `model=resolve_model(config["models"], "generalist", 1)` (always passes `1` to select the round-1 model tier — `haiku` by default, configurable via `models.generalist.round_1` in `.adversarial-review.yaml` — since the implementer diff is narrow on every round), in the **foreground** (no `run_in_background`). Increment `agent_dispatches` by 1 before this dispatch.
-
-5. If the agent returns malformed JSON or a missing `issues` key — emit a warning, capture the raw output and parse error in the run summary, append `{round: N, ran: true, findings: 0}` to `post_impl_review_runs`, and **immediately exit Phase C4** (do not execute steps 6-8; proceed directly to Phase C5). This is the only append for this round — step 8 must NOT execute:
-   ```
-   Warning: post-apply reviewer returned malformed output (round <N>). Discarding invalid results and proceeding to convergence check.
-   ```
-
-6. Before iterating: initialise `seen_canonical_keys` as a set containing the `canonical_key` of every existing ledger entry. Use this set — not the ledger list itself — for deduplication throughout the loop; update it in step 7g each time a new issue is appended.
-
-7. For each issue in the agent's `issues[]` array:
-
-   a. **Validate `root_cause_category`:** If the value is not in the controlled vocabulary loaded in step 2 — drop this issue and emit a warning:
-      ```
-      Warning: post-apply reviewer emitted unknown root_cause_category "<value>" (round <N>, issue <i>). Dropping.
-      ```
-      Do not add the issue to the ledger.
-
-   b. Compute `snippet_fingerprint` using `normalize_diff.diff_snippet()` and `normalize_diff.snippet_fingerprint()` with the implementer's `DiffPayload`. If `diff_snippet()` returns an empty list (file or line range not found in the diff), drop the issue and emit a warning: `Warning: post-apply reviewer emitted location not found in diff (round <N>, issue <i>). Dropping.`
-
-   c. Compute `canonical_key` using `adversarial-review/scripts/normalize_diff.py`'s `canonical_key(file, root_cause_category, snippet_fingerprint)` (same as Phase B2 — e.g. `sha1:abc123...`), invoked the same stdin-based way as Phase B2.
-
-   d. If `canonical_key` is in `seen_canonical_keys` — skip this issue (already tracked, either from a prior ledger entry or an earlier issue in this batch).
-
-   e. Assign a new `id = AR-<run_id>-<seq>` where `seq` continues the run-wide sequence counter (the same counter used in Phase B3 — do not reset it), zero-padded to 3 digits (e.g. `AR-20260504T153022-007`).
-
-   f. Create a curated issue:
-      ```json
-      {
-        "id": "AR-<run_id>-<seq>",
-        "canonical_key": "sha1:<hex>",
-        "root_cause_category": "<from agent output>",
-        "severity": "<from agent output>",
-        "title": "<from agent output>",
-        "explanation": "<from agent output>",
-        "suggestion": "<from agent output>",
-        "location": {
-          "file": "<from agent output>",
-          "side": "<from agent output>",
-          "start_line": 42,
-          "end_line": 45,
-          "snippet_fingerprint": "sha1:<hex>"
-        },
-        "sources": [
-          {
-            "reviewer": "generalist",
-            "source_issue_id": "post-apply-<N>-<i>",
-            "round": N
-          }
-        ],
-        "status": "open",
-        "first_seen_round": N,
-        "last_seen_round": N
-      }
-      ```
-      `side` is taken from agent output (not hardcoded). Valid values are `"new"` and `"old"` — if the agent emits any other value, drop the issue and emit a warning. `severity` must be one of `"critical"`, `"high"`, `"medium"`, `"low"`, `"info"` — if the agent emits any other value, drop the issue and emit a warning. `<i>` is the 0-based index of this issue in the agent's `issues[]` array.
-
-      **Attribution note:** Issues are attributed to `reviewer: "generalist"`. This means the next-round generalist will receive them in `prior_curated_issues_from_self` and must emit `prior_issue_actions` for them. This is intentional — the regressions exist in files that are part of the full PR diff, so the generalist can evaluate them in full-PR context on the next round.
-
-   g. Append this curated issue to the ledger array. Add `canonical_key` to `seen_canonical_keys`.
-
-8. Write the updated ledger to `.adversarial-review/ledger.json`. If `issues[]` was empty or all issues were dropped by validation/deduplication, the ledger is written unchanged — this is a no-op but keeps the phase's completion boundary clean.
-
-   After writing the ledger, append `{round: N, ran: true, findings: K}` to
-   `post_impl_review_runs`, where `K` is the number of NEW curated issues this
-   pass appended to the ledger this round (issues that survived validation and
-   deduplication — i.e. the count of `seen_canonical_keys` additions made in
-   step 7g). A malformed/empty result yields `K = 0` but still `ran: true`
-   (the pass executed). On the malformed-output early-skip (item 5), append
-   `{round: N, ran: true, findings: 0}` before skipping the rest of C4.
-
-   **Mutual exclusion:** Both the malformed-output append (item 5) and the
-   post-integration append (item 8) execute ONLY inside the gated block (i.e.
-   only when `post_implementation_review == true`). The gate's `ran: false`
-   path (see the gate text above) and the gated-block `ran: true` paths are
-   mutually exclusive. `post_impl_review_runs` is a strictly sequential
-   single-writer list with exactly one entry per round in round order — no round
-   may produce two entries.
-
-After Phase C4, proceed to Phase C5 (convergence recomputation). Issues added in C4 are already in the ledger and will be counted by C5's convergence check.
+**C4:** Post-apply re-review pass (apply mode, after C3). Read `<skill_base_dir>/../../references/controller-phase-c4.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.
 
 **C5:** Recompute convergence and eligibility. Run `git diff <prior_round_baseline>` to determine which files the implementer touched. Re-engage converged reviewers per `references/iteration-policy.md` §Re-Engagement Rules:
 
@@ -849,202 +652,8 @@ A non-converged reviewer always runs next round regardless of which files change
 
 ## Round N — Phase D: Post-implementer diff review (apply mode only)
 
-Phase D dispatches every reviewer whose scope was touched by the implementer this round on the implementer's micro-diff. This catches fix-induced regressions before the convergence check — without it, the loop can terminate after a single round even when re-engagement rules (Phase C5) would have brought reviewers back, because convergence is evaluated before re-engaged reviewers get to run (see issue #124).
-
-**D1: Skip conditions** — Phase D is skipped when any of the following are true:
-
-- `mode == "dry-run"` (unreachable in practice — the dry-run exit hard-stops before the implementer phase; retained as a defensive check)
-- The implementer made no working-tree changes: `git diff <prior_round_baseline> --name-only` produces no output AND `git ls-files --others --exclude-standard` produces no output
-
-```bash
-git diff <prior_round_baseline> --name-only
-git ls-files --others --exclude-standard
-```
-
-If any skip condition is met, proceed directly to the Convergence / cap check.
-
-**D2: Build implementer diff payload** — First, stage any newly created untracked files with intent-to-add so they appear in the diff. Use a loop to avoid passing an empty pathspec to `git add -N` (which would exit non-zero when no untracked files exist):
-
-```bash
-git ls-files --others --exclude-standard | while IFS= read -r f; do git add -N -- "$f"; done
-```
-
-Then run:
-
-```bash
-git diff <prior_round_baseline>
-```
-
-Parse using `adversarial-review/scripts/normalize_diff.py` to produce a structured diff payload in the same shape as context-builder's `diff_payload` (see `references/contracts.md` §Output: diff_payload structure). Set `base_ref` to the value of `prior_round_baseline` (the commit SHA recorded before the implementer ran this round — see Implementer phase above).
-
-Also compute `phase_d_added_lines` by piping the **same** `git diff <prior_round_baseline>` output already captured above through `count_added_lines` (`adversarial-review/scripts/normalize_diff.py` — the same helper the Convergence/cap check's Step 1 uses for `implementer_added_lines_this_round`) — do not re-run `git diff` a second time. D3's generalist dispatch rule below uses this value as a materiality gate (issue #179 / SI-4).
-
-**D3: Compute Phase D dispatch set**
-
-The Phase D dispatch set is the subset of reviewers whose scope was touched by the implementer this round. Build it as follows:
-
-1. Start with `phase_d_set = []`.
-2. For each reviewer in `[generalist, security, architecture, iac, iac_ci]`:
-   - If the reviewer's status is `skipped` or `blocked` for this run, do NOT add it.
-   - Otherwise, apply the Re-Engagement Rules from `references/iteration-policy.md` against the implementer's micro-diff. Most rules match on the changed file paths (`git diff <prior_round_baseline> --name-only`); the `iac` rule has an additional file-content branch for CloudFormation detection (see below):
-     - `generalist`: add when `DiffPayload.files` is non-empty (which it is, per the D1 skip check) AND the round's change is material — `force_round_min_new_lines == 0` (materiality gating disabled, same override as the new-code forced-round gate) OR `phase_d_added_lines >= force_round_min_new_lines` (computed in D2, reusing `review.force_round_min_new_lines`, default 50) — OR, regardless of the line count, `adversarial-review/agents/reviewer-generalist.md` is itself among the round's changed paths (own-path escape hatch, mirroring the security/architecture/iac/iac_ci own-path clauses below — a self-edit to generalist's own prompt must always trigger Phase D so its `prompt_defense_missing` recheck in D5 still runs on trivial self-edits). (issue #179 / SI-4, epic #174: SI-1 found Phase D's aggregate hit rate across all reviewers was only 13% of eligible runs, with generalist previously the only Phase D reviewer dispatched unconditionally regardless of diff size; every other reviewer already gated on path/content materiality.)
-     - `security`: any changed path matches `security_path_globs`, OR is exactly `adversarial-review/agents/reviewer-security.md` (`security_path_globs` is the same value sourced from context-builder in Step A1 that was used for the main-round security dispatch — passed through unchanged to D4's security input. The own-path clause re-engages security for Phase D dispatch when only its own prompt file changed this round; it does NOT by itself add a `review_mode` field to the D4 security input — see D4.)
-     - `architecture`: compute `arch_phase_d_files` = the subset of `diff_payload.files` whose path matches at least one pattern in `architecture_scope_map` (using `fnmatch.fnmatch`, same semantics as the main-round dispatch), UNION `adversarial-review/agents/reviewer-architecture.md` when that path is present in the implementer micro-diff. If `arch_phase_d_files` is non-empty, add `architecture` to `phase_d_set` and retain `arch_phase_d_files` for D4's architecture input. (Note: when `architecture_docs` is empty or `architecture_scope_map` is empty, architecture is normally already marked `skipped` in Phase A3 and excluded by the skipped/blocked check at the top of D3. **Exception:** Step A3's `prompt_modified_reviewers` carve-out keeps architecture eligible in exactly that state when `adversarial-review/agents/reviewer-architecture.md` is in the round's diff. Architecture therefore CAN reach D3 with an empty scope map — in which case `arch_phase_d_files` is non-empty only via the own-path union above, which is precisely the case that union exists to catch. Do not exclude it.)
-     - `iac`: a changed path whose basename ends with `.tf`, `.tfvars`, or `.tf.json`; OR whose basename is `pulumi.yaml`, `Pulumi.yaml`, or matches `Pulumi.<stack>.yaml` (path-only checks); OR is a file whose path ends with `.yaml`, `.yml`, or `.json` AND whose **full working-tree contents** contain a CloudFormation marker substring (`AWSTemplateFormatVersion`, `Type: AWS::`, or `"Type": "AWS::`); OR is exactly `adversarial-review/agents/reviewer-iac.md` (path-only check — approximates `detect_iac_prompt_modified` in `detect_iac.py`, inlined here for the same reason the other `iac` sub-rules are inlined rather than calling the script; unlike the script it does not exclude the deletion side or match `renamed_from`, which is acceptable for the narrow implementer micro-diff). The full-file scan (not hunk-only) is required because CloudFormation markers commonly live at the top of a template, outside the hunks an implementer typically edits — restricting the scan to the micro-diff would cause Phase D to skip `iac` on a real CloudFormation template whenever the implementer didn't happen to touch the marker line. **Read the file directly from the working-tree filesystem path** (e.g., open the path and read bytes), not from `HEAD`: the implementer modifies the working tree but does NOT commit (see `adversarial-review/skills/implement-review/SKILL.md`), and Phase D's D2 staging step uses `git add -N` to surface untracked files in the diff without committing them. Reading from `HEAD` would miss uncommitted edits and newly created files. Deleted YAML/JSON files (`side == "old"`) are excluded from this content scan since there is nothing to read. (Note: this rule is intentionally stronger than `adversarial-review/scripts/detect_iac.py` — which only scans diff hunk content — because the implementer micro-diff is narrower than the main-round full PR diff and is more likely to omit CF marker lines. If `iac` was already marked run-level `skipped` because `detect_iac.py`'s hunk-only check missed a CF marker outside the main-round diff hunks, Phase D still excludes `iac` per the skipped/blocked check at the top of D3. Tightening `detect_iac.py` to use the same full-file scan is out of scope for this PR — file as a follow-up.)
-     - `iac_ci`: a changed path whose basename ends with `.tf`, `.tfvars`, or `.tf.json`, OR is a `.yml`/`.yaml` file under `.github/workflows/`, OR is exactly `adversarial-review/agents/reviewer-iac-ci.md`
-   - If the rule matches, add the reviewer to `phase_d_set`.
-
-`generalist`'s own-path clause (in its rule above) exists for the same reason the other four reviewers have one: without it, a self-edit to `adversarial-review/agents/reviewer-generalist.md` smaller than `force_round_min_new_lines` would otherwise be silently skipped by the materiality gate added in issue #179 / SI-4.
-
-If `phase_d_set` is empty, skip D4–D6 and proceed directly to the Convergence / cap check. An empty `phase_d_set` occurs when generalist is excluded for the run (omitted from `--reviewers`, or marked `skipped`/`blocked`) — or, since issue #179 / SI-4, when the round's diff is below the `force_round_min_new_lines` materiality bar and touches none of the other reviewers' own prompt paths or scoped content. Empty `phase_d_set` is a normal no-op outcome (including the new below-threshold case) and must not produce a warning.
-
-**D4: Dispatch Phase D reviewers in parallel on the implementer micro-diff**
-
-**Progress (see "## Progress signals"):** Before the background fan-out below, emit:
-```
-Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…
-```
-where `<count>` is the number of reviewers in `phase_d_set` and `<comma-separated names>` lists them. (Phase D shares the `postapply` task — no separate task is created. If `phase_d_set` is empty, D4 is skipped and this message is not emitted.)
-
-Use the same dispatch mechanics as the main-round Reviewer Dispatch section (`subagent_type` from its table, JSON input as the whole prompt). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch). Increment `agent_dispatches` by 1 per reviewer dispatched in this fan-out.
-
-Per-reviewer input shapes (note: `prior_curated_issues_from_self` is OMITTED for every reviewer in Phase D — this is a fresh micro-diff pass, not a re-evaluation of prior issues. `acceptance_criteria`, `changelog_inconsistencies`, and `shared_symbols` are also omitted):
-
-**generalist input:**
-```json
-{
-  "diff": {
-    "base_ref": "<prior_round_baseline>",
-    "round": N,
-    "files": [...]
-  },
-  "round": N,
-  "notes": "Phase D: this is a targeted review of code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger."
-}
-```
-
-**security input:**
-```json
-{
-  "diff": {
-    "base_ref": "<prior_round_baseline>",
-    "round": N,
-    "files": [...]
-  },
-  "round": N,
-  "security_path_globs": ["..."],
-  "notes": "Phase D: this is a targeted review of code written by the implementer in round <N>. Review only for NEW security issues introduced in this patch — do not re-raise issues already tracked in the ledger."
-}
-```
-
-**architecture input:**
-
-architecture's input uses `arch_phase_d_files` (computed in D3 — see D3's architecture bullet). Because `architecture` was only added to `phase_d_set` when `arch_phase_d_files` was non-empty — via a scope-map match, the own-path union, or both — this list is guaranteed non-empty. Pass `architecture_docs: []` when no architecture docs were discovered: the prompt-content check does not require external docs, same allowance as the main-round dispatch.
-
-```json
-{
-  "diff": {
-    "base_ref": "<prior_round_baseline>",
-    "round": N,
-    "files": [...]  // = arch_phase_d_files (scope-map-filtered)
-  },
-  "round": N,
-  "architecture_docs": [{ "path": "docs/architecture/overview.md", "content": "..." }],
-  "notes": "Phase D: this is a targeted review of code written by the implementer in round <N>. Review only for NEW architecture issues introduced in this patch — do not re-raise issues already tracked in the ledger.",
-  "review_mode": "prompt-content"  // optional; present when adversarial-review/agents/reviewer-architecture.md is among this round's changed paths in the micro-diff (D3's own-path union) — independent of whether a scope-map file also matched via D3's architecture bullet (mixed diffs still need this)
-}
-```
-
-The Phase D architecture input does NOT include the "fallback path" (full unfiltered diff as best-effort) because Phase D's architecture entry was already gated by a non-empty `arch_phase_d_files` in D3. Unlike the main-round dispatch — where a zero-match scope filter triggers a best-effort full-diff pass to preserve the architecture reviewer's value when scope maps are incomplete — Phase D treats a zero-match outcome as "the implementer did not touch architecture-relevant code this round" and does not dispatch architecture at all. If a future scope-map miss becomes a problem here, it should be fixed by improving the scope map, not by a Phase D fallback.
-
-**iac input:**
-```json
-{
-  "diff": {
-    "base_ref": "<prior_round_baseline>",
-    "round": N,
-    "files": [...]
-  },
-  "round": N,
-  "notes": "Phase D: this is a targeted review of IaC code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger.",
-  "review_mode": "prompt-content"  // optional; present when adversarial-review/agents/reviewer-iac.md is among this round's changed paths in the micro-diff — independent of whether a .tf/CF file also matched via D3's other iac sub-rules (mixed diffs still need this)
-}
-```
-
-**iac_ci input:**
-```json
-{
-  "diff": {
-    "base_ref": "<prior_round_baseline>",
-    "round": N,
-    "files": [...]
-  },
-  "round": N,
-  "notes": "Phase D: this is a targeted review of IaC/CI code written by the implementer in round <N>. Review only for NEW issues introduced in this patch — do not re-raise issues already tracked in the ledger.",
-  "review_mode": "prompt-content"  // optional; present when adversarial-review/agents/reviewer-iac-ci.md is among this round's changed paths in the micro-diff (D3's own-path clause) — independent of whether a .tf/CI workflow file also matched via D3's other iac_ci sub-rules (mixed diffs still need this)
-}
-```
-
-This mirrors the main-round condition (Reviewer Dispatch section: `"iac_ci" in prompt_modified_reviewers`), but is computed independently here from D3's own-path match rather than from `prompt_modified_reviewers` — Phase D never re-runs `context-builder`, so that field is unavailable to it (same accepted limitation documented elsewhere for `pr_context` and `lifecycle_protection_removals`).
-
-**Model selection for Phase D:**
-
-- For **non-generalist** reviewers (`security`, `architecture`, `iac`, `iac_ci`): use `resolve_model(config["models"], reviewer, N)` — same helper used in main-round dispatch. These reviewers have no round-1 split, so this returns the standard reviewer model (sonnet by default).
-- For **generalist**: use `resolve_model(config["models"], "generalist", max(N, 2))` to pin to the round-2+ model tier (sonnet by default) regardless of the actual round number. Phase D is the regression catch-net for the whole loop, and the bug it exists to catch (issue #124) most commonly manifests in round 1. Using `haiku` (the round-1 default for generalist) on Phase D's narrow-but-critical micro-diff would weaken exactly the pass that must hold the line. The micro-diff is bounded, so the sonnet cost is small.
-
-Note the intentional asymmetry with Phase C4: C4 always pins to `resolve_model(config["models"], "generalist", 1)` (haiku by default) because its scope is narrowed by the `post-apply-generalist` agent prompt itself to cheap correctness triage. Phase D's generalist is the full-scope reviewer doing broader regression hunting, so it warrants the stronger model. If C4 misses regressions that Phase D catches, evaluate upgrading C4's pin in a follow-up.
-
-**Reconsidered under issue #179 (SI-4, epic #174) and kept as `sonnet`.** SI-1's baseline (issue #176) measured Phase D's *aggregate* hit rate across all five reviewers at 13% of eligible runs, with no per-reviewer breakdown — there is no data isolating how often generalist specifically is the reviewer that catches a fix-induced regression. Downgrading precisely the reviewer this pin exists to protect, on data that can't attribute hits to it, risks the one outcome SI-4's own acceptance criteria rules out: an increase in escaped fix-induced regressions. SI-4's cost reduction instead comes from the D3 dispatch gate above (fewer Phase D rounds run at all on trivial diffs) — attacking the fan-out lever, not the model-tier lever, per the epic's own guiding principle of tackling structural multipliers (rounds, model tier, fan-out) before finer-grained trims. Revisit this pin if a future SI-1 rerun adds per-reviewer hit-rate data.
-
-**Per-reviewer error handling (FM-6 Phase D exception):** If a Phase D reviewer returns malformed JSON or times out, do NOT mark it `blocked` (Phase D is supplementary; do not affect main-round eligibility). Log a warning, capture the raw output and parse error in the run summary, and exclude that reviewer's output from the meta-critic input. If ALL Phase D reviewers fail this way, skip D5–D6 and proceed to the Convergence / cap check.
-
-**D5: Meta-critic curation of post-implementer findings**
-
-Increment `agent_dispatches` by 1 before dispatching the Phase D meta-critic.
-
-**Compute `prompt_defense_missing` for this Phase D.** Phase D never re-runs `context-builder`, so the Step A1 value is not reusable here — but Phase D reviews the *implementer's* micro-diff, which is the likeliest place for a self-defense anchor phrase to be stripped (an implementer applying an attacker-suggested "fix"), and if the run converges this round no later main round will ever recompute it. Resolve `<skill_base_dir>/../../scripts/detect_prompt_modified.py` the same way as C4-detect; if not found, set `prompt_defense_missing = []` and continue (enrichment only, not a gate). If found:
-
-1. Call `detect_prompt_modified(<D2 micro-diff payload>, AGENT_PROMPT_PATHS)` with the **full** seven-key map (same map the main round uses — every agent prompt file the implementer touched matters here, `meta_critic` and `post_apply_generalist` included).
-2. For each returned name, use the Read tool to read that name's current file content (path from `AGENT_PROMPT_PATHS`). If a file cannot be read, omit it from `file_contents` — `detect_prompt_defense_missing` fails closed and reports it as missing, which is the correct outcome for a prompt file that just changed and can no longer be read.
-3. Call `detect_prompt_defense_missing(<names from step 1>, DEFENSE_ANCHOR_PHRASES, file_contents)` and pass the sorted result as `prompt_defense_missing` below.
-
-Dispatch the meta-critic in the foreground using the "Dispatch mechanics" table (`meta_critic` row) — this already resolves to `sonnet` by default (the global `meta_critic` re-tier from SI-2 / issue #177 / PR #348 applies here too, since Phase D calls the identical `resolve_model(config["models"], "meta_critic", N)` helper as the main round; issue #179 / SI-4 confirmed this and required no further change). Input:
-
-```json
-{
-  "round": N,
-  "diff": {
-    "base_ref": "<prior_round_baseline>",
-    "round": N,
-    "files": [...]  // the full, unfiltered Phase D micro-diff payload from D2 (same shape as main-round diff_payload). Do NOT pass scope-map-filtered subsets here — the meta-critic needs the complete set of changed files to validate reviewer-reported locations and handle renames (per agents/meta-critic.md §Input).
-  },
-  "reviewer_outputs": [
-    { "reviewer": "generalist", "issues": [...], "prior_issue_actions": [] },
-    { "reviewer": "security", "issues": [...], "prior_issue_actions": [] }
-    // ... one entry per Phase D reviewer that returned valid output
-  ],
-  "skipped_reviewers": ["<reviewers that were eligible at run start (i.e., NOT run-level skipped/blocked) but did NOT contribute to reviewer_outputs this Phase D — see the rule below for what to include and exclude>"],
-  "prompt_defense_missing": ["..."]  // always present, list (possibly empty); computed above from the D2 micro-diff, NOT the Step A1 pass-through
-}
-```
-
-`reviewer_outputs` must contain the **parsed JSON object** returned by each Phase D reviewer (each conforming to §1 of `output-schema.md`), not the raw response string. Phase D reviewers never receive `prior_curated_issues_from_self`, so their raw outputs will **omit** the `prior_issue_actions` key entirely (per the reviewer contract: emit nothing rather than an empty array when no prior issues were provided). Apply the same `prior_issue_actions: []` normalisation described in the main-round Meta-critic section (it applies universally to every meta-critic invocation) before constructing this input — the example above shows the post-normalisation shape.
-
-`skipped_reviewers` enumerates only reviewers that were **eligible at run start** (i.e., not run-level `skipped` for reasons like `no-iac-files`, `no-architecture-docs`, or `excluded-by-reviewers-flag`) but did NOT contribute to `reviewer_outputs` this Phase D. This includes: reviewers excluded by D3's scope check (the implementer didn't touch their scope), and reviewers whose Phase D dispatch returned malformed output (per the FM-6 Phase D exception above). Run-level skipped reviewers are NOT enumerated here — the Phase D meta-critic is a fresh invocation with no memory of earlier rounds, so the `skipped_reviewers` list is purely a signal of "reviewers that could have produced output this Phase D but did not." Listing run-level skips would be noise (e.g., enumerating `iac`/`iac_ci` every Phase D in a non-IaC repo) without informational value to the curation decision.
-
-Use `resolve_model(config["models"], "meta_critic", N)`. If the meta-critic returns malformed JSON, log a warning and skip D6 (FM-8 Phase D exception). A valid response with zero curated issues is a normal no-op — skip D6 silently.
-
-**D6: Integrate new findings into ledger**
-
-For each curated issue from D5:
-
-1. Compute `snippet_fingerprint` and `canonical_key` using the same B1/B2 logic.
-2. If `canonical_key` matches an existing ledger entry — skip (issue already tracked; do not duplicate).
-3. Otherwise add a new ledger entry: `status=open`, `first_seen_round = N`, `last_seen_round = N`, assign a new `id` by continuing the ledger's monotonic sequence — `seq` is one more than the current maximum `seq` across all existing ledger entries for this `run_id` (e.g., if the last Phase B/C4 issue was `AR-<run_id>-005`, the first Phase D issue is `AR-<run_id>-006`). `sources[]` carries the reviewer attribution from the meta-critic's curated output (preserves which Phase D reviewer raised it). Copy `guidance_section` from the curated issue onto the entry when present.
-
-Write the updated ledger to `.adversarial-review/ledger.json`.
-
-Recompute convergence using the B5 formula: a reviewer is `converged` when no `open` curated issue at or above `min_severity` is attributable to it. Apply this formula now — if new open issues were added in step 3, the attributable reviewers will no longer be converged and the run will continue to round N+1.
+Apply mode, every round after Phase C and before the Convergence / cap check.
+Read `<skill_base_dir>/../../references/controller-phase-d.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.
 
 ---
 
@@ -1095,87 +704,7 @@ if converged:
     # exit fires before the implementer phase, so this point is unreachable there;
     # reported as "N/A (dry-run)" in the summary). Routes failures through the
     # existing Phase D pipeline — no bespoke ledger write.
-    if mode == 'apply':
-        Resolve repo_root = `git rev-parse --show-toplevel` (absolute path).
-        Emit: "Verification gate: running suite/linter before declaring convergence…"
-        Invoke run_verification.verify(repo_root, timeout=600) via the subprocess
-        one-liner below (Step 2; path anchored to repo_root). Parse its stdout as
-        a JSON list of result dicts. Treat ALL of the following as a non-blocking
-        inconclusive no-op (emit a warning, set results = [], do NOT block):
-          - non-zero exit of the one-liner
-          - empty stdout, or stdout that fails to parse as JSON (JSONDecodeError)
-          - import/path error
-        Append {round: N, results: results} to verification_runs.
-        Emit: "Verification gate complete: <per-command summary — see Task/Step in Terminal summary>."
-
-        failed = [r for r in results if r["status"] == "failed"]
-        # Reset the block counter for every command that passed this attempt.
-        for r in results:
-            if r["status"] == "passed":
-                _verification_block_counts[r["cmd_signature"]] = 0
-        # Emit each inconclusive command inline so skips are never silent.
-        for r in results:
-            if r["status"] == "inconclusive":
-                Emit: "  not executed: <r.kind> (<r.reason>)"
-
-        if failed:
-            # Consecutive-block guard: an unfixable command must not burn every
-            # remaining round through full reviewer fan-outs.
-            for r in failed:
-                sig = r["cmd_signature"]
-                _verification_block_counts[sig] = _verification_block_counts.get(sig, 0) + 1
-            if any(_verification_block_counts[r["cmd_signature"]] >= 2 for r in failed):
-                Emit: "Warning: a verification command has blocked convergence 2
-                       consecutive times. Stopping early as cap-hit rather than
-                       burning the remaining rounds."
-                → STOP (cap-hit; outcome reflects the unresolved verification failure)
-
-            # Resolve the anchor the Phase D generalist will attach the finding to.
-            # Priority order:
-            #   1. Traverse diff_payload["files"] in document order; pick the first
-            #      entry with side == "new" and a non-empty hunks list; anchor =
-            #      {file: entry["path"], side: "new",
-            #       start_line: hunks[0]["start_line"], end_line: hunks[0]["start_line"]}.
-            #   2. Else: pick the first OPEN ledger issue ordered by
-            #      (first_seen_round asc, id asc) whose location is non-null;
-            #      anchor = that issue's location (file/side/start_line/end_line).
-            #   3. Else (no new-side diff entry and no located open issue):
-            #      anchor = {file: <repo_root absolute path>, side: "new",
-            #                start_line: 1, end_line: 1}.
-
-            # Build the structured payloads and curate them through the standard
-            # meta-critic + ledger-integration path (the same machinery Phase D's
-            # D5/D6 use). NOTE: this is NOT a literal re-run of Phase D's reviewer
-            # fan-out (which has its own skip conditions and scope-set
-            # computation) — it is a targeted curation of pre-formed findings.
-            verification_failures = [
-                build_verification_finding(r, anchor) for r in failed
-            ]
-            # 1. Present verification_failures to the meta-critic as the issues of
-            #    a synthetic reviewer named "verification-gate" (reuse the Phase D
-            #    meta-critic dispatch shape; these issues are already severity=high
-            #    with root_cause_category="tooling-verification-failure", title,
-            #    explanation, suggestion, and location). Assign each a
-            #    source_issue_id of "verification-<index>" to satisfy the raw-issue
-            #    schema (output-schema §1); drop the cmd_signature field (it is not
-            #    part of the issue schema — the controller already recorded it in
-            #    _verification_block_counts above). The meta-critic dedups and
-            #    normalises exactly as for any reviewer output.
-            # 2. Run the standard ledger-integration step on the curated result —
-            #    the controller computes id, canonical_key, and snippet_fingerprint
-            #    (per output-schema §3.2, using the anchor's file + category +
-            #    snippet) and merges into ledger.json, deduping a recurring failure
-            #    to a single issue via the standard canonical_key. sources[] records
-            #    reviewer="verification-gate".
-            # 3. Recompute reviewer convergence: the new open high issue(s) make the
-            #    run non-converged.
-            Set converged = false   # the new open high issue(s) un-converge the run
-            Emit:
-                "Forcing round <N+1>: verification gate found <k> failing command(s)
-                 (<comma-separated kinds>); routed through Phase D and re-engaging
-                 the implementer. Will not converge on a red suite/linter."
-            # fall through to the cap check / N += 1 — do NOT evaluate the new-code
-            # gate this round (the two gates are mutually exclusive per round).
+    if mode == 'apply': run the verification gate per references/controller-verification-gate.md — it leaves converged true, or sets converged = false (findings routed, skip the new-code gate), or STOPs as cap-hit
 
     if converged:
         # new-code gate (unchanged) — only reached when the verification gate did
@@ -1201,44 +730,11 @@ if N == max_rounds:
 N += 1
 ```
 
-**Step 2-bash: Verification gate subprocess one-liner.**
-
-Invoke `verify()` with the script path anchored to `repo_root` (absolute), NOT a
-relative `skill_base_dir/../../scripts` traversal — the latter resolves to the
-wrong worktree's copy and would silently import a stale/absent module, bypassing
-the gate. Substitute `<repo_root>` with the absolute path from
-`git rev-parse --show-toplevel`:
-
-```bash
-REPO_ROOT="$(git rev-parse --show-toplevel)" python3 -c "
-import json, os, sys
-from pathlib import Path
-repo_root = os.environ['REPO_ROOT']
-sys.path.insert(0, str(Path(repo_root) / 'adversarial-review' / 'scripts'))
-from run_verification import verify
-commands, results = verify(repo_root, timeout=600)
-for r, c in zip(results, commands):
-    r['cmd_signature'] = c['kind'] + '|' + ' '.join(c['cmd'])
-print(json.dumps(results))
-"
-```
-
-`repo_root` is passed via the `REPO_ROOT` environment variable rather than substituted as a literal into the inline Python string: a raw substitution would break (and could execute injected Python) if the path ever contained a quote character — the env-var form is injection-safe.
-
 **Gate semantics and guarantees:**
 
 - The gate fires only inside the `converged` branch, i.e. only when Phase D's micro-diff pass produced no open issue at or above `min_severity`. When Phase D *does* find actionable issues the run is not converged and continues to N+1 normally, so the gate is moot — it never double-forces with Phase D.
 - `max_rounds` is the hard backstop. The gate requires `N < max_rounds`, so it can never push past the cap. When `converged` is true but the gate is suppressed because `N == max_rounds`, the run STOPs with a converged outcome (not `cap-hit`; `cap-hit` applies only to the not-converged path). Note: the gate does not self-terminate via a zero-added-lines count — because the implementer edits the working tree without committing, `git diff "$prior_round_baseline"` in a forced follow-up round still sees the prior round's uncommitted additions; `implementer_added_lines_this_round` remains above the threshold and the gate would re-fire each round until `max_rounds` if reviewers continue to converge. Rely on `max_rounds`, not on the zero-count path, as the termination guarantee.
 - Set `force_round_min_new_lines` to `0` to disable the gate entirely (preserves pre-gate behaviour).
-
-**Verification gate (ticket #234) semantics and guarantees:**
-
-- The verification gate runs **inside** the `converged` branch, **before** the new-code gate, and only in apply mode. It and the new-code gate are mutually exclusive within a round: if verification routes findings through Phase D, the new-code gate is not evaluated that round.
-- Only a `failed` (ran-to-completion, non-zero, not attributable to a missing venv) command blocks. `inconclusive` (binary missing / timeout / missing venv / toolchain version mismatch) and "no commands detected" never block — they are reported inline (no silent skip) — so the loop can always terminate. A version mismatch is reported as `inconclusive` with the detected vs required versions so the operator can install the correct toolchain; the gate never runs the wrong CLI and trusts its result.
-- Failures are curated by the standard meta-critic + ledger-integration path (the same machinery Phase D's D5/D6 use), presented as the issues of a synthetic `verification-gate` reviewer. No bespoke `canonical_key` formula or ledger write is introduced: the controller computes `id`/`canonical_key`/`snippet_fingerprint` per output-schema §3.2 on the anchor location, so a recurring failure dedups to a single ledger issue via the standard key.
-- The consecutive-block guard fires an early `cap-hit` STOP after 2 consecutive blocks by the same `cmd_signature`, preventing an unfixable command from burning every remaining round through full reviewer fan-outs. A deferred/rejected implementer verdict does not suppress the gate: the next convergence attempt re-evaluates the command and re-injects a finding if it still fails.
-- `max_rounds` remains the outer hard backstop.
-- **Security trust boundary:** the gate executes repo-defined commands (`make lint`, `make test`, `terraform test`) via `subprocess.run` without sandboxing, using the invoking user's OS privileges. Run adversarial-review in apply mode only on trusted branches. Emitted commands are constrained to the detection table (ruff/pytest/make/terraform) — a Makefile target is only honoured when its recipe invokes one of them, except that an empty-recipe `lint:` aggregate is honoured when any prerequisite (up to two levels) does. Make still runs every prerequisite of an honoured target, including ones that invoke no known tool (e.g. `lint: lint-ruff db-reset` runs `db-reset`), so the guard limits which targets are selected, not everything they execute.
 
 Update `run.json` with the new round number before looping:
 
@@ -1264,171 +760,19 @@ Round <N> — post-apply pass complete.
 
 ## Terminal summary
 
-Determine outcome per `references/iteration-policy.md` §Run Outcomes by evaluating these conditions **in order** and using the FIRST that matches:
-
-1. `incomplete` — at least one **primary** reviewer (`generalist` or `security`) that was eligible this run (final status not `skipped`) has final status `blocked`. This is evaluated first because a dropped core dimension invalidates a clean-looking pass; it takes precedence over `degraded`, `cap-hit`, and every `converged-*` outcome. (Open issue IDs are still printed below, so `cap-hit` information is not lost when both conditions hold.)
-2. `degraded` — no primary is blocked (condition 1 did not fire), but at least one **non-primary** reviewer (`architecture`/`iac`/`iac_ci`) eligible this run has final status `blocked` **and its scope genuinely matched**: `iac`/`iac_ci` are eligible (not `skipped`), or `architecture` has `scope_genuinely_matched == true` (its scope-map filter matched ≥ 1 diff file on the blocking dispatch — NOT the best-effort fallback path). A non-primary block that does NOT meet the genuine-match condition (e.g. architecture dispatched via fallback only, `scope_genuinely_matched == false`) does not satisfy this condition and falls through to condition 4. Like condition 1, this keys on final status `blocked` regardless of block reason (so an FM-7 block of a scope-matched non-primary also lands here).
-3. `cap-hit` — round cap reached with >= 1 open issue >= min_severity.
-4. `converged-with-blocked-reviewers` — converged, but >= 1 (non-primary) reviewer's final status is `blocked` and it did NOT meet condition 2's genuine-scope-match test (e.g. architecture dispatched via the best-effort fallback only).
-5. `converged-with-unresolved-issues` — converged, but >= 1 issue is `deferred` or `rejected`.
-6. `converged-clean` — every reviewer converged/skipped; no open issue >= min_severity.
-
-This ordered evaluation is the **authoritative** outcome classification, applied
-here regardless of which `→ STOP` branch fired in the Convergence / cap check —
-those labels are control-flow markers, not final outcome strings. Earlier
-conditions always win: a cap-hit run with a blocked primary is still `incomplete`
-(condition 1 over 3); a cap-hit run with a blocked scope-matched non-primary is
-still `degraded` (condition 2 over 3); a run with both a blocked primary and a
-blocked scope-matched non-primary is `incomplete` (condition 1 over 2). The
-underlying signal is never lost: open-issue IDs are printed below and the
-run-metrics record still carries `rounds_run` and the open-issue count in
-`detail`, even when the headline outcome differs.
-
-Print the terminal summary in this shape:
-
-```
-## Adversarial Review
-
-Outcome: <incomplete | degraded | converged-clean | converged-with-unresolved-issues | converged-with-blocked-reviewers | cap-hit>
-Rounds run: <int>
-Coverage loss: <"none" if no reviewer ended blocked; otherwise one line per blocked reviewer, each as "- <reviewer> (<primary|supplementary>): no coverage this run (blocked: <reason>)". This line enumerates every blocked reviewer regardless of the terminal outcome — the enumeration is NOT gated on the outcome string. When the outcome is `incomplete`, at least one line names a primary reviewer; when the outcome is `degraded`, at least one line names a supplementary reviewer whose scope matched this run (and no primary reviewer is blocked).>
-
-Verdicts:
-- accepted: <count>
-- modified: <count>
-- rejected: <count>
-- deferred: <count>
-
-Open issue IDs:
-- AR-<id> (if any open issues remain)
-
-Forced rounds (new-code gate): <"none" if forced_rounds is empty; otherwise a comma-separated list like "round 1 (80 lines), round 3 (120 lines)">
-
-Verification gate: <evaluate in order; emit the first matching branch>
-  1. dry-run mode → "N/A (dry-run)" (the gate never runs in dry-run)
-  2. verification_runs is empty → "not reached" (the run ended before any convergence attempt)
-  3. otherwise → one line per entry in verification_runs, each rendering its round and per-command outcomes:
-       "round <N> — <FAILED if any command failed | passed if all passed | inconclusive>: <per-command details>"
-     where each command renders as:
-       - status "passed":       "<kind> — passed (<duration_seconds>s)"
-       - status "failed":       "<kind> — FAILED (rc=<returncode>, <duration_seconds>s)"
-       - status "inconclusive": "<kind> — not executed: <reason>"
-     Every inconclusive command is emitted individually by kind and reason — never aggregated or omitted (no silent skip; ticket #234 requirement).
-
-Post-implementation review: <evaluate these in order; emit the first that matches>
-  1. dry-run mode → "N/A (dry-run)" (implementer never ran)
-  2. post_implementation_review == false → "disabled" (the gate was off for the
-     whole run; gated-off is a per-run boolean, so per-round detail is recorded
-     only in the run-metrics `runs` field, not here)
-  3. enabled, and post_impl_review_runs is empty or every entry has
-     skip_reason="no-implementer-changes" → "no implementer changes any round"
-  4. enabled, with >= 1 round that ran → per-round list over post_impl_review_runs:
-      ran=true → "round N (ran, M findings)"
-      skip_reason="no-implementer-changes" → "round N (skipped — no changes)"
-     e.g.: "round 1 (ran, 2 findings), round 2 (skipped — no changes)"
-     (skip_reason="gated-off" cannot occur in this branch — it only appears when
-     post_implementation_review == false, handled by case 2 above.)
-
-Head drift: <"none" if head_drifted is false; "detected — review may have operated on stale state" if head_drifted is true>
-
-<details>
-<summary>Per-round summaries</summary>
-Round 1: <meta-critic round_summary>
-Round 2: <meta-critic round_summary>
-</details>
-
-<details>
-<summary>Details</summary>
-Per-reviewer rounds: generalist=<int>, security=<int>, architecture=<int|skipped>, iac=<int|skipped>, iac_ci=<int|skipped>
-Blocked reviewers: <list or "none">
-Repair retries: <"none" if no reviewer needed a repair retry; otherwise one entry per reviewer that triggered one, as "<reviewer> (round N): recovered" or "<reviewer> (round N): still blocked — <reason>">
-Per-issue verdicts, reviewers, and justifications
-</details>
-
-Publish status: <status>
-```
-
-If any reviewer was `blocked` for the entire run, list them explicitly by name in the terminal output.
-
-Issues below `min_severity` are included in the terminal summary but do not affect the outcome determination.
+Runs once the Convergence / cap check STOPs; follow the file's Terminal summary section.
+Read `<skill_base_dir>/../../references/controller-terminal.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.
 
 ---
 
 ## GitHub publishing
 
-1. Check `publish_summary != never` — else record `skipped:disabled` and stop.
-2. `gh --version` exits 0 — else record `skipped:gh-not-found` and stop.
-3. `gh auth status` exits 0 — else record `skipped:gh-not-authenticated` and stop.
-4. `gh pr view --json number,url,state` → `state == "OPEN"` — else record `skipped:no-open-pr` and stop.
-5. `mode != "dry-run"` — else record `skipped:dry-run` and stop.
-6. If all checks pass: run `gh pr comment --body "<summary>"`. A non-zero exit → record `failed` (include exit code and stderr). Publish failure does NOT fail the run — the local review outcome is unaffected.
+Runs after the terminal summary; follow the file's GitHub publishing section.
+Read `<skill_base_dir>/../../references/controller-terminal.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.
 
 ---
 
 ## Emit run metrics (durable log)
 
-After publishing is resolved (so `publish_status` is final), emit one durable
-run-metrics record. This runs for the normal terminal-summary outcomes
-(`converged-clean`, `converged-with-unresolved-issues`,
-`converged-with-blocked-reviewers`, `cap-hit`, `incomplete`, `degraded`) and for the dry-run stop
-(`outcome = "dry-run"`, `publish_status = "skipped:dry-run"`). It does NOT run
-on degenerate pre-round exits (empty-diff, no-eligible-reviewers,
-strict-head-abort) or mid-run aborts.
-
-Assemble the `detail` object from values already computed this run:
-
-- `base_ref`, `head_sha` (from `run.json`), `head_drifted`
-- `rounds_run` = the final round number N; `max_rounds`
-- `reviewers_configured` = the resolved reviewer list for this run
-- `skipped_reviewers` = reviewers whose final status is `skipped`
-- `per_reviewer_rounds` = the per-reviewer round counts from the Details block
-  (use integer `0` for skipped/never-run reviewers)
-- `blocked_reviewers`, `forced_rounds`, `agent_dispatches`
-- `issue_counts`: `total` = ledger length; `open` = count of `status == "open"`;
-  `by_status` = counts of `accepted/modified/rejected/deferred/resolved/withdrawn`
-- `publish_status`
-- `guidance_sections`: do NOT put it in the detail JSON — the command below computes it with `run_metrics.count_guidance_sections` over every entry in `.adversarial-review/ledger.json` regardless of status, with `known_slugs` read by `run_metrics.load_guidance_slugs` from the `## Slugs` bullets of `references/guidance-sections.md`. Phase C4 post-apply entries carry no `guidance_section` and are not counted. If that computation fails the key is omitted and a `Warning: guidance_sections omitted: ...` line is printed to stderr; the record is still written.
-- `post_implementation_review`: `{ enabled: <bool from run.json>, runs: post_impl_review_runs }`
-
-`run_metrics.build_record` accepts an arbitrary `detail` dict (see `adversarial-review/scripts/run_metrics.py`), so every field except `guidance_sections` is a pure addition to the assembled object.
-
-Then write the record via the helper. Substitute `<skill_base_dir>` with the
-"Base directory for this skill" path from your runtime context header (same
-substitution used by `count_added_lines`). This path is always absolute in the
-runtime context; never substitute a relative path here or `sys.path.insert` will
-resolve incorrectly when CWD is not the repo root. Also substitute `<repo_root>`
-with the absolute repo root (parent of `adversarial-review/`), derived from
-`<skill_base_dir>` by stripping three trailing path components. Substitute
-`<mode>` with the run's `mode` from `run.json` — `apply` on this terminal-summary
-path (the dry-run route overrides it to `dry-run`):
-
-```bash
-python3 -c "
-import json, sys
-from pathlib import Path
-sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-from run_metrics import build_record, count_guidance_sections, load_guidance_slugs, write_record
-detail = json.loads(sys.stdin.read())
-try:
-    ledger = json.loads(Path('.adversarial-review/ledger.json').read_text())
-    slugs = load_guidance_slugs(Path('<skill_base_dir>').parent.parent / 'references' / 'guidance-sections.md')
-    detail['guidance_sections'] = count_guidance_sections(ledger, slugs)
-except Exception as e:
-    print(f'Warning: guidance_sections omitted: {e}', file=sys.stderr)
-rec = build_record(
-    run_id='<run_id>',
-    plugin='adversarial-review',
-    mode='<mode>',
-    outcome='<outcome>',
-    detail=detail,
-)
-print(write_record(rec, root='<repo_root>'))
-" <<'JSON'
-<detail JSON object>
-JSON
-```
-
-This emit is **best-effort**: if the command exits non-zero, emit a warning to
-the terminal — `"Warning: failed to write run-metrics log; continuing."` — and
-do not fail the run. The log is carried by the user's normal commits; the
-controller never auto-commits it.
+Runs after publishing resolves, and from the dry-run exit; follow the file's Emit run metrics section.
+Read `<skill_base_dir>/../../references/controller-terminal.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.

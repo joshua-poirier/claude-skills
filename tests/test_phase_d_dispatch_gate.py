@@ -35,7 +35,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTROLLER_SKILL = (
-    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+    REPO_ROOT / "adversarial-review" / "references" / "controller-phase-d.md"
 )
 
 
