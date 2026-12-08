@@ -341,7 +341,7 @@ def test_missing_config_key_logged_not_raised(tmp_path: Path) -> None:
     assert "shared_symbols" in context["diff_payload"]
 
 
-def test_unknown_mode_keeps_autofix(
+def test_dry_run_mode_match_is_case_sensitive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[bool] = []
@@ -426,3 +426,21 @@ def test_ruff_autofix_runs_after_every_other_enrichment(
     assert order[-1] == "ruff_format_failures"
     assert "pr_context" in order[:-1]
     assert len(order) == len(set(order))
+
+
+def test_symlinked_skill_doc_outside_repo_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "outside" / "secret.txt"
+    secret.parent.mkdir()
+    secret.write_text("TOP SECRET\n")
+    repo = tmp_path / "repo"
+    link = repo / "a" / "skills" / "foo" / "SKILL.md"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(secret)
+    monkeypatch.setattr(
+        detect_skill_references, "detect_skill_references", const(["foo"])
+    )
+    context, _, log = enrich(repo)
+    assert "referenced_skill_docs" not in context
+    assert any("skipped a/skills/foo/SKILL.md" in ln for ln in log)

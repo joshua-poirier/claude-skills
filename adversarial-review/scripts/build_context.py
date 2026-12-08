@@ -231,12 +231,20 @@ def _referenced_skill_docs(
 
     tag = "[skill-reference-detect]"
     root = Path(repo_root)
+    resolved_root = root.resolve()
+    hits: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKILL_IGNORED_PARTS)
+        here = Path(dirpath)
+        if "SKILL.md" in filenames and here.parent.name == "skills":
+            hits.append(here / "SKILL.md")
     found: dict[str, list[str]] = {}
-    for hit in sorted(root.glob("**/skills/*/SKILL.md")):
-        rel = hit.relative_to(root)
-        if _SKILL_IGNORED_PARTS & set(rel.parts):
+    for hit in sorted(hits):
+        rel = hit.relative_to(root).as_posix()
+        if hit.is_symlink() or not hit.resolve().is_relative_to(resolved_root):
+            log.append(f"{tag} skipped {rel}: symlink or outside repo")
             continue
-        found.setdefault(hit.parent.name, []).append(rel.as_posix())
+        found.setdefault(hit.parent.name, []).append(rel)
     skill_map: dict[str, str] = {}
     for name, paths in found.items():
         if len(paths) > 1:
