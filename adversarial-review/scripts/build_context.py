@@ -17,13 +17,22 @@ from verify_diff_capture import (
     verify_diff_capture,  # pyright: ignore[reportUnknownVariableType]
 )
 
-_DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv"]
+_DIFF_FLAGS = [
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+]
 _CONFIG_HINT = "`.adversarial-review.yaml`"
 
 
 def _git(args: list[str]) -> str:
     cmd = ["git", "-c", "core.quotepath=false", *args]
-    result = subprocess.run(cmd, capture_output=True, text=True)  # nosec B603 B607
+    result = subprocess.run(  # nosec B603 B607
+        cmd, capture_output=True, encoding="utf-8", errors="replace"
+    )
     if result.returncode != 0:
         raise RuntimeError(
             f"Command {cmd} failed (exit {result.returncode}): {result.stderr.strip()}"
@@ -40,7 +49,7 @@ def _read_run(run_path: Path) -> tuple[str, int]:
         raise ValueError(f"{run_path}: unreadable or missing field ({exc})") from exc
     if not isinstance(base_ref, str) or not base_ref or base_ref.startswith("-"):
         raise ValueError(f"{run_path}: invalid base_ref {base_ref!r}")
-    if not isinstance(round_num, int):
+    if isinstance(round_num, bool) or not isinstance(round_num, int) or round_num < 1:
         raise ValueError(f"{run_path}: invalid current_round {round_num!r}")
     return base_ref, round_num
 

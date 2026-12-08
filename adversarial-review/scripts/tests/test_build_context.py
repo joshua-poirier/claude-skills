@@ -55,7 +55,14 @@ class Env:
         self.git_calls.append(args)
         if "--name-only" in args:
             return self.names
-        for flag in ("--no-color", "--no-ext-diff", "--no-textconv"):
+        for flag in (
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-relative",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ):
             assert flag in args
         if self.raws is not None:
             return self.raws.pop(0) if len(self.raws) > 1 else self.raws[0]
@@ -221,10 +228,20 @@ def test_blank_name_only_lines_ignored(env: Env) -> None:
     assert summary["status"] == "ok"
 
 
-def test_base_ref_leading_dash_rejected(env: Env, tmp_path: Path) -> None:
-    (tmp_path / ".adversarial-review" / "run.json").write_text(
-        json.dumps({"base_ref": "--output=x", "current_round": 1})
-    )
+@pytest.mark.parametrize(
+    "run_text",
+    [
+        json.dumps({"base_ref": "--output=x", "current_round": 1}),
+        json.dumps({"base_ref": "", "current_round": 1}),
+        json.dumps({"current_round": 1}),
+        json.dumps({"base_ref": BASE, "current_round": "1"}),
+        json.dumps({"base_ref": BASE, "current_round": True}),
+        json.dumps({"base_ref": BASE, "current_round": 0}),
+        "{not json",
+    ],
+)
+def test_invalid_run_json_rejected(env: Env, tmp_path: Path, run_text: str) -> None:
+    (tmp_path / ".adversarial-review" / "run.json").write_text(run_text)
     with pytest.raises(ValueError, match="run.json"):
         env.build()
     assert env.git_calls == []
@@ -264,3 +281,21 @@ def test_help_exits_zero() -> None:
     with pytest.raises(SystemExit) as exc:
         build_context.main(["--help"])
     assert exc.value.code == 0
+
+
+def test_git_decodes_non_utf8_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Done:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    seen: dict[str, Any] = {}
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> Done:
+        seen.update(kwargs)
+        return Done()
+
+    monkeypatch.setattr(build_context.subprocess, "run", fake_run)
+    assert vars(build_context)["_git"](["diff"]) == "ok"
+    assert seen["encoding"] == "utf-8"
+    assert seen["errors"] == "replace"
