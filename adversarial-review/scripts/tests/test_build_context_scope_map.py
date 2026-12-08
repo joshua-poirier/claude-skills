@@ -63,6 +63,11 @@ def test_sentence_final_parenthesised_paths() -> None:
     assert _scope(content)[0] == ["packages/foo/**", "docs/adr/**"]
 
 
+def test_fenced_block_does_not_pair_with_inline_span() -> None:
+    content = "```text\nlib/core/**\n```\nSee `src/app/**` and a stray ` here."
+    assert _scope(content) == (["src/app/**", "lib/core/**"], [])
+
+
 def test_rejected_suffix_absent_when_map_nonempty() -> None:
     assert _scope("`**/*.py`", ["src/app/**"]) == (["src/app/**"], ["**/*.py"])
 

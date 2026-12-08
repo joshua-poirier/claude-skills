@@ -37,7 +37,7 @@ _DIFF_FLAGS = [
 ]
 _CONFIG_HINT = "`.adversarial-review.yaml`"
 _REVIEWER_NAMES = {"generalist", "security", "architecture", "iac", "iac_ci"}
-_BACKTICK_SPAN = re.compile(r"`([^`]+)`")
+_BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
 _CODE_EXTENSIONS = (
     ".py .ts .tsx .js .jsx .go .rs .java .rb .kt .swift .cpp .c .h .hpp .scala "
     ".sql .yml .yaml .toml .json"
@@ -140,7 +140,7 @@ def _strip_token(token: str) -> str:
     prev = None
     while token != prev:
         prev = token
-        token = token.strip("(),;:\"'").rstrip(".")
+        token = token.strip("(),;:\"'`").rstrip(".")
     return token
 
 
