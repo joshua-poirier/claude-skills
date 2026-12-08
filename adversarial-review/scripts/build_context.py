@@ -104,7 +104,7 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
             for n in _git([*diff_cmd, "--name-only", base_ref]).splitlines()
             if n.strip()
         ]
-        headers = sum(1 for ln in text.splitlines() if ln.startswith("diff --git "))
+        headers = len({ln for ln in text.splitlines() if ln.startswith("diff --git ")})
         mismatch = None
         if headers != len(names):
             mismatch = (

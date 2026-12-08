@@ -186,6 +186,12 @@ def test_file_count_mismatch(env: Env) -> None:
     )
 
 
+def test_typechange_duplicate_header_counts_once(env: Env) -> None:
+    env.raw = _raw("a.py", "a.py", "b.py")
+    summary, _ = env.build()
+    assert summary["status"] == "ok"
+
+
 def test_binary_rename_mode_only_no_false_fm17(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
