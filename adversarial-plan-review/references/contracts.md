@@ -198,7 +198,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 { plan: { path, content, round: 1 } }
 ```
 
-**Note:** Omits the top-level `round` field present in most other reviewer payloads (provisional shape — see `agents/reviewer-risk.md`).
+**Note:** Omits the top-level `round` field present in most other reviewer payloads.
 
 ---
 
