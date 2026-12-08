@@ -50,7 +50,7 @@ Ensure the path is correct and the file is readable, then retry:
 
 Do not attempt to continue after this failure.
 
-If the check passes, read the file's full content into memory as `plan.content`.
+If the check passes, do not read the plan. Every agent Reads it itself from `plan_path`, the absolute path stored in `run.json` (Step 4).
 
 ---
 
@@ -271,7 +271,7 @@ Payload:
 
 ```json
 {
-  "plan": { "path": "<plan_path>", "content": "<plan.content>" }
+  "plan": { "path": "<plan_path>" }
 }
 ```
 
@@ -368,7 +368,6 @@ Pass to the agent exactly this input shape (per `reviewer-triage.md`):
 {
   "plan": {
     "path": "<plan_path>",
-    "content": "<plan.content>",
     "round": 1
   },
   "round": 1
@@ -441,53 +440,16 @@ Reviewers and their agent names:
 | `scope` | `adversarial-plan-review:reviewer-scope` |
 | `risk` | `adversarial-plan-review:reviewer-risk` |
 
-Each agent has its own input contract. Construct each payload individually:
-
-**`completeness`** — the only agent that receives `ticket_context` and `triage_findings`:
+Send every configured reviewer this base payload:
 
 ```json
 {
-  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 },
-  "ticket_context": "<ticket_context object; omit key entirely if null>",
-  "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
+  "plan": { "path": "<plan_path>", "round": 1 },
   "round": 1
 }
 ```
 
-**`feasibility`** — minimal shape:
-
-```json
-{
-  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 },
-  "round": 1
-}
-```
-
-**`risk`** — provisional schema; omits top-level `round`:
-
-```json
-{
-  "plan": { "path": "<plan_path>", "content": "<plan.content>", "round": 1 }
-}
-```
-
-**`alternatives`** — no `plan.round`:
-
-```json
-{
-  "plan": { "path": "<plan_path>", "content": "<plan.content>" },
-  "round": 1
-}
-```
-
-**`scope`** — requires `plan.goal` instead of `plan.round`; extract the one-line text from the plan's `**Goal:**` header field:
-
-```json
-{
-  "plan": { "path": "<plan_path>", "content": "<plan.content>", "goal": "<plan goal text>" },
-  "round": 1
-}
-```
+`scope` also gets `plan.goal`: the text after `**Goal:**` on the first plan line that starts with it, found with the Grep tool (not a shell command). When no line matches, omit `plan.goal`; scope reads the goal from its own Read. `completeness` also gets `ticket_context` (key omitted when null) and `triage_findings`. No other reviewer receives ticket or triage text.
 
 Wait for **all** parallel agents to return before proceeding to Phase 3.
 
@@ -527,8 +489,7 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
 {
   "round": 1,
   "plan": {
-    "path": "<plan_path>",
-    "content": "<plan.content>"
+    "path": "<plan_path>"
   },
   "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
   "reviewer_outputs": [
@@ -718,7 +679,6 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
 {
   "plan": {
     "path": "<plan_path>",
-    "content": "<plan.content>",
     "round": 1
   },
   "ticket_context": {

@@ -85,3 +85,11 @@ def test_security_section_body_names_the_untrusted_fields() -> None:
             assert substring in body, (
                 f"{filename}: '## Security' body missing expected reference to {substring!r}"
             )
+
+
+def test_security_section_names_plan_path_as_source() -> None:
+    for filename in AGENT_NEXT_HEADING:
+        text = (AGENTS_DIR / filename).read_text()
+        body = _security_section_body(text, filename)
+        assert "plan.path" in body, f"{filename}: '## Security' body must name plan.path"
+        assert "you receive all your input inline" not in body, f"{filename}: stale inline-input wording"

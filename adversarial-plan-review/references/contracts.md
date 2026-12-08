@@ -51,7 +51,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content } }
+{ plan: { path } }
 ```
 
 ---
@@ -73,7 +73,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, round: 1 }, round: 1 }
+{ plan: { path, round: 1 }, round: 1 }
 ```
 
 **Note:** Its output is transformed by the controller into `triage_findings` (`[{section, note}]`) and passed only to `completeness` and the meta-critic — never to the other four Phase 2 specialists, and never attributed in curated `sources[]`.
@@ -97,7 +97,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ### Input (at a glance)
 ```
 {
-  plan: { path, content, round: 1 },
+  plan: { path, round: 1 },
   ticket_context?,       // omitted entirely when no --ticket
   triage_findings?,      // [{section, note}], optional
   round: 1
@@ -124,7 +124,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, round: 1 }, round: 1 }
+{ plan: { path, round: 1 }, round: 1 }
 ```
 
 ---
@@ -146,7 +146,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content }, round: 1 }
+{ plan: { path, round: 1 }, round: 1 }
 ```
 
 **Note:** No `plan.round` field (unlike `feasibility`/`completeness`) — see `output-schema.md` for the exact per-reviewer payload shape differences the controller constructs.
@@ -169,10 +169,10 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, goal }, round: 1 }
+{ plan: { path, round: 1, goal? }, round: 1 }
 ```
 
-**Note:** Requires `plan.goal` (extracted by the controller from the plan's `**Goal:**` header) instead of `plan.round`. Controller behavior when the plan has no `**Goal:**` header at all is undefined — see `references/failure-modes.md` item 14.
+**Note:** `plan.goal` is extracted by the controller from the plan's `**Goal:**` line and omitted when no line starts with it; scope then reads the goal from its own Read.
 
 ---
 
@@ -195,10 +195,8 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, round: 1 } }
+{ plan: { path, round: 1 }, round: 1 }
 ```
-
-**Note:** Omits the top-level `round` field present in most other reviewer payloads.
 
 ---
 
@@ -224,7 +222,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ```
 {
   round: 1,
-  plan: { path, content },
+  plan: { path },
   triage_findings?,        // orientation context only
   reviewer_outputs: [ { reviewer, issues, prior_issue_actions? } ],
   skipped_reviewers: []
@@ -254,7 +252,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ### Input (at a glance)
 ```
 {
-  plan: { path, content, round: 1 },
+  plan: { path, round: 1 },
   ticket_context?,       // { title, body }; omitted entirely when no --ticket
   findings: [ { id, root_cause_category, severity, title, explanation, suggestion, location } ],
   run: { run_id, mode, current_round: 1 }
