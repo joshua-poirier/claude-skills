@@ -296,7 +296,7 @@ def confirm(
         with open(os.path.join(context_dir, f"baseline-{ticket}")) as fh:
             seen = {line for line in fh.read().splitlines() if line}
     except OSError:
-        seen = set()
+        return _confirm_halt("no-run-json")
     fresh = sorted(
         (d for d in _run_dirs(runs_dir, ticket) if d not in seen), reverse=True
     )
@@ -319,7 +319,11 @@ def confirm(
     branch = pr_url = ""
     try:
         branch = run_shell(["git", "branch", "--show-current"]).strip()
-        if branch and branch != "HEAD" and ALLOWLIST.fullmatch(branch):
+        if (
+            branch != "HEAD"
+            and branch.startswith(f"{ticket}-")
+            and ALLOWLIST.fullmatch(branch)
+        ):
             pr_url = run_shell(
                 ["gh", "pr", "view", branch, "--repo", repo]
                 + ["--json", "url", "-q", ".url"]

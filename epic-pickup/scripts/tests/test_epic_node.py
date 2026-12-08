@@ -491,6 +491,8 @@ def shell(branch="577-foo", url=URL):
 
 
 def do_confirm(tmp_path, sh):
+    (tmp_path / "ctx").mkdir(exist_ok=True)
+    (tmp_path / "ctx" / "baseline-577").touch()
     return confirm(
         str(tmp_path / "ctx"), 553, 577, R, sh, runs_dir=str(tmp_path / ".context/runs")
     )
@@ -600,8 +602,37 @@ def test_confirm_picks_newest_new_run_dir(tmp_path):
 def test_main_rejects_malformed_repo(tmp_path):
     argv = ["confirm", "--context-dir", str(tmp_path), "--epic", "1"]
     with pytest.raises(SystemExit) as exc:
-        main(argv + ["--ticket", "2", "--repo", "--bad"])
+        main(argv + ["--ticket", "2", "--repo=bad"])
     assert exc.value.code == 2
+
+
+def test_confirm_missing_baseline_halts_without_shell(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    sh = shell()
+    out = confirm(
+        str(tmp_path / "ctx"), 553, 577, R, sh, runs_dir=str(tmp_path / ".context/runs")
+    )
+    assert out["reason"] == "no-run-json"
+    assert sh.calls == []
+
+
+def test_confirm_rejects_other_tickets_branch(tmp_path):
+    seed(tmp_path)
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", GOOD)
+    sh = shell("999-foo")
+    out = do_confirm(tmp_path, sh)
+    assert out["reason"] == "unresolved-branch-or-pr"
+    assert not any(c[0] == "gh" for c in sh.calls)
+    assert epic_state.load(str(tmp_path / "ctx"), 553)["completed"] == {}
+
+
+def test_main_unlock_exits_zero_even_if_unlock_raises(monkeypatch, capsys):
+    def boom(*a, **k):
+        raise OSError("nope")
+
+    monkeypatch.setattr(epic_node, "unlock", boom)
+    assert main(["unlock", "--context-dir", "x", "--epic", "1"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "unlocked"}
 
 
 def test_main_new_subcommands_print_one_json_line(tmp_path, capsys):
