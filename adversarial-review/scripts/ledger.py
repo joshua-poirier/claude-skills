@@ -66,17 +66,19 @@ def reconcile(
     threshold = SEVERITY_RANK[min_severity]
     new = copy.deepcopy(ledger)
     records = [_record(c, cast(DiffPayload, payload)) for c in copy.deepcopy(curated)]
-    by_key: dict[str, dict[str, Any]] = {}
+    by_key: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
     for entry in new:
-        by_key.setdefault(entry["canonical_key"], entry)
+        by_key[entry["canonical_key"]].append(entry)
     by_id = {e["id"]: e for e in new}
 
     claimed: set[str] = set()
     carried: list[str] = []
     pending: list[int] = []
     for n, rec in enumerate(records):
-        entry = by_key.get(rec["canonical_key"])
-        if entry is None or entry["id"] in claimed:
+        entry = next(
+            (e for e in by_key[rec["canonical_key"]] if e["id"] not in claimed), None
+        )
+        if entry is None:
             pending.append(n)
             continue
         claimed.add(entry["id"])

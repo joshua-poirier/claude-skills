@@ -375,3 +375,32 @@ def test_withdrawn_reviewer_dropped_from_sources_when_alive() -> None:
     assert e["status"] == "open"
     assert [s["reviewer"] for s in e["sources"]] == ["generalist"]
     assert summary["open_blocking_by_reviewer"] == {"generalist": 1}
+
+
+def test_duplicate_curated_keys_stay_stable_across_rounds() -> None:
+    dup = [_curated(2, sid="g1"), _curated(2, sid="g2")]
+    first, _ = ledger.reconcile([], dup, PAYLOAD, [], 1, "R", "low", False)
+    second, summary = ledger.reconcile(first, dup, PAYLOAD, [], 2, "R", "low", False)
+    assert len(second) == len(first) == 2
+    assert summary["added"] == []
+    assert sorted(summary["carried"]) == sorted(e["id"] for e in first)
+
+
+@pytest.mark.parametrize("status", ["resolved", "withdrawn"])
+def test_action_on_terminal_entry_is_ignored(status: str) -> None:
+    prior = _entry(1, status)
+    outputs = [_out("generalist", ("AR-R-001", "still_applies", None))]
+    by_id, summary = _run([prior], [], outputs)
+    assert by_id["AR-R-001"] == prior
+    assert summary["carried"] == []
+
+
+def test_main_without_reviewer_outputs_resolves_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = _run_dir(tmp_path, [_entry(1, "accepted")], [])
+    rc, out = _main(argv[: argv.index("--reviewer-outputs")], capsys)
+    assert rc == 0
+    assert out["resolved"] == []
+    saved = json.loads((tmp_path / "ledger.json").read_text())
+    assert saved[0]["status"] == "accepted"
