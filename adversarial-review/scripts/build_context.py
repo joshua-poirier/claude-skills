@@ -162,7 +162,8 @@ def derive_scope_map(
     for doc in docs:
         content = doc["content"]
         bare = _BACKTICK_SPAN.sub(" ", content).split()
-        candidates = _BACKTICK_SPAN.findall(content) + [_strip_token(t) for t in bare]
+        spans = [t for span in _BACKTICK_SPAN.findall(content) for t in span.split()]
+        candidates = spans + [_strip_token(t) for t in bare]
         for token in candidates:
             if token in seen:
                 continue

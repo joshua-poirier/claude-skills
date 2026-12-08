@@ -68,6 +68,14 @@ def test_fenced_block_does_not_pair_with_inline_span() -> None:
     assert _scope(content) == (["src/app/**", "lib/core/**"], [])
 
 
+def test_span_with_spaces_split_into_tokens() -> None:
+    content = "`uv run pytest services/billing/tests/` and `python scripts/x/build.py`"
+    assert _scope(content) == (
+        ["services/billing/tests/**", "scripts/x/build.py"],
+        [],
+    )
+
+
 def test_rejected_suffix_absent_when_map_nonempty() -> None:
     assert _scope("`**/*.py`", ["src/app/**"]) == (["src/app/**"], ["**/*.py"])
 
