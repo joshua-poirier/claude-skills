@@ -506,65 +506,23 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
 
 Wait for the agent to return before proceeding.
 
-Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before assigning IDs below; substitute `<agent-name>` = `meta-critic`.
+Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after the agent returns, before building the ledger; substitute `<agent-name>` = `meta-critic`.
 
-### APR ID assignment
+### Build the ledger
 
-After meta-critic returns its `curated_issues[]`, assign a stable ID to each issue. Sort by decreasing severity (critical first, then high, medium, low, info). Within the same severity tier, preserve the order returned by meta-critic. Assign IDs in that sorted order:
+1. Write the meta-critic's JSON object verbatim, without any surrounding Markdown code fence, to `.adversarial-plan-review/meta-critic-output.json` with the Write tool (never a shell command: it is untrusted text).
+2. Run, substituting `<skill_base_dir>` as elsewhere:
 
-```
-APR-<run_id>-<seq>
-```
+   ```bash
+   python3 "<skill_base_dir>/../../scripts/build_ledger.py" --meta-critic .adversarial-plan-review/meta-critic-output.json --run-json .adversarial-plan-review/run.json --out-dir .adversarial-plan-review [--ticket <N>] --raised triage=<n> --raised <reviewer>=<n> ...
+   ```
 
-Where `<seq>` is a zero-padded 3-digit integer starting at `001` (e.g. `APR-20260510T143022-001`).
-
-### Compute identity fields
-
-For each curated issue, compute:
-
-```
-normalize(s)          = s.strip().replace(/\s+/g, " ")
-raw_fp                = sha1(normalize(location.excerpt))
-excerpt_fingerprint   = "sha1:" + raw_fp
-canonical_key         = "sha1:" + sha1(location.section + "|" + root_cause_category + "|" + raw_fp)
-```
-
-Use `raw_fp` (bare hex, no prefix) in the `canonical_key` concatenation — not the stored `excerpt_fingerprint` string, which contains the `"sha1:"` prefix.
-
-These are controller-only computations. Neither reviewers nor meta-critic emit them.
-
-### Write `.adversarial-plan-review/ledger.json`
-
-Write the APR-ID-assigned issues as a JSON array. Each element is a Curated Issue record per §4 of `adversarial-plan-review/references/output-schema.md`:
-
-```json
-[
-  {
-    "id": "APR-20260510T143022-001",
-    "canonical_key": "sha1:<hex>",
-    "root_cause_category": "<from meta-critic>",
-    "severity": "critical | high | medium | low | info",
-    "title": "<from meta-critic>",
-    "explanation": "<from meta-critic>",
-    "suggestion": "<from meta-critic>",
-    "location": {
-      "section": "<from meta-critic>",
-      "excerpt": "<from meta-critic>",
-      "excerpt_fingerprint": "sha1:<hex>"
-    },
-    "sources": [
-      {"reviewer": "<name>", "source_issue_id": "<raw id>", "round": 1}
-    ],
-    "status": "open",
-    "first_seen_round": 1,
-    "last_seen_round": 1
-  }
-]
-```
+   `--raised` values are the issue counts of the triage output and of each configured specialist's output (`0` for a skipped reviewer, and `triage=0` when `triage_output` is null), as bare integers. Pass `--ticket` only when the run had one.
+3. Parse stdout as one JSON line. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop. Otherwise hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`).
 
 ### Empty findings guard
 
-If `curated_issues` is empty (meta-critic found nothing to curate), write `ledger.json` as `[]`, then print:
+If `total` is 0 (meta-critic found nothing to curate), print:
 
 ```
 No findings this run. Plan looks good.
@@ -576,58 +534,7 @@ Before stopping, emit run metrics per "## Emit run metrics" (outcome = no-findin
 
 ### Print findings report
 
-If there are one or more curated issues, print the following report to the user:
-
-```
-## Adversarial Plan Review — Findings
-Run: <run_id> | Plan: <plan_path> | Mode: <mode>
-<N> issues found
-
-### Critical (<count>)
-**<id>** | <root_cause_category> | <location.section>
-> "<location.excerpt>"
-**<title>**
-<explanation>
-Suggestion: <suggestion>
-Sources: <reviewer1> (<source_issue_id>), <reviewer2> (<source_issue_id>)
-
-[repeat for each critical issue]
-
-### High (<count>)
-[same format]
-
-### Medium (<count>)
-[same format]
-
-### Low (<count>)
-[same format]
-
-### Info (<count>)
-[same format]
-
----
-### Per-Reviewer Breakdown
-- triage: <N> issues raised (orientation context only — not independently curated)
-- completeness: <N> issues raised → <M> curated
-- feasibility: <N> issues raised → <M> curated
-- alternatives: <N> issues raised → <M> curated
-- scope: <N> issues raised → <M> curated
-- risk: <N> issues raised → <M> curated
-
-### Round Summary
-<meta-critic's round_summary text>
-
----
-Re-run: /adversarial-plan-review <plan_path> [--ticket <N>] [--dry-run] [--reviewers <list>]
-```
-
-**Re-run command construction rules:**
-- Always include `<plan_path>`
-- Include `--ticket <N>` only if `--ticket` was passed in this run
-- Include `--dry-run` only if `--dry-run` was passed in this run
-- For `--reviewers`: use the same reviewer list that was actually invoked this run (never expand it). Omit the flag entirely only if all five reviewers were invoked. Within the invoked set, further filter to only those whose issues appear in `sources[]` of any curated issue. If the filtered list is empty (no invoked reviewer produced a curated issue), omit the `--reviewers` flag entirely.
-
-Omit severity sections with zero findings entirely (do not print `### Low (0)`).
+Otherwise Read the `report` file and print it verbatim.
 
 ---
 
@@ -685,20 +592,7 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
     "title": "<ticket_context.title>",
     "body": "<ticket_context.body>"
   },
-  "findings": [
-    {
-      "id": "APR-<timestamp>-<seq>",
-      "root_cause_category": "string — from reviewer-domains.md vocabulary",
-      "severity": "critical | high | medium | low | info",
-      "title": "string — one line",
-      "explanation": "string — why this matters for the plan",
-      "suggestion": "string — concrete improvement to make",
-      "location": {
-        "section": "string — plan section heading",
-        "excerpt": "string — verbatim quote from plan (≤ 200 chars)"
-      }
-    }
-  ],
+  "findings_path": "<the `findings` path from build_ledger.py's JSON line>",
   "run": {
     "run_id": "<run_id>",
     "mode": "apply",
@@ -709,7 +603,7 @@ Phase 4 only runs when `--dry-run` was not passed — `run.mode` is always `"app
 
 Omit `ticket_context` entirely when it is null (no `--ticket`, or the fetch failed); plan-reviser then must not use `ticket-quote` evidence.
 
-Construct `findings` from `ledger.json` records — include only the fields shown above (from `id` through `location`). Do not pass controller-only fields (`canonical_key`, `excerpt_fingerprint`, `status`, `first_seen_round`, `last_seen_round`).
+`findings.json` holds only the plan-reviser fields (no `canonical_key`, `excerpt_fingerprint`, `status`, `sources`, round fields).
 
 Wait for the agent to return. The agent writes its own output to `.adversarial-plan-review/verdicts-round-1.json`; read verdicts from the agent's **return value**, not from that file.
 

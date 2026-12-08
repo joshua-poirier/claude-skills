@@ -252,7 +252,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 {
   plan: { path, round: 1 },
   ticket_context?,       // { title, body }; omitted entirely when no --ticket
-  findings: [ { id, root_cause_category, severity, title, explanation, suggestion, location } ],
+  findings_path,       // JSON array file: { id, root_cause_category, severity, title, explanation, suggestion, location }
   run: { run_id, mode, current_round: 1 }
 }
 ```
