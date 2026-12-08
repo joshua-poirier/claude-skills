@@ -88,12 +88,10 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ### Must do
 - Inspect the full plan and return one JSON payload conforming to §1 of `output-schema.md`.
 - Cross-check `ticket_context` (when present) for acceptance-criteria gaps.
-- Emit exactly one `prior_issue_actions` entry per entry in `prior_curated_issues_from_self` (when present).
 
 ### Must NOT do
 - Report feasibility, scope, risk, or alternatives findings.
 - Assign `id`, `excerpt_fingerprint`, or `canonical_key`.
-- Emit `prior_issue_actions` as an empty array — omit the key entirely instead.
 - Edit files.
 
 ### Input (at a glance)
@@ -102,7 +100,6 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
   plan: { path, content, round: 1 },
   ticket_context?,       // omitted entirely when no --ticket
   triage_findings?,      // [{section, note}], optional
-  prior_curated_issues_from_self?,
   round: 1
 }
 ```
@@ -119,7 +116,6 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ### Must do
 - Inspect every section and return one JSON payload conforming to §1 of `output-schema.md`.
 - State concretely what breaks for every finding (name the function/API/property).
-- Emit exactly one `prior_issue_actions` entry per prior issue (when present).
 
 ### Must NOT do
 - Report completeness, scope, risk, or alternatives findings.
@@ -128,7 +124,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, round: 1 }, prior_curated_issues_from_self?, round: 1 }
+{ plan: { path, content, round: 1 }, round: 1 }
 ```
 
 ---
@@ -141,7 +137,6 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ### Must do
 - Return one JSON payload conforming to §1 of `output-schema.md`.
 - Prefer one or two strong findings over an exhaustive marginal list.
-- Emit exactly one `prior_issue_actions` entry per prior issue (when present).
 
 ### Must NOT do
 - Report completeness, feasibility, scope, or risk findings.
@@ -151,7 +146,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content }, prior_curated_issues_from_self?, round: 1 }
+{ plan: { path, content }, round: 1 }
 ```
 
 **Note:** No `plan.round` field (unlike `feasibility`/`completeness`) — see `output-schema.md` for the exact per-reviewer payload shape differences the controller constructs.
@@ -166,7 +161,6 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 ### Must do
 - Reference `plan.goal` explicitly in every `explanation`.
 - Return one JSON payload conforming to §1 of `output-schema.md`.
-- Emit exactly one `prior_issue_actions` entry per prior issue (when present).
 
 ### Must NOT do
 - Report completeness, feasibility, alternatives, or risk findings.
@@ -175,7 +169,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, goal }, prior_curated_issues_from_self?, round: 1 }
+{ plan: { path, content, goal }, round: 1 }
 ```
 
 **Note:** Requires `plan.goal` (extracted by the controller from the plan's `**Goal:**` header) instead of `plan.round`. Controller behavior when the plan has no `**Goal:**` header at all is undefined — see `references/failure-modes.md` item 14.
@@ -191,7 +185,6 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 - Write every `explanation` as a concrete "if X happens, then Y occurs" scenario.
 - Write every `suggestion` as a concrete, named mitigation.
 - Return one JSON payload conforming to §1 of `output-schema.md`.
-- Emit exactly one `prior_issue_actions` entry per prior issue (when present).
 
 ### Must NOT do
 - Report completeness, feasibility, scope, or alternatives findings.
@@ -202,10 +195,10 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Input (at a glance)
 ```
-{ plan: { path, content, round: 1 }, prior_curated_issues_from_self? }
+{ plan: { path, content, round: 1 } }
 ```
 
-**Note:** Omits the top-level `round` field present in most other reviewer payloads (provisional shape — see `agents/reviewer-risk.md`).
+**Note:** Omits the top-level `round` field present in most other reviewer payloads.
 
 ---
 

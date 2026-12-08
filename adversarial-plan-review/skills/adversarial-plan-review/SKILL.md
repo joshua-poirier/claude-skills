@@ -489,8 +489,6 @@ Each agent has its own input contract. Construct each payload individually:
 }
 ```
 
-Do NOT include `prior_curated_issues_from_self` in any payload — this is a single-round run; omit the key entirely (do not pass an empty array).
-
 Wait for **all** parallel agents to return before proceeding to Phase 3.
 
 Apply the Working-tree integrity guard (see "## Working-tree integrity guard") immediately after all parallel agents return, before collecting their output below; substitute `<agent-name>` = the configured reviewer list (e.g. `completeness, feasibility, alternatives, scope, risk`). A batch-level violation cannot be attributed to a single reviewer — report the whole list; the operator narrows it down manually (`git log`, `git worktree list`) since the guard trades that precision for not serializing an otherwise-parallel phase (see the batch-level rationale at the dispatch step above).
@@ -536,8 +534,7 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
   "reviewer_outputs": [
     {
       "reviewer": "<name>",
-      "issues": [...],
-      "prior_issue_actions": "<pass through only if present in reviewer output; omit key if reviewer did not emit it>"
+      "issues": [...]
     }
   ],
   "skipped_reviewers": ["<names of reviewers that returned no parseable output>"]

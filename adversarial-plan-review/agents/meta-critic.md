@@ -48,8 +48,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
             "excerpt": "string — verbatim quote from plan"
           }
         }
-      ],
-      "prior_issue_actions": [...]
+      ]
     }
   ],
   "skipped_reviewers": ["string — reviewer name"]
