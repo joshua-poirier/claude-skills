@@ -216,7 +216,7 @@ implementer_changes_this_round = json.loads(p.read_text())['files'] if (N >= 2 a
 
 The variable is consumed by the Reviewer Dispatch section below.
 
-**Step A2:** If context-builder stopped or `status` is not `ok`, stop the run; do not start another round. On `status == "empty"` context-builder has already printed the FM-2 message (`Nothing to review — diff against '<base_ref>' is empty.`, see `references/failure-modes.md`), so exit cleanly without printing it again; before stopping, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit). On any other non-ok status, leave the tasks as "Other aborts" specifies.
+**Step A2:** If context-builder stopped or `status` is not `ok`, stop the run; do not start another round. On `status == "empty"` context-builder has already printed the FM-2 message (`Nothing to review — diff against '<base_ref>' is empty.`, see `references/failure-modes.md`), so exit cleanly without printing it again. On `status == "ok"` with `files == 0` (a binary- or mode-only diff the parser drops), print that FM-2 message and take the same clean exit. Before either exit, mark the `round_tasks['context']` task `completed` and mark all other pre-created phase tasks (still pending) `completed` to clear orphaned entries (see "## Progress signals" — empty-diff exit). On any other non-ok status, leave the tasks as "Other aborts" specifies.
 
 **Step A3:** Apply skip rules:
 - `architecture_docs` empty AND `"architecture" not in prompt_modified_reviewers` → mark architecture `skipped` (reason: `no-architecture-docs`)
@@ -229,7 +229,7 @@ The variable is consumed by the Reviewer Dispatch section below.
 
 When `iac_prompt_modified` is `true` and iac is NOT skipped, append `(iac: prompt-content mode)` to the Reviewer Dispatch progress line (`Dispatching <count> reviewer(s)...`, see "## Round N — Reviewer Dispatch (parallel)") so later debugging can distinguish this dispatch from a normal Terraform-triggered one.
 
-Likewise, when `prompt_modified_reviewers` is non-empty, append `(prompt-content: <comma-separated names>)`, and when `prompt_defense_missing` is non-empty, append `(defense missing: <comma-separated names>)` to the same line. `context-builder` does not persist its output anywhere, so without these suffixes a run leaves no record of whether the prompt-content gate fired — and the gate's whole purpose is to keep a reviewer dispatched that the ordinary skip rules would have dropped, which is otherwise indistinguishable in the run log from the gate silently not firing at all.
+Likewise, when `prompt_modified_reviewers` is non-empty, append `(prompt-content: <comma-separated names>)`, and when `prompt_defense_missing` is non-empty, append `(defense missing: <comma-separated names>)` to the same line. The per-round context file is not a run log, so without these suffixes a run leaves no record of whether the prompt-content gate fired — and the gate's whole purpose is to keep a reviewer dispatched that the ordinary skip rules would have dropped, which is otherwise indistinguishable in the run log from the gate silently not firing at all.
 
 **Step A4:** If no eligible reviewers remain — fail per FM-5 of `references/failure-modes.md`:
 
