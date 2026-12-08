@@ -37,7 +37,7 @@ Known limitations of the enrichment steps are in `adversarial-review/references/
 
 ## Important constraints
 
-- Do NOT compute `snippet_fingerprint` or `canonical_key` — the controller computes these in Phase B for each curated issue location using `normalize_diff.snippet_fingerprint()` after the meta-critic produces output.
+- Do NOT compute `snippet_fingerprint` or `canonical_key` — the controller's Phase B runs `scripts/ledger.py reconcile`, which computes them after the meta-critic produces output.
 - Do NOT load or read the issue ledger (`ledger.json`) — ledger reconciliation belongs to the controller, not context-building.
 - Enforce size limits in Step 5 BEFORE dispatching any reviewers — this is the FM-3 fail-fast gate.
 - Verify the parsed payload against the working tree in Step 4a BEFORE dispatching any reviewer — this is the FM-17 phantom-capture gate.

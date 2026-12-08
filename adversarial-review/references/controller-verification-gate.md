@@ -67,7 +67,8 @@
             #    part of the issue schema — the controller already recorded it in
             #    _verification_block_counts above). The meta-critic dedups and
             #    normalises exactly as for any reviewer output.
-            # 2. Write the gate's meta-critic output verbatim to
+            # 2. Write the gate's meta-critic output verbatim (strip one surrounding
+            #    ```json/``` fence if present; change nothing else) to
             #    .adversarial-review/outputs/round-<N>/verification-meta-critic.json
             #    and run (same --add-only command as Phase D's D6):
             #      python3 "<skill_base_dir>/../../scripts/ledger.py" reconcile \
@@ -78,8 +79,9 @@
             #    issue via the standard canonical_key. sources[] records
             #    reviewer="verification-gate". Any non-zero exit (including FM-8)
             #    is a warning: log it and skip the gate's ledger integration,
-            #    same as D6; the consecutive-block guard below still bounds the forced
-#    rounds. On success, load .adversarial-review/ledger.json as `ledger`.
+            #    same as D6, and say "not recorded in the ledger" in the Emit below;
+            #    the consecutive-block guard above still bounds the forced rounds.
+            #    On success, load .adversarial-review/ledger.json as `ledger`.
             # 3. Recompute reviewer convergence: the new open high issue(s) make the
             #    run non-converged.
             Set converged = false   # the new open high issue(s) un-converge the run

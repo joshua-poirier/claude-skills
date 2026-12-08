@@ -185,7 +185,7 @@ Dispatch the meta-critic in the foreground using the "Dispatch mechanics" table 
 
 Use `resolve_model(config["models"], "meta_critic", N)`. If the meta-critic returns malformed JSON, log a warning and skip D6 (FM-8 Phase D exception). A valid response with zero curated issues is a normal no-op — skip D6 silently.
 
-Write the meta-critic's final message verbatim to `.adversarial-review/outputs/round-<N>/phase-d-meta-critic.json`.
+Write the meta-critic's final message verbatim (strip one surrounding ```json/``` fence if present; change nothing else) to `.adversarial-review/outputs/round-<N>/phase-d-meta-critic.json`.
 
 **D6: Integrate new findings into ledger**
 
