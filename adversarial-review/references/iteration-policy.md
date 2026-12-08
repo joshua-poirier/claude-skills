@@ -86,11 +86,11 @@ After the implementer makes changes and verdicts are applied (Stage 2), a target
 
 **Trigger:** Phase D runs when both conditions hold:
 - `mode == "apply"`
-- The implementer made working-tree changes: `git diff <prior_round_baseline>` is non-empty, or `git ls-files --others --exclude-standard` is non-empty. (New untracked files are staged via a guarded loop before diffing — see SKILL.md Phase D D2.)
+- The implementer made working-tree changes: `git diff <prior_round_baseline>` is non-empty, or `git ls-files --others --exclude-standard` is non-empty. (New untracked files are staged via a guarded loop before diffing — see `controller-phase-d.md` D2.)
 
 **Scope:** Phase D dispatches every reviewer whose scope was touched by the implementer this round, on only the implementer diff (`git diff <prior_round_baseline>`). Scope is based on the §Re-Engagement Rules table above, with one refinement for `generalist` (issue #179 / SI-4 — see below):
 
-- `generalist` runs when any file changed AND the round's change is material — the implementer's added-line count meets `review.force_round_min_new_lines` (default 50, `0` disables this gate) — OR the implementer touched `generalist`'s own prompt file (`adversarial-review/agents/reviewer-generalist.md`), which always re-triggers Phase D regardless of size (issue #179 / SI-4). Before SI-4, this bullet ran unconditionally on any changed file, like the others below still do for their own scope; see `SKILL.md` D3 for the authoritative gating logic.
+- `generalist` runs when any file changed AND the round's change is material — the implementer's added-line count meets `review.force_round_min_new_lines` (default 50, `0` disables this gate) — OR the implementer touched `generalist`'s own prompt file (`adversarial-review/agents/reviewer-generalist.md`), which always re-triggers Phase D regardless of size (issue #179 / SI-4). Before SI-4, this bullet ran unconditionally on any changed file, like the others below still do for their own scope; see `controller-phase-d.md` D3 for the authoritative gating logic.
 - `security` runs when the implementer touched a file matching `security_path_globs`.
 - `architecture` runs when the implementer touched a file matching the architecture scope map. The architecture reviewer receives a scope-map-filtered subset of the implementer diff (same `fnmatch.fnmatch` convention as the main-round dispatch). Phase D does NOT use the main-round "filtered diff empty → fall back to full diff" path — architecture is simply excluded from Phase D when the filter is empty.
 - `iac` runs when the implementer touched a file matching the IaC matchers (`.tf`, `.tfvars`, `.tf.json`, `pulumi.yaml` family, or CloudFormation YAML/JSON markers).

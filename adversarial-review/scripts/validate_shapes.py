@@ -36,7 +36,7 @@ _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
 _VALID_REVIEWERS = {"generalist", "security", "architecture", "iac", "iac_ci"}
 # The controller re-presents verification-gate findings (§7) to the meta-critic
 # as a §1-shaped payload with reviewer="verification-gate"
-# (skills/review-loop-controller/SKILL.md, Convergence / cap check).
+# (references/controller-verification-gate.md).
 _VALID_ISSUE_REVIEWERS = _VALID_REVIEWERS | {"verification-gate"}
 # The meta-critic additionally attributes its own self-review and
 # prompt_defense_missing escalation entries to reviewer="meta-critic"

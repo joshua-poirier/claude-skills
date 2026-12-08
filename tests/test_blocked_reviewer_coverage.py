@@ -39,7 +39,7 @@ def _terminal_summary_section(text: str) -> str:
     the wrong occurrence.
     """
     idx = text.find("## Terminal summary")
-    assert idx != -1, "controller SKILL.md must have a '## Terminal summary' section"
+    assert idx != -1, "controller-terminal.md must have a '## Terminal summary' section"
     return text[idx:]
 
 
