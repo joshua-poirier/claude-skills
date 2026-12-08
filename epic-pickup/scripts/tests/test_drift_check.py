@@ -99,9 +99,10 @@ def test_conflict_lists_files(tmp_path: pathlib.Path) -> None:
     lines, counts = drift_check.check(
         ["clean", "clash"], _real_run(_make_repo(tmp_path))
     )
-    assert lines[-3:] == [
+    assert lines[-4:] == [
         "drift: clash",
         "a.txt",
+        "",
         "Drift: 1/2 node branch(es) conflict with origin/main (0 unchecked)",
     ]
     assert "drift: clean" not in lines

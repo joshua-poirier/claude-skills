@@ -29,12 +29,8 @@ def _default_run(cmd: list[str]) -> tuple[int, str]:
 
 
 def _conflict_files(out: str) -> list[str]:
-    files = []
-    for line in out.splitlines()[1:]:
-        if not line:
-            break
-        files.append(line)
-    return files
+    lines = out.splitlines()[1:]
+    return lines[: lines.index("") + 1] if "" in lines else lines
 
 
 def _check(
