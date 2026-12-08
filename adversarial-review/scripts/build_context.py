@@ -114,8 +114,16 @@ def discover_architecture_docs(
             )
             continue
         for hit in hits:
-            if hit.is_file() and hit.resolve().is_relative_to(resolved_root):
-                found[hit.relative_to(root).as_posix()] = hit
+            if not hit.is_file():
+                continue
+            rel = hit.relative_to(root).as_posix()
+            if hit.resolve().is_relative_to(resolved_root):
+                found[rel] = hit
+            else:
+                log.append(
+                    f"[context-builder] Step 6: skipped architecture doc {rel}: "
+                    "resolves outside repo"
+                )
     docs: list[dict[str, str]] = []
     for rel in sorted(found):
         try:

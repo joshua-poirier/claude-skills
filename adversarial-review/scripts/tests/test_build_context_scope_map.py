@@ -114,5 +114,11 @@ def test_discover_rejects_escaping_patterns(tmp_path: Path) -> None:
         str(repo), ["../outside/*.md", str(outside), DEFAULT]
     )
     assert [d["path"] for d in docs] == ["docs/architecture/ok.md"]
-    assert sum("outside repo" in ln for ln in log) == 2
+    assert sum("outside repo" in ln for ln in log) == 3
     assert sum("skipped unreadable" in ln for ln in log) == 1
+
+
+def test_discover_logs_invalid_glob_pattern(tmp_path: Path) -> None:
+    docs, log = discover_architecture_docs(str(tmp_path), [""])
+    assert docs == []
+    assert sum("skipped architecture doc pattern" in ln for ln in log) == 1
