@@ -19,7 +19,7 @@ _ALLOWLIST_TEXT = "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
 ALLOWLIST = re.compile(_ALLOWLIST_TEXT)
 _SHELL_TIMEOUT_SECONDS = 60
 _Shell = Callable[[list[str]], str]
-_PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+")
+_PR_URL = re.compile(r"https://github\.com/.+/pull/[0-9]+")
 _OK = {"ready", "locked", "unlocked", "ok", "written", "complete"}
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
