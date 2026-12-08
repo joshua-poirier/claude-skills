@@ -32,6 +32,12 @@ def test_emit_command_uses_quoted_heredoc() -> None:
     assert re.search(r"emit_metrics\.py.*<<'JSON'", _read())
 
 
+def test_emit_root_is_reviewed_repo() -> None:
+    assert re.search(
+        r'emit_metrics\.py" --root "\$\(git rev-parse --show-toplevel\)"', _read()
+    )
+
+
 def test_integrity_fields_named_under_emit_run_metrics() -> None:
     section = _read().split("## Emit run metrics", 1)[1].split("\n## ", 1)[0]
     assert "violated_agent" in section and "integrity_reasons" in section

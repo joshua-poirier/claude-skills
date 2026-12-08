@@ -619,13 +619,11 @@ Pick `outcome`:
 - `"integrity-violation"` — a Working-tree integrity guard trip at any of the five dispatch sites (see "## Working-tree integrity guard")
 
 Substitute `<skill_base_dir>` with the "Base directory for this skill" absolute
-path from your runtime context header. Substitute `<repo_root>` with the
-absolute repo root (parent of `adversarial-plan-review/`), derived from
-`<skill_base_dir>` by stripping three trailing path components. Never substitute
-a relative path.
+path from your runtime context header. `--root` is the reviewed repo, which
+holds `.adversarial-plan-review/` and receives the log.
 
 ```bash
-python3 "<skill_base_dir>/../../scripts/emit_metrics.py" --root "<repo_root>" <<'JSON'
+python3 "<skill_base_dir>/../../scripts/emit_metrics.py" --root "$(git rev-parse --show-toplevel)" <<'JSON'
 {"outcome": "<outcome>", "agent_dispatches": <n>, "triage_findings": <n>, "skipped_reviewers": [...], "gate": <gate object or null>, "config_warnings": [...], "models_resolution_source": "<config|default-fallback>"}
 JSON
 ```
