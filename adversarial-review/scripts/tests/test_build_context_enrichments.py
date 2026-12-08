@@ -59,6 +59,15 @@ HELPERS: list[tuple[ModuleType, str, str]] = [
 ]
 CONFIG = {"ruff_format_autofix": True, "conventions": {"docs": ["CONVENTIONS.md"]}}
 PR = {"number": 7, "title": "T", "body": "B", "state": "OPEN"}
+REAL_RUN = subprocess.run
+
+
+def git(*args: str) -> str:
+    return REAL_RUN(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def fake_git(args: list[str]) -> str:
+    return "msgs" if args[0] == "log" else git(*args)
 
 
 def const(value: Any) -> Callable[..., Any]:
@@ -110,14 +119,15 @@ def pr_run(state: str = "OPEN") -> Run:
 
 
 @pytest.fixture(autouse=True)
-def fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    git("init", "-q", str(tmp_path))
     for mod, name, _key in HELPERS:
         monkeypatch.setattr(mod, name, const(["x"]))
     monkeypatch.setattr(
         extract_acceptance_criteria, "extract_linked_issue_number", const(5)
     )
     monkeypatch.setattr(detect_skill_references, "detect_skill_references", const([]))
-    monkeypatch.setattr(build_context, "_git", const("msgs"))
+    monkeypatch.setattr(build_context, "_git", fake_git)
     monkeypatch.setattr(build_context.subprocess, "run", pr_run())
 
 
@@ -286,6 +296,7 @@ def test_ambiguous_skill_name_logged(
     _skill(tmp_path, ".venv/lib/skills/bar", "3")
     _skill(tmp_path, "node_modules/x/skills/bar", "4")
     _skill(tmp_path, "c/skills/bar", "5")
+    (tmp_path / ".gitignore").write_text(".venv/\nnode_modules/\n")
     seen: list[dict[str, str]] = []
 
     def fake(_p: Any, skill_map: dict[str, str]) -> list[str]:
@@ -302,6 +313,25 @@ def test_ambiguous_skill_name_logged(
     assert [d["path"] for d in context["referenced_skill_docs"]] == [
         "c/skills/bar/SKILL.md"
     ]
+
+
+def test_nested_worktree_does_not_make_skills_ambiguous(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _skill(tmp_path, "a/skills/foo", "doc\n")
+    (tmp_path / ".gitignore").write_text(".worktrees/\n")
+    c = ["-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    git(*c, "add", "-A")
+    git(*c, "commit", "-qm", "init")
+    git(*c, "worktree", "add", "-q", str(tmp_path / ".worktrees/feat"))
+    monkeypatch.setattr(
+        detect_skill_references, "detect_skill_references", const(["foo"])
+    )
+    context, _, log = enrich(tmp_path)
+    assert [d["path"] for d in context["referenced_skill_docs"]] == [
+        "a/skills/foo/SKILL.md"
+    ]
+    assert not any("ambiguous" in line for line in log)
 
 
 def test_unreadable_skill_file_skipped(
