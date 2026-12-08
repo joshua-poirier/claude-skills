@@ -510,16 +510,15 @@ Apply the Working-tree integrity guard (see "## Working-tree integrity guard") i
 
 ### Build the ledger
 
-1. Write the meta-critic return value verbatim to `.adversarial-plan-review/meta-critic-output.json` with the Write tool (never a shell command: it is untrusted text).
+1. Write the meta-critic's JSON object verbatim, without any surrounding Markdown code fence, to `.adversarial-plan-review/meta-critic-output.json` with the Write tool (never a shell command: it is untrusted text).
 2. Run, substituting `<skill_base_dir>` as elsewhere:
 
    ```bash
    python3 "<skill_base_dir>/../../scripts/build_ledger.py" --meta-critic .adversarial-plan-review/meta-critic-output.json --run-json .adversarial-plan-review/run.json --out-dir .adversarial-plan-review [--ticket <N>] --raised triage=<n> --raised <reviewer>=<n> ...
    ```
 
-   `--raised` values are the issue counts of the triage output and of each configured specialist's output (`0` for a skipped reviewer), as bare integers. Pass `--ticket` only when the run had one.
-3. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop.
-4. Parse the JSON line; hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`).
+   `--raised` values are the issue counts of the triage output and of each configured specialist's output (`0` for a skipped reviewer, and `triage=0` when `triage_output` is null), as bare integers. Pass `--ticket` only when the run had one.
+3. Parse stdout as one JSON line. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop. Otherwise hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`).
 
 ### Empty findings guard
 

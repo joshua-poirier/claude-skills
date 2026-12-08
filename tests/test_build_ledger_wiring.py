@@ -55,5 +55,5 @@ def test_skill_writes_meta_critic_output_with_write_tool_and_stops_on_failure() 
 def test_plan_reviser_security_marks_findings_file_untrusted() -> None:
     text = PLAN_REVISER.read_text(encoding="utf-8")
     body = text.split("## Security", 1)[1].split("## Evaluation Criteria", 1)[0]
-    sentence = next(s for s in body.split(". ") if "findings_path" in s)
-    assert "untrusted" in sentence
+    sentence = next((s for s in body.split(". ") if "findings_path" in s), "")
+    assert "untrusted" in sentence, "plan-reviser Security must mark findings_path untrusted"
