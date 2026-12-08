@@ -34,8 +34,8 @@ from __future__ import annotations
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONTROLLER_SKILL = (
-    REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
+PHASE_D_REFERENCE = (
+    REPO_ROOT / "adversarial-review" / "references" / "controller-phase-d.md"
 )
 
 
@@ -58,7 +58,7 @@ def _generalist_bullet(text: str) -> str:
 
 
 def test_phase_d_generalist_rule_gates_on_force_round_min_new_lines() -> None:
-    bullet = _generalist_bullet(_read(CONTROLLER_SKILL))
+    bullet = _generalist_bullet(_read(PHASE_D_REFERENCE))
     assert "force_round_min_new_lines" in bullet, (
         "Phase D's D3 generalist dispatch rule must gate on "
         "review.force_round_min_new_lines (issue #179 / SI-4)"
@@ -70,7 +70,7 @@ def test_phase_d_generalist_rule_gates_on_force_round_min_new_lines() -> None:
 
 
 def test_phase_d_generalist_rule_keeps_own_path_escape_hatch() -> None:
-    bullet = _generalist_bullet(_read(CONTROLLER_SKILL))
+    bullet = _generalist_bullet(_read(PHASE_D_REFERENCE))
     assert "reviewer-generalist.md" in bullet, (
         "Phase D's generalist rule must keep an own-prompt-path escape hatch "
         "so a self-edit to reviewer-generalist.md always triggers Phase D "
@@ -79,11 +79,13 @@ def test_phase_d_generalist_rule_keeps_own_path_escape_hatch() -> None:
 
 
 def test_phase_d_generalist_model_pin_stays_sonnet() -> None:
-    text = _read(CONTROLLER_SKILL)
+    text = _read(PHASE_D_REFERENCE)
     model_section = text.split("**Model selection for Phase D:**")[1].split(
         "**Per-reviewer error handling"
     )[0]
-    assert '`resolve_model(config["models"], "generalist", max(N, 2))`' in model_section, (
+    assert (
+        '`resolve_model(config["models"], "generalist", max(N, 2))`' in model_section
+    ), (
         "Phase D's generalist model pin must remain sonnet-tier "
         "(max(N, 2)) — issue #179 / SI-4 reconsidered and kept it; see the "
         "SI-4 reasoning note that must accompany this pin"
@@ -95,7 +97,7 @@ def test_phase_d_generalist_model_pin_stays_sonnet() -> None:
 
 
 def test_phase_d_meta_critic_sonnet_traced_to_si4() -> None:
-    text = _read(CONTROLLER_SKILL)
+    text = _read(PHASE_D_REFERENCE)
     d5_section = text.split("**D5:")[1].split("**D6:")[0]
     assert "SI-4" in d5_section or "#179" in d5_section, (
         "Phase D's D5 meta-critic dispatch must note that it already runs "
