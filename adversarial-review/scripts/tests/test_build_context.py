@@ -1,11 +1,13 @@
 import json
 import os
 import subprocess  # nosec B404
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import build_context
 import pytest
+from detect_prompt_modified import AGENT_PROMPT_PATHS, DEFENSE_ANCHOR_PHRASES
 
 BASE = "origin/main"
 LIMITS = {"max_changed_files": 50, "max_diff_lines": 3000}
@@ -52,6 +54,7 @@ class Env:
         self.parsed: list[str] = []
         self.verify_calls = 0
         self.git_calls: list[list[str]] = []
+        self.architecture: dict[str, list[str]] = {"docs": [], "path_globs": []}
 
     def git(self, args: list[str]) -> str:
         self.git_calls.append(args)
@@ -98,7 +101,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     monkeypatch.setattr(build_context, "check_deletion_integrity", _no_offenders)
 
     def config(_root: str) -> dict[str, Any]:
-        return {"limits": e.limits, "security_path_globs": GLOBS}
+        return {
+            "limits": e.limits,
+            "security_path_globs": GLOBS,
+            "architecture": e.architecture,
+        }
 
     monkeypatch.setattr(build_context, "parse_config", config)
     monkeypatch.setattr(build_context, "parse_diff", e.parse)
@@ -115,7 +122,25 @@ def test_ok_writes_context_and_counts(env: Env) -> None:
     assert summary["log"] == []
     assert summary["security_path_globs"] == GLOBS
     written = json.loads(open(summary["context_path"]).read())
-    assert set(written) == {"diff_payload", "security_path_globs"}
+    assert set(written) == {
+        "diff_payload",
+        "security_path_globs",
+        "iac_detected",
+        "iac_prompt_modified",
+        "iac_ci_detected",
+        "prompt_modified_reviewers",
+        "prompt_defense_missing",
+        "architecture_docs",
+        "architecture_scope_map",
+    }
+    for key in ("iac_detected", "iac_prompt_modified", "iac_ci_detected"):
+        assert isinstance(written[key], bool)
+        assert summary[key] is written[key]
+    for key in ("prompt_modified_reviewers", "prompt_defense_missing"):
+        assert isinstance(written[key], list)
+        assert summary[key] == written[key]
+    assert summary["architecture_scope_map"] == written["architecture_scope_map"]
+    assert summary["architecture_docs_count"] == len(written["architecture_docs"])
     assert context == written
     assert summary["context_path"].endswith("context-round-2.json")
 
@@ -330,3 +355,96 @@ def test_git_decodes_non_utf8_output(monkeypatch: pytest.MonkeyPatch) -> None:
     assert vars(build_context)["_git"](["diff"]) == "ok"
     assert seen["encoding"] == "utf-8"
     assert seen["errors"] == "replace"
+
+
+def _const(value: bool) -> Callable[[Any], bool]:
+    return lambda _p: value
+
+
+def _names(names: list[str]) -> Callable[[Any, Any], list[str]]:
+    return lambda _p, _m: names
+
+
+def _prompt(env: Env, name: str, text: str | bytes) -> None:
+    path = Path(env.root) / AGENT_PROMPT_PATHS[name]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_text(text)
+
+
+def test_detector_results_wired(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(build_context, "detect_iac", _const(True))
+    monkeypatch.setattr(build_context, "detect_iac_prompt_modified", _const(False))
+    monkeypatch.setattr(build_context, "detect_iac_ci", _const(True))
+    monkeypatch.setattr(build_context, "detect_prompt_modified", _names(["security"]))
+    _prompt(env, "security", "\n".join(DEFENSE_ANCHOR_PHRASES["security"]))
+    summary, context = env.build()
+    assert context is not None
+    for out in (summary, context):
+        assert out["iac_detected"] is True
+        assert out["iac_prompt_modified"] is False
+        assert out["iac_ci_detected"] is True
+        assert out["prompt_modified_reviewers"] == ["security"]
+        assert out["prompt_defense_missing"] == []
+
+
+def test_no_architecture_docs_keys_present(env: Env) -> None:
+    _, context = env.build()
+    assert context is not None
+    assert context["architecture_docs"] == []
+    assert context["architecture_scope_map"] == []
+
+
+def test_prompt_modified_excludes_meta_critic(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        build_context,
+        "detect_prompt_modified",
+        _names(["meta_critic", "security"]),
+    )
+    _prompt(env, "security", "")
+    _prompt(env, "meta_critic", "")
+    summary, _ = env.build()
+    assert summary["prompt_modified_reviewers"] == ["security"]
+    assert "meta_critic" in summary["prompt_defense_missing"]
+
+
+@pytest.mark.parametrize("content", [None, b"\xff\xfe"])
+def test_unreadable_prompt_fails_closed(
+    env: Env, monkeypatch: pytest.MonkeyPatch, content: bytes | None
+) -> None:
+    monkeypatch.setattr(build_context, "detect_prompt_modified", _names(["generalist"]))
+    if content is not None:
+        _prompt(env, "generalist", content)
+    summary, _ = env.build()
+    assert summary["status"] == "ok"
+    assert "generalist" in summary["prompt_defense_missing"]
+
+
+_REJECT = "[context-builder] Step 7: rejected generic glob token(s): **/*.py"
+
+
+def _arch_doc(env: Env, globs: list[str]) -> None:
+    doc = Path(env.root) / "docs/architecture/a.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("`**/*.py`")
+    env.architecture = {"docs": ["docs/architecture/**"], "path_globs": globs}
+
+
+def test_rejected_glob_log_line(env: Env) -> None:
+    _arch_doc(env, [])
+    summary, _ = env.build()
+    assert summary["log"] == [
+        _REJECT + " — scope map empty, architecture will be skipped; set "
+        "architecture.path_globs to restore coverage"
+    ]
+
+
+def test_rejected_glob_log_line_no_suffix_when_map_nonempty(env: Env) -> None:
+    _arch_doc(env, ["src/app/**"])
+    summary, _ = env.build()
+    assert summary["log"] == [_REJECT]
+    assert summary["architecture_scope_map"] == ["src/app/**"]
