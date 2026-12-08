@@ -74,17 +74,6 @@ Emit exactly one JSON object conforming to §1 of `adversarial-plan-review/refer
         "section": "string — plan section heading (e.g., 'Task 3: Implement caching layer')",
         "excerpt": "string — verbatim quote from the plan (≤ 200 chars)"
       }
-    },
-    {
-      "source_issue_id": "scope-002",
-      "severity": "medium",
-      "title": "One-line description of the refined scope violation",
-      "explanation": "Updated explanation with narrower scope — supersedes the prior finding",
-      "suggestion": "Concrete recommendation — remove the work, defer it, or narrow it",
-      "location": {
-        "section": "string — plan section heading",
-        "excerpt": "string — verbatim quote from the plan (≤ 200 chars)"
-      }
     }
   ]
 }
