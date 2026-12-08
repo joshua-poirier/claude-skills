@@ -147,3 +147,34 @@ def test_stdout_one_json_line(tmp_path, capsys):
     assert set(res["by_severity"]) == set(build_ledger.TIERS)
     for k in ("ledger", "findings", "report"):
         assert Path(res[k]).is_absolute() and Path(res[k]).exists()
+
+
+def test_report_exact_layout(tmp_path):
+    issues = [issue("A", "high"), issue("B", "high"), issue("C", "low")]
+    assert go(tmp_path, issues, "--raised", "risk=4") == 0
+    report = (tmp_path / "out" / "findings-report.md").read_text(encoding="utf-8")
+
+    def block(n, t):
+        return (
+            f'**APR-R1-00{n}** | cat | S\n> "x"\n**{t}**\nwhy {t}\n'
+            f"Suggestion: fix {t}\nSources: risk (r1)\n"
+        )
+
+    reviewers = "".join(
+        f"- {r}: {4 if r == 'risk' else 0} issues raised → "
+        f"{3 if r == 'risk' else 0} curated\n"
+        for r in FIVE
+    )
+    assert report == (
+        "## Adversarial Plan Review — Findings\nRun: R1 | Plan: p.md | Mode: apply\n"
+        "3 issues found\n\n### High (2)\n"
+        + block(1, "A")
+        + "\n"
+        + block(2, "B")
+        + "\n### Low (1)\n"
+        + block(3, "C")
+        + "\n---\n### Per-Reviewer Breakdown\n"
+        "- triage: 0 issues raised (orientation context only — not independently "
+        "curated)\n" + reviewers + "\n### Round Summary\nsum\n\n---\n"
+        "Re-run: /adversarial-plan-review p.md\n"
+    )

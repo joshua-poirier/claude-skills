@@ -32,7 +32,7 @@ def _render(i: dict[str, Any]) -> str:
     return (
         f"**{i['id']}** | {i['root_cause_category']} | {loc['section']}\n"
         f'> "{loc["excerpt"]}"\n**{i["title"]}**\n{i["explanation"]}\n'
-        f"Suggestion: {i['suggestion']}\nSources: {srcs}\n\n"
+        f"Suggestion: {i['suggestion']}\nSources: {srcs}\n"
     )
 
 
@@ -87,9 +87,9 @@ def build(
         group = [r for r in ledger if r["severity"] == tier]
         if group:
             out += f"\n### {tier.title()} ({len(group)})\n"
-            out += "".join(_render(r) for r in group)
+            out += "\n".join(_render(r) for r in group)
     named = {s["reviewer"] for r in ledger for s in r["sources"]}
-    out += "---\n### Per-Reviewer Breakdown\n- triage: "
+    out += "\n---\n### Per-Reviewer Breakdown\n- triage: "
     out += f"{raised.get('triage', 0)} issues raised (orientation context only"
     out += " — not independently curated)\n"
     for r in run["reviewers"]:
