@@ -7,7 +7,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 TIERS = ("critical", "high", "medium", "low", "info")
 ALL_REVIEWERS = {"completeness", "feasibility", "alternatives", "scope", "risk"}
@@ -42,9 +42,10 @@ def build(
     ticket: int | None,
     raised: dict[str, int],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
-    issues = meta["curated_issues"]
-    if not isinstance(issues, list):
+    curated = meta["curated_issues"]
+    if not isinstance(curated, list):
         raise TypeError("curated_issues must be a list")
+    issues = cast("list[dict[str, Any]]", curated)
     for i in issues:
         if i["severity"] not in TIERS:
             raise ValueError(f"unknown severity {i['severity']!r}")

@@ -1,8 +1,10 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import build_ledger
+import pytest
 
 FIVE = ["completeness", "feasibility", "alternatives", "scope", "risk"]
 LEDGER_KEYS = {
@@ -12,7 +14,9 @@ LEDGER_KEYS = {
 }  # fmt: skip
 
 
-def issue(title, sev, reviewer="risk", excerpt="x", section="S"):
+def issue(
+    title: str, sev: str, reviewer: str = "risk", excerpt: str = "x", section: str = "S"
+) -> dict[str, Any]:
     return {
         "root_cause_category": "cat",
         "severity": sev,
@@ -24,7 +28,14 @@ def issue(title, sev, reviewer="risk", excerpt="x", section="S"):
     }
 
 
-def go(tmp_path, issues, *extra, reviewers=FIVE, mode="apply", out="out"):
+def go(
+    tmp_path: Path,
+    issues: list[dict[str, Any]],
+    *extra: str,
+    reviewers: list[str] = FIVE,
+    mode: str = "apply",
+    out: str = "out",
+) -> int:
     meta = tmp_path / "meta.json"
     meta.write_text(json.dumps({"curated_issues": issues, "round_summary": "sum"}))
     run = tmp_path / "run.json"
@@ -37,20 +48,20 @@ def go(tmp_path, issues, *extra, reviewers=FIVE, mode="apply", out="out"):
     return build_ledger.main([*args, "--out-dir", str(tmp_path / out), *extra])
 
 
-def load(tmp_path, name, out="out"):
+def load(tmp_path: Path, name: str, out: str = "out") -> Any:
     return json.loads((tmp_path / out / name).read_text())
 
 
-def test_ids_follow_severity_then_meta_order(tmp_path):
+def test_ids_follow_severity_then_meta_order(tmp_path: Path) -> None:
     items = [issue(t, s) for t, s in [("A", "low"), ("B", "high"), ("C", "low")]]
     assert go(tmp_path, [*items, issue("D", "critical")]) == 0
     got = [(r["id"], r["title"]) for r in load(tmp_path, "ledger.json")]
     assert got == [(f"APR-R1-00{n}", t) for n, t in enumerate("DBAC", 1)]
 
 
-def test_identity_fields(tmp_path):
-    raw = hashlib.sha1(b"a b").hexdigest()
-    key = hashlib.sha1(f"S|cat|{raw}".encode()).hexdigest()
+def test_identity_fields(tmp_path: Path) -> None:
+    raw = hashlib.sha1(b"a b", usedforsecurity=False).hexdigest()
+    key = hashlib.sha1(f"S|cat|{raw}".encode(), usedforsecurity=False).hexdigest()
     assert build_ledger.identity("S", "cat", "  a\n b  ") == (
         f"sha1:{raw}",
         f"sha1:{key}",
@@ -61,7 +72,7 @@ def test_identity_fields(tmp_path):
     assert rec["canonical_key"] == f"sha1:{key}"
 
 
-def test_findings_shape(tmp_path):
+def test_findings_shape(tmp_path: Path) -> None:
     go(tmp_path, [issue("A", "low")])
     f = load(tmp_path, "findings.json")[0]
     assert set(f) == {
@@ -78,7 +89,7 @@ def test_findings_shape(tmp_path):
     )
 
 
-def test_report_omits_empty_tiers_and_builds_rerun(tmp_path):
+def test_report_omits_empty_tiers_and_builds_rerun(tmp_path: Path) -> None:
     items = [issue("A", "high"), issue("B", "low")]
     args = ["--ticket", "7", "--raised", "triage=3"]
     go(tmp_path, items, *args, reviewers=["completeness", "risk", "feasibility"],
@@ -100,7 +111,7 @@ def test_report_omits_empty_tiers_and_builds_rerun(tmp_path):
     assert last == "Re-run: /adversarial-plan-review p.md"
 
 
-def test_empty_curated(tmp_path, capsys):
+def test_empty_curated(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "findings-report.md").write_text("stale")
     assert go(tmp_path, []) == 0
@@ -110,7 +121,9 @@ def test_empty_curated(tmp_path, capsys):
     assert not (tmp_path / "out" / "findings-report.md").exists()
 
 
-def test_bad_meta_critic_exit_2(tmp_path, capsys):
+def test_bad_meta_critic_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     run = tmp_path / "run.json"
     run.write_text(json.dumps({"run_id": "R", "plan_path": "p", "mode": "apply"}))
     bad = tmp_path / "bad.json"
@@ -122,14 +135,15 @@ def test_bad_meta_critic_exit_2(tmp_path, capsys):
         "nonjson": str(bad),
         "list": str(lst),
     }
-    for name, content in {
+    metas: dict[str, dict[str, Any]] = {
         "dict": {"curated_issues": {}, "round_summary": ""},
         "sev": {"curated_issues": [issue("A", "urgent")], "round_summary": ""},
         "noloc": {
             "curated_issues": [{**issue("A", "low"), "location": None}],
             "round_summary": "",
         },
-    }.items():
+    }
+    for name, content in metas.items():
         p = tmp_path / f"{name}.json"
         p.write_text(json.dumps(content))
         cases[name] = str(p)
@@ -142,7 +156,9 @@ def test_bad_meta_critic_exit_2(tmp_path, capsys):
     assert not (tmp_path / "o").exists()
 
 
-def test_stdout_one_json_line(tmp_path, capsys):
+def test_stdout_one_json_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     out = Path("a") / "b"
     assert go(tmp_path, [issue("A", "low")], out=str(out)) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -154,12 +170,12 @@ def test_stdout_one_json_line(tmp_path, capsys):
         assert Path(res[k]).is_absolute() and Path(res[k]).exists()
 
 
-def test_report_exact_layout(tmp_path):
+def test_report_exact_layout(tmp_path: Path) -> None:
     issues = [issue("A", "high"), issue("B", "high"), issue("C", "low")]
     assert go(tmp_path, issues, "--raised", "risk=4") == 0
     report = (tmp_path / "out" / "findings-report.md").read_text(encoding="utf-8")
 
-    def block(n, t):
+    def block(n: int, t: str) -> str:
         return (
             f'**APR-R1-00{n}** | cat | S\n> "x"\n**{t}**\nwhy {t}\n'
             f"Suggestion: fix {t}\nSources: risk (r1)\n"
