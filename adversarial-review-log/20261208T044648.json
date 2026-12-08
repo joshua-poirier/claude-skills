@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "run_id": "20261208T044648",
+  "ts": "2026-12-08T04:52:49Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "cap-hit",
+  "tokens": null,
+  "detail": {
+    "base_ref": "577-t24-epic-pickup-add-epic_nodepy-lock-capability-and-confirm-subcommands",
+    "head_sha": "40361fa5fc2194e80d60fc567d6b418455396509",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 2,
+      "open": 0,
+      "by_status": {
+        "accepted": 1,
+        "modified": 1,
+        "rejected": 0,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "posted",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    },
+    "note": "stopped after round 1: verification gate red only on pre-existing repo-wide make lint failures",
+    "guidance_sections": {
+      "general": 2
+    }
+  }
+}

@@ -7,9 +7,9 @@ description: Sequential, DAG-projected epic implementation — reads an epic, de
 
 Thin orchestrator loop. Reads an epic's children into a dependency DAG — from the epic's native GitHub sub-issues and their "blocked by" dependencies, falling back to `- [ ] #NNN` checklist lines in the epic body and `Blocked By:` lines in child bodies for epics that predate native links — projects it onto one linear order, and runs `ticket-pickup:ticket-pickup` per node sequentially so the epic yields a single stacked PR chain — each ticket's PR based on the previous ticket's branch. Intended for unattended overnight runs.
 
-**Depends on:** `epic-pickup/scripts/dag.py` (T4, #449), `epic-pickup/scripts/epic_state.py` (T5, #447), `ticket-pickup:ticket-pickup`'s `--base <ref>` flag (T6, #444).
+**Depends on:** `epic-pickup/scripts/dag.py` (T4, #449), `epic-pickup/scripts/epic_state.py` (T5, #447), `epic-pickup/scripts/epic_node.py` (T23 #576, T24 #577), `ticket-pickup:ticket-pickup`'s `--base <ref>` flag (T6, #444).
 
-This skill re-implements no parsing, linearization, closure-validation, or resume-state logic — all of that lives in `dag.py` and `epic_state.py` and is invoked, not duplicated.
+This skill re-implements no parsing, linearization, closure-validation, or resume-state logic — all of that lives in `dag.py` and `epic_state.py` and is invoked, not duplicated. Per-node branch setup, the lock, the capability probe and node confirmation live in `epic_node.py`.
 
 Each node's `ticket-pickup:ticket-pickup` invocation via the `Skill` tool (Step 5) is synchronous and unbounded — no hard timeout exists — so a hung node stalls the rest of the stack; watch the per-node progress output (Step 5) to distinguish a slow node from a hung one. `gh` CLI calls in this skill are not retried, consistent with `dag.py` and `ticket-pickup`'s own established precedent — a transient `gh` failure surfaces as a halt, and re-running `/epic-pickup` resumes at the same node.
 
@@ -68,13 +68,13 @@ Ensure origin is set to a GitHub remote, then retry.
 
 ## Helper-script output contract
 
-Every `python3 <script>` invocation in this skill (`dag.py` in Step 3, `epic_state.py` in Steps 4–5) is expected to print exactly one JSON line and exit 0 or 1 as documented for that call. If a command instead exits non-zero with output that isn't the documented JSON shape, or prints nothing at all, halt:
+Every `python3 <script>` invocation in this skill (`dag.py` in Step 3, `epic_state.py` and `epic_node.py` in Steps 4–5) is expected to print exactly one JSON line and exit 0 or 1 as documented for that call. A `"status": "halt"` JSON line with exit 1 is a documented shape, not unexpected output. If a command instead exits non-zero with output that isn't the documented JSON shape, or prints nothing at all, halt:
 
 ```
 Halt: <script> returned unexpected output (exit <code>): <first 200 chars of output>
 ```
 
-This applies uniformly to every helper-script call below and is not repeated at each call site. For any `epic_state.py` call (Steps 4–5 — `load`, `init`, `next-node`, `resume-base`, `mark-complete` — all of which run after the epic lock is acquired earlier in Step 4), this halt also removes the lock directory first (`rm -rf .context/epic-pickup/epic-<epic>.lock`), consistent with every other halt path in Steps 4–5 — otherwise a malformed-output halt here would leave the lock stuck, contradicting Step 4's guarantee that a halted run resumes without manual lock cleanup. `dag.py`'s call in Step 3 runs before the lock exists, so no removal applies there.
+This applies uniformly to every helper-script call below and is not repeated at each call site. For any `epic_state.py` call (Steps 4–5 — `load`, `init`, `next-node`, `resume-base`, `mark-complete` — all of which run after the epic lock is acquired earlier in Step 4), this halt also runs `epic_node.py unlock` first, consistent with every other halt path in Steps 4–5 — otherwise a malformed-output halt here would leave the lock stuck, contradicting Step 4's guarantee that a halted run resumes without manual lock cleanup. `dag.py`'s call in Step 3 runs before the lock exists, so no removal applies there.
 
 ---
 
@@ -111,51 +111,39 @@ Parse the single printed JSON line.
 
 ## Step 4 — Initialise or resume state
 
-Before doing anything else, acquire a lock for this epic so two concurrent `/epic-pickup` runs on the same epic don't race. `mkdir` is atomic — it fails if the directory already exists. Create the parent directory first (`mkdir -p` on a not-yet-existing `.context/epic-pickup/` would otherwise itself fail and be indistinguishable from "lock already held" once stderr is suppressed):
+Resolve `epic_node.py` and `epic_state.py` the same way as `dag.py`: `<base_dir>/../../scripts/epic_node.py` and `<base_dir>/../../scripts/epic_state.py`. Use the Read tool to confirm both exist. If one is missing, abort with `Error: epic-pickup/scripts/<name> not found.`.
+
+Acquire the epic lock so that two concurrent `/epic-pickup` runs on the same epic don't race:
 
 ```bash
-mkdir -p .context/epic-pickup
-mkdir .context/epic-pickup/epic-<epic>.lock 2>/dev/null
+python3 <base_dir>/../../scripts/epic_node.py lock --context-dir .context/epic-pickup --epic <epic>
 ```
 
-On success, record the PID and start time inside it:
-
-```bash
-printf 'pid=%s\nstarted=%s\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > .context/epic-pickup/epic-<epic>.lock/info
-```
-
-If `mkdir` failed, halt. Distinguish the two possible causes by checking whether the lock directory now exists: if it does, another run holds it — read `<timestamp>` from its `info` file:
-
-```
-Halt: another /epic-pickup run for epic #<epic> appears to be in progress (lock held since <timestamp>). If that run has actually ended, remove .context/epic-pickup/epic-<epic>.lock and retry.
-```
-
-If the lock directory still doesn't exist (the `mkdir -p` above itself failed — e.g. a permissions problem), halt instead with:
-
-```
-Halt: could not create .context/epic-pickup/ (permissions or disk issue?). Resolve and retry.
-```
-
-Remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) on normal completion (Step 6) and on every halt path in Step 5, so a halted run can be resumed without manual lock cleanup — only a genuinely crashed/killed session leaves a stale lock requiring manual removal.
-
-Resolve `epic_state.py`'s absolute path the same way: `<base_dir>/../../scripts/epic_state.py`. Use the Read tool to confirm it exists — if missing, remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) and abort with `Error: epic-pickup/scripts/epic_state.py not found.`
-
-```bash
-python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> load
-```
-
-- If this prints literal `null` (exit 1) — `epic_state.py load`'s actual documented behavior when no state file exists yet (not the `{"error": ...}` shape that other subcommands use, which `load` never reaches): no prior run exists. Initialise fresh:
-  ```bash
-  python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> init --order <order, comma-joined from Step 3>
+- `{"status": "locked"}`: continue.
+- `"reason": "held"` (with `since`):
   ```
-- Otherwise (exit 0, a state object): a prior run exists for this epic. Compare its `order` field to Step 3's freshly-derived `order`. If they differ, this is a genuine ambiguity — the epic's dependency structure or `--tickets` selection changed since the last run — remove the lock directory (`rm -rf .context/epic-pickup/epic-<epic>.lock`) and halt:
+  Halt: another /epic-pickup run for epic #<epic> appears to be in progress (lock held since <since>). If that run has actually ended, remove .context/epic-pickup/epic-<epic>.lock and retry.
+  ```
+- `"reason": "mkdir-failed"`:
+  ```
+  Halt: could not create .context/epic-pickup/ (permissions or disk issue?). Resolve and retry.
+  ```
+
+A `held` or `mkdir-failed` halt stops without `unlock`: this run does not own the lock. After `locked`, on any halt, run `python3 <base_dir>/../../scripts/epic_node.py unlock --context-dir .context/epic-pickup --epic <epic>` before stopping. A halted run then resumes without manual lock cleanup. Only a crashed or killed session leaves a stale lock, which the operator removes by hand.
+
+```bash
+python3 <base_dir>/../../scripts/epic_state.py --context-dir .context/epic-pickup --epic <epic> load
+```
+
+- Literal `null` (exit 1): no prior run exists. Initialise: `python3 <base_dir>/../../scripts/epic_state.py --context-dir .context/epic-pickup --epic <epic> init --order <order, comma-joined from Step 3>`.
+- A state object (exit 0): a prior run exists. If its `order` differs from Step 3's `order`, unlock and halt:
   ```
   Halt: epic #<epic>'s derived order has changed since the last /epic-pickup run
   (prior: <prior order>, now: <new order>). Resolve the discrepancy (e.g. the
   epic body or --tickets changed) or delete .context/epic-pickup/epic-<epic>.json
   to restart from scratch.
   ```
-  If they match, resume: reuse the existing state as-is (do not re-init). If its `completed` map is non-empty, also run the "Drift check against main" section below over the completed nodes and print its report before continuing to Step 5. It is informational and never changes resume behaviour.
+  If they match, resume with the existing state; do not re-init. If its `completed` map is non-empty, also run the "Drift check against main" section below over the completed nodes and print its report before Step 5. The drift check is informational and never changes resume behaviour.
 
 ---
 
@@ -167,292 +155,55 @@ after printing it, proceed immediately with the rest of Step 5 in the same
 turn, and after a node's success print, loop back to the top of Step 5
 immediately rather than ending the turn.
 
-Before the loop begins, verify the *installed* `ticket-pickup` skill actually
-supports the `--base <ref>` flag this skill's `Depends on:` line requires.
-Do not trust `ticket-pickup`'s `plugin.json` version string for this: this
-repo's release automation (`pyproject.toml`'s `[tool.semantic_release]`)
-bumps every `*/.claude-plugin/plugin.json` in lockstep on each release, so a
-flag added to `ticket-pickup` without an intervening release leaves its
-version string unchanged whether or not the flag exists — comparing version
-numbers can never distinguish the two (issue #462).
-
-Instead, probe the installed copy's own declared flags directly. `epic-pickup`
-and `ticket-pickup` are installed as sibling plugins under the same
-marketplace cache root — the same `<base_dir>` this skill already uses to
-resolve its own scripts (`dag.py`, `epic_state.py`) also reaches that shared
-root, four levels up:
+Before the loop, check that the *installed* `ticket-pickup` supports `--base <ref>`. Probe its SKILL.md directly. Release automation bumps every `plugin.json` in lockstep, so a version string cannot show whether the flag exists (issue #462). Glob every cached version, and never assume it matches this skill's own:
 
 ```bash
-TICKET_PICKUP_SKILL="$(ls -d <base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md 2>/dev/null | sort -V | tail -1)"
+python3 <base_dir>/../../scripts/epic_node.py capability --skill-glob '<base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md'
 ```
 
-Do not assume the matched version segment equals this skill's own — that
-assumption is exactly the failure mode being guarded against here, since a
-stale local plugin cache can leave `ticket-pickup` pinned to an older actual
-install than its advertised version implies. `sort -V` over the glob picks
-the highest cached version regardless of which one that turns out to be.
+- `{"status": "ok", "path": …}`: print `Capability check passed: using ticket-pickup at <path>`.
+- `not-found`: `Halt: no ticket-pickup SKILL.md found via <base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md — check the marketplace cache layout matches this glob.`
+- `no-base-flag`: `Halt: installed ticket-pickup does not declare a --base <ref> flag (version skew, see issue #462). Update the ticket-pickup plugin, then retry.`
 
-If `$TICKET_PICKUP_SKILL` is empty, the glob above found no ticket-pickup
-install at the expected sibling path — halt before starting any node, naming
-the attempted glob so the operator can see epic-pickup's own path arithmetic
-failed rather than assuming ticket-pickup itself is broken:
+On either halt, run `unlock` before stopping.
 
-```bash
-if [ -z "$TICKET_PICKUP_SKILL" ]; then
-  echo "Halt: no ticket-pickup SKILL.md found via <base_dir>/../../../../ticket-pickup/*/skills/ticket-pickup/SKILL.md — check the marketplace cache layout matches this glob."
-  rm -rf .context/epic-pickup/epic-<epic>.lock
-  exit 1
-fi
-```
+Then repeat the steps below. `<M>` is the number of nodes already complete. `<total>` is the length of `order`. `<remaining tickets>` is every ticket in `order` from `<N>` on.
 
-If it was found but doesn't contain the literal declared flag `--base <ref>`,
-halt before starting any node with the separate version-skew message:
+1. Run `python3 <base_dir>/../../scripts/epic_state.py --context-dir .context/epic-pickup --epic <epic> next-node`. If it prints `{"next_node": null}`, go to Step 6. Otherwise `<N>` is the current node.
+2. `python3 <base_dir>/../../scripts/epic_state.py --context-dir .context/epic-pickup --epic <epic> resume-base` gives `<base>`: `main` for the first node, else the previous node's branch. Print `[<M+1>/<total>] Starting #<N> on base <base>`.
+3. Run `python3 <base_dir>/../../scripts/epic_node.py prepare --ticket <N> --repo <github_repo> --base <base>`. It does four things:
+   - It requires a clean tree.
+   - It checks out the base. The first node detaches at `origin/main`, because local `main` is usually checked out in the primary clone and a branch can be checked out in only one worktree.
+   - It reuses or creates the node's `<N>-<slug>` branch.
+   - If the branch is fresh and its name fails the ref-name allowlist, it recreates the branch under an ASCII slug.
 
-```bash
-# NOTE: the literal substring '--base <ref>' is a load-bearing cross-plugin
-# contract checked here -- a rewording of ticket-pickup's flag description
-# must stay in sync with this grep.
-grep -q -- '--base <ref>' "$TICKET_PICKUP_SKILL" || {
-  echo "Halt: installed ticket-pickup does not declare a --base <ref> flag (version skew, see issue #462). Update the ticket-pickup plugin, then retry."
-  rm -rf .context/epic-pickup/epic-<epic>.lock
-  exit 1
-}
-echo "Capability check passed: using ticket-pickup at $TICKET_PICKUP_SKILL"
-```
+   On `ready`, hold `branch` and `ticket_base`. If `recreated_from` is set, print `Node #<N>: branch <recreated_from> had a non-ASCII/disallowed name; recreated as <branch>.` Then print `Node #<N>: branch <branch> ready off <base>`.
+4. Run `python3 <base_dir>/../../scripts/epic_node.py baseline --ticket <N>`. It records the run directories that already exist, so step 6 never mistakes an earlier run for this one.
+5. Invoke the ticket through the `Skill` tool, in this session, and wait for it to finish:
+   ```
+   Skill: ticket-pickup:ticket-pickup
+   Args: --ticket <N> --epic <epic> --base <ticket_base>
+   ```
+   `<ticket_base>` is `origin/main` when `<base>` is `main`, else `<base>`; `prepare` returns it. Never pass the bare `main`: ticket-pickup diffs against `--base` verbatim, and local `main` is stale in a worktree. The PR still targets `main`. The node's closing message is not the end of this run.
+6. Run `python3 <base_dir>/../../scripts/epic_node.py confirm --context-dir .context/epic-pickup --epic <epic> --ticket <N> --repo <github_repo>`. It reads success from the node's own `run.json` (`phase_state.phase6 == "success"` and `loop_review.outcome == "converged"`), never from free text. It then validates the branch and PR URL and records the node with `epic_state` mark-complete. Known limitation: `phase6 == "success"` means the acceptance-criteria report was returned, not that every criterion passed. Treat a clean stack as provisional until the human review in Step 6.
+7. Print `[<M+1>/<total>] #<N> -> <branch> (<pr_url>)` and go back to step 1.
 
-Repeat:
-
-```bash
-python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> next-node
-```
-
-- If `{"next_node": null}`: every node has completed. Proceed to Step 6 (stack summary).
-- Otherwise, `{"next_node": <N>}` — this is the current node.
-
-Determine the base branch:
-
-```bash
-python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> resume-base
-```
-
-This prints `{"ticket": <N>, "base": "<branch-or-main>"}` (`"main"` for the first node, or the previous node's recorded branch).
-
-Print progress:
+**Halts.** When `prepare` or `confirm` prints `"status": "halt"`, or any helper fails the output contract, run `unlock`, print one line and stop:
 
 ```
-[<M+1>/<total>] Starting #<N> on base <base>
+Halt: <reason text>. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
 ```
 
-(`<M>` is the count of nodes already recorded complete in `epic_state.py`'s state before this node; `<total>` is the full `order` length — same `<M>`/`<total>` convention as the halt messages below. `<remaining tickets>`, used in those same halt messages, is every ticket in `order` from this node onward, inclusive of the failed one.)
+For `prepare`, `<reason text>` is its `message` with any leading `Halt: ` and trailing `.` removed. For `confirm`:
 
-Before checking out the base branch, confirm the working tree is clean:
+- `no-run-json`: `node #<N> did not produce a readable run.json in .context/runs/ — cannot confirm success`
+- `node-failed`: `node #<N> failed (phase6=<phase6>, loop_review.outcome=<loop_outcome>)`
+- `unresolved-branch-or-pr`: `node #<N> succeeded but its branch/PR could not be resolved (branch=<branch>, pr_url=<pr_url>)`
+- `mark-complete-failed`: `node #<N> succeeded but epic_state.py mark-complete failed to record it`. Append ` Resuming later relies on ticket-pickup's own resume detection to avoid re-doing this node's work.` to the halt line.
 
-```bash
-git status --porcelain
-```
+If a helper crashes, prints no JSON, or returns a `reason` not listed above, use `<helper> <subcommand> failed: <first line of its output, or the reason>` as `<reason text>`. `unlock` is best-effort: if it fails, still print the halt line and add that the operator must remove `.context/epic-pickup/epic-<epic>.lock` by hand.
 
-If this prints anything, halt — do not check out over uncommitted changes (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
-
-```
-Halt: working tree is not clean (dirty paths: <paths, comma-separated, from git status --porcelain>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
-```
-
-If `<base>` is `"main"` (this is the first node), fetch and detach at `origin/main`'s tip. Do not check out local `main`. Git lets a branch be checked out in only one worktree, and `main` is usually checked out in the primary clone, so `git checkout main` fails in every other worktree (Conductor workspaces included). Local `main` is not needed anyway: `gh issue develop --base main` below creates the node branch from the remote `main`, and the detached HEAD ends when that branch is checked out:
-
-```bash
-git fetch origin main
-git checkout --detach origin/main
-```
-
-For every subsequent node, `<base>` is the previous node's own just-created local branch — no fetch is needed; check it out directly:
-
-```bash
-git checkout "<base>"
-```
-
-Either way, if the checkout (or, for the first node, the fetch) fails, halt — the base branch is missing or unreachable (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
-
-```
-Halt: could not check out base branch <base> for node #<N> (git checkout/fetch failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
-```
-
-`<base>` is now checked out, but nothing has created this node's own branch yet —
-`ticket-pickup` → `subagent-driven-development` → `finishing-a-development-branch`
-never creates a branch itself; `finishing-a-development-branch` only pushes
-whatever branch is already checked out when it runs. Left alone, the node's
-commits would land directly on `<base>`, collapsing the stack onto one branch.
-Create and check out the node's branch now, using `gh`'s own linked-branch
-feature — the same `<ticket>-<title-slug>` convention already used throughout
-this repo — rather than reimplementing title slugification here:
-
-Check whether a branch is already linked to #<N> from a prior halted attempt
-first — this link persists across resumes, so retrying `gh issue develop`
-against an already-linked issue fails identically every time without this
-check, permanently stalling the epic on every future resume:
-
-```bash
-LINKED="$(gh issue develop "<N>" --repo "<github_repo>" --list 2>/dev/null | cut -f1)"
-EXISTING_BRANCH="$(printf '%s\n' "$LINKED" | LC_ALL=C grep -E -m1 '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' || printf '%s\n' "$LINKED" | head -1)"
-# Prefers the first linked branch that passes the ref-name allowlist, so a resume after the
-# recreate below picks the valid branch rather than the abandoned bad one. With none valid it
-# falls back to the first linked branch; the check below then recreates it if fresh or halts
-# if it carries work.
-if [ -n "$EXISTING_BRANCH" ]; then
-  # ponytail: doesn't verify the existing branch's base -- gh issue develop
-  # --list doesn't expose it; the halt message below asks the operator to
-  # confirm manually rather than guessing.
-  git checkout "$EXISTING_BRANCH" || {
-    echo "Halt: branch $EXISTING_BRANCH is already linked to #<N> from a prior attempt but could not be checked out. Verify it targets <base>; if not, unlink it (gh issue develop \"<N>\" --repo \"<github_repo>\" --remove-branch \"$EXISTING_BRANCH\") or delete it, then retry."
-    rm -rf .context/epic-pickup/epic-<epic>.lock
-    exit 1
-  }
-else
-  gh issue develop "<N>" --repo "<github_repo>" --base "<base>" --checkout || {
-    echo "Halt: could not create/checkout a branch for node #<N> off <base> (\`gh issue develop\` failed). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
-    rm -rf .context/epic-pickup/epic-<epic>.lock
-    exit 1
-  }
-fi
-```
-
-Confirm the resulting branch actually matches the expected `<N>-<title-slug>`
-convention before proceeding — `gh` producing something unexpected (e.g. a
-differently-named linked branch) should halt here rather than silently
-invoking ticket-pickup on the wrong branch:
-
-```bash
-case "$(git branch --show-current)" in
-  <N>-*) ;;
-  *)
-    echo "Halt: checked-out branch $(git branch --show-current) does not match the expected <N>-<title-slug> convention for node #<N>. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
-    rm -rf .context/epic-pickup/epic-<epic>.lock
-    exit 1
-    ;;
-esac
-```
-
-Then apply the ref-name allowlist to that branch now, before `ticket-pickup` runs.
-`gh issue develop` derives the branch name from the issue title, and a title with
-non-ASCII characters (e.g. `→`) yields a name that passes the `<N>-*` check above
-but fails the allowlist — which the check before `mark-complete` below would
-otherwise only catch after the node has finished and opened its PR. `LC_ALL=C`
-makes the bracket class byte-based so non-ASCII bytes fail it.
-
-If the name fails and the branch is fresh (`git rev-list --count` of
-`<base_ref>..$BAD` is `0`; `<base_ref>` is `origin/main` when `<base>` is `main`,
-else `<base>`), recreate it with an explicit ASCII slug instead of halting. If it
-already has commits (a resume of a node that ran under the bad name), halt
-instead — the work and any PR live on that branch. **Renaming a PR's head branch
-closes the PR**, so never rename it; recreate it:
-
-```bash
-BAD="$(git branch --show-current)"
-if ! printf '%s' "$BAD" | LC_ALL=C grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$'; then
-  BASE_REF="<base>"; [ "<base>" = main ] && BASE_REF="origin/main"
-  if [ "$(git rev-list --count "$BASE_REF..$BAD" 2>/dev/null || echo 1)" != 0 ]; then
-    echo "Halt: branch $BAD for node #<N> fails the ref-name allowlist ^[A-Za-z0-9_][A-Za-z0-9._/-]*\$ but already has commits, so it was not recreated. Do not rename it — renaming a PR's head branch closes the PR. Recreate the branch under an ASCII name and open a replacement PR. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
-    rm -rf .context/epic-pickup/epic-<epic>.lock
-    exit 1
-  fi
-  TITLE="$(gh issue view "<N>" --repo "<github_repo>" --json title -q .title)"
-  SLUG="$(printf '%s' "$TITLE" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-50 | sed 's/-$//')"
-  NAME="<N>-${SLUG:-node}"
-  if gh issue develop "<N>" --repo "<github_repo>" --name "$NAME" --base "<base>" --checkout \
-    && printf '%s' "$NAME" | LC_ALL=C grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._/-]*$' \
-    && [ "$(git branch --show-current)" = "$NAME" ]; then
-    echo "Node #<N>: branch $BAD had a non-ASCII/disallowed name; recreated as $NAME ($BAD stays linked/on the remote, not deleted)."
-  else
-    echo "Halt: could not recreate branch $BAD for node #<N> as $NAME (gh issue view/develop failed, or $NAME already exists or is invalid). The working tree may still be on $BAD; $BAD stays linked/on the remote (not deleted). Recover manually: gh issue develop \"<N>\" --repo \"<github_repo>\" --name \"<N>-<ascii-slug>\" --base \"<base>\" --checkout. Do not rename $BAD — renaming a PR's head branch closes the PR. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>."
-    rm -rf .context/epic-pickup/epic-<epic>.lock
-    exit 1
-  fi
-fi
-echo "Node #<N>: branch $(git branch --show-current) ready off <base>"
-```
-
-The slug is `[a-z0-9-]`, at most 50 characters with no leading or trailing `-`, or
-the literal `node` when the title has no ASCII letters or digits — so `$NAME`
-is safe to interpolate. The allowlist check before `mark-complete` below stays as
-a backstop.
-
-Before invoking the ticket, capture the current set of run directories for this ticket number as a baseline — this guards against a stale `run.json` from an unrelated earlier invocation being mistaken for this node's result if the Skill-tool call below fails before creating a new run dir:
-
-```bash
-ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort > .context/epic-pickup/baseline-<N>
-```
-
-Invoke the ticket via the `Skill` tool (not a shell subprocess — this runs in the current session, same as any other skill invocation):
-
-```
-Skill: ticket-pickup:ticket-pickup
-Args: --ticket <N> --epic <epic> --base <ticket_base>
-```
-
-`<ticket_base>` is `origin/main` when `<base>` is `main` (the first node), else `<base>`. Never pass the bare `main`: ticket-pickup diffs against `--base` verbatim, and local `main` is stale in a worktree (it is checked out in the primary clone and `git fetch` does not update it). The PR still targets `main`; ticket-pickup's PR step already handles the `origin/main` default.
-
-Wait for it to complete before continuing.
-
-**Confirm success from the node's own `run.json`** — never by parsing free text output. Find the most recent run directory for this ticket that did NOT exist in the baseline captured above (a directory already present before the Skill-tool call is stale evidence from a prior, unrelated invocation and must not be accepted):
-
-```bash
-comm -13 .context/epic-pickup/baseline-<N> <(ls -1d .context/runs/*-ticket-<N>-* 2>/dev/null | sort) | sort -r | head -1
-```
-
-(Run directory names are `<UTC-timestamp>-ticket-<N>-<pid>` — lexicographic sort on the timestamp-prefixed name is chronological, so the first line after a reverse sort is the most recent among the newly-created directories.)
-
-If no new directory appears (this command prints nothing), or `run.json` inside it is missing/unreadable, halt (run-state tracking is best-effort in `ticket-pickup`, so its total absence — as opposed to a readable-but-failed record — is itself the halt condition here; also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
-
-```
-Halt: node #<N> did not produce a readable run.json in .context/runs/ — cannot confirm success. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
-```
-
-Otherwise read it:
-
-```bash
-jq '{phase6: .phase_state.phase6, loop_outcome: .loop_review.outcome}' <run_dir>/run.json
-```
-
-Known limitation: `phase_state.phase6 == "success"` means ticket-pickup's Phase 6 acceptance-criteria sub-agent *dispatched and returned a report* — not that every acceptance criterion in that report actually passed (ticket-pickup records `phase6` success whenever the dispatch itself completes, regardless of the report's contents). This gate is therefore necessary but not sufficient; a node whose report lists failed criteria can still read as `phase6="success"` here. Catching that would require parsing the acceptance-criteria report's free text, which this skill deliberately does not do (see "Confirm success from the node's own `run.json`" above). Treat a clean stack as provisional pending the human review pass in Step 6's "Morning workflow."
-
-- If `phase6 == "success"` AND `loop_outcome == "converged"`: this node succeeded. Continue below.
-- Otherwise (any other value, including `null` for either field): **halt** — do not advance to the next node (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
-  ```
-  Halt: node #<N> failed (phase6=<phase6 value>, loop_review.outcome=<loop_outcome value>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
-  ```
-  Stop here — re-invoking `/epic-pickup --epic <epic>` later resumes from this exact node (`ticket-pickup`'s own branch-keyed resume composes for free, per epic #443's Failure Policy).
-
-On success, gather the branch and PR:
-
-```bash
-git branch --show-current   # → <branch>
-gh pr view --json url -q .url   # → <pr_url>
-```
-
-Validate both before recording: `<branch>` must be non-empty, not `HEAD` (a detached HEAD means the checkout didn't land on a real branch), and match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` — the same ref-name allowlist `ticket-pickup`'s SKILL.md uses for `<ref>`/`<pr_base>` before shell use. This matters beyond this call site: `<branch>` is what `mark-complete` stores, and every subsequent node reads it back verbatim as `<base>` via `resume-base` and passes it straight into `git checkout "<base>"` — double-quoting alone does not stop `$(...)`/backtick command substitution, so an unvalidated branch name is a live shell-injection sink twice, not once. `<pr_url>` must be non-empty and match a `github.com` PR URL pattern (e.g. `^https://github\.com/.+/pull/[0-9]+$`). If any check fails, halt (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
-
-```
-Halt: node #<N> succeeded but its branch/PR could not be resolved (branch=<branch>, pr_url=<pr_url>). Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>.
-```
-
-Otherwise, record it:
-
-```bash
-python3 <epic_state_path> --context-dir .context/epic-pickup --epic <epic> mark-complete --ticket <N> --branch "<branch>" --pr-url "<pr_url>"
-```
-
-Check `mark-complete`'s exit code. If it fails, halt immediately — do not loop back to the top of Step 5 (also remove the lock directory: `rm -rf .context/epic-pickup/epic-<epic>.lock`):
-
-```
-Halt: node #<N> succeeded but epic_state.py mark-complete failed to record it. Stack stopped after <M>/<total> nodes. Remaining: <remaining tickets, comma-separated>. Resuming later relies on ticket-pickup's own resume detection to avoid re-doing this node's work.
-```
-
-On success of `mark-complete`, print progress:
-
-```
-[<M+1>/<total>] #<N> -> <branch> (<pr_url>)
-```
-
-Loop back to the top of Step 5.
+Running `/epic-pickup --epic <epic>` again later resumes from the halted node.
 
 ---
 

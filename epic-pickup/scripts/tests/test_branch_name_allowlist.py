@@ -1,128 +1,159 @@
-"""Guard for issue #498: epic-pickup must apply the ref-name allowlist right
-after a node's branch is created, not only before ``mark-complete``.
+"""Guard for issue #498: the ref-name allowlist is applied right after a node's
+branch is created, not only before ``mark-complete``.
 
 ``gh issue develop`` derives the branch name from the issue title, so a
 non-ASCII title (e.g. ``→``) passes the ``<N>-*`` prefix check but fails the
 allowlist. Caught only before ``mark-complete``, the node has already run and
-opened its PR, and renaming the head branch then closes that PR. Step 5 must
-check early and recreate the branch with an ASCII slug.
+opened its PR, and renaming the head branch then closes that PR. The guard now
+lives in ``epic_node.prepare``, which recreates the branch under an ASCII slug
+or halts. ``epic_node.confirm`` keeps the allowlist as a late backstop.
 
-The static tests pin where the check sits in SKILL.md; the behavioral tests run
-the slug pipeline and the ``EXISTING_BRANCH`` filter exactly as written in
-SKILL.md (extracted, not copied) so a wrong snippet cannot pass on strings alone.
+The static tests pin that ordering in SKILL.md; the rest drive ``epic_node``
+directly, with a fake ``run_shell`` or a temp git repo and a stubbed ``gh``.
 """
 
 import os
 import pathlib
-import re
 import subprocess
+
+import epic_node
+import pytest
 
 SKILL_MD = (
     pathlib.Path(__file__).parent.parent.parent / "skills" / "epic-pickup" / "SKILL.md"
 ).read_text()
 
-ALLOWLIST_RE = r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
-ALLOWLIST = re.compile(ALLOWLIST_RE)
-
-STEP5 = SKILL_MD.index("## Step 5 — Loop over remaining nodes")
-TICKET_PICKUP_CALL = SKILL_MD.index("Skill: ticket-pickup:ticket-pickup", STEP5)
-EARLY = SKILL_MD[STEP5:TICKET_PICKUP_CALL]
-LATE = SKILL_MD[TICKET_PICKUP_CALL:]
+BAD = "455-kill-→-x"
 
 
-def _sh(script: str, *args: str, env: dict[str, str] | None = None) -> str:
-    return subprocess.run(
-        ["bash", "-c", script, "_", *args],
-        check=True,
-        env=env,
-        capture_output=True,
-        text=True,
-    ).stdout
+class FakeShell:
+    def __init__(
+        self,
+        listing: list[str],
+        title: str = "Kill x",
+        rev_list: str | None = "0",
+    ) -> None:
+        self.listing = listing
+        self.title = title
+        self.rev_list = rev_list
+        self.current = "prev"
+        self.checkouts: list[str] = []
+        self.created: list[str] = []
 
-
-def _slug(title: str) -> str:
-    line = re.search(r"^\s*(SLUG=.*)$", EARLY, re.MULTILINE)
-    assert line, "SLUG= line missing from Step 5"
-    return _sh(f'TITLE="$1"; {line.group(1)}; printf %s "$SLUG"', title)
-
-
-def _pick(branches: list[str]) -> str:
-    m = re.search(r"^\s*(EXISTING_BRANCH=.*)$", EARLY, re.MULTILINE)
-    assert m, "EXISTING_BRANCH line missing from Step 5"
-    return _sh(
-        'LINKED="$(printf "%s\\n" "$@")"; '
-        + m.group(1)
-        + '; printf "%s\\n" "$EXISTING_BRANCH"',
-        *branches,
-        env={"PATH": os.environ["PATH"]},
-    )
+    def __call__(self, cmd: list[str]) -> str:
+        if cmd[:2] == ["git", "status"]:
+            return ""
+        if cmd[:2] == ["git", "branch"]:
+            return self.current + "\n"
+        if cmd[:2] == ["git", "rev-list"]:
+            if self.rev_list is None:
+                raise RuntimeError("no base ref")
+            return self.rev_list
+        if cmd[:2] == ["git", "checkout"]:
+            self.current = cmd[2]
+            self.checkouts.append(cmd[2])
+            return ""
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return self.title
+        if cmd[:3] == ["gh", "issue", "develop"]:
+            if "--list" in cmd:
+                return "".join(f"{b}\tx\n" for b in self.listing)
+            if "--name" in cmd:
+                self.current = cmd[cmd.index("--name") + 1]
+            else:
+                self.current = "455-created"
+            self.created.append(self.current)
+            return ""
+        raise AssertionError(cmd)
 
 
 def test_allowlist_runs_before_ticket_pickup_and_stays_as_late_backstop() -> None:
-    assert ALLOWLIST_RE in EARLY, "allowlist must run before ticket-pickup is invoked"
-    assert ALLOWLIST_RE in LATE, "late pre-mark-complete check must stay as a backstop"
+    step5 = SKILL_MD.index("## Step 5 — Loop over remaining nodes")
+    prepare_idx = SKILL_MD.index("epic_node.py prepare", step5)
+    invoke_idx = SKILL_MD.index("Skill: ticket-pickup:ticket-pickup", step5)
+    assert prepare_idx < invoke_idx
+    assert "ref-name allowlist" in SKILL_MD[prepare_idx:invoke_idx]
+    assert "unresolved-branch-or-pr" in SKILL_MD[invoke_idx:]
 
 
-def test_recreate_uses_explicit_ascii_name_and_c_locale() -> None:
-    assert re.search(r"gh issue develop .*--name \"\$NAME\"", EARLY)
-    assert "LC_ALL=C" in EARLY
+def test_confirm_rejects_non_allowlisted_branch(tmp_path) -> None:
+    runs = tmp_path / "runs" / "t-ticket-455-a"
+    runs.mkdir(parents=True)
+    (runs / "run.json").write_text(
+        '{"phase_state": {"phase6": "success"},'
+        ' "loop_review": {"outcome": "converged"}}'
+    )
+    ctx = tmp_path / "ctx"
+    ctx.mkdir()
+    (ctx / "baseline-455").write_text("")
+    shell = FakeShell([])
+    shell.current = BAD
+    out = epic_node.confirm(
+        str(ctx), 9, 455, "o/r", shell, runs_dir=str(tmp_path / "runs")
+    )
+    assert out["reason"] == "unresolved-branch-or-pr"
 
 
 def test_halt_message_says_renaming_closes_the_pr() -> None:
-    text = " ".join(EARLY.replace("**", "").lower().split())
-    assert "renaming a pr's head branch closes the pr" in text
-
-
-def test_existing_branch_lookup_filters_by_allowlist() -> None:
-    block = EARLY[EARLY.index("EXISTING_BRANCH=") :].splitlines()[0]
-    assert "grep -E" in block and "LC_ALL=C" in block
+    shell = FakeShell([BAD], rev_list="3")
+    out = epic_node.prepare(455, "o/r", "prev", shell)
+    assert out["reason"] == "bad-name-has-commits"
+    assert "renaming a PR's head branch closes the PR" in out["message"]
 
 
 def test_slug_of_non_ascii_title_is_allowlist_valid() -> None:
     title = "E2.6h — Kill table during upload: audit the run → finish window …"
-    slug = _slug(title)
+    slug = epic_node.slugify(title)
     assert slug == "e2-6h-kill-table-during-upload-audit-the-run-finish-window"[
         :50
     ].rstrip("-")
-    assert ALLOWLIST.match(f"455-{slug}")
+    assert epic_node.ALLOWLIST.match(f"455-{slug}")
 
 
 def test_slug_falls_back_when_title_has_no_ascii_alphanumerics() -> None:
-    assert _slug("→→→ …") == ""  # caller does NAME="<N>-${SLUG:-node}"
-    assert _slug("") == ""
-    assert 'NAME="<N>-${SLUG:-node}"' in EARLY
+    assert epic_node.slugify("→→→ …") == ""
+    assert epic_node.slugify("") == ""
+    shell = FakeShell([BAD], title="→→→ …")
+    out = epic_node.prepare(455, "o/r", "prev", shell)
+    assert out["branch"] == "455-node"
 
 
 def test_slug_truncates_without_trailing_hyphen() -> None:
-    slug = _slug("word " * 30)
+    slug = epic_node.slugify("word " * 30)
     assert len(slug) <= 50
     assert not slug.endswith("-") and not slug.startswith("-")
 
 
-def test_pick_filter_prefers_first_allowlisted_branch() -> None:
-    assert _pick(["455-kill-→-x", "455-kill-x", "455-other"]) == "455-kill-x\n"
+def test_pick_prefers_first_allowlisted_branch() -> None:
+    shell = FakeShell(["455-kill-→-x", "455-kill-x", "455-other"])
+    out = epic_node.prepare(455, "o/r", "prev", shell)
+    assert shell.checkouts == ["prev", "455-kill-x"]
+    assert out["branch"] == "455-kill-x" and out["recreated_from"] is None
 
 
-def test_pick_filter_falls_back_to_first_when_none_valid() -> None:
-    assert _pick(["455-a→", "455-b→"]) == "455-a→\n"
+def test_pick_falls_back_to_first_when_none_valid() -> None:
+    shell = FakeShell(["455-a→", "455-b→"])
+    epic_node.prepare(455, "o/r", "prev", shell)
+    assert shell.checkouts[:2] == ["prev", "455-a→"]
 
 
-def test_pick_filter_empty_input_prints_nothing_meaningful() -> None:
-    assert _pick([]).strip() == ""
+def test_pick_with_empty_list_creates_the_branch() -> None:
+    shell = FakeShell([])
+    out = epic_node.prepare(455, "o/r", "prev", shell)
+    assert shell.created == ["455-created"] and out["branch"] == "455-created"
 
 
-# --- behavioral tests of the guard block itself (git repo + stubbed gh) ---
+def test_halts_when_commit_count_cannot_be_determined() -> None:
+    shell = FakeShell([BAD], rev_list=None)
+    out = epic_node.prepare(455, "o/r", "prev", shell)
+    assert out["reason"] == "bad-name-has-commits" and shell.current == BAD
 
-_BLOCK = re.search(
-    r"^BAD=\"\$\(git branch --show-current\)\".*?"
-    r"^echo \"Node #<N>: branch .*? ready off <base>\"$",
-    EARLY,
-    re.MULTILINE | re.DOTALL,
-)
+
 _GH_STUB = """#!/bin/bash
 case "$1 $2" in
   "issue view") printf '%s\\n' "E2.6h — Kill table → finish" ;;
   "issue develop")
+    case " $* " in *" --list "*) printf '%s\\tx\\n' "$GH_BRANCH"; exit 0 ;; esac
     [ -n "$GH_FAIL" ] && exit 1
     while [ $# -gt 0 ]; do [ "$1" = --name ] && name="$2"; shift; done
     git checkout -q -b "$name" ;;
@@ -130,92 +161,81 @@ esac
 """
 
 
-def _run_guard(
-    tmp_path: pathlib.Path,
-    *,
-    extra_commit: bool,
-    base_ref: bool = True,
-    branch: str = "455-kill-→-x",
-    gh_fails: bool = False,
-):
-    assert _BLOCK, "guard block missing from Step 5"
-    script = (
-        _BLOCK.group(0)
-        .replace("<N>", "455")
-        .replace("<base>", "main")
-        .replace("<github_repo>", "o/r")
-        .replace("<M>", "0")
-        .replace("<total>", "1")
-        .replace("<epic>", "9")
-        .replace("<remaining tickets, comma-separated>", "455")
-    )
-    # Hermetic: no ambient git config (commit signing, hooks) or inherited GIT_* vars.
-    base_env = {
-        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
-    }
-    git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
-
-    def run(*a: str) -> None:
-        subprocess.run(
-            [*git, *a], cwd=tmp_path, env=base_env, check=True, capture_output=True
-        )
-
-    run("init", "-q", "-b", "main")
-    run("commit", "-q", "--allow-empty", "-m", "base")
-    if base_ref:
-        run("update-ref", "refs/remotes/origin/main", "HEAD")
-    run("checkout", "-q", "-b", branch)
-    if extra_commit:
-        run("commit", "-q", "--allow-empty", "-m", "work")
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    work = tmp_path / "work"
+    work.mkdir()
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir()
     gh.write_text(_GH_STUB)
     gh.chmod(0o755)
-    env = {**base_env, "PATH": f"{gh.parent}:{os.environ['PATH']}"}
-    if gh_fails:
-        env["GH_FAIL"] = "1"
-    proc = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True
-    )
-    cur = subprocess.run(
-        ["git", "branch", "--show-current"],
-        cwd=tmp_path,
-        env=base_env,
-        capture_output=True,
-        text=True,
+    env["PATH"] = f"{gh.parent}:{os.environ['PATH']}"
+    for k in list(os.environ):
+        monkeypatch.delenv(k)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(work)
+
+    def git(*a: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", *a],
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q", "-b", "prev")
+    git("commit", "-q", "--allow-empty", "-m", "base")
+
+    def make(branch: str, extra_commit: bool) -> None:
+        git("checkout", "-q", "-b", branch)
+        if extra_commit:
+            git("commit", "-q", "--allow-empty", "-m", "work")
+        git("checkout", "-q", "prev")
+        monkeypatch.setenv("GH_BRANCH", branch)
+
+    return make
+
+
+def _current() -> str:
+    return subprocess.run(
+        ["git", "branch", "--show-current"], capture_output=True, text=True
     ).stdout.strip()
-    return proc, cur
 
 
-def test_guard_recreates_fresh_bad_branch_with_ascii_name(tmp_path) -> None:
-    proc, cur = _run_guard(tmp_path, extra_commit=False)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert ALLOWLIST.match(cur) and cur.startswith("455-") and "→" not in cur
+def _prepare():
+    return epic_node.prepare(455, "o/r", "prev", epic_node._default_run_shell)
 
 
-def test_guard_halts_when_bad_branch_has_commits(tmp_path) -> None:
-    proc, cur = _run_guard(tmp_path, extra_commit=True)
-    assert proc.returncode == 1
-    assert "already has commits" in proc.stdout and "Do not rename" in proc.stdout
-    assert cur == "455-kill-→-x"  # not recreated or renamed
+def test_prepare_recreates_fresh_bad_branch_with_ascii_name(repo) -> None:
+    repo(BAD, False)
+    out = _prepare()
+    cur = _current()
+    assert out["status"] == "ready" and out["recreated_from"] == BAD
+    assert epic_node.ALLOWLIST.match(cur) and cur.startswith("455-")
+    assert "→" not in cur and out["branch"] == cur
 
 
-def test_guard_halts_when_commit_count_cannot_be_determined(tmp_path) -> None:
-    proc, cur = _run_guard(tmp_path, extra_commit=False, base_ref=False)
-    assert proc.returncode == 1 and "already has commits" in proc.stdout
-    assert cur == "455-kill-→-x"
+def test_prepare_halts_when_bad_branch_has_commits(repo) -> None:
+    repo(BAD, True)
+    out = _prepare()
+    assert out["reason"] == "bad-name-has-commits"
+    assert _current() == BAD
 
 
-def test_guard_halts_when_recreate_fails(tmp_path) -> None:
-    proc, cur = _run_guard(tmp_path, extra_commit=False, gh_fails=True)
-    assert proc.returncode == 1 and "could not recreate" in proc.stdout
-    assert "Do not rename" in proc.stdout
-    assert cur == "455-kill-→-x"
+def test_prepare_halts_when_recreate_fails(repo, monkeypatch) -> None:
+    repo(BAD, False)
+    monkeypatch.setenv("GH_FAIL", "1")
+    out = _prepare()
+    assert out["reason"] == "recreate-failed"
+    assert "Do not rename" in out["message"]
+    assert _current() == BAD
 
 
-def test_guard_leaves_valid_branch_alone(tmp_path) -> None:
-    proc, cur = _run_guard(tmp_path, extra_commit=True, branch="455-ok-slug")
-    assert proc.returncode == 0 and cur == "455-ok-slug"
-    assert "ready off main" in proc.stdout
+def test_prepare_leaves_valid_branch_alone(repo) -> None:
+    repo("455-ok-slug", True)
+    out = _prepare()
+    assert out["status"] == "ready" and out["branch"] == "455-ok-slug"
+    assert out["recreated_from"] is None and _current() == "455-ok-slug"
