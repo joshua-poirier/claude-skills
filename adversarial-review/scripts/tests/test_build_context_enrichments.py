@@ -400,3 +400,29 @@ def test_build_summary_lists_enrichments(
     assert summary["enrichments"] == ["pr_context"]
     assert context is not None
     assert context["pr_context"] == {"number": 1}
+
+
+def test_ruff_autofix_runs_after_every_other_enrichment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+
+    def recorder(key: str) -> Callable[..., Any]:
+        def fn(*_a: Any, **_k: Any) -> Any:
+            order.append(key)
+            return ["x"]
+
+        return fn
+
+    for _mod, _name, key in HELPERS:
+        set_helper(monkeypatch, key, recorder(key))
+
+    def gh(*a: Any, **k: Any) -> Any:
+        order.append("pr_context")
+        return pr_run()(*a, **k)
+
+    monkeypatch.setattr(build_context.subprocess, "run", gh)
+    enrich(tmp_path)
+    assert order[-1] == "ruff_format_failures"
+    assert "pr_context" in order[:-1]
+    assert len(order) == len(set(order))

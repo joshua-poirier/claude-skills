@@ -1,7 +1,5 @@
 """Run context-builder config, diff capture and hard gates; write the context file."""
 
-# Sibling helpers return bare dict/list types.
-# pyright: reportUnknownVariableType=false
 from __future__ import annotations
 
 import argparse
@@ -10,6 +8,7 @@ import os
 import re
 import subprocess  # nosec B404
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -226,7 +225,9 @@ def _pr_context(repo_root: str, log: list[str]) -> dict[str, Any] | None:
 def _referenced_skill_docs(
     payload: dict[str, Any], repo_root: str, log: list[str]
 ) -> list[dict[str, str]]:
-    from detect_skill_references import detect_skill_references
+    from detect_skill_references import (
+        detect_skill_references,  # pyright: ignore[reportUnknownVariableType]
+    )
 
     tag = "[skill-reference-detect]"
     root = Path(repo_root)
@@ -301,49 +302,61 @@ def _enrich(
         return extract_shared_symbols(payload)
 
     def dependency_gaps() -> Any:
-        from check_python_dependencies import check_python_dependencies
+        from check_python_dependencies import (
+            check_python_dependencies,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return check_python_dependencies(payload)
+        return check_python_dependencies(payload)  # pyright: ignore[reportUnknownVariableType]
 
     def lifecycle_protection_removals() -> Any:
         from check_lifecycle_protection_removal import (
-            check_lifecycle_protection_removal,
+            check_lifecycle_protection_removal,  # pyright: ignore[reportUnknownVariableType]
         )
 
-        return check_lifecycle_protection_removal(raw_diff)
+        return check_lifecycle_protection_removal(raw_diff)  # pyright: ignore[reportUnknownVariableType]
 
     def ruff_format_failures() -> Any:
-        from check_ruff_format import check_ruff_format
+        from check_ruff_format import (
+            check_ruff_format,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return check_ruff_format(
+        return check_ruff_format(  # pyright: ignore[reportUnknownVariableType]
             payload,
             repo_root=repo_root,
             autofix=config["ruff_format_autofix"] and mode != "dry-run",
         )
 
     def stale_base_overlaps() -> Any:
-        from check_stale_base_overlap import check_stale_base_overlap
+        from check_stale_base_overlap import (
+            check_stale_base_overlap,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return check_stale_base_overlap(payload, base_ref)
+        return check_stale_base_overlap(payload, base_ref)  # pyright: ignore[reportUnknownVariableType]
 
     def target_conflicts() -> Any:
-        from check_target_conflict import check_target_conflict
+        from check_target_conflict import (
+            check_target_conflict,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return check_target_conflict(
+        return check_target_conflict(  # pyright: ignore[reportUnknownVariableType]
             payload,
             config_path=f"{repo_root}/.adversarial-review.yaml",
             repo_root=repo_root,
         )
 
     def reference_files() -> Any:
-        from discover_reference_files import discover_reference_files
+        from discover_reference_files import (
+            discover_reference_files,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return discover_reference_files(payload, repo_root=repo_root)
+        return discover_reference_files(payload, repo_root=repo_root)  # pyright: ignore[reportUnknownVariableType]
 
     def removed_symbol_callers() -> Any:
-        from removed_symbol_callers import find_removed_symbol_callers
+        from removed_symbol_callers import (
+            find_removed_symbol_callers,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return find_removed_symbol_callers(
+        return find_removed_symbol_callers(  # pyright: ignore[reportUnknownVariableType]
             raw_diff,
             repo_root=repo_root,
             changed_paths={f["path"] for f in payload["files"] if f.get("path")},
@@ -361,36 +374,37 @@ def _enrich(
         return _pr_context(repo_root, log)
 
     def ci_status() -> Any:
-        from ci_status import get_ci_status
+        from ci_status import (
+            get_ci_status,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return get_ci_status(repo_root=repo_root)
+        return get_ci_status(repo_root=repo_root)  # pyright: ignore[reportUnknownVariableType]
 
     def repo_conventions() -> Any:
-        from read_repo_conventions import read_repo_conventions
+        from read_repo_conventions import (
+            read_repo_conventions,  # pyright: ignore[reportUnknownVariableType]
+        )
 
-        return read_repo_conventions(
+        return read_repo_conventions(  # pyright: ignore[reportUnknownVariableType]
             repo_root=repo_root, docs=config["conventions"]["docs"]
         )
 
-    nested = [
-        acceptance_criteria,
-        shared_symbols,
-        dependency_gaps,
-        lifecycle_protection_removals,
-        stale_base_overlaps,
-        target_conflicts,
-        reference_files,
-        removed_symbol_callers,
-        ruff_format_failures,
+    table: list[tuple[Callable[[], Any], dict[str, Any]]] = [
+        (acceptance_criteria, payload),
+        (shared_symbols, payload),
+        (dependency_gaps, payload),
+        (lifecycle_protection_removals, payload),
+        (stale_base_overlaps, payload),
+        (target_conflicts, payload),
+        (reference_files, payload),
+        (removed_symbol_callers, payload),
+        (changelog_inconsistencies, context),
+        (referenced_skill_docs, context),
+        (pr_context, context),
+        (ci_status, context),
+        (repo_conventions, context),
+        (ruff_format_failures, payload),
     ]
-    top = [
-        changelog_inconsistencies,
-        referenced_skill_docs,
-        pr_context,
-        ci_status,
-        repo_conventions,
-    ]
-    table = [(fn, payload) for fn in nested] + [(fn, context) for fn in top]
     set_keys: set[str] = set()
     for fn, target in table:
         key = fn.__name__
