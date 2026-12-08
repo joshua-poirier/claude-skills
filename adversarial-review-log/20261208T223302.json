@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "run_id": "20261208T223302",
+  "ts": "2026-12-08T22:37:09Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "595-t42-adversarial-plan-review-fold-the-phase-4-verdict-checks-into-validate_verdictspy-ledger",
+    "head_sha": "afeb1707961d6a46f51e61fde446c68b55a0590d",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 7,
+      "open": 0,
+      "by_status": {
+        "accepted": 2,
+        "modified": 0,
+        "rejected": 5,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    },
+    "guidance_sections": {
+      "dependency-gap": 2,
+      "general": 5
+    }
+  }
+}

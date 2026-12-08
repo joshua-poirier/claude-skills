@@ -187,4 +187,8 @@ def test_missing_inputs_fail(
     assert not (tmp_path / "adversarial-plan-review-log").exists()
     files: dict[str, Any] = {"ledger.json": []}
     assert _emit(tmp_path, monkeypatch, _session("revised"), files) == 0
-    assert _emit(tmp_path, monkeypatch, _session("revised")) != 0
+    capsys.readouterr()
+    assert _emit(tmp_path, monkeypatch, _session("revised"), files) != 0
+    assert "already exists" in capsys.readouterr().err
+    bad: dict[str, Any] = {"ledger.json": [{"severity": "urgent"}]}
+    assert _emit(tmp_path, monkeypatch, _session("dry-run"), bad) != 0

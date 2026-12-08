@@ -24,6 +24,8 @@ def _issue_counts(outcome: str, state_dir: Path) -> dict[str, Any]:
         ledger = _load(state_dir / "ledger.json")
         if not isinstance(ledger, list):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ValueError("ledger.json must be a JSON array")
+        if any(r["severity"] not in _SEVERITIES for r in ledger):
+            raise ValueError("ledger.json has an unknown severity")
     by_severity = {s: sum(r["severity"] == s for r in ledger) for s in _SEVERITIES}
     return {"total": len(ledger), "by_severity": by_severity}
 
