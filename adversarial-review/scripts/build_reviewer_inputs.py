@@ -173,7 +173,7 @@ def _build_architecture(
         diff["files"] = filtered
     else:
         diff["files"] = all_files
-        diff["notes"] = ARCH_FALLBACK_NOTE
+        out["notes"] = ARCH_FALLBACK_NOTE
     if "architecture" in context.get("prompt_modified_reviewers", []):
         out["review_mode"] = "prompt-content"
         prompt = AGENT_PROMPT_PATHS["architecture"]
@@ -309,10 +309,17 @@ def _dangling_replacement(payload: dict[str, Any]) -> bool:
     issues, actions = payload.get("issues"), payload.get("prior_issue_actions")
     if not isinstance(issues, list) or not isinstance(actions, list):
         return False
-    known = {i.get("source_issue_id") for i in _dict_entries(issues)}
+    known = {
+        sid
+        for i in _dict_entries(issues)
+        if isinstance(sid := i.get("source_issue_id"), str)
+    }
     return any(
         a.get("disposition") == "superseded"
-        and a.get("replacement_source_issue_id") not in known
+        and (
+            not isinstance(r := a.get("replacement_source_issue_id"), str)
+            or r not in known
+        )
         for a in _dict_entries(actions)
     )
 

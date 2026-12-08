@@ -31,7 +31,7 @@ def _arch(ctx: dict[str, Any], micro: list[Any] | None = None) -> dict[str, Any]
 def test_arch_normal_path() -> None:
     out = _arch(_ctx())
     assert out["diff"]["files"] == [A]
-    assert "notes" not in out["diff"]
+    assert "notes" not in out and "notes" not in out["diff"]
     assert bri.architecture_scope_genuinely_matched(_ctx()) is True
 
 
@@ -39,14 +39,14 @@ def test_arch_fallback() -> None:
     ctx = _ctx(architecture_scope_map=["nomatch/*"])
     out = _arch(ctx)
     assert out["diff"]["files"] == [A, X, P]
-    assert out["diff"]["notes"] == bri.ARCH_FALLBACK_NOTE
+    assert out["notes"] == bri.ARCH_FALLBACK_NOTE
     assert bri.architecture_scope_genuinely_matched(ctx) is False
 
 
 def test_arch_missing_scope_map_falls_back() -> None:
     ctx = _ctx()
     del ctx["architecture_scope_map"]
-    assert _arch(ctx)["diff"]["notes"] == bri.ARCH_FALLBACK_NOTE
+    assert _arch(ctx)["notes"] == bri.ARCH_FALLBACK_NOTE
 
 
 def test_arch_prompt_union_zero_matches() -> None:
@@ -56,7 +56,7 @@ def test_arch_prompt_union_zero_matches() -> None:
     out = _arch(ctx)
     assert bri.architecture_scope_genuinely_matched(ctx) is False
     assert out["review_mode"] == "prompt-content"
-    assert out["diff"]["notes"] == bri.ARCH_FALLBACK_NOTE
+    assert out["notes"] == bri.ARCH_FALLBACK_NOTE
 
 
 def test_arch_prompt_union_with_matches() -> None:
@@ -198,6 +198,30 @@ def test_meta_fm7_b(tmp_path: Path) -> None:
     }
     _setup(tmp_path, {"generalist": {}}, {"generalist": json.dumps(out)})
     assert _status(tmp_path)["status"] == "missing-prior-issue-actions"
+
+
+@pytest.mark.parametrize(
+    ("issues", "replacement"),
+    [([{"source_issue_id": ["x"]}], "G-1"), ([_issue("G-1")], {"x": 1})],
+)
+def test_meta_unhashable_ids_do_not_crash(
+    tmp_path: Path, issues: list[Any], replacement: Any
+) -> None:
+    out = {
+        "reviewer": "generalist",
+        "issues": issues,
+        "prior_issue_actions": [
+            {
+                "issue_id": "AR-1",
+                "disposition": "superseded",
+                "replacement_source_issue_id": replacement,
+            }
+        ],
+    }
+    _setup(tmp_path, {"generalist": {}}, {"generalist": json.dumps(out)})
+    rc, res = _meta(tmp_path)
+    assert rc == 0
+    assert res["reviewers"]["generalist"]["status"] != "ok"
 
 
 def test_meta_fm7_a(tmp_path: Path) -> None:
