@@ -81,6 +81,7 @@ def test_controller_and_docs_wiring():
     assert "Read that field from `context_path`" in ctrl
     assert 'status == "empty"' in ctrl
     assert "Nothing to review" in ctrl
+    assert "`files == 0`" in ctrl
     contracts = (ROOT / "adversarial-review/references/contracts.md").read_text()
     assert "context_path" in contracts and "status" in contracts
     readme = (ROOT / "adversarial-review/scripts/README.md").read_text()

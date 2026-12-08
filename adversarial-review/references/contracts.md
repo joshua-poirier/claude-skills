@@ -264,7 +264,7 @@ None. `build_context.py` reads `base_ref` from `run.json` and `limits` from the 
 
 ### Output: diff_payload structure
 
-The context-builder returns a `diff_payload` object with the following structure:
+The context file's `diff_payload` object has the following structure:
 
 ```json
 {
