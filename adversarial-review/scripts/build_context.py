@@ -119,7 +119,8 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
 
     payload, mismatch, divergences = capture(raw)
     if mismatch or divergences:
-        payload, mismatch, divergences = capture(_git([*diff_cmd, base_ref]))
+        raw = _git([*diff_cmd, base_ref])
+        payload, mismatch, divergences = capture(raw)
         if mismatch:
             return _abort("FM-17", mismatch)
         if divergences:

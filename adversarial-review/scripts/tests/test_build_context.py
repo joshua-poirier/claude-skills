@@ -49,7 +49,7 @@ class Env:
         self.limits: dict[str, int] = dict(LIMITS)
         self.payload: dict[str, Any] = _payload(2, 3)
         self.verify_results: list[list[dict[str, str]]] = [[]]
-        self.parse_calls = 0
+        self.parsed: list[str] = []
         self.verify_calls = 0
         self.git_calls: list[list[str]] = []
 
@@ -74,7 +74,7 @@ class Env:
         return self.raw
 
     def parse(self, raw: str, base_ref: str, round: int) -> dict[str, Any]:
-        self.parse_calls += 1
+        self.parsed.append(raw)
         return self.payload
 
     def verify(
@@ -169,10 +169,12 @@ def test_fm17_after_failed_recapture(env: Env) -> None:
 
 
 def test_recovers_when_recapture_clean(env: Env) -> None:
+    env.raws = [_raw("a.py", "b.py"), _raw("a.py", "c.py")]
+    env.names = "a.py\nc.py\n"
     env.verify_results = [DIVERGENCE, []]
     summary, _ = env.build()
     assert summary["status"] == "ok"
-    assert env.parse_calls == 2
+    assert env.parsed == [_raw("a.py", "b.py"), _raw("a.py", "c.py")]
 
 
 def test_file_count_mismatch(env: Env) -> None:
