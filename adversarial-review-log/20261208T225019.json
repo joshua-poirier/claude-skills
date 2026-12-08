@@ -1,0 +1,65 @@
+{
+  "schema_version": "1",
+  "run_id": "20261208T225019",
+  "ts": "2026-12-08T22:52:43Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "596-t43-adversarial-plan-review-add-emit_metricspy-cli-for-the-run-metrics-record-not-yet-wired",
+    "head_sha": "58f56aac0efa516b6dce43ed993765a2ef58087b",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 3,
+    "issue_counts": {
+      "total": 1,
+      "open": 0,
+      "by_status": {
+        "accepted": 0,
+        "modified": 0,
+        "rejected": 0,
+        "deferred": 1,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": false,
+          "findings": 0,
+          "skip_reason": "no-implementer-changes"
+        }
+      ]
+    },
+    "guidance_sections": {
+      "general": 1
+    }
+  }
+}

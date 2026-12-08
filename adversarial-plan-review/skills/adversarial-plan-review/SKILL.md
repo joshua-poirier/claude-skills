@@ -86,13 +86,13 @@ Do not abort. Proceed with `ticket_context = null`.
 
 ## Step 4 — Initialise run state
 
-Wipe the `.adversarial-plan-review/` directory first to prevent stale state from a prior run:
+Wipe the `.adversarial-plan-review/` directory first to prevent stale state from a prior run, and read the clock once:
 
 ```bash
-rm -rf .adversarial-plan-review && mkdir .adversarial-plan-review
+rm -rf .adversarial-plan-review && mkdir .adversarial-plan-review && date -u +'%Y%m%dT%H%M%S %Y-%m-%dT%H:%M:%SZ'
 ```
 
-Generate `run_id` as a UTC timestamp: `YYYYMMDDTHHmmss` (e.g. `20260510T143022`).
+The first printed token is `run_id`, the second is `started_at`.
 
 ### Resolve models
 
@@ -101,52 +101,22 @@ Resolve the model to use for each agent this run. Reads `.adversarial-plan-revie
 defaults in `adversarial-plan-review/scripts/resolve_model.py`.
 
 Substitute `<skill_base_dir>` with the "Base directory for this skill" absolute
-path from your runtime context header. Invoke `resolve_model.py` directly as a
-runnable script with the repo root as its one argument — mirroring
-`adversarial-review`'s `parse_config.py` invocation in
-`review-loop-controller/SKILL.md` Step 2 — rather than an inline `python3 -c`
-heredoc: this avoids splicing `<repo_root>` into a Python string literal, and
-the wiring is pinned by `tests/test_resolve_model_wiring.py` (Task 2):
+path from your runtime context header, and run the script with the repo root as
+its one argument:
 
 ```bash
 repo_root=$(git rev-parse --show-toplevel) || exit 1
 result=$(python3 "<skill_base_dir>/../../scripts/resolve_model.py" "$repo_root")
 ```
 
-Best-effort, fail-open: if this command exits non-zero or `result` is
-unparseable JSON, warn — `Warning: resolve_model failed: <error>; using
-built-in default models.` — and set `models_resolved` to the built-in defaults
-(`estimator: haiku`, `triage: haiku`, `completeness: sonnet`,
-`feasibility: sonnet`, `alternatives: sonnet`, `scope: sonnet`, `risk: sonnet`,
-`plan_reviser: sonnet`, `meta_critic: opus`) and `config_warnings = []`. A
-models-resolution hiccup should not block the review the way an unreadable
-multi-key config would elsewhere (see `adversarial-review`'s `parse_config`
-abort behavior) — this script resolves only the `models` block. Note this
-fallback is not a no-op for every agent: today's frontmatter pins dated
-snapshots for `estimator` and `triage` (`claude-haiku-4-5-20251001`) and
-`meta-critic` (`claude-opus-4-7`), not the generic tier aliases
-(`haiku`/`opus`) `DEFAULT_MODELS` uses. Moving those three agents from a
-fixed, reproducible snapshot to a floating tier alias that can drift as
-Anthropic ships new default snapshots behind it is a deliberate, accepted
-behavior change for this ticket, made in exchange for having the resolved
-model recorded in `run.json` on every run. Widening
-`DEFAULT_MODELS`/`_VALID_MODEL_NAMES` to also accept dated snapshot strings
-(preserving today's exact pins) was considered and rejected as unnecessary
-weight the ticket does not require.
+If this exits non-zero or `result` is not JSON, warn `Warning: resolve_model failed: <error>; using built-in default models.`, use the model values shown in the `run.json` example below, and set `config_warnings = []`.
 
 Otherwise, parse `result` as JSON. If `config_warnings` is a non-empty list,
 print each entry before continuing — each names a `models.*` key the operator
 set to an invalid value, which the script silently replaced with its built-in
 default.
 
-Record whether this step succeeded or fell back: set
-`models_resolution_source` to `"config"` if the command above exited zero
-with parseable JSON, or `"default-fallback"` if it did not. Keep
-`models_resolved`, `config_warnings`, and `models_resolution_source` in scope
-for the rest of this run — the first is included verbatim as the
-`models_resolved` field in `run.json` below, and all three are folded into
-the durable run-metrics `detail` object (see the new step added to "## Emit
-run metrics" below).
+`models_resolution_source` is `"config"` when the command succeeded, else `"default-fallback"`.
 
 Write `.adversarial-plan-review/run.json`:
 
@@ -175,17 +145,9 @@ Write `.adversarial-plan-review/run.json`:
 }
 ```
 
-Set field values from parsed arguments:
-
-- `run_id`: current UTC time formatted as `YYYYMMDDTHHmmss`
-- `plan_path`: absolute (not relative) path to the plan file
-- `started_at`: ISO-8601 UTC timestamp with trailing `Z` (e.g. `2026-05-10T14:30:22Z`)
-- `mode`: `"dry-run"` if `--dry-run` was passed, otherwise `"apply"`
-- `reviewers`: the `--reviewers` list if provided, otherwise `["completeness", "feasibility", "alternatives", "scope", "risk"]`
-- `current_round` and `max_rounds`: always `1`
-- `allow_large`: `true` if `--allow-large` was passed, else `false`
-- `skip_below`: the `--skip-below` integer if passed, else `null`
-- `models_resolved`: the object computed in "### Resolve models" above
+- `plan_path` is absolute.
+- `mode` is `"dry-run"` with `--dry-run`, else `"apply"`.
+- `reviewers` defaults to all five.
 
 Also initialise `agent_dispatches = 0` — a session-local integer incremented by
 1 immediately before each Agent dispatch this orchestrator makes (the estimator,
@@ -642,35 +604,10 @@ If validation still fails after the re-run, or the snapshot `cp` failed: print `
 
 ## Emit run metrics (durable log)
 
-This is a shared step invoked from all six terminal exits (see "Emit routing"
-below). It writes exactly one durable record per run to
-`adversarial-plan-review-log/<run_id>.json` (committed by default; opt out by
-gitignoring). Metrics-only; no plan content; never auto-committed.
-
-Assemble the `detail` object from values already computed this run:
-
-- `plan_path` (from `run.json`)
-- `reviewers_configured` = the `reviewers` list from `run.json`
-- `skipped_reviewers` = the `skipped_reviewers` list from Phase 2 (or `[]`)
-- `triage_findings` = `len(triage_findings)` (0 if triage was skipped)
-- `agent_dispatches`
-- `issue_counts`: `total` = number of curated issues; `by_severity` = counts of
-  `critical/high/medium/low/info` across curated issues (all `0` when none)
-- `verdicts`: an object `{accepted, modified, rejected, deferred}` built from the
-  plan-reviser verdict counts when Phase 4 ran; otherwise `null`
-- `verdict_detail`, `unsupported_rejections`: on `revised` with a successful
-  evidence check, the validator's `verdict_detail` list and its
-  `unsupported_rejections` count; on `revised` where the evidence check failed,
-  `[]` and `null`; on every other outcome, `[]` and `0`
-- `gate`: `{ estimated_loc_total, threshold, allow_large, skip_below, gated, overridden, skipped, estimator_failed }` from Step 6 (present on every outcome, including `decompose-required`; the one exception is `integrity-violation` fired at either of the two Step 6 estimator guard checks above (before-dispatch or after-return), where the gate hasn't been computed yet — absent/`null` there. `integrity-violation` fired at any of the other four guard sites is unaffected, since Step 6 always completes before those run)
-- `models_resolved` = the `models_resolved` object from `run.json`
-- `config_warnings` = the `config_warnings` list computed in Step 4's
-  "### Resolve models" (`[]` if none)
-- `models_resolution_source` = the `models_resolution_source` value computed
-  in the same step (`"config"` or `"default-fallback"`) — needed because a
-  total `resolve_model.py` failure also sets `config_warnings = []`, which
-  would otherwise be indistinguishable from a successful run with no invalid
-  overrides
+This is a shared step invoked from all six terminal exits. It writes exactly one
+durable record per run to `adversarial-plan-review-log/<run_id>.json` (committed
+by default; opt out by gitignoring). Metrics-only; no plan content; never
+auto-committed.
 
 Pick `outcome`:
 
@@ -681,62 +618,28 @@ Pick `outcome`:
 - `"skipped-small"` — Step 6 skip halted the run before Phase 1
 - `"integrity-violation"` — a Working-tree integrity guard trip at any of the five dispatch sites (see "## Working-tree integrity guard")
 
-Write the record via the helper. Substitute `<skill_base_dir>` with the "Base
-directory for this skill" absolute path from your runtime context header.
-Substitute `<repo_root>` with the absolute repo root (parent of
-`adversarial-plan-review/`), derived from `<skill_base_dir>` by stripping three
-trailing path components. Substitute `<mode>` with the run's `mode` from
-`run.json` — `apply` on the `revised`/`no-findings` routes (the dry-run route
-overrides it to `dry-run`). Never substitute a relative path — `sys.path.insert`
-resolves relative to CWD, which may not be the repo root:
+Substitute `<skill_base_dir>` with the "Base directory for this skill" absolute
+path from your runtime context header. `--root` is the reviewed repo, which
+holds `.adversarial-plan-review/` and receives the log.
 
 ```bash
-python3 -c "
-import json, sys
-from pathlib import Path
-sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-from run_metrics import build_record, write_record
-detail = json.loads(sys.stdin.read())
-rec = build_record(
-    run_id='<run_id>',
-    plugin='adversarial-plan-review',
-    mode='<mode>',
-    outcome='<outcome>',
-    detail=detail,
-)
-print(write_record(rec, root='<repo_root>'))
-" <<'JSON'
-<detail JSON object>
+python3 "<skill_base_dir>/../../scripts/emit_metrics.py" --root "$(git rev-parse --show-toplevel)" <<'JSON'
+{"outcome": "<outcome>", "agent_dispatches": <n>, "triage_findings": <n>, "skipped_reviewers": [...], "gate": <gate object or null>, "config_warnings": [...], "models_resolution_source": "<config|default-fallback>"}
 JSON
 ```
+
+- `triage_findings` is `len(triage_findings)` (0 if triage was skipped);
+  `skipped_reviewers` is the Phase 2 list (or `[]`).
+- `gate` is the Step 6 object (`estimated_loc_total, threshold, allow_large,
+  skip_below, gated, overridden, skipped, estimator_failed`); `null` when an
+  integrity violation fires at either Step 6 estimator guard, where the gate
+  has not been computed yet.
+- On `integrity-violation`, add `violated_agent` (the agent name) and
+  `integrity_reasons` (the `reasons` array from the diff output).
+- The script derives `issue_counts`, `verdicts`, `verdict_detail` and
+  `unsupported_rejections` from the state files (`run.json`, `ledger.json`, the
+  verdict files and `validation.json`).
 
 Best-effort: if the command exits non-zero, warn —
 `"Warning: failed to write run-metrics log; continuing."` — and do not fail the
 run.
-
-### Emit routing
-
-- **Empty findings guard** (in Phase 3, "Empty findings guard"): after printing
-  `No findings this run. Plan looks good.`, emit with `outcome = "no-findings"`,
-  `verdicts = null`, `issue_counts.total = 0` (all severities 0),
-  `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
-- **`--dry-run` exit point**: after printing the dry-run message, emit with
-  `outcome = "dry-run"`, `mode = "dry-run"`, `verdicts = null`, `issue_counts`
-  from the curated ledger, `verdict_detail = []`, `unsupported_rejections = 0`,
-  then stop.
-- **Step 6 gate** (in Step 6, "If gated: `decompose-required` terminal state"): after printing the
-  `## Change-Size Gate — decompose-required` block, emit with `outcome = "decompose-required"`,
-  `verdicts = null`, `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
-- **Step 6 skip** (in Step 6, "If skipped: `skipped-small` terminal state"): after printing the
-  `Plan review skipped:` line, emit with `outcome = "skipped-small"`, `verdicts = null`,
-  `issue_counts.total = 0` (all severities 0), `agent_dispatches = 1`, `verdict_detail = []`, `unsupported_rejections = 0`, then stop.
-- **Phase 4 completion**: after printing the `## Plan Revision Summary`, emit
-  with `outcome = "revised"`, `verdicts` from the verdict counts,
-  `verdict_detail` and `unsupported_rejections` from the evidence check (`[]` /
-  `null` if it failed), then stop.
-- **Working-tree integrity violation** (any of the five guard sites): after
-  printing the `Error: working-tree integrity violation...` block, emit with
-  `outcome = "integrity-violation"`, `verdicts = null`, `issue_counts.total = 0`
-  (all severities `0`), `verdict_detail = []`, `unsupported_rejections = 0`,
-  `detail.violated_agent` and `detail.integrity_reasons`
-  set per "## Working-tree integrity guard" above, then stop.
