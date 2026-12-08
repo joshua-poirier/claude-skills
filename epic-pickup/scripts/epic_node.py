@@ -10,8 +10,8 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-ALLOWLIST = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
 _ALLOWLIST_TEXT = "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
+ALLOWLIST = re.compile(_ALLOWLIST_TEXT)
 _SHELL_TIMEOUT_SECONDS = 60
 _Shell = Callable[[list[str]], str]
 
@@ -96,6 +96,8 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
 
     base_ref = "origin/main" if base == "main" else base
     try:
+        if base != "main" and not ALLOWLIST.fullmatch(base):
+            raise RuntimeError("base fails the ref-name allowlist")
         if base == "main":
             run_shell(["git", "fetch", "origin", "main"])
             run_shell(["git", "checkout", "--detach", "origin/main"])

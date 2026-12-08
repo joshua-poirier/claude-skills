@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import epic_node
 import pytest
@@ -252,6 +253,30 @@ def test_checkout_failed_halts():
     assert result["reason"] == "checkout-failed"
     assert result["message"] == msg.format(b="main")
     assert not any(c[0] == "gh" for c in shell.calls)
+
+    shell = FakeShell({})
+    result = run(shell, "--orphan=x")
+    assert result["reason"] == "checkout-failed"
+    assert not any(c[0] in ("git", "gh") and c != list(STATUS) for c in shell.calls)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        subprocess.CompletedProcess([], 1, "", "nope"),
+        subprocess.TimeoutExpired([], 60),
+        OSError("no git"),
+    ],
+)
+def test_default_run_shell_raises_runtime_error(monkeypatch, outcome):
+    def fake_run(*args, **kwargs):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(epic_node.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError):
+        epic_node._default_run_shell(["git", "status"])
 
 
 LINKED_MSG = (
