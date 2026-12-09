@@ -17,6 +17,7 @@ from run_state import (
     record_note,
     record_plan_lint,
     record_scope_drift,
+    resume_run,
     update_base_sha,
     update_phase,
 )
@@ -63,6 +64,7 @@ def test_init_run_writes_run_json_with_all_required_fields(
         "github_repo": None,
         "pr_base": None,
         "flags": [],
+        "attempt": 1,
         "phase_state": {},
         "artifact_hashes": {},
     }
@@ -881,6 +883,82 @@ def test_record_note_warning_appends(tmp_path: pathlib.Path) -> None:
     record_note(d, "warning", "a")
     record_note(d, "warning", "b")
     assert _notes(d)["warning"] == ["a", "b"]
+
+
+def test_record_note_warning_records_attempt(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    record_note(d, "warning", "a")
+    resume_run(d, None, None)
+    record_note(d, "warning", "b")
+    assert _notes(d)["warning"] == ["a", "b"]
+    assert _notes(d)["warning_attempt"] == [1, 2]
+
+
+def test_record_note_warning_pads_legacy_warnings_as_attempt_1(
+    tmp_path: pathlib.Path,
+) -> None:
+    d = _init(tmp_path)
+    path = pathlib.Path(d) / "run.json"
+    legacy = json.loads(path.read_text())
+    del legacy["attempt"]
+    legacy["notes"] = {"warning": ["old1", "old2"]}
+    path.write_text(json.dumps(legacy))
+    resume_run(d, None, None)
+    record_note(d, "warning", "new")
+    assert _notes(d)["warning_attempt"] == [1, 1, 2]
+
+
+def test_resume_run_reports_and_adopts_changed_pr_base_and_flags(
+    tmp_path: pathlib.Path,
+) -> None:
+    d = str(tmp_path / "run")
+    init_run(
+        d, "ticket-pickup", 1, None, _BASE_SHA, None, "origin/main", ["allow-large"]
+    )
+    result = resume_run(d, "origin/other", ["skip-web-check"])
+    assert result["attempt"] == 2
+    assert result["report"] == (
+        "Resume: pr_base 'origin/main' -> 'origin/other'; "
+        "flags +skip-web-check -allow-large (using the new values)"
+    )
+    on_disk = json.loads((pathlib.Path(d) / "run.json").read_text())
+    assert on_disk["pr_base"] == "origin/other"
+    assert on_disk["flags"] == ["skip-web-check"]
+    assert "report" not in on_disk
+
+
+def test_resume_run_unchanged_values_report_nothing(tmp_path: pathlib.Path) -> None:
+    d = str(tmp_path / "run")
+    init_run(d, "ticket-pickup", 1, None, _BASE_SHA, None, "origin/main", ["a", "b"])
+    result = resume_run(d, "origin/main", ["b", "a"])
+    assert result["report"] is None
+    assert result["attempt"] == 2
+
+
+def test_resume_run_loads_run_json_written_before_attempt_existed(
+    tmp_path: pathlib.Path,
+) -> None:
+    d = _init(tmp_path)
+    path = pathlib.Path(d) / "run.json"
+    legacy = json.loads(path.read_text())
+    for key in ("attempt", "pr_base", "flags", "github_repo"):
+        del legacy[key]
+    path.write_text(json.dumps(legacy))
+    result = resume_run(d, "origin/main", ["skip-web-check"])
+    assert result["attempt"] == 2
+    assert result["pr_base"] == "origin/main"
+    assert result["flags"] == ["skip-web-check"]
+    assert result["phase_state"] == legacy["phase_state"]
+
+
+def test_cli_resume_prints_report(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    d = _init(tmp_path)
+    assert main(["resume", "--run-dir", d, "--pr-base", "origin/x", "--flag", "f"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["attempt"] == 2
+    assert "pr_base None -> 'origin/x'" in out["report"]
 
 
 def test_record_note_rejects_unknown_key(

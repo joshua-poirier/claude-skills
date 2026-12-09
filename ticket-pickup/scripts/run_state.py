@@ -26,6 +26,11 @@ def _read_run(run_dir: str) -> dict[str, Any]:
     return json.loads(_run_json_path(run_dir).read_text())
 
 
+def _attempt(record: dict[str, Any]) -> int:
+    attempt = record.get("attempt")
+    return attempt if isinstance(attempt, int) and attempt >= 1 else 1
+
+
 def _write_run(run_dir: str, record: dict[str, Any]) -> None:
     """Write run.json atomically: a crash mid-write must never leave a
     truncated/corrupt file, since that would silently disable run-state
@@ -64,11 +69,39 @@ def init_run(
         "github_repo": github_repo,
         "pr_base": pr_base,
         "flags": flags or [],
+        "attempt": 1,
         "phase_state": {},
         "artifact_hashes": {},
     }
     _write_run(run_dir, record)
     return record
+
+
+def resume_run(
+    run_dir: str, pr_base: str | None, flags: list[str] | None
+) -> dict[str, Any]:
+    """Start a new attempt on a resumed run: bump `attempt`, overwrite `pr_base`
+    and `flags` with this invocation's values, and return the record plus a
+    `report` line naming what changed (None when nothing did). A run.json
+    written before `attempt` existed counts as attempt 1."""
+    record = _read_run(run_dir)
+    record["attempt"] = _attempt(record) + 1
+    new_flags = flags or []
+    changes = []
+    if pr_base is not None and pr_base != record.get("pr_base"):
+        changes.append(f"pr_base {record.get('pr_base')!r} -> {pr_base!r}")
+        record["pr_base"] = pr_base
+    old_flags = record.get("flags") or []
+    if sorted(new_flags) != sorted(old_flags):
+        added = sorted(set(new_flags) - set(old_flags))
+        removed = sorted(set(old_flags) - set(new_flags))
+        changes.append(
+            "flags " + " ".join([f"+{f}" for f in added] + [f"-{f}" for f in removed])
+        )
+        record["flags"] = new_flags
+    _write_run(run_dir, record)
+    report = f"Resume: {'; '.join(changes)} (using the new values)" if changes else None
+    return {**record, "report": report}
 
 
 def update_phase(run_dir: str, phase: str, status: str) -> dict[str, Any]:
@@ -218,7 +251,8 @@ _NOTE_MAX_CHARS = 500
 
 
 def record_note(run_dir: str, key: str, value: str) -> dict[str, Any]:
-    """Store a short string under run.json's `notes`; `warning` appends, every
+    """Store a short string under run.json's `notes`; `warning` appends (with
+    the current attempt in the index-aligned `warning_attempt` list), every
     other key overwrites. Never touches phase_state."""
     if key not in NOTE_KEYS:
         raise ValueError(f"key must be one of {sorted(NOTE_KEYS)}, got {key!r}")
@@ -230,7 +264,11 @@ def record_note(run_dir: str, key: str, value: str) -> dict[str, Any]:
     record = _read_run(run_dir)
     notes = record.setdefault("notes", {})
     if key == "warning":
-        notes.setdefault("warning", []).append(value)
+        warnings = notes.setdefault("warning", [])
+        attempts = notes.setdefault("warning_attempt", [])
+        attempts += [1] * (len(warnings) - len(attempts))
+        warnings.append(value)
+        attempts.append(_attempt(record))
     else:
         notes[key] = value
     _write_run(run_dir, record)
@@ -376,6 +414,11 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--pr-base", default=None)
     p_init.add_argument("--flag", action="append", default=None)
 
+    p_resume = sub.add_parser("resume")
+    p_resume.add_argument("--run-dir", required=True)
+    p_resume.add_argument("--pr-base", default=None)
+    p_resume.add_argument("--flag", action="append", default=None)
+
     p_phase = sub.add_parser("update-phase")
     p_phase.add_argument("--run-dir", required=True)
     p_phase.add_argument("--phase", required=True)
@@ -452,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.pr_base,
                 args.flag,
             )
+        elif args.command == "resume":
+            result = resume_run(args.run_dir, args.pr_base, args.flag)
         elif args.command == "update-phase":
             result = update_phase(args.run_dir, args.phase, args.status)
         elif args.command == "update-base-sha":

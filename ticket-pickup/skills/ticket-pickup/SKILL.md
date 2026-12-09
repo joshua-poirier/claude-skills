@@ -96,6 +96,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
   ```
   Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously did not complete.
   ```
+  Then record this invocation's values, one `--flag <name>` per flag passed this run (name without its leading `--`):
+  ```bash
+  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" resume --run-dir ".context/runs/$RUN_ID" --pr-base "<pr_base>"
+  ```
+  It starts a new attempt (warnings recorded earlier print as `(earlier attempt)` in the summary) and overwrites the stored `pr_base` and flags with this invocation's. If the JSON's `report` is non-null, print it verbatim; the new values are the ones to use from here on.
   Re-entering the loop is safe because `auto_commit.py` no-ops when nothing
   is staged.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
