@@ -17,7 +17,8 @@ import time
 from contextlib import suppress
 from typing import Any
 
-_TEST_ID = re.compile(r"[A-Za-z0-9_./:\[\]-]+")
+# pytest escapes non-ASCII params with backslashes; only the [...] part may have one.
+_TEST_ID = re.compile(r"[A-Za-z0-9_./:\]-]+(?:\[[A-Za-z0-9_./:\[\]\\-]*)?")
 # Exact argv only: no path-qualified binaries, fetchers/installers, or free subcommands.
 _RUNNERS = {
     ("pytest",),
@@ -96,6 +97,7 @@ def _run_test(
         or not _TEST_ID.fullmatch(test)
         or test[0] in "-/"
         or ".." in test.split("::")[0].split("/")
+        or "\\" in test.split("::")[0]
     ):
         raise ValueError("bad test id")
     if not isinstance(runner, list) or tuple(map(str, runner)) not in _RUNNERS:
