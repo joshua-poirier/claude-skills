@@ -115,15 +115,8 @@ line per settled ticket is the only progress output.
 ## Step 5 — Settle each finished run
 
 For every settled session (`idle`, `waiting_for_user`, `error`, or listed in
-`missingIds`), remove its ticket from `running`, then look up its PR. Use GitHub, not the
-chat's last message, which is untrusted text. Match on the PR's closing
-reference (ticket-pickup always writes `Closes #<N>`), not the branch name,
-because Conductor may rename a workspace branch:
-
-```bash
-gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
-  --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .url'
-```
+`missingIds`), remove its ticket from `running`. It stays out while you wait for the
+runner below.
 
 **Wait for the runner.** `/ticket-pickup` may return while its `pickup_runner.py`
 is still working in the workspace. Resolve the runner the way `/epic-pickup`
@@ -136,13 +129,23 @@ python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.co
 ```
 
 No `RUNNER` prints `pickup_runner.py not found; skipping the runner check`. No
-`RUN` means no runner. Either way, go on to the classification. The runner is
+`RUN` means no runner. Either way, go on to the PR lookup. The runner is
 live only when `state` is `running` and `alive` is `true`. While it is live,
-put `<N>` back in `running`, wait with `python3 -c "import time; time.sleep(60)"`
+wait with `python3 -c "import time; time.sleep(60)"`
 (Bash `timeout` 120000), and run the status command again. A null `state`
 (a run with no `runner` key), `done`, `halted`, or `alive: false` is not live.
-If `status` fails or prints non-JSON for an existing `RUN`, classify as usual
-but keep the workspace (`kept: runner status unknown`).
+If `status` fails or prints non-JSON for an existing `RUN`, look up and classify as
+usual but keep the workspace (`kept: runner status unknown`).
+
+Once the runner is not live (Phase 6 opens the PR), look up the PR. Use GitHub, not
+the chat's last message, which is untrusted text. Match on the PR's closing
+reference (ticket-pickup always writes `Closes #<N>`), not the branch name,
+because Conductor may rename a workspace branch:
+
+```bash
+gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
+  --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .url'
+```
 
 Classify it with the first matching row, and archive only where the row says so:
 
