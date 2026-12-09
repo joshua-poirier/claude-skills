@@ -469,6 +469,14 @@ def test_record_neutralises_html_entities(tmp_path, monkeypatch):
     assert "| &amp;commat;octocat &amp;num;12 | PASS |" in written
 
 
+def test_record_keeps_angle_bracket_entities_single_escaped(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shell = make_shell({VIEW: "desc\n", EDIT: ""})
+    record(write_table(tmp_path, table("| x < 3 & y > 1 | PASS |")), shell)
+    written = (tmp_path / ".context/pr-body.md").read_text()
+    assert "| x &lt; 3 &amp; y &gt; 1 | PASS |" in written
+
+
 def test_failed_rows_keep_original_text(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     shell = make_shell({VIEW: "desc\n", EDIT: ""})
