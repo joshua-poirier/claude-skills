@@ -159,7 +159,6 @@ model `opus`) with a prompt that lists these inputs, one per line, then says
 
 - `recurrence_py`: `${CLAUDE_PLUGIN_ROOT}/scripts/recurrence.py`
 - `pr_base`: the resolved `<pr_base>` value
-- `ticket`: `<ticket>`
 
 ### Sibling 2b — plan-review improvement check [Opus sub-agent — background, only if `--improve-review`]
 
@@ -175,7 +174,6 @@ sets model `opus`) with a prompt that lists these inputs, one per line, then say
 
 - `recurrence_py`: `${CLAUDE_PLUGIN_ROOT}/scripts/recurrence.py`
 - `pr_base`: the resolved `<pr_base>` value
-- `ticket`: `<ticket>`
 
 Wait for the acceptance criteria check to return. If `--improve-review` was
 passed and the context builder reported `written`, wait for both background

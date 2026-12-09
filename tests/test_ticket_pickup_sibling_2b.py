@@ -90,13 +90,17 @@ def test_agent_frontmatter_and_inputs():
     fm = _frontmatter()
     assert "name: plan-review-improvement" in fm
     assert "model: opus" in fm
+    tools = re.search(r"^tools: (.+)$", fm, re.M).group(1)
+    assert "Agent" not in tools.split(", ")
+    assert "HEAD -- <path>" not in _agent_text()
+    assert 'HEAD -- "<path>"' in _agent_text()
     text = _agent_text()
     assert "${" not in text
     inputs, sep, _ = text.split("## Input", 1)[1].partition(
         "Run your instructions now using these inputs; do not ask questions."
     )
     assert sep
-    for name in ("recurrence_py", "pr_base", "ticket"):
+    for name in ("recurrence_py", "pr_base"):
         assert f"- `{name}`" in inputs
 
 

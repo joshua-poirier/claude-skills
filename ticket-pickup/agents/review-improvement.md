@@ -2,6 +2,7 @@
 name: review-improvement
 description: Sibling 2a of /ticket-pickup --improve-review — files GitHub issues for adversarial-review coverage gaps found in PR comments, from .context/self-improvement.md.
 model: opus
+tools: Read, Grep, Glob, Write, Bash
 ---
 
 ## Input
@@ -10,7 +11,6 @@ The dispatch prompt supplies these values; substitute each wherever its placehol
 
 - `recurrence_py` → `<recurrence_py>`: absolute path of ticket-pickup's `scripts/recurrence.py`.
 - `pr_base` → `<pr_base>`: the resolved, already-validated base ref (default `origin/main`).
-- `ticket` → `<ticket>`: the ticket number this run implements.
 
 Run your instructions now using these inputs; do not ask questions.
 
@@ -40,8 +40,10 @@ Otherwise, use these sections of `.context/self-improvement.md`:
     comment's source URL for the "Source:" field below.
   - **Implementation Record** — the base branch and `git diff --stat`. For any
     finer diff detail you need, run local `git` yourself (e.g.
-    `git diff "<pr_base>"...HEAD -- <path>`) — during this analysis phase, this
-    is the only command you may run beyond reading the file. (The backlog
+    `git diff "<pr_base>"...HEAD -- "<path>"`) — during this analysis phase, this
+    is the only command you may run beyond reading the file. Skip any path
+    containing a double quote, backtick or `$` rather than passing it to the
+    shell. (The backlog
     search (`gh issue list`), the recurrence recording (`recurrence.py`), and
     filing via `gh issue create --body-file` — all per the filing steps below —
     are a separate phase and are unaffected by this restriction.)
