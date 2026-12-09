@@ -292,11 +292,10 @@ def _take_lock(context_dir: str, epic: int, notice: bool = True) -> dict[str, An
         epic_node._lock_dir(context_dir, epic) + ".reclaim", os.O_CREAT | os.O_RDWR
     )
     try:
-        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(gate)
-        return got
-    try:
+        try:
+            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return got
         if _lock_pid(context_dir, epic) == pid:
             epic_node.unlock(context_dir, epic)
             got = epic_node.lock(context_dir, epic)
@@ -340,7 +339,7 @@ def _lock_halt(
     got: dict[str, Any], context_dir: str, plan: dict[str, Any]
 ) -> tuple[dict[str, Any], int]:
     epic, order = plan["epic"], plan["order"]
-    if got["reason"] == "held":
+    if got.get("reason") == "held":
         since = got.get("since") or "an unknown time"
         text = f"epic #{epic} is locked by another run (since {since})"
         return _halt("lock-held", text, order, {})
