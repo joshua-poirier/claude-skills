@@ -1625,6 +1625,53 @@ def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> No
     assert f"```json\n{text}\n```" in failure
 
 
+def test_phase5_fixer_that_commits_halts(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    shell = FakeShell()
+
+    def commit() -> None:
+        shell.head += 1
+
+    result, code, shell, _ = go5(
+        tmp_path, [[MED]], shell, phase5_fixer={"check": commit}
+    )
+    assert (code, result["halt_reason"]) == (1, "fixer-committed:1")
+    assert f"{0:040x}" in result["hint"]
+    assert shell.ran("auto_commit.py") == 0
+    assert not [k for k, _ in shell.comments if k == "failure"]
+    r = rec(run_dir)
+    assert r["phase_state"]["phase5"] == "started"
+    assert r["runner"]["loop"]["head_sha"] == f"{0:040x}"
+
+
+def test_phase5_resume_at_fix_after_fixer_committed_halts_without_launching(
+    tmp_path: Path,
+) -> None:
+    run_dir = make5(
+        tmp_path,
+        {**P4, "phase5": "started"},
+        runner={"loop": loop(1, "fix", f"{0:040x}")},
+    )
+    write_runner(run_dir, "review-1.json", {"issues": [MED]})
+    shell = FakeShell()
+    shell.head = 1
+    result, code, shell, launch = go5(tmp_path, [], shell)
+    assert (code, result["halt_reason"]) == (1, "fixer-committed:1")
+    assert f"{0:040x}" in result["hint"]
+    assert f"{1:040x}" in result["hint"]
+    assert "phase5_fixer" not in launch.steps
+    assert shell.ran("auto_commit.py") == 0
+
+
+def test_fixer_prompt_ignores_commit_steps(tmp_path: Path) -> None:
+    make5(tmp_path)
+    _, _, _, launch = go5(tmp_path, [[MED], []])
+    [prompt] = [p for s, p, _ in launch.calls if s == "phase5_fixer"]
+    assert (
+        "Ignore the commit and push steps in phase-5.md; the runner commits." in prompt
+    )
+
+
 def test_phase5_comment_redacts_secrets(tmp_path: Path) -> None:
     make5(tmp_path)
     token = "ghp_" + "a1B2" * 9
