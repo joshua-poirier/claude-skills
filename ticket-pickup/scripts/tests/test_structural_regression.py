@@ -397,7 +397,7 @@ def test_skill_md_dispatches_phases_1_to_3_to_phase_files() -> None:
 
 
 def test_phase_file_script_calls_use_plugin_root() -> None:
-    phase_files = sorted((_SKILL_DIR / "phases").glob("phase-*.md"))
+    phase_files = sorted((_SKILL_DIR / "phases").glob("*.md"))
     assert phase_files
     for path in phase_files:
         text = path.read_text()

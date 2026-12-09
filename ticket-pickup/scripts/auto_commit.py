@@ -150,7 +150,7 @@ def auto_commit(
     to bind CWD for the default shell (mirrors `init_run.py`'s `repo_root`
     handling). If you pass your own `run_shell`, `repo_root` is ignored; the
     callable is responsible for its own CWD. `repo_root` defaults to `"."`,
-    so the caller (SKILL.md Phase 5) must invoke this with CWD already at the
+    so the caller (phases/phase-5.md) must invoke this with CWD already at the
     repo root, or pass `repo_root` explicitly."""
     if run_shell is None:
         run_shell = partial(_default_run_shell, cwd=repo_root)

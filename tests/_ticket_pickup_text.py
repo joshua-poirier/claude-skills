@@ -12,6 +12,5 @@ _SKILL_DIR = (
 
 def ticket_pickup_text() -> str:
     files = [_SKILL_DIR / "SKILL.md"]
-    files += sorted((_SKILL_DIR / "phases").glob("phase-*.md"))
-    files.append(_SKILL_DIR / "phases" / "summary.md")
+    files += sorted((_SKILL_DIR / "phases").glob("*.md"))
     return "".join(p.read_text(encoding="utf-8") for p in files)
