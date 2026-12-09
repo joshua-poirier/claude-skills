@@ -390,20 +390,34 @@ def test_kill_recorded_child_only_kills_this_runners_valid_group(tmp_path, monke
     monkeypatch.setattr(epic_runner, "_killpg", lambda *a: calls.append(a))
     records = [{"runner": {"pid": 99, "child_pgid": 555}}]
     records += [
-        {"runner": {"pid": 42, "child_pgid": bad}} for bad in (0, 1, -5, "7", None)
+        {"runner": {"pid": 42, "child_pgid": bad}}
+        for bad in (0, 1, -5, "7", None, os.getpgrp())
     ]
     records += [{}, [], {"runner": []}, {"runner": {"pid": 42, "child_pgid": 777}}]
     for i, text in enumerate(["not json", *map(json.dumps, records)]):
         (tmp_path / f"r{i:02}").mkdir()
         (tmp_path / f"r{i:02}" / "run.json").write_text(text)
-    epic_runner._kill_recorded_child(42, str(tmp_path))
+    epic_runner._kill_recorded_child(42, 0, str(tmp_path))
+    assert calls == [(777, signal.SIGKILL)]
+
+
+def test_kill_recorded_child_ignores_record_older_than_node(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(epic_runner, "_killpg", lambda *a: calls.append(a))
+    since = time.time()
+    for name, pgid, age in (("old", 555, 60), ("coarse", 777, 0.5)):
+        record = tmp_path / name / "run.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"runner": {"pid": 42, "child_pgid": pgid}}))
+        os.utime(record, (since - age, since - age))
+    epic_runner._kill_recorded_child(42, since, str(tmp_path))
     assert calls == [(777, signal.SIGKILL)]
 
 
 def test_stop_sweeps_when_grace_wait_is_interrupted(monkeypatch):
     kills, sweeps = [], []
     monkeypatch.setattr(epic_runner, "_killpg", lambda *a: kills.append(a))
-    monkeypatch.setattr(epic_runner, "_kill_recorded_child", sweeps.append)
+    monkeypatch.setattr(epic_runner, "_kill_recorded_child", lambda *a: sweeps.append(a))
 
     class Proc:
         pid = 4242
@@ -418,9 +432,9 @@ def test_stop_sweeps_when_grace_wait_is_interrupted(monkeypatch):
             return None
 
     with pytest.raises(KeyboardInterrupt):
-        epic_runner._stop(Proc())
+        epic_runner._stop(Proc(), 123.0)
     assert (4242, signal.SIGKILL) in kills
-    assert sweeps == [4242]
+    assert sweeps == [(4242, 123.0)]
 
 
 @pytest.mark.parametrize("remaining", [{"five_hour": 10}, {"seven_day": 2}])
