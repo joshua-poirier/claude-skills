@@ -81,6 +81,9 @@ def _sanitise(row: str) -> str:
         row = re.sub(r"\[([^\[\]]*)\]\[[^\]]*\]", r"\1", row)
     row = re.sub(r"\]\([^)]*\)|\]\[[^\]]*\]", "]", row)
     row = re.sub(r"(?:https?:)?//[^\s|]+|www\.[^\s|]+", "", row, flags=re.I)
+    # A zero-width space after the trigger stops GitHub linking mentions and
+    # #N / owner/repo#N / GH-N refs, which also disarms closing keywords.
+    row = re.sub(r"(@|#|\bGH-)(?=\w)", "\\1\u200b", row, flags=re.I)
     return row.replace("<", "&lt;").replace(">", "&gt;")
 
 

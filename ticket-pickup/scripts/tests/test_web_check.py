@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 import web_check
@@ -444,3 +445,27 @@ def test_gate_diff_uses_unquoted_nul_paths(tmp_path, monkeypatch):
     shell = make_shell({LABELS: "", DIFF: "frontend/apps/web/src/café.tsx\0"})
     out = run_gate(shell)
     assert out["run"] is True
+
+
+ZW = "​"
+
+
+def test_record_neutralises_mentions_and_references(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shell = make_shell({VIEW: "desc\n", EDIT: ""})
+    text = table("| @octocat #12 Fixes #12 owner/repo#12 closes GH-12 | PASS |")
+    record(write_table(tmp_path, text), shell)
+    written = (tmp_path / ".context/pr-body.md").read_text()
+    expected = f"@{ZW}octocat #{ZW}12 Fixes #{ZW}12 owner/repo#{ZW}12 closes GH-{ZW}12"
+    assert f"| {expected} | PASS |" in written
+    assert not re.search(r"@\w|#\d|GH-\d", written)
+
+
+def test_record_preserves_body_outside_section(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    body = "Intro @alice\n\nCloses #34\n\n## Notes\nSee #5 and owner/repo#6\n"
+    shell = make_shell({VIEW: body, EDIT: ""})
+    record(write_table(tmp_path, table("| Fixes #12 | PASS |")), shell)
+    written = (tmp_path / ".context/pr-body.md").read_text()
+    assert written.startswith(body)
+    assert written[len(body) :].startswith("\n## Web check\n")
