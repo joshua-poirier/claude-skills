@@ -675,3 +675,24 @@ def test_main_reads_reported_path_from_file(
     assert code == 0
     assert json.loads(capsys.readouterr().out)["status"] == "staged"
     assert staged(repo) == [TARGET]
+
+
+@pytest.mark.parametrize("name", ["tftest.hcl", "test.ts", "spec.ts", "py"])
+def test_compound_suffix_accepted(repo: Path, tmp_path: Path, name: str) -> None:
+    rel = f"tests/test_issue_567_acceptance.{name}"
+    result = _run(tmp_path, rel, after=lambda: put(repo, rel))
+    assert result["status"] == "staged"
+    assert staged(repo) == [rel]
+
+
+@pytest.mark.parametrize(
+    "name", ["foo.hcl", "a.b.c", "tftest.hcl.bak", "test.", "x.test.ts.js"]
+)
+def test_unlisted_compound_suffix_rejected(
+    repo: Path, tmp_path: Path, name: str
+) -> None:
+    rel = f"tests/test_issue_567_acceptance.{name}"
+    result = _run(tmp_path, rel, after=lambda: put(repo, rel))
+    assert result["status"] == "not-committed"
+    assert result["reason"] == "invalid reported path"
+    assert staged(repo) == []
