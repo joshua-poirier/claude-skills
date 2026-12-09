@@ -89,7 +89,7 @@ def _warnings_block(notes: dict[str, Any], attempt: Any) -> list[str]:
     current = attempt if isinstance(attempt, int) and attempt >= 1 else 1
     attempts = notes.get("warning_attempt")
     recorded = cast(list[Any], attempts) if isinstance(attempts, list) else []
-    lines = []
+    lines: list[str] = []
     for i, w in enumerate(cast(list[Any], warnings)):
         at = recorded[i] if i < len(recorded) else 1
         earlier = isinstance(at, int) and at < current

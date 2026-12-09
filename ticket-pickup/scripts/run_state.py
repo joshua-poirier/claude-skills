@@ -87,11 +87,11 @@ def resume_run(
     record = _read_run(run_dir)
     record["attempt"] = _attempt(record) + 1
     new_flags = flags or []
-    changes = []
+    changes: list[str] = []
     if pr_base is not None and pr_base != record.get("pr_base"):
         changes.append(f"pr_base {record.get('pr_base')!r} -> {pr_base!r}")
         record["pr_base"] = pr_base
-    old_flags = record.get("flags") or []
+    old_flags: list[str] = record.get("flags") or []
     if sorted(new_flags) != sorted(old_flags):
         added = sorted(set(new_flags) - set(old_flags))
         removed = sorted(set(old_flags) - set(new_flags))
