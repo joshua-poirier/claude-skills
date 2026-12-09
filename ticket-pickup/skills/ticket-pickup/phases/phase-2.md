@@ -189,8 +189,9 @@ This phase runs in the current session.
       ```
       An `error` starting `guard-unverifiable:` counts as already decomposed,
       never as safe to create. Report it, or any other error, verbatim.
-      `pickup_runner.py` runs the same check before re-launching an interrupted
-      Phase 2, so this guard is a backstop there.
+      `pickup_runner.py` counts the sub-issues before re-launching an interrupted
+      Phase 2: it skips the child when the count equals the plan's task count and
+      halts on any other non-zero count, so this guard is a backstop there.
    f. **`partial-failure`:** stop; no automatic retry, no epic-pickup. Report:
       ```
       Error: breakdown.py could not fully decompose ticket #<ticket>.

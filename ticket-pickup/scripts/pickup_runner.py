@@ -537,7 +537,7 @@ def _resume_guard(ctx: Ctx) -> bool:
         # Phase 2 child makes comes from this plan, so a title check is the
         # upgrade if hand-made sub-issues on a started ticket become real.
         tasks = len(breakdown._task_heading_positions((ctx.cwd / PLAN).read_text()))  # pyright: ignore[reportPrivateUsage]
-    except OSError:
+    except (OSError, ValueError):
         tasks = 0
     if found != tasks:
         want = f"plan has {tasks} tasks" if tasks else "plan has no readable tasks"

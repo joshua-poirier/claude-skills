@@ -582,6 +582,19 @@ def test_phase2_resume_sub_issue_guard_halts(
     assert "variant" not in rec(run_dir).get("notes", {})
 
 
+def test_phase2_resume_undecodable_plan_halts(tmp_path: Path) -> None:
+    make_run(tmp_path, {"phase1": "success", "phase2": "started"})
+    (tmp_path / ".context").mkdir(exist_ok=True)
+    (tmp_path / ".context" / "implementation-plan.md").write_bytes(b"\xff\xfe\x00")
+    shell = FakeShell()
+    shell.answers[SUB_ISSUES] = (0, "2\n")
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "phase2-reconcile")
+    assert "plan has no readable tasks" in result["hint"]
+    assert launch.steps == []
+
+
 def test_phase2_resume_without_sub_issues_relaunches(tmp_path: Path) -> None:
     _, code, shell, launch, _ = _resume_phase2(
         tmp_path, "started", plan=TASKS_3, api=(0, "0\n")
