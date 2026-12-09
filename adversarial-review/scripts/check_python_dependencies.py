@@ -186,8 +186,11 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
         for hunk in file_entry.get("hunks", []):
             content: list[str] = hunk.get("content", [])
             start_line: int = hunk.get("start_line", 1)
+            added = hunk.get("added")
             for module_name, line_offset in extract_python_imports(content):
                 if module_name in stdlib:
+                    continue
+                if added is not None and line_offset not in added:
                     continue
                 normalized = normalize_package_name(module_name)
                 key = (path, normalized)

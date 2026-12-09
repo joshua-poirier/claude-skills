@@ -595,3 +595,79 @@ def test_dependencies_string_instead_of_list_skipped(tmp_path, monkeypatch):
     result = parse_declared_dependencies(str(p))
     # Malformed schema — should return empty set (not raise, not add single-char names)
     assert result == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# added-line filtering
+# ---------------------------------------------------------------------------
+
+
+def _hunk_file(path, content, added=None, start_line=10):
+    hunk = {
+        "start_line": start_line,
+        "end_line": start_line + len(content) - 1,
+        "content": content,
+    }
+    if added is not None:
+        hunk["added"] = added
+    return {"path": path, "side": "new", "hunks": [hunk], "renamed_from": None}
+
+
+def _pkg(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["requests"]\n')
+
+
+def test_undeclared_import_on_context_line_gives_no_gap(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["import duckdb", "x = 1"], added=[1])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_undeclared_import_on_added_line_reports_line_number(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["x = 1", "import duckdb"], added=[1])])
+    gaps = check_python_dependencies(payload)
+    assert [(g["import_name"], g["importer_line"]) for g in gaps] == [("duckdb", 11)]
+
+
+def test_hunk_without_added_keeps_reporting_every_import(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["import duckdb"])])
+    assert len(check_python_dependencies(payload)) == 1
+
+
+def test_deletion_only_hunk_gives_no_gap(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["import duckdb"], added=[])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_new_file_all_lines_added_reports_line_number(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload(
+        [
+            _hunk_file(
+                "a.py", ["import requests", "import duckdb"], added=[0, 1], start_line=1
+            )
+        ]
+    )
+    gaps = check_python_dependencies(payload)
+    assert [(g["import_name"], g["importer_line"]) for g in gaps] == [("duckdb", 2)]
+
+
+def test_real_parse_diff_output_reports_only_added_import(tmp_path, monkeypatch):
+    from normalize_diff import parse_diff
+
+    _pkg(tmp_path, monkeypatch)
+    diff = """\
+diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1,3 +1,4 @@
+ import duckdb
++import moto
+ x = 1
+"""
+    gaps = check_python_dependencies(parse_diff(diff, base_ref="origin/main", round=1))
+    assert [(g["import_name"], g["importer_line"]) for g in gaps] == [("moto", 2)]
