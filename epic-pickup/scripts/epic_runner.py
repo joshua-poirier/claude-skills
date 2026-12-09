@@ -249,7 +249,11 @@ def _loop(
 ) -> tuple[dict[str, Any], int]:
     epic, repo, order = plan["epic"], plan["repo"], plan["order"]
     cd, runs = deps.context_dir, deps.runs_dir
-    state = epic_state.load(cd, epic) or epic_state.init(cd, epic, order)
+    state = epic_state.load(cd, epic)
+    if state is None:
+        for t in order:
+            (Path(cd) / f"baseline-{t}").unlink(missing_ok=True)
+        state = epic_state.init(cd, epic, order)
     if state["order"] != order:
         text = (
             f"the plan's order {order} differs from the recorded order "

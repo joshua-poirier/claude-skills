@@ -223,6 +223,17 @@ def test_resume_mid_ticket_uses_run_id(env):
     assert not LOCK.exists()
 
 
+def test_fresh_state_ignores_leftover_baseline(env):
+    write_plan(order=[631])
+    write_baseline(631)
+    write_run(RUNS / "20261208T000000Z-ticket-631-9", "done")
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    (argv,) = fake.runs()
+    assert "--new" in argv
+
+
 def test_failed_node_halts_without_marking(env):
     fake = Fake()
     fake.phase6 = "failure"
