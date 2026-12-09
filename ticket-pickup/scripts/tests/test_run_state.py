@@ -951,6 +951,28 @@ def test_resume_run_loads_run_json_written_before_attempt_existed(
     assert result["phase_state"] == legacy["phase_state"]
 
 
+def test_resume_run_after_clean_phase5_abort_reruns_phase5(
+    tmp_path: pathlib.Path,
+) -> None:
+    d = _init(tmp_path)
+    for phase in ("phase1", "phase2", "phase3archive", "phase4", "phase6"):
+        update_phase(d, phase, "success")
+    update_phase(d, "phase5", "failure")
+    path = pathlib.Path(d) / "run.json"
+    record = json.loads(path.read_text())
+    record["runner"] = {
+        "loop": {"round": 1},
+        "steps": {"archive": "success", "scope_drift": "none", "acceptance": "success"},
+    }
+    path.write_text(json.dumps(record))
+    assert current_phase(d)["next"] == "summary"
+    resume_run(d, None, None)
+    assert current_phase(d)["next"] == "phase5"
+    runner = json.loads(path.read_text())["runner"]
+    assert "loop" not in runner
+    assert runner["steps"] == {"archive": "success", "scope_drift": "none"}
+
+
 def test_cli_resume_prints_report(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

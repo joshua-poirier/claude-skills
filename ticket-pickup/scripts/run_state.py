@@ -99,6 +99,18 @@ def resume_run(
             "flags " + " ".join([f"+{f}" for f in added] + [f"-{f}" for f in removed])
         )
         record["flags"] = new_flags
+    state = record["phase_state"]
+    # A clean Phase 5 abort writes `failure` and the run continues into Phase 6,
+    # so current_phase would skip straight past Phase 5 on resume.
+    if state.get("phase5") == "failure":
+        state["phase5"] = "started"
+        state.pop("phase6", None)
+        runner: dict[str, Any] = record.get("runner") or {}
+        runner.pop("loop", None)
+        steps: dict[str, Any] = runner.get("steps") or {}
+        runner["steps"] = {
+            k: v for k, v in steps.items() if k in ("archive", "scope_drift")
+        }
     _write_run(run_dir, record)
     report = f"Resume: {'; '.join(changes)} (using the new values)" if changes else None
     return {**record, "report": report}
