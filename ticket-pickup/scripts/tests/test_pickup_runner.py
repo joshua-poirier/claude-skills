@@ -25,6 +25,26 @@ from pickup_runner import (
 
 PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x", "state": "OPEN"}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
+ACCEPT: dict[str, Any] = {
+    "rows": [{"criterion": "crit", "status": "Not met", "notes": "n"}],
+    "overall": "Needs attention — x",
+    "probes": [],
+}
+OUTPUTS: dict[str, Any] = {
+    "acceptance": ACCEPT,
+    "acceptance_persistence": {
+        "path": None,
+        "report": "skipped: no test convention found",
+        "encoded": [],
+    },
+    "sibling_2a": {"issues_filed": []},
+    "sibling_2b": {"issues_filed": []},
+}
+TABLE = "| Step | Result |\n|---|---|\n| a | PASS |\n"
+GUARD = ("python3", "acceptance_test_guard.py")
+GATE = ("python3", "web_check.py", "gate")
+RECORD = ("python3", "web_check.py", "record")
+BUILDER = ("python3", "build_self_improvement.py")
 
 
 @pytest.fixture(autouse=True)
@@ -74,7 +94,34 @@ class FakeShell:
             ("git", "merge-base", "--is-ancestor"): (0, ""),
             ("python3", "archive_plan.py"): (0, '{"status":"success","urls":[]}'),
             ("python3", "scope_drift.py"): (0, '{"undeclared":[]}'),
+            (*GUARD, "baseline"): (0, '{"status":"ok"}'),
+            (*GUARD, "finalize"): (
+                0,
+                '{"status":"skipped","path":null,"reason":"no reported path",'
+                '"changed_hash":null}',
+            ),
+            GATE: (
+                0,
+                '{"run":false,"reason":"no web-check skill in this repo",'
+                '"warning":null}',
+            ),
+            RECORD: (0, '{"token":"PASS","pr_body_updated":true,"failed_rows":[]}'),
+            BUILDER: (
+                0,
+                '{"status":"written","path":".context/self-improvement.md",'
+                '"redaction_failed":false,"reason":null}',
+            ),
+            ("python3", "summary.py"): (0, "SUMMARY-627\n"),
+            ("git", "log"): (0, "feat(ticket-pickup): x\n"),
+            ("git", "diff", "--cached"): (0, ""),
+            ("git", "--literal-pathspecs", "rm"): (0, ""),
         }
+
+    def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
+        self.answers[key] = (0, json.dumps(out))
+
+    def sub(self, name: str) -> list[list[str]]:
+        return [a for a in self.calls if a[2:3] == [name]]
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
@@ -199,6 +246,14 @@ class FakeLaunch:
                     msg.write_text("fix: round\n")
                     out = {"commit_message_file": os.path.relpath(msg, cwd)}
                 Path(m[1]).write_text(json.dumps(out))
+            elif step in OUTPUTS:
+                m = re.search(r"as JSON to (\S+\.json)", self.calls[-1][1])
+                assert m
+                Path(m[1]).write_text(json.dumps(b.get("output", OUTPUTS[step])))
+            elif step == "web_check":
+                m = re.search(r"verbatim to (\S+\.md)", self.calls[-1][1])
+                assert m
+                Path(m[1]).write_text(b.get("table", TABLE))
         return {
             "session_id": f"s-{step}",
             "exit_code": 0,
@@ -227,7 +282,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 310 + 180 * ROUND_CAP
+        == 340 + 180 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -239,14 +294,25 @@ def test_fresh_after_phase2_starts_phase3(tmp_path: Path) -> None:
     launch = FakeLaunch(shell)
     result, code = go(tmp_path, shell, launch)
     assert code == 0
-    assert launch.steps == ["implement", "adversarial_review", "phase5_reviewer"]
+    assert launch.steps == [
+        "implement",
+        "adversarial_review",
+        "phase5_reviewer",
+        "acceptance",
+    ]
     r = rec(run_dir)
     assert r["phase_state"]["phase3"] == "success"
     assert r["phase_state"]["phase3archive"] == "success"
     assert r["phase_state"]["phase4"] == "success"
-    assert r["runner"]["steps"] == {"archive": "success", "scope_drift": "success"}
+    assert r["runner"]["steps"].keys() >= {
+        "archive",
+        "scope_drift",
+        "acceptance",
+        "persistence",
+        "web_check",
+    }
     assert r["runner"]["state"] == "done"
-    assert result["next"] == "phase6"
+    assert result["next"] == "summary"
 
 
 def test_success_phase_skipped(tmp_path: Path) -> None:
@@ -254,8 +320,9 @@ def test_success_phase_skipped(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
-    assert shell.ran("archive_plan.py") == shell.ran("scope_drift.py") == 0
+    assert launch.steps == ["adversarial_review", "phase5_reviewer", "acceptance"]
+    assert shell.ran("archive_plan.py") == 0
+    assert shell.ran("scope_drift.py") == 1  # Phase 6 only
 
 
 def test_idempotent_steps_left_started_rerun(tmp_path: Path) -> None:
@@ -268,8 +335,9 @@ def test_idempotent_steps_left_started_rerun(tmp_path: Path) -> None:
     shell = FakeShell(pr_exists=True)
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert shell.ran("archive_plan.py") == shell.ran("scope_drift.py") == 1
-    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
+    assert shell.ran("archive_plan.py") == 1
+    assert shell.ran("scope_drift.py") == 2  # Phase 3 and Phase 6
+    assert launch.steps == ["adversarial_review", "phase5_reviewer", "acceptance"]
 
 
 def test_phase4_started_rerun(tmp_path: Path) -> None:
@@ -277,7 +345,7 @@ def test_phase4_started_rerun(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer", "acceptance"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -341,7 +409,7 @@ def test_failure_phase_reattempted(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer", "acceptance"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -440,7 +508,7 @@ def test_low_usage_halts_then_resumes(tmp_path: Path) -> None:
     assert "phase4" not in state
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch, session_limit=25)[1] == 0
-    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer", "acceptance"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -508,7 +576,7 @@ def test_usage_exhausted_leaves_started_then_resume(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase4"] == "started"
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer", "acceptance"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -642,7 +710,7 @@ def test_sentinel_never_in_argv_or_prompt(tmp_path: Path) -> None:
     assert all("SENTINEL-625-XYZ" not in " ".join(a) for a in shell.calls)
     assert all("SENTINEL-625-XYZ" not in repr(kw) for _, _, kw in launch.calls)
     prompts = list((run_dir / "runner").glob("*-prompt.md"))
-    assert len(prompts) == 3
+    assert len(prompts) == 4
     assert all("SENTINEL-625-XYZ" not in p.read_text() for p in prompts)
     implement = launch.calls[0][1]
     assert "phases/phase-3.md" in implement
@@ -661,6 +729,7 @@ def test_record_child_called_per_child(tmp_path: Path) -> None:
         "implement",
         "adversarial_review",
         "phase5_reviewer",
+        "acceptance",
     ]
 
 
@@ -1067,7 +1136,7 @@ def write_runner(run_dir: Path, name: str, data: dict[str, Any]) -> Path:
 def test_phase5_converged_round_1(tmp_path: Path) -> None:
     run_dir = make5(tmp_path)
     result, code, shell, launch = go5(tmp_path, [[]])
-    assert (code, result["next"]) == (0, "phase6")
+    assert (code, result["next"]) == (0, "summary")
     r = rec(run_dir)
     assert r["phase_state"]["phase5"] == "success"
     assert r["loop_review"] == {
@@ -1076,7 +1145,7 @@ def test_phase5_converged_round_1(tmp_path: Path) -> None:
         "rounds": 1,
         "outcome": "converged",
     }
-    assert launch.steps == ["phase5_reviewer"]
+    assert launch.steps == ["phase5_reviewer", "acceptance"]
     assert [k for k, _ in shell.comments] == ["review"]
     first = shell.comments[0][1].splitlines()[0]
     assert first == "Loop review round 1 (sonnet): 0 issue(s), 0 medium+."
@@ -1088,7 +1157,11 @@ def test_phase5_converged_round_3(tmp_path: Path) -> None:
     run_dir = make5(tmp_path)
     _, code, shell, launch = go5(tmp_path, [[MED], [MED], []])
     assert code == 0
-    assert launch.steps == ["phase5_reviewer", "phase5_fixer"] * 2 + ["phase5_reviewer"]
+    assert launch.steps == [
+        *["phase5_reviewer", "phase5_fixer"] * 2,
+        "phase5_reviewer",
+        "acceptance",
+    ]
     assert shell.ran("auto_commit.py") == shell.head == 2
     assert [k for k, _ in shell.comments] == ["review", "resolved"] * 2 + ["review"]
     assert "- medium a.py: bug" in shell.comments[0][1]
@@ -1124,7 +1197,7 @@ def test_phase5_cap_then_escalate_then_converge(tmp_path: Path) -> None:
 def test_phase5_cap_at_opus_fails(tmp_path: Path) -> None:
     run_dir = make5(tmp_path, profile="data-security")
     result, code, shell, launch = go5(tmp_path, [[MED]] * ROUND_CAP)
-    assert (code, result["next"]) == (0, "phase6")
+    assert (code, result["next"]) == (0, "summary")
     assert models(launch) == ["opus"] * ROUND_CAP
     r = rec(run_dir)
     assert r["phase_state"]["phase5"] == "failure"
@@ -1140,7 +1213,7 @@ def test_phase5_cap_at_opus_fails(tmp_path: Path) -> None:
 def test_phase5_cap_at_sonnet_then_opus_fails(tmp_path: Path) -> None:
     run_dir = make5(tmp_path)
     result, code, shell, launch = go5(tmp_path, [[MED]] * (2 * ROUND_CAP))
-    assert (code, result["next"]) == (0, "phase6")
+    assert (code, result["next"]) == (0, "summary")
     assert models(launch) == ["sonnet"] * ROUND_CAP + ["opus"] * ROUND_CAP
     r = rec(run_dir)
     assert r["loop_review"] == {
@@ -1161,8 +1234,8 @@ def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> No
     shell = FakeShell()
     shell.commits = [out]
     result, code, _, launch = go5(tmp_path, [[MED]], shell)
-    assert (code, result["next"]) == (0, "phase6")
-    assert launch.steps == ["phase5_reviewer", "phase5_fixer"]
+    assert (code, result["next"]) == (0, "summary")
+    assert launch.steps == ["phase5_reviewer", "phase5_fixer", "acceptance"]
     r = rec(run_dir)
     assert r["loop_review"] == {
         "tier": "sonnet",
@@ -1244,8 +1317,8 @@ def test_phase5_skip_when_already_capped_at_opus(tmp_path: Path) -> None:
     prior = {"tier": "opus", "outcome": "cap-reached", "rounds": 5, "trigger": None}
     run_dir = make_run(tmp_path, P4, loop_review=prior)
     result, code, _, launch = go5(tmp_path, [])
-    assert (code, result["next"]) == (0, "phase6")
-    assert launch.steps == []
+    assert (code, result["next"]) == (0, "summary")
+    assert launch.steps == ["acceptance"]
     r = rec(run_dir)
     assert r["phase_state"]["phase5"] == "failure"
     assert r["loop_review"] == prior
@@ -1265,7 +1338,7 @@ def test_phase5_resume_after_review_runs_fix(tmp_path: Path) -> None:
 
     _, code, shell, launch = go5(tmp_path, [[]], phase5_reviewer={"check": check})
     assert code == 0
-    assert launch.steps == ["phase5_fixer", "phase5_reviewer"]
+    assert launch.steps == ["phase5_fixer", "phase5_reviewer", "acceptance"]
     assert (seen[0]["round"], seen[0]["fixed"]) == (3, 2)
     assert shell.ran("auto_commit.py") == 1
     review = rec(run_dir)["loop_review"]
@@ -1280,7 +1353,7 @@ def test_phase5_resume_at_fix_without_review_file_reruns_reviewer(
     )
     _, code, _, launch = go5(tmp_path, [[]])
     assert code == 0
-    assert launch.steps == ["phase5_reviewer"]
+    assert launch.steps == ["phase5_reviewer", "acceptance"]
     assert rec(run_dir)["loop_review"]["rounds"] == 2
 
 
@@ -1304,7 +1377,10 @@ def test_phase5_resume_after_fix_reruns_auto_commit(
     _, code, shell, launch = go5(tmp_path, [[]], shell)
     assert code == 0
     assert shell.ran("auto_commit.py") == 1
-    assert launch.steps == (["phase5_reviewer"] if status == "committed" else [])
+    assert launch.steps == [
+        *(["phase5_reviewer"] if status == "committed" else []),
+        "acceptance",
+    ]
     assert rec(run_dir)["loop_review"]["outcome"] == outcome
 
 
@@ -1318,7 +1394,7 @@ def test_phase5_resume_after_commit_does_not_recommit(tmp_path: Path) -> None:
     _, code, shell, launch = go5(tmp_path, [[]])
     assert code == 0
     assert shell.ran("auto_commit.py") == 0
-    assert launch.steps == ["phase5_reviewer"]
+    assert launch.steps == ["phase5_reviewer", "acceptance"]
     assert [k for k, _ in shell.comments] == ["resolved", "review"]
     review = rec(run_dir)["loop_review"]
     assert (review["rounds"], review["outcome"]) == (2, "converged")
@@ -1353,7 +1429,7 @@ def test_phase5_stale_loop_not_resumed(tmp_path: Path) -> None:
     run_dir = make5(tmp_path, runner={"loop": loop(3, "commit", "f" * 40)})
     _, code, _, launch = go5(tmp_path, [[]])
     assert code == 0
-    assert launch.steps == ["phase5_reviewer"]
+    assert launch.steps == ["phase5_reviewer", "acceptance"]
     assert rec(run_dir)["loop_review"]["rounds"] == 1
 
 
@@ -1375,7 +1451,7 @@ def test_phase5_convergence_rule_and_cap_constants(tmp_path: Path) -> None:
     low = {"severity": "low", "file": "b.py", "summary": "nit", "extra": 1}
     _, code, _, launch = go5(tmp_path, [[low]])
     assert code == 0
-    assert launch.steps == ["phase5_reviewer"]
+    assert launch.steps == ["phase5_reviewer", "acceptance"]
     assert rec(run_dir)["loop_review"]["outcome"] == "converged"
 
     other = tmp_path / "b"
@@ -1398,3 +1474,298 @@ def test_phase5_untrusted_text_only_in_body_files(tmp_path: Path) -> None:
     reviewer, fixer = launch.calls[0][1], launch.calls[1][1]
     assert "/requesting-code-review against base 'origin/main' for round 1" in reviewer
     assert str(run_dir / "runner" / "review-1.json") in fixer
+
+
+P5 = {**P3, "phase4": "success", "phase5": "success"}
+FALLBACK = (
+    "Ticket pickup complete. Summary unavailable — see .context/runs/r1/run.json.\n"
+)
+
+
+def go6(
+    tmp_path: Path, shell: FakeShell | None = None, **behaviours: dict[str, Any]
+) -> tuple[dict[str, Any], int, FakeShell, FakeLaunch]:
+    shell = shell or FakeShell()
+    launch = FakeLaunch(shell, behaviours)
+    result, code = go(tmp_path, shell, launch)
+    return result, code, shell, launch
+
+
+def met(tmp_path: Path, *criteria: str) -> dict[str, Any]:
+    (tmp_path / "a.txt").write_text("x\n")
+    return {
+        "rows": [{"criterion": c, "status": "Met", "notes": ""} for c in criteria],
+        "overall": "Ready to merge",
+        "probes": [
+            {"criterion": c, "class": "file-exists", "path": "a.txt"} for c in criteria
+        ],
+    }
+
+
+def test_phase6_without_improve_review_never_launches_siblings(
+    tmp_path: Path,
+) -> None:
+    run_dir = make_run(tmp_path, P5, flags=[])
+    result, code, shell, launch = go6(tmp_path)
+    assert code == 0
+    assert launch.steps == ["acceptance"]
+    assert shell.ran("build_self_improvement.py") == 0
+    r = rec(run_dir)
+    notes = r["notes"]
+    assert not {"context_builder", "sibling_2a", "sibling_2b"} & notes.keys()
+    assert notes["acceptance_test"] == "skipped: no criteria marked Met"
+    assert notes["web_check"] == "skipped: no web-check skill in this repo"
+    assert notes["variant"] == "complete"
+    assert r["acceptance"] == {"met": 0, "verified_met": 0}
+    assert r["phase_state"]["phase6"] == "success"
+    assert (run_dir / "summary.txt").read_text() == "SUMMARY-627\n"
+    assert Path(result["summary"]).read_text() == "SUMMARY-627\n"
+    assert r["runner"]["state"] == "done"
+    assert result["next"] == "summary"
+
+
+def test_phase6_builder_skipped_skips_siblings_and_records_note(
+    tmp_path: Path,
+) -> None:
+    run_dir = make_run(tmp_path, P5, flags=["--improve-review"])
+    shell = FakeShell()
+    shell.answer(
+        BUILDER,
+        {"status": "skipped", "path": "x", "redaction_failed": False, "reason": "n"},
+    )
+    _, code, _, launch = go6(tmp_path, shell)
+    assert code == 0
+    assert not [s for s in launch.steps if s.startswith("sibling_")]
+    r = rec(run_dir)
+    notes = r["notes"]
+    assert notes["context_builder"] == "skipped"
+    assert (
+        notes["sibling_2a"] == notes["sibling_2b"] == "skipped: builder failed/skipped"
+    )
+    assert any(
+        "improve-review skipped — context build failed" in w for w in notes["warning"]
+    )
+    assert r["phase_state"]["phase6"] == "success"
+
+
+def test_phase6_improve_review_runs_siblings_sequentially(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5, flags=["--improve-review"])
+    (tmp_path / ".context" / "self-improvement.md").write_text("ctx\n")
+    urls = ["https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2"]
+    _, code, _, launch = go6(
+        tmp_path,
+        sibling_2a={"output": {"issues_filed": urls}},
+        sibling_2b={"timed_out": True},
+    )
+    assert code == 0
+    assert launch.steps[-2:] == ["sibling_2a", "sibling_2b"]
+    prompts = {s: text for s, text, _ in launch.calls}
+    assert "ticket-pickup:review-improvement" in prompts["sibling_2a"]
+    assert "ticket-pickup:plan-review-improvement" in prompts["sibling_2b"]
+    r = rec(run_dir)
+    assert r["notes"]["sibling_2a"] == "2 issue(s) filed"
+    assert r["notes"]["sibling_2b"] == "wait failed"
+    assert "self-improvement.md" in r["artifact_hashes"]
+    assert r["phase_state"]["phase6"] == "success"
+
+
+def test_skip_web_check_launches_no_web_check_child(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5, flags=["--skip-web-check"])
+    shell = FakeShell()
+    shell.answer(GATE, {"run": False, "reason": "--skip-web-check", "warning": None})
+    _, code, _, launch = go6(tmp_path, shell)
+    assert code == 0
+    [gate] = shell.sub("gate")
+    assert gate[-1] == "--skip"
+    assert "web_check" not in launch.steps
+    assert rec(run_dir)["notes"]["web_check"] == "skipped: --skip-web-check"
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        {**ACCEPT, "rows": "x"},
+        {**ACCEPT, "rows": [{"criterion": "c", "status": "Done", "notes": ""}]},
+        {"rows": ACCEPT["rows"], "overall": "x"},
+    ],
+)
+def test_invalid_acceptance_json_sets_phase6_failure(
+    tmp_path: Path, out: dict[str, Any]
+) -> None:
+    run_dir = make_run(tmp_path, P5)
+    result, code, shell, launch = go6(tmp_path, acceptance={"output": out})
+    assert (code, result["halt_reason"]) == (1, "invalid-output:acceptance")
+    r = rec(run_dir)
+    assert r["phase_state"]["phase6"] == "failure"
+    assert r["runner"]["steps"]["acceptance"] == "failure"
+    assert "acceptance_persistence" not in launch.steps
+    _, code, _, launch = go6(tmp_path, shell)
+    assert (code, launch.steps) == (0, [])
+    assert (run_dir / "summary.txt").exists()
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_web_check_fail_leaves_phase6_unchanged(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    shell.answer(
+        RECORD,
+        {
+            "token": "FAIL",
+            "pr_body_updated": True,
+            "failed_rows": ["| crit A | FAIL |"],
+        },
+    )
+    _, code, _, launch = go6(
+        tmp_path, shell, acceptance={"output": met(tmp_path, "crit A")}
+    )
+    assert code == 0
+    assert "web_check" in launch.steps
+    [record] = shell.sub("record")
+    assert "--table-file" in record
+    r = rec(run_dir)
+    assert r["phase_state"]["phase6"] == "success"
+    assert r["notes"]["web_check"] == "FAIL"
+    final = json.loads((run_dir / "runner" / "acceptance-final.json").read_text())
+    [row] = final["rows"]
+    assert row == {
+        "criterion": "crit A",
+        "status": "Partial",
+        "notes": "web check FAIL",
+    }
+    assert r["acceptance"] == {"met": 0, "verified_met": 0}
+
+
+def test_acceptance_persistence_timeout_leaves_phase6_unchanged(
+    tmp_path: Path,
+) -> None:
+    run_dir = make_run(tmp_path, P5)
+    out = met(tmp_path, "crit A")
+    out["rows"].append({"criterion": "crit B", "status": "Met", "notes": ""})
+    _, code, shell, _ = go6(
+        tmp_path,
+        acceptance={"output": out},
+        acceptance_persistence={"timed_out": True},
+    )
+    assert code == 0
+    r = rec(run_dir)
+    assert r["acceptance"] == {"met": 2, "verified_met": 1}
+    report = (run_dir / "acceptance-report.md").read_text()
+    assert "Partial (unverified: no probe)" in report
+    assert "Probe verification: 1 of 2 Met rows verified" in report
+    [finalize] = shell.sub("finalize")
+    assert "--reported-path-file" not in finalize
+    assert r["notes"]["acceptance_test"] == "warning: failed"
+    assert r["phase_state"]["phase6"] == "success"
+    assert r["runner"]["state"] == "done"
+
+
+def test_acceptance_persistence_staged_commits(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    crit = "SENTINEL-627 $(touch x) --flag"
+    path = "tests/test_issue_625_acceptance.py"
+    shell = FakeShell()
+    shell.answer(
+        (*GUARD, "finalize"),
+        {"status": "staged", "path": path, "reason": None, "changed_hash": None},
+    )
+    _, code, _, _ = go6(
+        tmp_path,
+        shell,
+        acceptance={"output": met(tmp_path, crit)},
+        acceptance_persistence={
+            "output": {"path": path, "report": "passed", "encoded": [crit]}
+        },
+    )
+    assert code == 0
+    reported = run_dir / "acceptance-reported-path.txt"
+    assert reported.read_text() == path
+    [finalize] = shell.sub("finalize")
+    assert finalize[-2:] == ["--reported-path-file", str(reported.resolve())]
+    [commit] = [a for a in shell.calls if a[0] == "python3" and "auto_commit" in a[1]]
+    msg = Path(commit[commit.index("-F") + 1]).read_text()
+    assert msg.splitlines()[0] == "test(ticket-pickup): add acceptance test for #625"
+    assert rec(run_dir)["notes"]["acceptance_test"] == f"committed: {path}"
+    assert all("SENTINEL-627" not in " ".join(a) for a in shell.calls)
+    prompts = list((run_dir / "runner").glob("*-prompt.md"))
+    assert prompts
+    assert all("SENTINEL-627" not in p.read_text() for p in prompts)
+
+
+def test_resume_after_acceptance_resumes_at_persistence(tmp_path: Path) -> None:
+    run_dir = make_run(
+        tmp_path,
+        {**P5, "phase6": "started"},
+        runner={"steps": {"acceptance": "success"}},
+    )
+    rows = [{"criterion": "c", "status": "Met", "notes": ""}]
+    write_runner(run_dir, "acceptance-final.json", {"rows": rows, "overall": "x"})
+    _, code, _, launch = go6(tmp_path)
+    assert code == 0
+    assert launch.steps == ["acceptance_persistence"]
+    r = rec(run_dir)
+    assert r["runner"]["steps"]["persistence"] == "success"
+    assert r["phase_state"]["phase6"] == "success"
+    assert (run_dir / "summary.txt").exists()
+
+
+@pytest.mark.parametrize(
+    ("ans", "want"),
+    [
+        ((0, "SUMMARY-627\n"), "SUMMARY-627\n"),
+        ((0, "Terminal summary unavailable this run\n"), FALLBACK),
+        ((1, "SUMMARY-627\n"), FALLBACK),
+    ],
+)
+def test_all_phases_success_runs_only_summary(
+    tmp_path: Path, ans: tuple[int, str], want: str
+) -> None:
+    run_dir = make_run(tmp_path, {**P5, "phase6": "success"})
+    shell = FakeShell()
+    shell.answers[("python3", "summary.py")] = ans
+    _, code, _, launch = go6(tmp_path, shell)
+    assert (code, launch.steps) == (0, [])
+    [summary] = [a for a in shell.calls if a[0] == "python3" and "summary" in a[1]]
+    i = summary.index("--context-dir")
+    assert summary[i + 1] == str(tmp_path.resolve() / ".context")
+    for script in (
+        "acceptance_test_guard.py",
+        "web_check.py",
+        "build_self_improvement.py",
+    ):
+        assert shell.ran(script) == 0
+    assert (run_dir / "summary.txt").read_text() == want
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_phase6_child_usage_halt_resets_phase6_started(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+
+    def child_writes_state() -> None:
+        run_state.update_phase(str(run_dir), "phase6", "success")
+
+    result, code, shell, _ = go6(
+        tmp_path,
+        acceptance={"output": met(tmp_path, "crit A")},
+        acceptance_persistence={"exhausted": True, "check": child_writes_state},
+    )
+    assert (code, result["halt_reason"]) == (3, "usage-exhausted")
+    r = rec(run_dir)
+    assert r["phase_state"]["phase6"] == "started"
+    assert r["runner"]["steps"]["persistence"] == "started"
+    assert shell.sub("finalize")
+    _, code, _, launch = go6(tmp_path, shell)
+    assert (code, launch.steps) == (0, ["acceptance_persistence"])
+    assert rec(run_dir)["phase_state"]["phase6"] == "success"
+
+
+def test_phase6_permission_denied_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    result, code, _, _ = go6(
+        tmp_path, shell, web_check={"denials": [{"tool_name": "Bash"}]}
+    )
+    assert (code, result["halt_reason"]) == (1, "permission-denied:web_check")
+    assert rec(run_dir)["phase_state"]["phase6"] == "started"
