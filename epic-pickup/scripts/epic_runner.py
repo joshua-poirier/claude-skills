@@ -20,6 +20,7 @@ import epic_node
 import epic_state
 
 _CONTEXT_DIR = ".context/epic-pickup"
+_RUNS_DIR = ".context/runs"
 _SKILL_GLOB = str(
     Path(__file__).resolve().parents[3]
     / "ticket-pickup/*/skills/ticket-pickup/SKILL.md"
@@ -89,15 +90,38 @@ def _killpg(pid: int, sig: int) -> None:
         os.killpg(pid, sig)
 
 
+def _kill_recorded_child(runner_pid: int, runs_dir: str = _RUNS_DIR) -> None:
+    for path in Path(runs_dir).glob("*/run.json"):
+        try:
+            runner = json.loads(path.read_text())["runner"]
+            if runner["pid"] != runner_pid:
+                continue
+            pgid = runner["child_pgid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        # killpg(0) would signal our own group.
+        if type(pgid) is not int or pgid <= 1:
+            continue
+        _err(f"epic_runner: sending SIGKILL to process group {pgid} ({path.parent})")
+        try:
+            _killpg(pgid, signal.SIGKILL)
+        except PermissionError:
+            _err(f"Warning: cannot signal process group {pgid} ({path.parent})")
+
+
 def _stop(proc: subprocess.Popen[bytes]) -> None:
-    # SIGTERM first: pickup_runner's SystemExit unwind is what kills its own
-    # claude grandchild, which runs in a separate process group.
+    # SIGTERM first so pickup_runner can unwind and kill its own claude child.
+    # That child has its own process group, so sweep it in case the unwind
+    # never ran or was cut short.
     _killpg(proc.pid, signal.SIGTERM)
     try:
-        proc.wait(_GRACE_S)
-    except subprocess.TimeoutExpired:
-        _killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(_GRACE_S)
+    finally:
+        if proc.poll() is None:
+            _killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        _kill_recorded_child(proc.pid)
 
 
 def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, Any]:
@@ -179,7 +203,7 @@ class Deps:
     skill_glob: str = _SKILL_GLOB
     web_check: Callable[[int, Path, Path], str] = web_check_child
     context_dir: str = _CONTEXT_DIR
-    runs_dir: str = ".context/runs"
+    runs_dir: str = _RUNS_DIR
 
 
 def _positive_int(value: Any) -> bool:
