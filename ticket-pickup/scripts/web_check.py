@@ -151,6 +151,11 @@ def overall_token(table_text: str) -> tuple[str, list[str]]:
     return token, failed
 
 
+def token(table_file: str) -> dict[str, object]:
+    tok, failed = overall_token(Path(table_file).read_text())
+    return {"token": tok, "failed_rows": failed}
+
+
 def _section(table_text: str) -> tuple[str, str, list[str]]:
     token, rows, failed = _table_section(_last_result_table(table_text))
     return token, f"{_HEADING}\n\n{rows}Overall: {token}\n", failed
@@ -237,11 +242,15 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--skip", action="store_true")
     r = sub.add_parser("record")
     r.add_argument("--table-file", required=True)
+    t = sub.add_parser("token")
+    t.add_argument("--table-file", required=True)
     args = parser.parse_args(argv)
 
     try:
         if args.command == "gate":
             out = gate(args.ticket, args.repo, args.base, args.skip, _default_run_shell)
+        elif args.command == "token":
+            out = token(args.table_file)
         else:
             out = record(args.table_file, _default_run_shell)
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors ticket_read.main

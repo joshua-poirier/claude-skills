@@ -1,9 +1,10 @@
 import json
 import re
+import subprocess
 
 import pytest
 import web_check
-from web_check import gate, overall_token, record, splice_section
+from web_check import gate, overall_token, record, splice_section, token
 
 LABELS = ("gh", "issue", "view")
 DIFF = ("git", "-c")
@@ -494,3 +495,40 @@ def test_record_preserves_body_outside_section(tmp_path, monkeypatch):
     written = (tmp_path / ".context/pr-body.md").read_text()
     assert written.startswith(body)
     assert written[len(body) :].startswith("\n## Web check\n")
+
+
+TOKEN_TABLES = [
+    table("| a | PASS |", "| b | FAIL |"),
+    table("| a | PASS |", "| b | NOT RUN |"),
+    table("| a | PASS |", "| b | UNSURE |"),
+    table("| a | pass |"),
+    table("| a | PASS |", header="| Step | Outcome |"),
+    table("| a | NOT RUN |"),
+    "all good, no table",
+    "",
+]
+
+
+@pytest.mark.parametrize("text", TOKEN_TABLES)
+def test_token_matches_record(tmp_path, monkeypatch, text):
+    monkeypatch.chdir(tmp_path)
+    f = write_table(tmp_path, text)
+    recorded = record(f, make_shell({VIEW: "desc\n", EDIT: ""}))
+    out = token(f)
+    assert out == {k: recorded[k] for k in ("token", "failed_rows")}
+
+
+def test_main_token_makes_no_shell_call(tmp_path, monkeypatch, capsys):
+    def boom(*_a, **_k):
+        raise AssertionError("shell call")
+
+    monkeypatch.setattr(web_check, "_default_run_shell", boom)
+    monkeypatch.setattr(subprocess, "run", boom)
+    f = write_table(tmp_path, table("| a | PASS |"))
+    assert web_check.main(["token", "--table-file", f]) == 0
+    assert json.loads(capsys.readouterr().out) == {"token": "PASS", "failed_rows": []}
+
+
+def test_main_token_missing_file_errors(tmp_path, capsys):
+    assert web_check.main(["token", "--table-file", str(tmp_path / "nope.md")]) == 1
+    assert "token" not in json.loads(capsys.readouterr().out)
