@@ -1,4 +1,7 @@
 # adversarial-review/scripts/tests/test_check_deletion_integrity.py
+import os
+import subprocess  # nosec B404
+
 import pytest
 from check_deletion_integrity import check_deletion_integrity
 
@@ -8,12 +11,13 @@ def _make_runner(deleted_files: list[str], present_in_index: list[str]):
 
     def run_shell(cmd: list[str]) -> str:
         if "--diff-filter=D" in cmd:
-            return "\n".join(deleted_files)
+            return "\0".join(deleted_files)
         # git ls-files <path> returns the path if tracked, empty if not
         for path in present_in_index:
             if cmd[-1] == path:
                 return path
         return ""
+
     return run_shell
 
 
@@ -87,3 +91,26 @@ def test_ls_files_uses_end_of_options_separator():
         assert cmd.index("--") < cmd.index("-deleted-file.py"), (
             f"'--' must precede the path in: {cmd}"
         )
+
+
+@pytest.mark.parametrize(
+    "name", ["caf\u00e9.py", "tab\there.py", 'quo"te.py', "sp ace.py"]
+)
+def test_real_repo_indexed_file_missing_from_worktree_is_offender(
+    tmp_path, monkeypatch, name
+):
+    def git(*args):
+        subprocess.run(  # nosec B603 B607
+            ["git", "-C", str(tmp_path), *args], check=True, capture_output=True
+        )
+
+    git("init", "-q")
+    for key, value in (("user.email", "t@example.com"), ("user.name", "t")):
+        git("config", key, value)
+    (tmp_path / name).write_text("x\n")
+    (tmp_path / "keep.py").write_text("k\n")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    os.remove(tmp_path / name)
+    monkeypatch.chdir(tmp_path)
+    assert check_deletion_integrity("HEAD") == [name]
