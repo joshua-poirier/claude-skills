@@ -461,6 +461,14 @@ def test_record_neutralises_mentions_and_references(tmp_path, monkeypatch):
     assert not re.search(r"@\w|#\d|GH-\d", written)
 
 
+def test_record_neutralises_html_entities(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shell = make_shell({VIEW: "desc\n", EDIT: ""})
+    record(write_table(tmp_path, table("| &commat;octocat &num;12 | PASS |")), shell)
+    written = (tmp_path / ".context/pr-body.md").read_text()
+    assert "| &amp;commat;octocat &amp;num;12 | PASS |" in written
+
+
 def test_record_preserves_body_outside_section(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     body = "Intro @alice\n\nCloses #34\n\n## Notes\nSee #5 and owner/repo#6\n"
