@@ -439,7 +439,12 @@ def _phase1(ctx: Ctx) -> None:
     rc, out = _call(ctx, argv)
     if rc or out.get("status") != "success" or not (ctx.cwd / TICKET).is_file():
         _locked(d, run_state.update_phase, "phase1", "failure")
-        _note(ctx, "warning", f"could not read #{n}: {_error_text(rc, out)}")
+        why = (
+            f"ticket_read.py reported success but {TICKET} is missing"
+            if rc == 0 and out.get("status") == "success"
+            else _error_text(rc, out)
+        )
+        _note(ctx, "warning", f"could not read #{n}: {why}")
         raise Halt("phase1-failed")
     _locked(d, run_state.update_phase, "phase1", "success")
     _locked(d, run_state.record_artifact_hash, "ticket.md", str(ctx.cwd / TICKET))
