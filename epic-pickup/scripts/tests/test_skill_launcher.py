@@ -37,6 +37,8 @@ def test_launch_section_writes_plan_file_fields() -> None:
     step4 = _step4()
     for needle in ("epic-<epic>.plan.json", '"tickets"', "only when"):
         assert needle in step4, needle
+    rm = step4.index("rm -f .context/epic-pickup/epic-<epic>.plan.json")
+    assert rm < step4.index("with the Write tool")
 
 
 def test_launch_section_handles_non_started_result() -> None:

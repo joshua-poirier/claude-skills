@@ -113,14 +113,14 @@ Parse the single printed JSON line.
    ```
    Error: /epic-pickup needs the Claude Code CLI to run its nodes; none was found on PATH or in $CLAUDE_CODE_EXECPATH.
    ```
-2. Print `Epic #<epic>: <n> node(s) in order <order>. Node timeout: the runner's max_run_minutes unless --node-timeout is given. Usage limits: session 25%, weekly 5%.`
-3. Run `mkdir -p .context/epic-pickup`, then write `.context/epic-pickup/epic-<epic>.plan.json` with the Write tool: `{"epic": <epic>, "repo": "<github_repo>", "order": [<order>]}`, plus `"tickets": [<tickets>]` only when `--tickets` was given.
+2. Print `Epic #<epic>: <n> node(s) in order <order>. Node timeout: the runner's max_run_minutes. Usage limits: session 25%, weekly 5%.`
+3. Run `mkdir -p .context/epic-pickup && rm -f .context/epic-pickup/epic-<epic>.plan.json` (the Write tool refuses to overwrite a file it has not read), then write `.context/epic-pickup/epic-<epic>.plan.json` with the Write tool: `{"epic": <epic>, "repo": "<github_repo>", "order": [<order>]}`, plus `"tickets": [<tickets>]` only when `--tickets` was given.
 4. Run `python3 <base_dir>/../../scripts/epic_runner.py start --plan-file .context/epic-pickup/epic-<epic>.plan.json`. On `"status": "started"`, print:
    ```
    Runner started for epic #<epic> (pid <pid>, claude <binary>). Log: <log>. Progress: python3 <base_dir>/../../scripts/epic_runner.py status --epic <epic>
    ```
    On any other result, including output that is not one JSON line with a `status` key, print its `message` or `error` (or the raw output) verbatim, say that no runner was started, and stop.
-5. End the turn. Do not wait for the runner. Re-running `/epic-pickup` with the same arguments resumes. An existing lock or a changed order shows up in the log and in `status`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock left by a dead runner is reclaimed by the next run.
+5. End the turn. Do not wait for the runner. Re-running `/epic-pickup` with the same arguments resumes. A held lock or a changed order halts the runner and shows in the log; a held lock also shows in `status`. To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock left by a dead runner is reclaimed by the next run.
 
 ---
 

@@ -23,7 +23,7 @@ which does not close it (use `Refs` only for related tickets that must stay
 open). When this is a stacked node (`<pr_base>` is not `origin/main`), add one
 line right after it: "Note: `Closes` only fires when the PR merges into the
 default branch." Merging a stacked PR into the node below it silently disables
-the keyword; see `/epic-pickup` Step 6 for the merge order and reconcile
-check.
+the keyword; see `/epic-pickup`'s "After the runner finishes" section for the
+merge order and reconcile check.
 
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
