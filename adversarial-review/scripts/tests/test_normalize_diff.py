@@ -1,3 +1,4 @@
+import pytest
 from normalize_diff import (
     DiffPayload,
     canonical_key,
@@ -611,3 +612,66 @@ def test_count_added_lines_mode_change_only():
 
 def test_count_added_lines_binary_file():
     assert count_added_lines(BINARY_DIFF) == 0
+
+
+def _one_file_diff(old: str, new: str, body: str) -> str:
+    return (
+        f"diff --git a/x b/x\nindex 1..2 100644\n--- {old}\n+++ {new}\n"
+        f"@@ -1 +1,2 @@\n{body}"
+    )
+
+
+@pytest.mark.parametrize(
+    "old,new,expected",
+    [
+        ("a/a b.py\t", "b/a b.py\t", "a b.py"),
+        ('"a/q\\"x.py"', '"b/q\\"x.py"', 'q"x.py'),
+        ('"a/caf\\303\\251.py"', '"b/caf\\303\\251.py"', "caf\u00e9.py"),
+        ('"a/b\\\\c\\td.py"', '"b/b\\\\c\\td.py"', "b\\c\td.py"),
+        ('"a/bad\\3x\\377.py"', '"b/bad\\3x\\377.py"', "bad\\3x\ufffd.py"),
+        ("a/plain.py", "b/plain.py", "plain.py"),
+    ],
+)
+def test_parse_diff_decodes_header_paths(old: str, new: str, expected: str) -> None:
+    payload = parse_diff(_one_file_diff(old, new, " keep\n+add\n"), "base", 1)
+    assert payload["files"][0]["path"] == expected
+
+
+def test_parse_diff_rename_with_spaces_keeps_both_paths() -> None:
+    diff = _one_file_diff("a/old name.py\t", "b/new name.py\t", " keep\n+add\n")
+    entry = parse_diff(diff, "base", 1)["files"][0]
+    assert (entry["path"], entry["renamed_from"]) == ("new name.py", "old name.py")
+
+
+def test_parse_diff_added_and_deleted_dev_null_with_quoted_name() -> None:
+    added = _one_file_diff("/dev/null", '"b/q\\"x.py"', "+one\n+two\n")
+    entry = parse_diff(added, "base", 1)["files"][0]
+    assert (entry["path"], entry["new_file"]) == ('q"x.py', True)
+    deleted = (
+        'diff --git "a/q\\"x.py" b/x\n--- "a/q\\"x.py"\n+++ /dev/null\n'
+        "@@ -1 +0,0 @@\n-gone\n"
+    )
+    entry = parse_diff(deleted, "base", 1)["files"][0]
+    assert (entry["path"], entry["side"]) == ('q"x.py', "old")
+
+
+@pytest.mark.parametrize("sep", ["\x0c", "\u2028", "\x0b", "\x1c", "\x85", "\r"])
+def test_parse_diff_does_not_split_on_unicode_line_separators(sep: str) -> None:
+    body = f" keep{sep}tail\n+add{sep}diff --git a/z b/z\n"
+    payload = parse_diff(_one_file_diff("a/x", "b/x", body), "base", 1)
+    assert [f["path"] for f in payload["files"]] == ["x"]
+    assert payload["files"][0]["hunks"][0]["content"] == [
+        f"keep{sep}tail",
+        f"add{sep}diff --git a/z b/z",
+    ]
+
+
+def test_count_added_lines_does_not_split_on_unicode_line_separators() -> None:
+    body = " keep\n+add\x0c+not a new line\n+two\u2028+nor this\n"
+    assert count_added_lines(_one_file_diff("a/x", "b/x", body)) == 2
+
+
+def test_parse_diff_newline_terminated_diff_has_no_phantom_line() -> None:
+    payload = parse_diff(_one_file_diff("a/x", "b/x", " keep\n+add\n"), "base", 1)
+    assert payload["files"][0]["hunks"][0]["content"] == ["keep", "add"]
+    assert payload["files"][0]["hunks"][0]["end_line"] == 2

@@ -216,6 +216,17 @@ def test_file_count_mismatch(env: Env) -> None:
     )
 
 
+@pytest.mark.parametrize("sep", ["\x0c", "\u2028"])
+def test_header_count_ignores_header_text_after_line_separator(
+    env: Env, sep: str
+) -> None:
+    env.raw = _raw("a.py", "b.py").replace(
+        "diff --git a/b.py", f"+x{sep}diff --git a/z.py b/z.py\ndiff --git a/b.py"
+    )
+    summary, _ = env.build()
+    assert summary["status"] == "ok"
+
+
 def test_typechange_duplicate_header_counts_once(env: Env) -> None:
     env.raw = _raw("a.py", "a.py", "b.py")
     summary, _ = env.build()
