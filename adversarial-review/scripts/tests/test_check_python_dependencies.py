@@ -2,6 +2,7 @@ from check_python_dependencies import (
     check_python_dependencies,
     extract_python_imports,
     find_pyproject_toml,
+    find_workspace_group_names,
     normalize_package_name,
     parse_declared_dependencies,
 )
@@ -595,3 +596,170 @@ def test_dependencies_string_instead_of_list_skipped(tmp_path, monkeypatch):
     result = parse_declared_dependencies(str(p))
     # Malformed schema — should return empty set (not raise, not add single-char names)
     assert result == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# added-line filtering
+# ---------------------------------------------------------------------------
+
+
+def _hunk_file(path, content, added=None, start_line=10):
+    hunk = {
+        "start_line": start_line,
+        "end_line": start_line + len(content) - 1,
+        "content": content,
+    }
+    if added is not None:
+        hunk["added"] = added
+    return {"path": path, "side": "new", "hunks": [hunk], "renamed_from": None}
+
+
+def _pkg(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["requests"]\n')
+
+
+def test_undeclared_import_on_context_line_gives_no_gap(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["import duckdb", "x = 1"], added=[1])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_undeclared_import_on_added_line_reports_line_number(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["x = 1", "import duckdb"], added=[1])])
+    gaps = check_python_dependencies(payload)
+    assert [(g["import_name"], g["importer_line"]) for g in gaps] == [("duckdb", 11)]
+
+
+def test_hunk_without_added_keeps_reporting_every_import(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["import duckdb"])])
+    assert len(check_python_dependencies(payload)) == 1
+
+
+def test_deletion_only_hunk_gives_no_gap(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload([_hunk_file("a.py", ["import duckdb"], added=[])])
+    assert check_python_dependencies(payload) == []
+
+
+def test_new_file_all_lines_added_reports_line_number(tmp_path, monkeypatch):
+    _pkg(tmp_path, monkeypatch)
+    payload = _payload(
+        [
+            _hunk_file(
+                "a.py", ["import requests", "import duckdb"], added=[0, 1], start_line=1
+            )
+        ]
+    )
+    gaps = check_python_dependencies(payload)
+    assert [(g["import_name"], g["importer_line"]) for g in gaps] == [("duckdb", 2)]
+
+
+def test_real_parse_diff_output_reports_only_added_import(tmp_path, monkeypatch):
+    from normalize_diff import parse_diff
+
+    _pkg(tmp_path, monkeypatch)
+    diff = """\
+diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1,3 +1,4 @@
+ import duckdb
++import moto
+ x = 1
+"""
+    gaps = check_python_dependencies(parse_diff(diff, base_ref="origin/main", round=1))
+    assert [(g["import_name"], g["importer_line"]) for g in gaps] == [("moto", 2)]
+
+
+# ---------------------------------------------------------------------------
+# uv workspace-root dependency groups for test files
+# ---------------------------------------------------------------------------
+
+
+def _workspace(tmp_path, monkeypatch, root_toml=None):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        root_toml
+        or '[tool.uv.workspace]\nmembers = ["packages/*"]\n'
+        '[dependency-groups]\ndev = ["moto", "pytest"]\n'
+    )
+    member = tmp_path / "packages" / "cli"
+    member.mkdir(parents=True)
+    (member / "pyproject.toml").write_text(
+        '[project]\nname = "cli"\ndependencies = ["requests"]\n'
+    )
+
+
+def _new_file(path, content):
+    return _hunk_file(path, content, added=list(range(len(content))), start_line=1)
+
+
+def _imports(gaps):
+    return [g["import_name"] for g in gaps]
+
+
+def test_test_file_accepts_workspace_root_dev_group(tmp_path, monkeypatch):
+    _workspace(tmp_path, monkeypatch)
+    payload = _payload(
+        [_new_file("packages/cli/tests/test_new.py", ["import moto", "import pytest"])]
+    )
+    assert check_python_dependencies(payload) == []
+
+
+def test_non_test_file_still_reports_workspace_dev_package(tmp_path, monkeypatch):
+    _workspace(tmp_path, monkeypatch)
+    payload = _payload([_new_file("packages/cli/src/mod.py", ["import moto"])])
+    assert _imports(check_python_dependencies(payload)) == ["moto"]
+
+
+def test_test_file_importing_undeclared_package_still_reports(tmp_path, monkeypatch):
+    _workspace(tmp_path, monkeypatch)
+    payload = _payload([_new_file("packages/cli/tests/test_new.py", ["import duckdb"])])
+    assert _imports(check_python_dependencies(payload)) == ["duckdb"]
+
+
+def test_root_without_uv_workspace_is_ignored(tmp_path, monkeypatch):
+    _workspace(tmp_path, monkeypatch, root_toml='[dependency-groups]\ndev = ["moto"]\n')
+    payload = _payload([_new_file("packages/cli/tests/test_new.py", ["import moto"])])
+    assert _imports(check_python_dependencies(payload)) == ["moto"]
+
+
+def test_malformed_root_pyproject_does_not_raise(tmp_path, monkeypatch):
+    _workspace(tmp_path, monkeypatch, root_toml="[tool.uv.workspace\n")
+    payload = _payload([_new_file("packages/cli/tests/test_new.py", ["import moto"])])
+    assert _imports(check_python_dependencies(payload)) == ["moto"]
+
+
+def test_workspace_manifest_above_git_root_is_not_used(tmp_path, monkeypatch):
+    outer = tmp_path / "outer"
+    repo = outer / "repo"
+    member = repo / "pkg"
+    member.mkdir(parents=True)
+    (repo / ".git").mkdir()
+    (outer / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers = ["repo/pkg"]\n'
+        '[dependency-groups]\ndev = ["moto"]\n'
+    )
+    (member / "pyproject.toml").write_text(
+        '[project]\nname = "pkg"\ndependencies = []\n'
+    )
+    monkeypatch.chdir(repo)
+    payload = _payload([_new_file("pkg/tests/test_x.py", ["import moto"])])
+    assert _imports(check_python_dependencies(payload)) == ["moto"]
+
+
+def test_find_workspace_group_names_without_git_ends_at_filesystem_root(tmp_path):
+    member = tmp_path / "a" / "b"
+    member.mkdir(parents=True)
+    (member / "pyproject.toml").write_text('[project]\nname = "b"\n')
+    assert find_workspace_group_names(str(member / "pyproject.toml")) == frozenset()
+
+
+def test_find_workspace_group_names_skips_when_member_is_git_root(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "b"\n')
+    assert find_workspace_group_names(str(tmp_path / "pyproject.toml")) == frozenset()

@@ -675,3 +675,23 @@ def test_parse_diff_newline_terminated_diff_has_no_phantom_line() -> None:
     payload = parse_diff(_one_file_diff("a/x", "b/x", " keep\n+add\n"), "base", 1)
     assert payload["files"][0]["hunks"][0]["content"] == ["keep", "add"]
     assert payload["files"][0]["hunks"][0]["end_line"] == 2
+
+
+def test_parse_records_added_offsets_in_new_side_hunk():
+    result = parse_diff(SIMPLE_DIFF, base_ref="origin/main", round=1)
+    hunk = result["files"][0]["hunks"][0]
+    assert hunk["content"] == ["def bar():", "    x = 1", "    y = 2", "    return x"]
+    assert hunk["added"] == [2]
+
+
+def test_parse_added_is_empty_for_deletion_only_hunk():
+    diff = """\
+diff --git a/a.py b/a.py
+--- a/a.py
++++ b/a.py
+@@ -1,2 +1,1 @@
+ keep
+-gone
+"""
+    hunk = parse_diff(diff, base_ref="origin/main", round=1)["files"][0]["hunks"][0]
+    assert hunk["added"] == []

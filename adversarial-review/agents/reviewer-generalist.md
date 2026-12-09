@@ -427,7 +427,7 @@ If `dependency_gaps` is present in the input, include each gap as a separate iss
 - `location.side`: set to `"new"`
 - `location.start_line` and `location.end_line`: set to `importer_line` from the gap dict
 
-**When to exercise judgment:** The checker already walks up to the nearest `pyproject.toml`, so workspace parent manifests above the package directory are not in scope. You MAY withdraw a gap only when a `pyproject.toml` file is visible **in `diff.files`** and that file's diff content explicitly adds the missing package to a dependency section. Do not dismiss gaps based on assumptions about the repo's package manager, install mode, or files outside the diff.
+**When to exercise judgment:** The checker reports only imports on added lines and walks up to the nearest `pyproject.toml`; for files under a `tests/` or `test/` directory it also accepts the `[dependency-groups]` of the uv workspace root. Other workspace parent manifests are not in scope. You MAY withdraw a gap only when a `pyproject.toml` file is visible **in `diff.files`** and that file's diff content explicitly adds the missing package to a dependency section. Do not dismiss gaps based on assumptions about the repo's package manager, install mode, or files outside the diff.
 
 ## Ruff Format Failure Reporting (when present) {#ruff-format-failure}
 

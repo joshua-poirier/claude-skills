@@ -7,6 +7,7 @@ class HunkEntry(TypedDict):
     start_line: int
     end_line: int
     content: list[str]
+    added: NotRequired[list[int]]
 
 
 class FileEntry(TypedDict):
@@ -186,6 +187,7 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
                     "start_line": start,
                     "end_line": start - 1,
                     "content": [],
+                    "added": [],
                 }
 
         elif current_hunk is not None:
@@ -196,6 +198,8 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
                     current_hunk["end_line"] += 1
             else:
                 if line.startswith("+") or line.startswith(" "):
+                    if line.startswith("+"):
+                        current_hunk["added"].append(len(current_hunk["content"]))
                     current_hunk["content"].append(line[1:])
                     current_hunk["end_line"] += 1
 
