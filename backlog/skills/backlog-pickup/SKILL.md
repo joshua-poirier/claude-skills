@@ -125,6 +125,25 @@ gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
   --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .url'
 ```
 
+**Wait for the runner.** `/ticket-pickup` may return while its `pickup_runner.py`
+is still working in the workspace. Resolve the runner the way `/epic-pickup`
+does, and find the newest run for `<N>`:
+
+```bash
+RUNNER=$(ls -d <base_dir>/../../../../ticket-pickup/*/scripts/pickup_runner.py | sort -V | tail -1)
+RUN=$(ls -d "<path>"/.context/runs/*-ticket-<N>-* | sort | tail -1)
+python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+```
+
+No `RUNNER` prints `pickup_runner.py not found; skipping the runner check`. No
+`RUN` means no runner. Either way, go on to the classification. The runner is
+live only when `state` is `running` and `alive` is `true`. While it is live,
+put `<N>` back in `running`, wait with `python3 -c "import time; time.sleep(60)"`
+(Bash `timeout` 120000), and run the status command again. A null `state`
+(a run with no `runner` key), `done`, `halted`, or `alive: false` is not live.
+If `status` fails or prints non-JSON for an existing `RUN`, classify as usual
+but keep the workspace (`kept: runner status unknown`).
+
 Classify it with the first matching row, and archive only where the row says so:
 
 | Session | Outcome | Workspace |
@@ -148,7 +167,8 @@ git -C "<path>" rev-list --count "@{upstream}..HEAD"
 
 Archive (`ArchiveWorkspaces`) only when the first prints nothing and the second
 prints `0`. Any other output, or either command failing, keeps the workspace
-(`kept: unpushed work`). Never push from here; the work belongs to that chat.
+(`kept: unpushed work`). Archive only once the runner is not live. Never push
+from here; the work belongs to that chat.
 
 The slot is free whatever the outcome; return to Step 3.
 
