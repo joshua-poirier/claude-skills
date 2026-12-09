@@ -453,6 +453,7 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
   "plan": {
     "path": "<plan_path>"
   },
+  "vocabulary_path": "<skill_base_dir>/../../references/reviewer-domains.md",
   "triage_findings": "<triage_findings [{section, note}] from Phase 1>",
   "reviewer_outputs": [
     {
@@ -464,7 +465,7 @@ Pass to the agent exactly this input shape (per `meta-critic.md`):
 }
 ```
 
-`reviewer_outputs` is an **array** (one entry per reviewer that succeeded), not a map. Do NOT pass `ticket_context` — meta-critic's input contract does not include it.
+Substitute `<skill_base_dir>` as elsewhere so `vocabulary_path` is absolute; the agent runs in the reviewed repository, where a relative path does not exist. `reviewer_outputs` is an **array** (one entry per reviewer that succeeded), not a map. Do NOT pass `ticket_context` — meta-critic's input contract does not include it.
 
 Wait for the agent to return before proceeding.
 
@@ -476,11 +477,11 @@ Apply the Working-tree integrity guard (see "## Working-tree integrity guard") i
 2. Run, substituting `<skill_base_dir>` as elsewhere:
 
    ```bash
-   python3 "<skill_base_dir>/../../scripts/build_ledger.py" --meta-critic .adversarial-plan-review/meta-critic-output.json --run-json .adversarial-plan-review/run.json --out-dir .adversarial-plan-review [--ticket <N>] --raised triage=<n> --raised <reviewer>=<n> ...
+   python3 "<skill_base_dir>/../../scripts/build_ledger.py" --meta-critic .adversarial-plan-review/meta-critic-output.json --run-json .adversarial-plan-review/run.json --out-dir .adversarial-plan-review --vocabulary "<skill_base_dir>/../../references/reviewer-domains.md" [--ticket <N>] --raised triage=<n> --raised <reviewer>=<n> ...
    ```
 
    `--raised` values are the issue counts of the triage output and of each configured specialist's output (`0` for a skipped reviewer, and `triage=0` when `triage_output` is null), as bare integers. Pass `--ticket` only when the run had one.
-3. Parse stdout as one JSON line. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop. Otherwise hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`).
+3. If the exit is non-zero with `--vocabulary`, print `Warning: slug check skipped: <stderr>` and rerun once without `--vocabulary` (the slug check is advisory and must not block the ledger). Parse stdout as one JSON line. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop. Otherwise hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`). For each `unknown_slugs` entry (`{id, slug}`; absent after the rerun), print `Warning: <id> has root_cause_category "<slug>", which is not in reviewer-domains.md (issue kept).` and continue; the issue stays in the ledger and the warning is the only signal.
 
 ### Empty findings guard
 
