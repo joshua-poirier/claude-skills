@@ -753,7 +753,6 @@ def _acceptance_valid(path: Path) -> dict[str, Any] | None:
     ok = (
         isinstance(rows, list)
         and isinstance(out.get("overall"), str)
-        and isinstance(out.get("probes"), list)
         and all(
             isinstance(r, dict)
             and isinstance(r.get("criterion"), str)
@@ -852,12 +851,15 @@ def _acceptance(ctx: Ctx) -> str:
     res = cast("dict[str, Any]", _acceptance_valid(out))
     rows: list[dict[str, Any]] = res["rows"]
     met = [r for r in rows if r["status"] == "Met"]
+    probes = res.get("probes")
+    if not isinstance(probes, list):
+        probes = []
     verified = 0
     if met:
         try:
             agg = verify_probes.aggregate(
                 [r["criterion"] for r in met],
-                verify_probes.verify(res["probes"], repo_root=str(ctx.cwd)),
+                verify_probes.verify(probes, repo_root=str(ctx.cwd)),
             )
             for row, status in zip(met, agg["statuses"], strict=True):
                 row["status"] = status
@@ -1255,6 +1257,19 @@ def _summary(ctx: Ctx) -> Path:
             "Ticket pickup complete. Summary unavailable — see"
             f" .context/runs/{d.name}/run.json.\n"
         )
+    parts: list[str] = []
+    report = d / "acceptance-report.md"
+    if report.exists():
+        parts.append(report.read_text())
+    urls = [
+        u
+        for name in ("sibling_2a", "sibling_2b")
+        for u in _issues(d / "runner" / f"{name}.json") or []
+        if u.isprintable()
+    ]
+    if urls:
+        parts.append("Issues filed:\n" + "".join(f"- {u}\n" for u in urls))
+    text = "\n".join([*parts, text])
     path = d / "summary.txt"
     path.write_text(text)
     print(text, end="", file=sys.stderr)

@@ -1518,8 +1518,10 @@ def test_phase6_without_improve_review_never_launches_siblings(
     assert notes["variant"] == "complete"
     assert r["acceptance"] == {"met": 0, "verified_met": 0}
     assert r["phase_state"]["phase6"] == "success"
-    assert (run_dir / "summary.txt").read_text() == "SUMMARY-627\n"
-    assert Path(result["summary"]).read_text() == "SUMMARY-627\n"
+    summary = (run_dir / "summary.txt").read_text()
+    assert summary.startswith("## Acceptance Criteria Check\n")
+    assert summary.endswith("\nSUMMARY-627\n")
+    assert Path(result["summary"]).read_text() == summary
     assert r["runner"]["state"] == "done"
     assert result["next"] == "summary"
 
@@ -1564,6 +1566,8 @@ def test_phase6_improve_review_runs_siblings_sequentially(tmp_path: Path) -> Non
     assert "ticket-pickup:plan-review-improvement" in prompts["sibling_2b"]
     r = rec(run_dir)
     assert r["notes"]["sibling_2a"] == "2 issue(s) filed"
+    summary = (run_dir / "summary.txt").read_text()
+    assert "Issues filed:\n" + "".join(f"- {u}\n" for u in urls) in summary
     assert r["notes"]["sibling_2b"] == "wait failed"
     assert "self-improvement.md" in r["artifact_hashes"]
     assert r["phase_state"]["phase6"] == "success"
@@ -1586,7 +1590,7 @@ def test_skip_web_check_launches_no_web_check_child(tmp_path: Path) -> None:
     [
         {**ACCEPT, "rows": "x"},
         {**ACCEPT, "rows": [{"criterion": "c", "status": "Done", "notes": ""}]},
-        {"rows": ACCEPT["rows"], "overall": "x"},
+        {"rows": ACCEPT["rows"]},
     ],
 )
 def test_invalid_acceptance_json_sets_phase6_failure(
@@ -1603,6 +1607,24 @@ def test_invalid_acceptance_json_sets_phase6_failure(
     assert (code, launch.steps) == (0, [])
     assert (run_dir / "summary.txt").exists()
     assert rec(run_dir)["runner"]["state"] == "done"
+
+
+@pytest.mark.parametrize("probes", [None, "x"])
+def test_missing_probes_downgrades_met_rows(tmp_path: Path, probes: Any) -> None:
+    run_dir = make_run(tmp_path, P5)
+    out: dict[str, Any] = {
+        "rows": [{"criterion": "c", "status": "Met", "notes": ""}],
+        "overall": "Ready to merge",
+    }
+    if probes is not None:
+        out["probes"] = probes
+    _, code, _, _ = go6(tmp_path, acceptance={"output": out})
+    assert code == 0
+    r = rec(run_dir)
+    assert r["phase_state"]["phase6"] == "success"
+    assert r["acceptance"] == {"met": 1, "verified_met": 0}
+    report = (run_dir / "acceptance-report.md").read_text()
+    assert "Partial (unverified: no probe)" in report
 
 
 def test_web_check_fail_leaves_phase6_unchanged(tmp_path: Path) -> None:
