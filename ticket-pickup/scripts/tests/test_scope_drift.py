@@ -90,3 +90,18 @@ def test_main_prints_one_json_line_and_exits_zero_on_error(
     assert code == 0
     assert len(out) == 1
     assert "error" in json.loads(out[0])
+
+
+def test_parse_declared_accepts_parenthesised_annotation() -> None:
+    plan = "**Files:**\n- Modify (rewrite): `a.py`\n- Test: `tests/test_a.py`\n"
+    assert scope_drift.parse_declared(plan) == {"a.py", "tests/test_a.py"}
+
+
+def test_parse_declared_skips_unreadable_list_item_and_keeps_block_open() -> None:
+    plan = "**Files:**\n- Create: a.py\n- See also: notes\n- Test: b.py\n"
+    assert scope_drift.parse_declared(plan) == {"a.py", "b.py"}
+
+
+def test_parse_declared_prose_line_still_ends_block() -> None:
+    plan = "**Files:**\n- Create: a.py\nSome prose.\n- Test: b.py\n"
+    assert scope_drift.parse_declared(plan) == {"a.py"}

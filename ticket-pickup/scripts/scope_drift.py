@@ -11,7 +11,10 @@ import sys
 from collections.abc import Callable
 
 _FILES_HEADER = re.compile(r"^\s*\*\*Files:\*\*\s*$")
-_FILE_ITEM = re.compile(r"^\s*[-*]\s*(?:Create|Modify|Test|Delete):\s*`?([^`\s,]+)`?")
+_FILE_ITEM = re.compile(
+    r"^\s*[-*]\s*(?:Create|Modify|Test|Delete)(?:\s*\([^)]*\))?:\s*`?([^`\s,]+)`?"
+)
+_LIST_ITEM = re.compile(r"^\s*[-*]\s")
 _LINE_RANGE = re.compile(r":\d+(?:-\d+)?$")
 _GIT_TIMEOUT_SECONDS = 60
 
@@ -28,7 +31,7 @@ def parse_declared(plan_text: str) -> set[str]:
         item = _FILE_ITEM.match(line)
         if item:
             declared.add(os.path.normpath(_LINE_RANGE.sub("", item.group(1))))
-        elif line.strip():
+        elif line.strip() and not _LIST_ITEM.match(line):
             in_block = False
     return declared
 
