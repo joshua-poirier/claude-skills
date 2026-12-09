@@ -1,0 +1,83 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T065237",
+  "ts": "2026-12-09T06:58:28Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/roseau/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 6,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 8,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 3,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 3,
+      "modified": 2,
+      "rejected": 3,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261209T065237-002",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The ticket's design is a per-step cap passed to run_shell. Switching the shared default_run_shell to Popen with process-group kill changes how every gh/git call is run and breaks the existing test that patches subprocess.run. It is separate hardening for a pre-existing behaviour (the 600 s timeout a",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T065237-003",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The runner already clears head_sha when the loop advances (loop.update(round=n + 1, step=\"review\", head_sha=None)) and _new_loop always writes the key, so a round-1 value cannot reach round 2, and state from #692/#693 always has the key (the commit branch already indexes it directly). Nothing in the",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T065237-006",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-acceptance-criteria",
+        "justification": "The plan already names ticket #728 as the spec of record on that line, is titled with #728, and restates the binding requirements in Global Constraints and Review Focus. Copying the ticket's acceptance criteria in would only duplicate text.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 122,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
