@@ -240,3 +240,5 @@ On `failed`, a timeout, missing script, or unparsable output, skip the hash and
 run `rm -f .context/self-improvement.md` so no stale artifact remains.
 
 Last, `record-note --key variant --value=complete` (Phase 2 step 4's rule).
+
+Then Read `${CLAUDE_SKILL_DIR}/phases/summary.md` and follow it.

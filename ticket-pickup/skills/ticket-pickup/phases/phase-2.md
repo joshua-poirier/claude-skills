@@ -171,9 +171,9 @@ This phase runs in the current session.
       node inside an `/epic-pickup` stack, which a handoff would halt: on
       `created`, report the created sub-issues, `record-note --key variant
       --value=decomposed-no-handoff` and `record-note --key sub_issue_count --value="<N>"` (digits only)
-      (`<N>` = sub-issues created), run the Terminal summary, and stop without a handoff.
+      (`<N>` = sub-issues created), run the Terminal summary (`summary.md`), and stop without a handoff.
       Without `--epic`, on `created`, `record-note --key variant --value=handed-off`
-      and `record-note --key sub_issue_count --value="<N>"` (digits only), run the Terminal summary now (this run's `RUN_ID`), then print each
+      and `record-note --key sub_issue_count --value="<N>"` (digits only), run the Terminal summary (`summary.md`) now (this run's `RUN_ID`), then print each
       created sub-issue's URL and:
       ```
       Ticket #<ticket> auto-decomposed into <N> sub-issue(s): <issue URLs, comma-separated>.
