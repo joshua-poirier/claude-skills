@@ -17,6 +17,7 @@ from pickup_runner import (
     LONGEST_PATH,
     MAX_RUN_MINUTES,
     STEP_CAPS,
+    TIMEOUT_RC,
     Halt,
     default_run_shell,
     max_run_minutes,
@@ -94,6 +95,7 @@ class FakeShell:
         self.head = 0
         self.head_rc = 0
         self.commits: list[Any] = []
+        self.timeouts: list[tuple[str, float | None]] = []
         self.comments: list[tuple[str, str]] = []
         self.comment_rc = 0
         self.answers: dict[tuple[str, ...], Any] = {
@@ -140,7 +142,9 @@ class FakeShell:
     def sub(self, name: str) -> list[list[str]]:
         return [a for a in self.calls if a[2:3] == [name]]
 
-    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    def __call__(
+        self, argv: list[str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
         norm = (
             [argv[0], Path(argv[1]).name, *argv[2:]] if argv[0] == "python3" else argv
@@ -150,7 +154,12 @@ class FakeShell:
                 argv, self.head_rc, f"{self.head:040x}\n", ""
             )
         if norm[:2] == ["python3", "auto_commit.py"]:
+            self.timeouts.append((norm[1], timeout))
             out = self.commits.pop(0) if self.commits else {"status": "committed"}
+            if out == "timeout":
+                return subprocess.CompletedProcess(
+                    argv, 124, "", "timed out after 1200s"
+                )
             if isinstance(out, dict) and out.get("status") == "committed":
                 self.head += 1
             text = out if isinstance(out, str) else json.dumps(out, indent=2)
@@ -329,7 +338,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 430 + 180 * ROUND_CAP
+        == 450 + 220 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -1145,6 +1154,18 @@ def test_default_run_shell_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     assert timed.returncode != 0
     assert timed.stderr
 
+    seen: dict[str, Any] = {}
+
+    def expire(*_: Any, **kw: Any) -> None:
+        seen.update(kw)
+        raise subprocess.TimeoutExpired("x", 5)
+
+    monkeypatch.setattr(pickup_runner.subprocess, "run", expire)
+    capped = default_run_shell(["sleep", "1"], timeout=5)
+    assert capped.returncode == TIMEOUT_RC == 124
+    assert "timed out after 5s" in capped.stderr
+    assert seen["timeout"] == 5
+
 
 def test_launch_raises_halts(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P2)
@@ -1429,11 +1450,13 @@ def test_invalid_inputs_halt_without_launch(
 
 
 class WrongHeadShell(FakeShell):
-    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    def __call__(
+        self, argv: list[str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
         if argv[:3] == ["gh", "pr", "view"] and self.pr_exists:
             out = json.dumps({**PR, "headRefName": "other"})
             return subprocess.CompletedProcess(argv, 0, out, "")
-        return super().__call__(argv)
+        return super().__call__(argv, timeout)
 
 
 @pytest.mark.parametrize(
@@ -1623,6 +1646,19 @@ def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> No
     text = out if isinstance(out, str) else json.dumps(out, indent=2)
     assert failure.startswith("Loop review round 1: auto_commit.py did not commit.")
     assert f"```json\n{text}\n```" in failure
+
+
+def test_phase5_auto_commit_timeout_reports_timeout(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    shell = FakeShell()
+    shell.commits = ["timeout"]
+    result, code, _, _ = go5(tmp_path, [[MED]], shell)
+    assert (code, result["next"]) == (0, "summary")
+    assert rec(run_dir)["loop_review"]["outcome"] == "aborted"
+    [failure] = [body for k, body in shell.comments if k == "failure"]
+    assert "auto_commit.py timed out after 20 min" in failure
+    assert "Check for a stale .git/index.lock or a partial commit" in failure
+    assert "```" not in failure
 
 
 def test_phase5_fixer_that_commits_halts(tmp_path: Path) -> None:
@@ -2316,3 +2352,52 @@ def test_finalize_failed_unstages_new_test_files(
     assert notes["acceptance_test"] == "warning: failed"
     assert any("acceptance test persistence failed" in w for w in notes["warning"])
     assert rec(run_dir)["phase_state"]["phase6"] == "success"
+
+
+@pytest.mark.parametrize(("caps", "seconds"), [({}, 1200), ({"auto_commit": 5}, 300)])
+def test_auto_commit_timeout_reaches_both_call_sites(
+    tmp_path: Path, caps: dict[str, int], seconds: int
+) -> None:
+    path = "tests/test_issue_625_acceptance.py"
+    make5(tmp_path)
+    shell = FakeShell()
+    shell.answer(
+        (*GUARD, "finalize"),
+        {"status": "staged", "path": path, "reason": None, "changed_hash": None},
+    )
+    launch = FakeLaunch(
+        shell,
+        {
+            "phase5_reviewer": {"reviews": [[MED], []]},
+            "acceptance": {"output": met(tmp_path, "crit A")},
+            "acceptance_persistence": {
+                "output": {"path": path, "report": "passed", "encoded": ["crit A"]}
+            },
+        },
+    )
+    go(tmp_path, shell, launch, caps=caps)
+    assert shell.timeouts == [("auto_commit.py", seconds)] * 2
+
+
+def test_commit_test_timeout_skips_cleanup(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    path = "tests/test_issue_625_acceptance.py"
+    shell = FakeShell()
+    shell.commits = ["timeout"]
+    shell.answer(
+        (*GUARD, "finalize"),
+        {"status": "staged", "path": path, "reason": None, "changed_hash": None},
+    )
+    _, code, _, _ = go6(
+        tmp_path,
+        shell,
+        acceptance={"output": met(tmp_path, "crit A")},
+        acceptance_persistence={
+            "output": {"path": path, "report": "passed", "encoded": ["crit A"]}
+        },
+    )
+    assert code == 0
+    notes = rec(run_dir)["notes"]
+    assert notes["acceptance_test"] == "warning: failed"
+    assert any("acceptance test persistence failed" in w for w in notes["warning"])
+    assert rm_calls(shell) == []

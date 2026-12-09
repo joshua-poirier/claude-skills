@@ -49,6 +49,7 @@ STEP_CAPS: dict[str, int] = {
     "phase5_fixer": 45,
     "other": 30,
     "acceptance_persistence": 10,
+    "auto_commit": 20,
 }
 LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("plan", 1),
@@ -61,6 +62,7 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("other", 1),
+    ("auto_commit", 2 * ROUND_CAP + 1),
 )
 
 
@@ -103,17 +105,22 @@ class Halt(Exception):
         self.hint = hint
 
 
-RunShell = Callable[[list[str]], subprocess.CompletedProcess[str]]
+TIMEOUT_RC = 124
+RunShell = Callable[..., subprocess.CompletedProcess[str]]
 
 
 def default_run_shell(
-    argv: list[str], cwd: str | None = None
+    argv: list[str], cwd: str | None = None, timeout: float = 600
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(  # nosec B603
-            argv, cwd=cwd, capture_output=True, text=True, timeout=600
+            argv, cwd=cwd, capture_output=True, text=True, timeout=timeout
         )
-    except (subprocess.TimeoutExpired, OSError) as exc:
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            argv, TIMEOUT_RC, "", f"timed out after {timeout:g}s"
+        )
+    except OSError as exc:
         return subprocess.CompletedProcess(argv, 1, "", str(exc))
 
 
@@ -873,16 +880,20 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
             msg = _commit_file(ctx, fix)
             if msg is None:
                 raise Halt("invalid-output:phase5_fixer")
-            script = str(SCRIPTS / "auto_commit.py")
-            proc = ctx.run_shell(["python3", script, "-F", str(msg)])
+            proc = _auto_commit(ctx, msg)
             if _json(proc.stdout).get("status") != "committed":
-                _comment(
-                    ctx,
-                    n,
-                    "failure",
-                    f"Loop review round {n}: auto_commit.py did not commit.\n\n"
-                    f"```json\n{proc.stdout.strip()}\n```\n",
-                )
+                if proc.returncode == TIMEOUT_RC:
+                    body = (
+                        f"Loop review round {n}: auto_commit.py timed out after"
+                        f" {ctx.caps['auto_commit']} min. Check for a stale"
+                        " .git/index.lock or a partial commit before resuming.\n"
+                    )
+                else:
+                    body = (
+                        f"Loop review round {n}: auto_commit.py did not commit.\n\n"
+                        f"```json\n{proc.stdout.strip()}\n```\n"
+                    )
+                _comment(ctx, n, "failure", body)
                 outcome = "aborted"
         if outcome is None:
             blocking = [i for i in issues or [] if i["severity"] in BLOCKING]
@@ -1114,6 +1125,23 @@ def _persisted(path: Path) -> dict[str, Any] | None:
     return out if ok else None
 
 
+def _auto_commit(ctx: Ctx, msg: Path) -> subprocess.CompletedProcess[str]:
+    return ctx.run_shell(
+        ["python3", str(SCRIPTS / "auto_commit.py"), "-F", str(msg)],
+        timeout=ctx.caps["auto_commit"] * 60,
+    )
+
+
+def _persistence_failed(ctx: Ctx) -> str:
+    _note(
+        ctx,
+        "warning",
+        "acceptance test persistence failed; review and delete any"
+        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file",
+    )
+    return "warning: failed"
+
+
 def _commit_test(ctx: Ctx, path: Any, encoded: list[str], reported: Path) -> str:
     n = ctx.inputs["ticket"]
     log = ctx.run_shell(["git", "log", "-20", "--format=%s"]).stdout.splitlines()
@@ -1124,8 +1152,10 @@ def _commit_test(ctx: Ctx, path: Any, encoded: list[str], reported: Path) -> str
     msg.write_text(
         f"{subject}add acceptance test for #{n}\n\nEncoded criteria:\n{body}"
     )
-    script = str(SCRIPTS / "auto_commit.py")
-    out = _json(ctx.run_shell(["python3", script, "-F", str(msg)]).stdout)
+    proc = _auto_commit(ctx, msg)
+    if proc.returncode == TIMEOUT_RC:
+        return _persistence_failed(ctx)
+    out = _json(proc.stdout)
     if out.get("status") == "committed":
         return f"committed: {path}"
     if out.get("status") == "failed" and out.get("stage") == "push":
@@ -1243,12 +1273,7 @@ def _persistence(ctx: Ctx) -> str:
                 "--pathspec-file-nul",
             ]
         )
-        _note(
-            ctx,
-            "warning",
-            "acceptance test persistence failed; review and delete any"
-            f" test_issue_{n}_acceptance.* file",
-        )
+        return _persistence_failed(ctx)
     return "warning: failed"
 
 
