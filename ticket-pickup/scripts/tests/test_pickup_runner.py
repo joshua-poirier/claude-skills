@@ -1318,6 +1318,31 @@ def test_start_returns_fast_and_child_outlives_parent(tmp_path: Path) -> None:
     assert marker.exists()
 
 
+def test_start_result_carries_binary_and_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Child:
+        pid = 4242
+
+    def popen(*_: Any, **__: Any) -> Child:
+        return Child()
+
+    def resolve_binary(_: str | None = None) -> dict[str, str]:
+        return {"path": "/fake/claude", "version": "1.2.3"}
+
+    monkeypatch.setattr(pickup_runner.subprocess, "Popen", popen)
+    monkeypatch.setattr(pickup_runner.headless, "resolve_binary", resolve_binary)
+    monkeypatch.setattr(pickup_runner, "_run_branch", lambda: "x")
+    run_dir = make_run(tmp_path, {})
+    out = pickup_runner.start(
+        "r1", context_dir=str(tmp_path / ".context"), extra_args=[]
+    )
+    runner = rec(run_dir)["runner"]
+    assert out["status"] == "started"
+    assert out["binary"] == runner["binary"] == "/fake/claude"
+    assert out["version"] == runner["binary_version"] == "1.2.3"
+
+
 def test_start_without_binary_spawns_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

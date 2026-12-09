@@ -1,0 +1,87 @@
+import re
+from pathlib import Path
+
+SKILL_DIR = (
+    Path(__file__).resolve().parent.parent
+    / "ticket-pickup"
+    / "skills"
+    / "ticket-pickup"
+)
+SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+NO_CLI = (
+    "Error: /ticket-pickup needs the Claude Code CLI to run Phases 3-6; none was"
+    " found on PATH or in $CLAUDE_CODE_EXECPATH."
+)
+STARTED = (
+    "Runner started for run <RUN_ID> (pid <pid>, claude <path> <version>). Log:"
+    ' <log>. Progress: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py"'
+    " status --run-id <RUN_ID>"
+)
+QUOTED_SECTIONS = {
+    "phase-3.md": ["Implementation"],
+    "phase-6.md": ["Acceptance criteria check"],
+    "phase-6b.md": [
+        "Acceptance test persistence",
+        "Sibling 2a",
+        "Sibling 2b",
+    ],
+}
+
+
+def _launch_section() -> str:
+    return SKILL.split("## Launch the runner (Phases 3-6)")[1].split("\n## ")[0]
+
+
+def _normalised(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_skill_launches_the_runner_after_phase_2() -> None:
+    assert "## Launch the runner (Phases 3-6)" in SKILL
+    assert 'pickup_runner.py" preflight' in SKILL
+    assert 'pickup_runner.py" start --run-id' in SKILL
+    assert 'pickup_runner.py" status --run-id' in SKILL
+    assert "--base <ref>" in SKILL
+
+
+def test_phase_2_success_goes_straight_to_the_launch() -> None:
+    loop = _normalised(SKILL.split("## Phase-file loop")[1].split("\n## ")[0])
+    assert "never this session" in loop
+    assert "go straight to **Launch the runner**" in loop
+
+
+def test_launch_section_is_gated_on_current_phase() -> None:
+    section = _normalised(_launch_section())
+    assert 'run_state.py" current-phase' in section
+    assert "`phase3`, `phase4`, `phase5` or `phase6`" in section
+    assert "`summary`" in section
+
+
+def test_launch_section_prints_the_specified_lines() -> None:
+    section = _normalised(_launch_section())
+    assert NO_CLI in section
+    assert STARTED in section
+
+
+def test_launch_section_names_the_failure_paths() -> None:
+    section = _normalised(_launch_section())
+    assert "330000" in section
+    assert "`ok`" in section
+    assert "`halt_reason`" in section
+    assert "no runner was started" in section
+    assert "phase2: success" in section
+
+
+def test_skill_drops_the_in_session_phase_handling() -> None:
+    assert "resume directly at **Phase 5**" not in SKILL
+    assert "Telemetry pattern" not in SKILL
+    headings = [ln for ln in SKILL.splitlines() if ln.startswith("## ")]
+    assert not [h for h in headings if h.startswith(("## Phase ", "## Terminal"))]
+
+
+def test_runner_quoted_sections_are_phase_file_headings() -> None:
+    for name, sections in QUOTED_SECTIONS.items():
+        text = (SKILL_DIR / "phases" / name).read_text(encoding="utf-8")
+        headings = re.findall(r"^#+ (.*)$", text, flags=re.MULTILINE)
+        for section in sections:
+            assert any(h.startswith(section) for h in headings), (name, section)

@@ -28,11 +28,11 @@ def test_no_phase_or_terminal_summary_headings():
 
 def test_skill_md_keeps_arguments_steps_telemetry_and_phase_loop():
     """SKILL.md still contains the argument table with the literal `--base <ref>`,
-    Steps 1-3, the telemetry convention, and the Phase loop."""
+    Steps 1-3, the runner launch, and the Phase loop."""
     text = SKILL.read_text(encoding="utf-8")
     assert "--base <ref>" in text
     joined = "\n".join(_headings())
     for step in ("Step 1", "Step 2", "Step 3"):
         assert step in joined
-    assert "Telemetry" in joined
+    assert "Launch the runner" in joined
     assert "Phase-file loop" in joined

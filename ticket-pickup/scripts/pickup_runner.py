@@ -1673,7 +1673,13 @@ def start(
             binary_version=found["version"],
         )
         _write_run(str(run_dir), record)
-    return {"status": "started", "pid": child.pid, "log": str(log)}
+    return {
+        "status": "started",
+        "pid": child.pid,
+        "log": str(log),
+        "binary": found["path"],
+        "version": found["version"],
+    }
 
 
 def _run_branch() -> str:
