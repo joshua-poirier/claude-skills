@@ -49,15 +49,23 @@ def _validation(state_dir: Path) -> tuple[list[Any], Any]:
         return [], None
 
 
+def _repo_relative(plan_path: str, root: Path) -> str:
+    plan = (root / plan_path).resolve()
+    try:
+        return plan.relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return plan.name
+
+
 def build_detail(
-    session: dict[str, Any], state_dir: Path
+    session: dict[str, Any], state_dir: Path, root: Path
 ) -> tuple[str, str, dict[str, Any]]:
     run = _load(state_dir / "run.json")
     outcome = session["outcome"]
     revised = outcome == "revised"
     verdict_detail, unsupported = _validation(state_dir) if revised else ([], 0)
     detail: dict[str, Any] = {
-        "plan_path": run["plan_path"],
+        "plan_path": _repo_relative(run["plan_path"], root),
         "reviewers_configured": run["reviewers"],
         "skipped_reviewers": session["skipped_reviewers"],
         "triage_findings": session["triage_findings"],
@@ -84,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         session = json.load(sys.stdin)
-        run_id, mode, detail = build_detail(session, Path(args.root) / args.state_dir)
+        root = Path(args.root)
+        run_id, mode, detail = build_detail(session, root / args.state_dir, root)
         rec = build_record(
             run_id=run_id,
             plugin="adversarial-plan-review",
