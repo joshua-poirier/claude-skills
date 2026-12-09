@@ -257,7 +257,7 @@ plugin.
       "skipped": false,
       "estimator_failed": false
     },
-    "plan_path": "/abs/plan.md",
+    "plan_path": ".context/implementation-plan.md",
     "reviewers_configured": ["completeness", "feasibility", "alternatives", "scope", "risk"],
     "skipped_reviewers": [],
     "triage_findings": 3,
@@ -297,6 +297,8 @@ plugin.
 **Field notes:**
 
 - `tokens` is reserved (always `null` in schema_version 1).
+- `detail.plan_path` is relative to the repo root; a plan outside the repo
+  records only its file name. `run.json` keeps the absolute path.
 - `verdict_detail` has one entry per `rejected`/`deferred` verdict; it is `[]`
   (and `unsupported_rejections` is `0`) when Phase 4 did not run.
   `unsupported_rejections` counts `rejected` verdicts whose `evidence` failed

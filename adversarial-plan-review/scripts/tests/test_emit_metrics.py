@@ -192,3 +192,23 @@ def test_missing_inputs_fail(
     assert "already exists" in capsys.readouterr().err
     bad: dict[str, Any] = {"ledger.json": [{"severity": "urgent"}]}
     assert _emit(tmp_path, monkeypatch, _session("dry-run"), bad) != 0
+
+
+def test_plan_path_repo_relative(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    plan = tmp_path / ".context" / "implementation-plan.md"
+    run = {**RUN, "plan_path": str(plan)}
+    assert _emit(tmp_path, monkeypatch, _session("no-findings"), run=run) == 0
+    assert _detail(tmp_path)["plan_path"] == ".context/implementation-plan.md"
+    on_disk = json.loads((tmp_path / "state" / "run.json").read_text("utf-8"))
+    assert on_disk["plan_path"] == str(plan)
+
+
+def test_plan_path_outside_repo_is_basename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "elsewhere" / "plan.md"
+    run = {**RUN, "plan_path": str(outside)}
+    assert _emit(root, monkeypatch, _session("no-findings"), run=run) == 0
+    assert _detail(root)["plan_path"] == "plan.md"
