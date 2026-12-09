@@ -18,6 +18,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
+import breakdown
 import headless
 import loop_tier
 import redact_secrets
@@ -514,10 +515,53 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
     return True
 
 
+def _resume_guard(ctx: Ctx) -> bool:
+    """True when an interrupted Phase 2 already created its full sub-issue set,
+    so no second plan child may run; halts when the set cannot be trusted."""
+    n, repo = ctx.inputs["ticket"], ctx.inputs["github_repo"]
+    argv = ["gh", "api", f"repos/{repo}/issues/{n}/sub_issues?per_page=100"]
+    proc = ctx.run_shell([*argv, "--jq", "length"])
+    try:
+        found = int(proc.stdout) if proc.returncode == 0 else None
+    except ValueError:
+        found = None
+    if found is None:
+        raise Halt(
+            "phase2-reconcile",
+            hint=f"could not count sub-issues of #{n}: exit {proc.returncode}",
+        )
+    if found == 0:
+        return False
+    try:
+        # ponytail: matches the count only, not titles; every sub-issue a
+        # Phase 2 child makes comes from this plan, so a title check is the
+        # upgrade if hand-made sub-issues on a started ticket become real.
+        tasks = len(breakdown._task_heading_positions((ctx.cwd / PLAN).read_text()))  # pyright: ignore[reportPrivateUsage]
+    except OSError:
+        tasks = 0
+    if found != tasks:
+        want = f"plan has {tasks} tasks" if tasks else "plan has no readable tasks"
+        raise Halt(
+            "phase2-reconcile",
+            hint=(
+                f"found {found} sub-issues, {want}; close or complete them, then re-run"
+            ),
+        )
+    _note(ctx, "sub_issue_count", str(found))
+    _note(
+        ctx, "variant", "decomposed-no-handoff" if ctx.inputs["epic"] else "handed-off"
+    )
+    _locked(ctx.run_dir, run_state.update_phase, "phase2", "success")
+    return True
+
+
 def _phase2(ctx: Ctx) -> None:
-    notes = _read(ctx.run_dir).get("notes", {})
+    record = _read(ctx.run_dir)
+    notes = record.get("notes", {})
     if "variant" in notes or "sub_issue_count" in notes:
         raise Halt("phase2-reconcile")
+    if "phase2" in record["phase_state"] and _resume_guard(ctx):
+        return
     (ctx.cwd / PLAN).unlink(missing_ok=True)
     (ctx.cwd / ".adversarial-plan-review" / "run.json").unlink(missing_ok=True)
     out = ctx.run_dir / "runner" / "plan.json"

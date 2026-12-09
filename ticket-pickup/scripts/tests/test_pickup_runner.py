@@ -126,6 +126,7 @@ class FakeShell:
             ("git", "diff", "--cached"): (0, ""),
             ("git", "--literal-pathspecs", "rm"): (0, ""),
             ("gh", "repo", "view"): (0, "o/r\n"),
+            ("gh", "api"): (0, "0\n"),
             ("python3", "ticket_read.py"): (
                 0,
                 '{"status":"success","path":".context/ticket.md"}',
@@ -503,6 +504,99 @@ def test_resume_after_partial_decompose_halts_reconcile(tmp_path: Path) -> None:
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "phase2-reconcile")
     assert launch.steps == []
+
+
+SUB_ISSUES = ("gh", "api")
+TASKS_3 = "".join(f"### Task {i}: t\n\nbody\n\n" for i in (1, 2, 3))
+
+
+def _resume_phase2(
+    tmp_path: Path,
+    status: str,
+    *,
+    plan: str | None,
+    api: Any,
+    epic: int | None = None,
+) -> tuple[dict[str, Any], int, FakeShell, FakeLaunch, Path]:
+    run_dir = make_run(tmp_path, {"phase1": "success", "phase2": status}, epic=epic)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    if plan is not None:
+        (tmp_path / ".context" / "implementation-plan.md").write_text(plan)
+    shell = FakeShell()
+    shell.answers[SUB_ISSUES] = api
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    return result, code, shell, launch, run_dir
+
+
+@pytest.mark.parametrize("status", ["started", "failure"])
+@pytest.mark.parametrize(
+    ("epic", "variant", "code", "halt"),
+    [
+        (None, "handed-off", 1, "decomposed: run /epic-pickup --epic 625"),
+        (7, "decomposed-no-handoff", 0, None),
+    ],
+)
+def test_phase2_resume_with_complete_sub_issues_skips_child(
+    tmp_path: Path,
+    status: str,
+    epic: int | None,
+    variant: str,
+    code: int,
+    halt: str | None,
+) -> None:
+    result, got, shell, launch, run_dir = _resume_phase2(
+        tmp_path, status, plan=TASKS_3, api=(0, "3\n"), epic=epic
+    )
+    assert got == code
+    assert result.get("halt_reason") == halt
+    assert launch.steps == []
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "success"
+    assert (r["notes"]["variant"], r["notes"]["sub_issue_count"]) == (variant, "3")
+    assert shell.ran("summary.py") == 1
+    assert any(SUB_ISSUES == tuple(a[:2]) for a in shell.calls)
+
+
+@pytest.mark.parametrize(
+    ("plan", "api", "hint"),
+    [
+        (TASKS_3, (0, "2\n"), "found 2 sub-issues, plan has 3 tasks"),
+        (TASKS_3, (0, "4\n"), "found 4 sub-issues, plan has 3 tasks"),
+        (None, (0, "3\n"), "found 3 sub-issues, plan has no readable tasks"),
+        ("no headings\n", (0, "3\n"), "found 3 sub-issues, plan has no readable tasks"),
+        (TASKS_3, (1, "", "boom"), "could not count sub-issues"),
+        (TASKS_3, (0, ""), "could not count sub-issues"),
+        (TASKS_3, (0, "nope\n"), "could not count sub-issues"),
+    ],
+)
+def test_phase2_resume_sub_issue_guard_halts(
+    tmp_path: Path, plan: str | None, api: Any, hint: str
+) -> None:
+    result, code, _, launch, run_dir = _resume_phase2(
+        tmp_path, "started", plan=plan, api=api
+    )
+    assert (code, result["halt_reason"]) == (1, "phase2-reconcile")
+    assert hint in result["hint"]
+    assert launch.steps == []
+    assert "variant" not in rec(run_dir).get("notes", {})
+
+
+def test_phase2_resume_without_sub_issues_relaunches(tmp_path: Path) -> None:
+    _, code, shell, launch, _ = _resume_phase2(
+        tmp_path, "started", plan=TASKS_3, api=(0, "0\n")
+    )
+    assert code == 0
+    assert launch.steps[0] == "plan"
+    assert any(tuple(a[:2]) == SUB_ISSUES for a in shell.calls)
+
+
+def test_phase2_fresh_run_makes_no_sub_issue_call(tmp_path: Path) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    go_new(tmp_path, shell, launch)
+    assert launch.steps[0] == "plan"
+    assert not any(tuple(a[:2]) == SUB_ISSUES for a in shell.calls)
 
 
 @pytest.mark.parametrize("base", ["-x", "$(whoami)", ".hidden", "a b"])
