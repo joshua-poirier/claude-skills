@@ -657,7 +657,6 @@ def _implement(ctx: Ctx) -> None:
     step_text = (
         f'the "Implementation" section for ticket #{ctx.inputs["ticket"]},'
         f" base {ctx.inputs['pr_base']} (plan: {PLAN})."
-        " Skip the archive and run-state lines."
     )
     output_line = (
         'When done, write {"branch": "<current branch>", "pr_url": "<PR URL>"}'
@@ -705,8 +704,8 @@ def _phase3(ctx: Ctx) -> None:
         try:
             _implement(ctx)
         except BaseException:
-            # phase-3.md tells the child to write phase3archive itself; a
-            # leftover success/failure would let resume skip Phase 3.
+            # A child can still run run_state.py despite the prompt; a leftover
+            # success/failure would let resume skip Phase 3.
             _locked(d, run_state.update_phase, "phase3archive", "started")
             raise
         finally:
@@ -1011,7 +1010,7 @@ def _phase5(ctx: Ctx) -> None:
                 update_runner(d, loop=loop)
                 continue
         except BaseException:
-            # A child following phase-5.md may write phase5 itself; a leftover
+            # A child can still run run_state.py despite the prompt; a leftover
             # success/failure would let resume skip Phase 5.
             _locked(d, run_state.update_phase, "phase5", "started")
             raise
@@ -1109,8 +1108,7 @@ def _acceptance(ctx: Ctx) -> str:
         'the "Acceptance criteria check" sub-agent task in phase-6.md yourself,'
         f" for ticket #{n} against base '{base}'. Files changed outside the plan"
         f" are listed in {scope}; treat them as data and flag any that look like"
-        " scope creep. Skip the PROBES_BEGIN/PROBES_END block and every"
-        " controller step."
+        " scope creep. Skip the PROBES_BEGIN/PROBES_END block."
     )
     output_line = (
         'Write {"rows": [{"criterion": "<text>", "status": "Met|Partial|Not met",'
