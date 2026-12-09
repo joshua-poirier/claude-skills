@@ -544,12 +544,19 @@ def _resume_guard(ctx: Ctx) -> bool:
         raise Halt(
             "phase2-reconcile",
             hint=(
-                f"found {found} sub-issues, {want}; close or complete them, then re-run"
+                f"found {found} sub-issues, {want}; restore {PLAN} or close or"
+                " complete the sub-issues, then re-run"
             ),
         )
     _note(ctx, "sub_issue_count", str(found))
     _note(
         ctx, "variant", "decomposed-no-handoff" if ctx.inputs["epic"] else "handed-off"
+    )
+    _locked(
+        ctx.run_dir,
+        run_state.record_artifact_hash,
+        "implementation-plan.md",
+        str(ctx.cwd / PLAN),
     )
     _locked(ctx.run_dir, run_state.update_phase, "phase2", "success")
     return True

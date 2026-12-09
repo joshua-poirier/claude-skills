@@ -554,6 +554,7 @@ def test_phase2_resume_with_complete_sub_issues_skips_child(
     r = rec(run_dir)
     assert r["phase_state"]["phase2"] == "success"
     assert (r["notes"]["variant"], r["notes"]["sub_issue_count"]) == (variant, "3")
+    assert "implementation-plan.md" in r["artifact_hashes"]
     assert shell.ran("summary.py") == 1
     assert any(SUB_ISSUES == tuple(a[:2]) for a in shell.calls)
 
