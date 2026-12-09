@@ -324,6 +324,18 @@ def _dangling_replacement(payload: dict[str, Any]) -> bool:
     )
 
 
+def strip_code_fence(raw: str) -> str:
+    """Drop one surrounding Markdown code fence; anything else is returned as-is."""
+    head, nl, body = raw.strip().partition("\n")
+    if not (nl and head.startswith("```") and "`" not in head[3:]):
+        return raw
+    if not body.endswith("```"):
+        return raw
+    inner = body[:-3]
+    stripped = inner.rstrip()
+    return stripped if "\n" in inner[len(stripped) :] else raw
+
+
 def classify_output(
     input_obj: dict[str, Any], raw: str | None
 ) -> tuple[str, str | None, dict[str, Any] | None]:
@@ -331,7 +343,7 @@ def classify_output(
     if raw is None or not raw.strip():
         return "missing-output", "output file missing or empty", None
     try:
-        payload: Any = json.loads(raw)
+        payload: Any = json.loads(strip_code_fence(raw))
     except ValueError as exc:
         return "malformed-json", str(exc), None
     if not isinstance(payload, dict):

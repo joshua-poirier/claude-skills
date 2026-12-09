@@ -274,6 +274,36 @@ def test_meta_non_object_outputs(tmp_path: Path) -> None:
     assert res["d"]["status"] == "ok"
 
 
+@pytest.mark.parametrize("opener", ["```json", "```", "  ```JSON  "])
+def test_meta_fenced_output_matches_unfenced(tmp_path: Path, opener: str) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": f"{opener}\n{_ok()}\n```\n"})
+    fenced = _meta(tmp_path)[1]["reviewers"]["generalist"]
+    (tmp_path / "outputs" / "round-1" / "generalist.json").write_text(_ok())
+    plain = _meta(tmp_path)[1]["reviewers"]["generalist"]
+    assert fenced == plain == {"status": "ok"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"Here you go:\n```json\n{_ok()}\n```",
+        f"```json\n{_ok()}\n```\nHope that helps",
+        f"```json\n{_ok()}",
+        f"{_ok()}\n```",
+    ],
+)
+def test_meta_fence_with_surrounding_text_is_malformed(
+    tmp_path: Path, raw: str
+) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": raw})
+    assert _status(tmp_path)["status"] == "malformed-json"
+
+
+def test_strip_code_fence_is_linear() -> None:
+    for raw in ("```\n" + "\n" * 200_000, "```\n{}\n" + " \n" * 200_000 + "x```"):
+        assert bri.strip_code_fence(raw) == raw
+
+
 def test_meta_invalid_utf8_output(tmp_path: Path) -> None:
     _setup(tmp_path, {"generalist": {}}, {})
     (tmp_path / "outputs" / "round-1" / "generalist.json").write_bytes(b"\xff\xfe")
