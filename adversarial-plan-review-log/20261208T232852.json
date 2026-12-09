@@ -1,0 +1,97 @@
+{
+  "schema_version": "1",
+  "run_id": "20261208T232852",
+  "ts": "2026-12-08T23:38:35Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/roseau/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 17,
+      "by_severity": {
+        "critical": 0,
+        "high": 3,
+        "medium": 10,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 4,
+      "modified": 8,
+      "rejected": 5,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261208T232852-005",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-rollback",
+        "justification": "The ticket mandates this behavior; operator recovery via the hint added for 006.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261208T232852-009",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "headless.launch already kills the child's process group on any BaseException; status reports state and alive.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261208T232852-010",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The ticket specifies the check against pr_base; the runner never fetches.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261208T232852-011",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "bug_loop.py already runs claude -p /ticket-pickup headlessly; the ticket specifies a headless /adversarial-review.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261208T232852-014",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "archive_plan.py only shells out to gh; re-posting on re-run matches today's behavior.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 940,
+      "threshold": 300,
+      "allow_large": true,
+      "skip_below": null,
+      "gated": false,
+      "overridden": true,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
