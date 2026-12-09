@@ -34,7 +34,8 @@
                 Emit: "Warning: a verification command has blocked convergence 2
                        consecutive times. Stopping early as cap-hit rather than
                        burning the remaining rounds."
-                → STOP (cap-hit; outcome reflects the unresolved verification failure)
+                → STOP (cap-hit; `controller-terminal.md` classifies this from verification_runs even when no
+                         open ledger issue exists)
 
             # Resolve the anchor the Phase D generalist will attach the finding to.
             # Priority order:
