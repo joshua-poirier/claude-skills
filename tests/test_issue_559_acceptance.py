@@ -20,7 +20,6 @@ def test_references_build_script():
 
 
 def test_context_builder_section_at_most_25_lines():
-    # "The `### Context builder` section is at most 25 lines"
     assert len(runner_def("_context_builder").rstrip().splitlines()) <= 25
 
 
