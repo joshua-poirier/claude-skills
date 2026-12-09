@@ -5,7 +5,7 @@
         Resolve repo_root = `git rev-parse --show-toplevel` (absolute path).
         Emit: "Verification gate: running suite/linter before declaring convergence…"
         Invoke run_verification.verify(repo_root, timeout=600) via the subprocess
-        one-liner below (Step 2; path anchored to repo_root). Parse its stdout as
+        one-liner below (Step 2; imported from the installed plugin). Parse its stdout as
         a JSON list of result dicts. Treat ALL of the following as a non-blocking
         inconclusive no-op (emit a warning, set results = [], do NOT block):
           - non-zero exit of the one-liner
@@ -95,18 +95,21 @@
 
 **Step 2-bash: Verification gate subprocess one-liner.**
 
-Invoke `verify()` with the script path anchored to `repo_root` (absolute), NOT a
-relative `skill_base_dir/../../scripts` traversal — the latter resolves to the
-wrong worktree's copy and would silently import a stale/absent module, bypassing
-the gate. Substitute `<repo_root>` with the absolute path from
+Import `run_verification` from the installed plugin
+(`<skill_base_dir>/../../scripts`), as every other script call in this skill does.
+`repo_root` is only the directory `verify()` inspects, never an import source:
+anchoring the import to `repo_root` fails with `ModuleNotFoundError` in every
+repository other than claude-skills (the gate then reports inconclusive and never
+runs), and would execute whatever file the reviewed repository keeps at that path.
+Substitute `<skill_base_dir>` with the "Base directory for this skill" path from
+your runtime context header and `REPO_ROOT` with the output of
 `git rev-parse --show-toplevel`:
 
 ```bash
 REPO_ROOT="$(git rev-parse --show-toplevel)" python3 -c "
 import json, os, sys
-from pathlib import Path
 repo_root = os.environ['REPO_ROOT']
-sys.path.insert(0, str(Path(repo_root) / 'adversarial-review' / 'scripts'))
+sys.path.insert(0, '<skill_base_dir>/../../scripts')
 from run_verification import verify
 commands, results = verify(repo_root, timeout=600)
 for r, c in zip(results, commands):
