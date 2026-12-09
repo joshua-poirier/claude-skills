@@ -350,12 +350,13 @@ def test_fenced_meta_critic_is_stripped(tmp_path: Path) -> None:
     assert len(load(tmp_path, "ledger.json")) == 1
 
 
-def test_fenced_null_section_string_reviewers_repro(tmp_path: Path) -> None:
-    item = issue("A", "low", reviewer="scope", section="")
+def test_fenced_payload_null_section_and_string_reviewers(tmp_path: Path) -> None:
+    item = issue("A", "low", reviewer="scope")
     item["location"]["section"] = None
     meta = _meta(tmp_path, [item], fence=True)
     assert _main(meta, _run_json(tmp_path, "scope"), tmp_path) == 0
-    assert "None" not in (tmp_path / "out" / "findings-report.md").read_text()
+    text = (tmp_path / "out" / "findings-report.md").read_text()
+    assert "None" not in text and "| cat | (none)\n" in text
 
 
 def test_plan_reviser_reads_findings_path() -> None:
