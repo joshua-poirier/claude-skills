@@ -154,14 +154,14 @@ def web_check_child(check_task: int, table_file: Path, tp_scripts_dir: Path) -> 
     res = headless.launch(prompt, Path.cwd(), log, 30 * 60)
     if res["timed_out"]:
         raise RuntimeError("web check timed out after 30m")
-    if res["exit_code"] != 0:
-        raise RuntimeError(f"web check exited {res['exit_code']}")
     parsed = headless.parse_stream(log)
     if parsed["usage_exhausted"]:
         raise RuntimeError("web check stopped: usage allowance exhausted")
     if parsed["permission_denials"]:
         denied = ", ".join(map(headless.rule_for, parsed["permission_denials"]))
         raise RuntimeError(f"web check permission denied: {denied}")
+    if res["exit_code"] != 0:
+        raise RuntimeError(f"web check exited {res['exit_code']}")
     try:
         if table_file.read_text().strip():
             return web_check.token(str(table_file))["token"]

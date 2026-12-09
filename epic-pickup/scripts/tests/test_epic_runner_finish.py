@@ -415,6 +415,7 @@ def _headless():
         "exit",
         "usage",
         "denial",
+        "exit-denial",
         "no-binary",
         "missing-table",
         "empty-table",
@@ -438,10 +439,14 @@ def test_web_check_child_outcomes(case, monkeypatch, capsys):
             table.write_text(TABLE.format("PASS"))
         if case == "empty-table":
             table.write_text("")
-        return {"exit_code": 1 if case == "exit" else 0, "timed_out": case == "timeout"}
+        return {
+            "exit_code": 1 if case in ("exit", "exit-denial") else 0,
+            "timed_out": case == "timeout",
+        }
 
     def parse_stream(log):
-        denials = [{"tool_name": "WebFetch"}] if case == "denial" else []
+        denied = case in ("denial", "exit-denial")
+        denials = [{"tool_name": "WebFetch"}] if denied else []
         return {"permission_denials": denials, "usage_exhausted": case == "usage"}
 
     monkeypatch.setattr(headless, "launch", launch)
@@ -453,11 +458,13 @@ def test_web_check_child_outcomes(case, monkeypatch, capsys):
 
     monkeypatch.setattr(web_check, "record", no_record)
     before = list(sys.path)
-    if case in ("timeout", "exit", "usage", "denial", "no-binary"):
+    if case in ("timeout", "exit", "usage", "denial", "exit-denial", "no-binary"):
         with pytest.raises((RuntimeError, FileNotFoundError)) as info:
             epic_runner.web_check_child(700, table, TP)
-        if case == "denial":
-            assert "WebFetch" in str(info.value)
+        if case in ("denial", "exit-denial"):
+            assert "web check permission denied: WebFetch" == str(info.value)
+        if case == "exit":
+            assert "web check exited 1" == str(info.value)
     else:
         token = epic_runner.web_check_child(700, table, TP)
         assert token == ("PASS" if case == "pass" else "UNSURE")
