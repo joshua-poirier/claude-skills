@@ -39,6 +39,7 @@ _DIFF_FLAGS = [
 _CONFIG_HINT = "`.adversarial-review.yaml`"
 _REVIEWER_NAMES = {"generalist", "security", "architecture", "iac", "iac_ci"}
 _BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
+_MD_LINK = re.compile(r"\[([^\]\n]*)\]\([^)\n]*\)")
 _CODE_EXTENSIONS = (
     ".py .ts .tsx .js .jsx .go .rs .java .rb .kt .swift .cpp .c .h .hpp .scala "
     ".sql .yml .yaml .toml .json"
@@ -143,7 +144,14 @@ def _strip_token(token: str) -> str:
     prev = None
     while token != prev:
         prev = token
-        token = token.strip("(),;:\"'`").rstrip(".")
+        token = token.strip("(),;:\"'`<>\u201c\u201d\u2018\u2019")
+        body = token.rstrip(".?!")
+        token = token.rstrip(".") if _GLOB_CHARS & set(body) else body
+        for mark in ("**", "__"):
+            inner = token[2:-2]
+            wrapped = token.startswith(mark) and token.endswith(mark)
+            if wrapped and "/" in inner and inner[0] not in "/*":
+                token = inner
     return token
 
 
@@ -164,7 +172,7 @@ def derive_scope_map(
     seen: set[str] = set()
     for doc in docs:
         content = doc["content"]
-        bare = _BACKTICK_SPAN.sub(" ", content).split()
+        bare = _MD_LINK.sub(r"\1", _BACKTICK_SPAN.sub(" ", content)).split()
         spans = [t for span in _BACKTICK_SPAN.findall(content) for t in span.split()]
         candidates = spans + [_strip_token(t) for t in bare]
         for token in candidates:
