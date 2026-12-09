@@ -1543,7 +1543,7 @@ def test_phase6_builder_skipped_skips_siblings_and_records_note(
         notes["sibling_2a"] == notes["sibling_2b"] == "skipped: builder failed/skipped"
     )
     assert any(
-        "improve-review skipped — context build failed" in w for w in notes["warning"]
+        "improve-review skipped — context build skipped" in w for w in notes["warning"]
     )
     assert r["phase_state"]["phase6"] == "success"
 
@@ -1635,6 +1635,30 @@ def test_web_check_fail_leaves_phase6_unchanged(tmp_path: Path) -> None:
         "notes": "web check FAIL",
     }
     assert r["acceptance"] == {"met": 0, "verified_met": 0}
+
+
+@pytest.mark.parametrize(
+    ("criterion", "failed_row", "downgraded"),
+    [
+        ("Tests pass", "| Tests pass on Windows | FAIL |", False),
+        ("Tests  pass", "| Tests pass | FAIL |", True),
+        ("Handles a | b input", r"| Handles a \| b input | FAIL |", True),
+    ],
+)
+def test_web_check_fail_matches_criterion_exactly(
+    tmp_path: Path, criterion: str, failed_row: str, downgraded: bool
+) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    shell.answer(
+        RECORD,
+        {"token": "FAIL", "pr_body_updated": True, "failed_rows": [failed_row]},
+    )
+    go6(tmp_path, shell, acceptance={"output": met(tmp_path, criterion)})
+    final = json.loads((run_dir / "runner" / "acceptance-final.json").read_text())
+    [row] = final["rows"]
+    assert (row["status"] == "Partial") is downgraded
 
 
 def test_acceptance_persistence_timeout_leaves_phase6_unchanged(
@@ -1775,9 +1799,18 @@ def rm_calls(shell: FakeShell) -> list[list[str]]:
     return [a for a in shell.calls if a[:3] == ["git", "--literal-pathspecs", "rm"]]
 
 
-def test_reported_path_with_newline_is_not_reported(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "README.md\ntests/test_issue_625_acceptance.py",
+        "/etc/test_issue_625_acceptance.py",
+        "../x/test_issue_625_acceptance.py",
+        "tests/test_issue_999_acceptance.py",
+        "README.md",
+    ],
+)
+def test_invalid_reported_path_is_not_reported(tmp_path: Path, path: str) -> None:
     run_dir = make_run(tmp_path, P5)
-    path = "README.md\ntests/test_issue_625_acceptance.py"
     (run_dir / "acceptance-reported-path.txt").write_text("stale.py")
     _, code, shell, _ = go6(
         tmp_path,

@@ -24,6 +24,7 @@ import redact_secrets
 import run_state
 import telemetry
 import verify_probes
+import web_check
 from headless import _private_log  # pyright: ignore[reportPrivateUsage]
 from loop_tier import ROUND_CAP
 from run_state import _read_run, _write_run  # pyright: ignore[reportPrivateUsage]
@@ -1025,6 +1026,10 @@ def _persistence(ctx: Ctx) -> str:
     return "warning: failed"
 
 
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _web_check(ctx: Ctx) -> str:
     d, n, base = ctx.run_dir, ctx.inputs["ticket"], ctx.inputs["pr_base"]
     table = ctx.cwd / ".context" / "web-check-table.md"
@@ -1072,24 +1077,29 @@ def _web_check(ctx: Ctx) -> str:
     final = _final(ctx)
     if token == "FAIL" and final is not None:
         failed: list[Any] = rec.get("failed_rows") or []
+        failed_cells = {
+            _norm(re.split(r"(?<!\\)\|", f.strip().lstrip("|"))[0].replace("\\|", "|"))
+            for f in failed
+            if isinstance(f, str)
+        }
         hit = [
             r
             for r in final["rows"]
             if r.get("status") == "Met"
             and isinstance(c := r.get("criterion"), str)
             and c
-            and any(isinstance(f, str) and c in f for f in failed)
+            and _norm(web_check._sanitise(c)) in failed_cells  # pyright: ignore[reportPrivateUsage]
         ]
         for r in hit:
             r.update(status="Partial", notes="web check FAIL")
         if hit:
-            # Rewrite the file first: a kill before record_acceptance leaves the
-            # counts too high on resume, never subtracted twice.
-            acc: dict[str, Any] = _read(d).get("acceptance") or {}
-            met = max(acc.get("met", 0) - len(hit), 0)
-            verified = min(max(acc.get("verified_met", 0) - len(hit), 0), met)
-            _render_report(ctx, final, met, verified)
-            _locked(d, run_state.record_acceptance, met, verified)
+            rows = final["rows"]
+            met = sum(r.get("status") == "Met" for r in rows)
+            unverified = sum(
+                str(r.get("status", "")).startswith("Partial (unverified") for r in rows
+            )
+            _render_report(ctx, final, met + unverified, met)
+            _locked(d, run_state.record_acceptance, met + unverified, met)
     return token
 
 
@@ -1106,7 +1116,7 @@ def _context_builder(ctx: Ctx) -> str:
     if status not in ("written", "skipped", "failed"):
         status = "failed"
     if status != "written":
-        _note(ctx, "warning", "improve-review skipped — context build failed")
+        _note(ctx, "warning", f"improve-review skipped — context build {status}")
     if res.get("redaction_failed") is True:
         why = res.get("reason") or "PR Record and Copilot Record omitted."
         print(f"Redaction failed: {why}", file=sys.stderr)
