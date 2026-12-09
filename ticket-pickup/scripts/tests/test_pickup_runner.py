@@ -246,12 +246,16 @@ class FakeLaunch:
                 Path(m[1]).write_text(json.dumps(b.get("output", PLAN_OUT)))
                 outcome = b.get("review", "revised")
                 if outcome is not None:
+                    rid = b.get("plan_run_id", "pr1")
                     apr = Path(cwd) / ".adversarial-plan-review"
                     apr.mkdir(exist_ok=True)
-                    (apr / "run.json").write_text('{"run_id": "pr1"}')
+                    (apr / "run.json").write_text(json.dumps({"run_id": rid}))
                     logs = Path(cwd) / "adversarial-plan-review-log"
                     logs.mkdir(exist_ok=True)
-                    (logs / "pr1.json").write_text(json.dumps({"outcome": outcome}))
+                    if isinstance(rid, str):
+                        target = logs / f"{rid}.json"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(json.dumps({"outcome": outcome}))
             elif step == "implement":
                 out = b.get("output", IMPLEMENT_OUT)
                 (log.parent / "implement.json").write_text(json.dumps(out))
@@ -658,8 +662,14 @@ def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> No
     assert ("plan_review_skipped" in r["notes"]) is skipped
 
 
-@pytest.mark.parametrize("ans", [(1, '{"status":"failed","error":"x"}'), (0, "nope")])
-def test_phase1_failure_halts(tmp_path: Path, ans: tuple[int, str]) -> None:
+@pytest.mark.parametrize(
+    ("ans", "text"),
+    [
+        ((1, '{"status":"failed","errors":["boom","bang"]}'), "boom; bang"),
+        ((0, "nope"), "exit 0"),
+    ],
+)
+def test_phase1_failure_halts(tmp_path: Path, ans: tuple[int, str], text: str) -> None:
     shell = FakeShell()
     shell.answers[("python3", "ticket_read.py")] = ans
     launch = FakeLaunch(shell)
@@ -673,6 +683,7 @@ def test_phase1_failure_halts(tmp_path: Path, ans: tuple[int, str]) -> None:
     assert rec(run_dir)["phase_state"]["phase1"] == "failure"
     assert launch.steps == []
     assert shell.ran("ticket_claim.py") == 0
+    assert rec(run_dir)["notes"]["warning"][0] == f"could not read #625: {text}"
 
 
 def test_phase1_claim_failure_is_warning(tmp_path: Path) -> None:
@@ -692,6 +703,7 @@ def test_phase1_claim_failure_is_warning(tmp_path: Path) -> None:
         {"output": {k: v for k, v in PLAN_OUT.items() if k != "rationale"}},
         {"output": {**PLAN_OUT, "variant": "handed-off", "sub_issue_count": 3}},
         {"output": {**PLAN_OUT, "variant": "decomposed"}},
+        {"output": {**PLAN_OUT, "variant": "decomposed", "sub_issue_count": 3}},
         {"write_output": False},
         {"review": "integrity-violation"},
         {"review": "decompose-required"},
@@ -707,6 +719,15 @@ def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) 
     assert r["phase_state"]["phase2"] == "failure"
     assert launch.steps == ["plan"]
     assert "variant" not in r.get("notes", {})
+
+
+@pytest.mark.parametrize("run_id", ["../x", "a/b", "a.b", "", 123])
+def test_phase2_rejects_bad_plan_review_run_id(tmp_path: Path, run_id: Any) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"plan_run_id": run_id}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert rec(run_dir)["phase_state"]["phase2"] == "failure"
 
 
 @pytest.mark.parametrize(

@@ -414,6 +414,12 @@ def _call(ctx: Ctx, argv: list[str]) -> tuple[int, dict[str, Any]]:
     return proc.returncode, _json(proc.stdout)
 
 
+def _error_text(rc: int, out: dict[str, Any]) -> str:
+    errors = out.get("errors")
+    text = "; ".join(map(str, errors)) if isinstance(errors, list) else ""
+    return text or f"exit {rc}"
+
+
 def _phase1(ctx: Ctx) -> None:
     d, n, repo = ctx.run_dir, str(ctx.inputs["ticket"]), ctx.inputs["github_repo"]
     _locked(d, run_state.update_phase, "phase1", "started")
@@ -424,15 +430,14 @@ def _phase1(ctx: Ctx) -> None:
     rc, out = _call(ctx, argv)
     if rc or out.get("status") != "success" or not (ctx.cwd / TICKET).is_file():
         _locked(d, run_state.update_phase, "phase1", "failure")
+        _note(ctx, "warning", f"could not read #{n}: {_error_text(rc, out)}")
         raise Halt("phase1-failed")
     _locked(d, run_state.update_phase, "phase1", "success")
     _locked(d, run_state.record_artifact_hash, "ticket.md", str(ctx.cwd / TICKET))
     claim = ["python3", str(SCRIPTS / "ticket_claim.py"), "--ticket", n, "--repo", repo]
     rc, out = _call(ctx, claim)
     if rc or out.get("status") != "success":
-        errors = out.get("errors")
-        text = "; ".join(map(str, errors)) if isinstance(errors, list) else ""
-        _note(ctx, "warning", f"could not fully claim #{n}: {text or f'exit {rc}'}")
+        _note(ctx, "warning", f"could not fully claim #{n}: {_error_text(rc, out)}")
 
 
 def _plan_valid(ctx: Ctx, out: Path) -> bool:
@@ -462,7 +467,7 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
         if (
             not isinstance(outcome, str)
             or outcome == "integrity-violation"
-            or (outcome == "decompose-required" and variant is None)
+            or (outcome == "decompose-required") != (variant == "decomposed")
         ):
             return False
     _note(ctx, "profile", str(profile))
