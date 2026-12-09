@@ -1,5 +1,6 @@
 """Run /ticket-pickup Phases 3-4 as headless child steps, resumable from run.json."""
 
+import argparse
 import contextlib
 import datetime
 import fcntl
@@ -506,3 +507,195 @@ def run(
         if halt.hint:
             result["hint"] = halt.hint
         return result, halt.code
+
+
+def parse_timeouts(values: list[str]) -> dict[str, int]:
+    caps: dict[str, int] = {}
+    for value in values:
+        step, _, minutes = value.partition("=")
+        if step not in STEP_CAPS or not minutes.isdecimal() or int(minutes) < 1:
+            raise ValueError(f"invalid --timeout {value!r}")
+        caps[step] = int(minutes)
+    return caps
+
+
+def start(
+    run_id: str,
+    *,
+    context_dir: str = ".context",
+    extra_args: list[str],
+    argv: list[str] | None = None,
+    binary: str | None = None,
+) -> dict[str, Any]:
+    run_dir = run_dir_for(run_id, context_dir)
+    pid = _read(run_dir).get("runner", {}).get("pid")
+    if isinstance(pid, int) and pid > 0 and _alive(pid):
+        return {"status": "failed", "error": "runner-active"}
+    found = headless.resolve_binary(binary)
+    if found is None:
+        return {
+            "status": "failed",
+            "error": "no claude binary found (checked --binary,"
+            " $CLAUDE_CODE_EXECPATH, PATH)",
+        }
+    argv = argv or [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "run",
+        f"--run-id={run_id}",
+        "--context-dir",
+        context_dir,
+        *extra_args,
+    ]
+    (run_dir / "runner").mkdir(exist_ok=True)
+    log = run_dir / "runner" / "runner.log"
+    with _private_log(log) as fh:
+        child = subprocess.Popen(  # nosec B603
+            argv,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+        )
+    update_runner(
+        run_dir,
+        pid=child.pid,
+        pgid=os.getpgid(child.pid),
+        log=str(log),
+        started_at=_now(),
+        branch=_run_branch(),
+        binary=found["path"],
+        binary_version=found["version"],
+    )
+    return {"status": "started", "pid": child.pid, "log": str(log)}
+
+
+def _run_branch() -> str:
+    return default_run_shell(["git", "branch", "--show-current"]).stdout.strip()
+
+
+def status(
+    run_id: str,
+    *,
+    context_dir: str = ".context",
+    session_limit: float | None = None,
+    weekly_limit: float | None = None,
+) -> dict[str, Any]:
+    record = _read(run_dir_for(run_id, context_dir))
+    runner = record.get("runner", {})
+    pid = runner.get("pid")
+    remaining = runner.get("remaining") or {}
+    return {
+        "phase_state": record.get("phase_state"),
+        "state": runner.get("state"),
+        "pid": pid,
+        "alive": isinstance(pid, int) and pid > 0 and _alive(pid),
+        "step": runner.get("step"),
+        "last_session_id": runner.get("last_session_id"),
+        "halt_reason": runner.get("halt_reason"),
+        "remaining": remaining,
+        "usage_verdict": headless.usage_verdict(
+            remaining,
+            headless.DEFAULT_SESSION_LIMIT if session_limit is None else session_limit,
+            headless.DEFAULT_WEEKLY_LIMIT if weekly_limit is None else weekly_limit,
+        ),
+    }
+
+
+def preflight_cmd(
+    run_dir: Path,
+    *,
+    session_limit: float | None = None,
+    weekly_limit: float | None = None,
+    binary: str | None = None,
+) -> dict[str, Any]:
+    result = headless.preflight(Path.cwd(), run_dir, binary=binary)
+    result["usage_verdict"] = headless.usage_verdict(
+        result.get("remaining") or {},
+        headless.DEFAULT_SESSION_LIMIT if session_limit is None else session_limit,
+        headless.DEFAULT_WEEKLY_LIMIT if weekly_limit is None else weekly_limit,
+    )
+    result["max_run_minutes"] = MAX_RUN_MINUTES
+    return result
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="pickup_runner", add_help=False)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("run", "start", "status"):
+        p = sub.add_parser(name, add_help=False)
+        p.add_argument("--run-id", required=True)
+        p.add_argument("--context-dir", default=".context")
+        p.add_argument("--session-limit", type=float)
+        p.add_argument("--weekly-limit", type=float)
+        if name != "status":
+            p.add_argument("--timeout", action="append", default=[])
+            p.add_argument("--binary")
+    p = sub.add_parser("preflight", add_help=False)
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--session-limit", type=float)
+    p.add_argument("--weekly-limit", type=float)
+    p.add_argument("--binary")
+    return parser
+
+
+def _forwarded(args: argparse.Namespace) -> list[str]:
+    extra = [f"--timeout={t}" for t in args.timeout]
+    for flag in ("session_limit", "weekly_limit", "binary"):
+        if getattr(args, flag) is not None:
+            extra.append(f"--{flag.replace('_', '-')}={getattr(args, flag)}")
+    return extra
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = _build_parser().parse_args(argv)
+        caps = parse_timeouts(getattr(args, "timeout", []))
+    except (SystemExit, ValueError):
+        print(json.dumps({"status": "failed", "error": "invalid arguments"}))
+        return 2
+    code = 0
+    try:
+        if args.command == "run":
+            result, code = run(
+                args.run_id,
+                context_dir=args.context_dir,
+                caps=caps,
+                session_limit=args.session_limit,
+                weekly_limit=args.weekly_limit,
+                binary=args.binary,
+            )
+        elif args.command == "start":
+            result = start(
+                args.run_id,
+                context_dir=args.context_dir,
+                extra_args=_forwarded(args),
+                binary=args.binary,
+            )
+            code = 0 if result["status"] == "started" else 1
+        elif args.command == "status":
+            result = status(
+                args.run_id,
+                context_dir=args.context_dir,
+                session_limit=args.session_limit,
+                weekly_limit=args.weekly_limit,
+            )
+        else:
+            result = preflight_cmd(
+                Path(args.run_dir),
+                session_limit=args.session_limit,
+                weekly_limit=args.weekly_limit,
+                binary=args.binary,
+            )
+            code = 0 if result["ok"] else 1
+    except Halt as halt:
+        result, code = {"status": "halted", "halt_reason": halt.reason}, halt.code
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop
+        print(json.dumps({"status": "failed", "error": f"{type(exc).__name__}: {exc}"}))
+        return 1
+    print(json.dumps(result))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

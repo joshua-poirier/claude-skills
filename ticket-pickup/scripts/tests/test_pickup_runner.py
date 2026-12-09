@@ -564,3 +564,134 @@ def test_invalid_run_id_halts(run_id: str) -> None:
     with pytest.raises(pickup_runner.Halt) as exc:
         pickup_runner.run_dir_for(run_id, ".context")
     assert exc.value.reason == "invalid-run-id"
+
+
+def _fake_claude(tmp_path: Path) -> Path:
+    fake = tmp_path / "fake-claude"
+    fake.write_text("#!/bin/sh\necho 1.2.3\n")
+    fake.chmod(0o755)
+    return fake
+
+
+def test_parse_timeouts() -> None:
+    assert pickup_runner.parse_timeouts(["implement=5"]) == {"implement": 5}
+    for bad in ("implement=abc", "bogus=5", "implement=0"):
+        with pytest.raises(ValueError):
+            pickup_runner.parse_timeouts([bad])
+
+
+def test_main_invalid_timeout_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    code = pickup_runner.main(["run", "--run-id", "r1", "--timeout", "x=1"])
+    assert code == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "failed"
+
+
+def test_main_invalid_run_id(capsys: pytest.CaptureFixture[str]) -> None:
+    assert pickup_runner.main(["status", "--run-id", "../x"]) == 1
+    assert json.loads(capsys.readouterr().out)["halt_reason"] == "invalid-run-id"
+
+
+def test_status_reports_from_disk(tmp_path: Path) -> None:
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    runner = {
+        "state": "halted",
+        "pid": dead.pid,
+        "step": "implement",
+        "last_session_id": "s1",
+        "halt_reason": "low-usage",
+        "remaining": {"five_hour": 10.0},
+    }
+    make_run(tmp_path, {"phase3": "started"}, runner)
+    out = pickup_runner.status(
+        "r1",
+        context_dir=str(tmp_path / ".context"),
+        session_limit=None,
+        weekly_limit=None,
+    )
+    assert out["alive"] is False
+    assert out["usage_verdict"] == "low"
+    assert out["phase_state"] == {"phase3": "started"}
+    assert out["halt_reason"] == "low-usage"
+
+
+def test_preflight_adds_verdict_and_max_minutes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        pickup_runner.headless,
+        "preflight",
+        lambda *a, **k: {
+            "ok": True,
+            "remaining": {"five_hour": 80.0, "seven_day": 80.0},
+        },
+    )
+    out = pickup_runner.preflight_cmd(
+        tmp_path, session_limit=None, weekly_limit=None, binary=None
+    )
+    assert out["usage_verdict"] == "ok"
+    assert out["max_run_minutes"] == MAX_RUN_MINUTES
+
+
+def test_start_returns_fast_and_child_outlives_parent(tmp_path: Path) -> None:
+    import sys
+    import time
+
+    run_dir = make_run(tmp_path, {})
+    marker = tmp_path / "marker"
+    child = (
+        "import time,pathlib,sys; time.sleep(2);"
+        " pathlib.Path(sys.argv[1]).write_text('x')"
+    )
+    parent = (
+        "import sys, pickup_runner;"
+        f" r = pickup_runner.start('r1', context_dir={str(tmp_path / '.context')!r},"
+        f" extra_args=[], argv=[sys.executable, '-c', {child!r}, {str(marker)!r}],"
+        f" binary={str(_fake_claude(tmp_path))!r});"
+        " assert r['status'] == 'started', r"
+    )
+    t0 = time.monotonic()
+    subprocess.run(
+        [sys.executable, "-c", parent],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(Path(pickup_runner.__file__).parent)},
+        check=True,
+        timeout=5,
+    )
+    assert time.monotonic() - t0 < 5
+    runner = json.loads((run_dir / "run.json").read_text())["runner"]
+    assert pickup_runner._alive(runner["pid"])  # pyright: ignore[reportPrivateUsage]
+    assert runner["binary_version"] == "1.2.3"
+    assert runner["pgid"] == runner["pid"]
+    for _ in range(100):
+        if marker.exists():
+            break
+        time.sleep(0.1)
+    assert marker.exists()
+
+
+def test_start_without_binary_spawns_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(pickup_runner.headless, "resolve_binary", lambda b=None: None)
+    run_dir = make_run(tmp_path, {})
+    out = pickup_runner.start(
+        "r1", context_dir=str(tmp_path / ".context"), extra_args=[]
+    )
+    assert out["status"] == "failed"
+    assert "runner" not in json.loads((run_dir / "run.json").read_text())
+
+
+def test_start_refuses_live_runner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawned: list[Any] = []
+    monkeypatch.setattr(
+        pickup_runner.subprocess, "Popen", lambda *a, **k: spawned.append(a)
+    )
+    make_run(tmp_path, {}, {"pid": os.getpid()})
+    out = pickup_runner.start(
+        "r1", context_dir=str(tmp_path / ".context"), extra_args=[]
+    )
+    assert out == {"status": "failed", "error": "runner-active"}
+    assert spawned == []
