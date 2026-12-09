@@ -665,6 +665,7 @@ def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> No
 @pytest.mark.parametrize(
     ("ans", "text"),
     [
+        ((1, '{"status":"failed","error":"gh: not found"}'), "gh: not found"),
         ((1, '{"status":"failed","errors":["boom","bang"]}'), "boom; bang"),
         ((0, "nope"), "exit 0"),
     ],
@@ -719,6 +720,17 @@ def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) 
     assert r["phase_state"]["phase2"] == "failure"
     assert launch.steps == ["plan"]
     assert "variant" not in r.get("notes", {})
+
+
+def test_phase2_stop_records_reason(tmp_path: Path) -> None:
+    shell = FakeShell()
+    stop = "step 7f breakdown.py partial-failure: created #901"
+    launch = FakeLaunch(shell, {"plan": {"output": {"stop": stop}}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "phase2-stopped")
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "failure"
+    assert r["notes"]["warning"][-1] == f"phase 2 stopped: {stop}"
 
 
 @pytest.mark.parametrize("run_id", ["../x", "a/b", "a.b", "", 123])

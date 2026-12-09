@@ -415,9 +415,9 @@ def _call(ctx: Ctx, argv: list[str]) -> tuple[int, dict[str, Any]]:
 
 
 def _error_text(rc: int, out: dict[str, Any]) -> str:
-    errors = out.get("errors")
+    errors, error = out.get("errors"), out.get("error")
     text = "; ".join(map(str, errors)) if isinstance(errors, list) else ""
-    return text or f"exit {rc}"
+    return text or (error if isinstance(error, str) else "") or f"exit {rc}"
 
 
 def _phase1(ctx: Ctx) -> None:
@@ -442,6 +442,10 @@ def _phase1(ctx: Ctx) -> None:
 
 def _plan_valid(ctx: Ctx, out: Path) -> bool:
     res = _load(out)
+    stop = res.get("stop")
+    if isinstance(stop, str) and stop.strip():
+        _note(ctx, "warning", f"phase 2 stopped: {stop}")
+        raise Halt("phase2-stopped", hint=stop)
     profile, reviewers, rationale = (
         res.get(k) for k in ("profile", "reviewers", "rationale")
     )
@@ -515,7 +519,8 @@ def _phase2(ctx: Ctx) -> None:
         ' ["<reviewer>", ...], "rationale": "<rationale>", "plan_review_skipped":'
         ' true|false, "variant": "decomposed", "sub_issue_count": <sub-issues'
         f" created>}} as JSON to {out}, with variant and sub_issue_count only after"
-        " created. On any other stop, write no file."
+        ' created. On any other stop, write {"stop": "<one-line reason>"} as JSON'
+        f" to {out} instead, naming the step and any sub-issues already created."
     )
     prompt = _prompt(ctx, "phase-2.md", step_text, output_line)
     run_child(ctx, "plan", "phase2", None, prompt, out, lambda: _plan_valid(ctx, out))
