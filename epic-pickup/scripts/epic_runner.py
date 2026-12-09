@@ -1,0 +1,457 @@
+"""Drive the /epic-pickup node loop: one `pickup_runner.py run` child per node,
+under a timeout and usage checks, resumable from the epic state on disk."""
+
+import argparse
+import contextlib
+import json
+import os
+import signal
+import subprocess  # nosec B404
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import drift_check
+import epic_node
+import epic_state
+
+_CONTEXT_DIR = ".context/epic-pickup"
+_SKILL_GLOB = str(
+    Path(__file__).resolve().parents[3]
+    / "ticket-pickup/*/skills/ticket-pickup/SKILL.md"
+)
+_GRACE_S = 10
+_USAGE = ("usage-exhausted", "low-usage")
+
+
+class PlanError(Exception):
+    pass
+
+
+def _killpg(pid: int, sig: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pid, sig)
+
+
+def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, Any]:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stdout = log_dir / "stdout"
+    timed_out = False
+    with open(log_dir / "node.log", "a") as log, open(stdout, "w") as out:
+        proc = subprocess.Popen(  # nosec B603
+            argv,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=log,
+        )
+        try:
+            try:
+                proc.wait(timeout_s)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    _killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+        except BaseException:
+            _killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
+    text = stdout.read_text(errors="replace")
+    return {"code": proc.returncode, "stdout": text, "timed_out": timed_out}
+
+
+@dataclass
+class Deps:
+    run_shell: Callable[[list[str]], str] = epic_node._default_run_shell
+    drift_run: Callable[[list[str]], tuple[int, str]] = drift_check._default_run
+    launch: Callable[[list[str], float, Path], dict[str, Any]] = launch_child
+    skill_glob: str = _SKILL_GLOB
+    context_dir: str = _CONTEXT_DIR
+    runs_dir: str = ".context/runs"
+
+
+def _positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def load_plan(path: str) -> dict[str, Any]:
+    try:
+        plan = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise PlanError(f"cannot read plan file {path}: {exc}") from exc
+    if not isinstance(plan, dict):
+        raise PlanError("plan must be a JSON object")
+    if not _positive_int(plan.get("epic")):
+        raise PlanError("epic must be a positive integer")
+    repo = plan.get("repo")
+    if not (isinstance(repo, str) and epic_node._REPO.fullmatch(repo)):
+        raise PlanError("repo must look like owner/name")
+    order = plan.get("order")
+    if not (isinstance(order, list) and order and all(map(_positive_int, order))):
+        raise PlanError("order must be a non-empty list of positive integers")
+    tickets = plan.get("tickets", [])
+    if not (isinstance(tickets, list) and all(map(_positive_int, tickets))):
+        raise PlanError("tickets must be a list of positive integers")
+    return plan
+
+
+def _last_json(text: str) -> dict[str, Any]:
+    lines = [line for line in text.splitlines() if line.strip()]
+    try:
+        value = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _halt(
+    reason: str, text: str, order: list[int], completed: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    remaining = [t for t in order if str(t) not in completed]
+    done = len(order) - len(remaining)
+    text = text.removeprefix("Halt: ").rstrip(".")
+    message = (
+        f"Halt: {text}. Stack stopped after {done}/{len(order)} nodes. "
+        f"Remaining: {', '.join(map(str, remaining))}."
+    )
+    result = {
+        "status": "halted",
+        "reason": reason,
+        "message": message,
+        "completed": done,
+        "total": len(order),
+        "remaining": remaining,
+    }
+    return result, 3 if reason in _USAGE else 1
+
+
+def _invalid_plan(path: str, exc: PlanError) -> tuple[dict[str, Any], int]:
+    try:
+        order = json.loads(Path(path).read_text()).get("order")
+    except (OSError, ValueError, AttributeError):
+        order = None
+    return _halt(
+        "invalid-plan",
+        f"invalid plan file: {exc}",
+        order if isinstance(order, list) else [],
+        {},
+    )
+
+
+def _lock_info(context_dir: str, epic: int) -> dict[str, str]:
+    try:
+        text = (Path(context_dir) / f"epic-{epic}.lock" / "info").read_text()
+    except OSError:
+        return {}
+    return dict(line.partition("=")[::2] for line in text.splitlines())
+
+
+def _lock_pid(context_dir: str, epic: int) -> int | None:
+    pid = _lock_info(context_dir, epic).get("pid", "")
+    return int(pid) if pid.isdecimal() and int(pid) > 0 else None
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _take_lock(context_dir: str, epic: int) -> dict[str, Any]:
+    got = epic_node.lock(context_dir, epic)
+    if got.get("reason") == "held":
+        pid = _lock_pid(context_dir, epic)
+        if pid is not None and not _alive(pid):
+            epic_node.unlock(context_dir, epic)
+            got = epic_node.lock(context_dir, epic)
+            print(f"epic_runner: reclaimed stale lock (pid {pid})", file=sys.stderr)
+    return got
+
+
+def _pending(context_dir: str, runs_dir: str, ticket: int) -> str | None:
+    try:
+        text = (Path(context_dir) / f"baseline-{ticket}").read_text()
+    except OSError:
+        return None
+    seen = {line for line in text.splitlines() if line}
+    fresh = [d for d in epic_node._run_dirs(runs_dir, ticket) if d not in seen]
+    return fresh[-1] if fresh else None
+
+
+def _runner_state(run_dir: str) -> Any:
+    try:
+        record = json.loads((Path(run_dir) / "run.json").read_text())
+        return record["runner"]["state"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _pickup_runner(skill_glob: str) -> Path | None:
+    cap = epic_node.capability(skill_glob)
+    if cap.get("status") != "ok":
+        return None
+    runner = Path(cap["path"]).parent.parent.parent / "scripts" / "pickup_runner.py"
+    try:
+        return runner if "--new" in runner.read_text() else None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def run(
+    plan_file: str,
+    *,
+    node_timeout: float | None,
+    session_limit: float,
+    weekly_limit: float,
+    deps: Deps,
+) -> tuple[dict[str, Any], int]:
+    try:
+        plan = load_plan(plan_file)
+    except PlanError as exc:
+        return _invalid_plan(plan_file, exc)
+    epic, order = plan["epic"], plan["order"]
+    cd = deps.context_dir
+    got = _take_lock(cd, epic)
+    if got["status"] != "locked":
+        if got["reason"] == "held":
+            since = got.get("since") or "an unknown time"
+            text = f"epic #{epic} is locked by another run (since {since})"
+            return _halt("lock-held", text, order, {})
+        return _halt("lock-failed", f"could not create the lock in {cd}", order, {})
+    try:
+        return _loop(plan, node_timeout, session_limit, weekly_limit, deps)
+    finally:
+        epic_node.unlock(cd, epic)
+
+
+def _loop(
+    plan: dict[str, Any],
+    node_timeout: float | None,
+    session_limit: float,
+    weekly_limit: float,
+    deps: Deps,
+) -> tuple[dict[str, Any], int]:
+    epic, repo, order = plan["epic"], plan["repo"], plan["order"]
+    cd, runs = deps.context_dir, deps.runs_dir
+    state = epic_state.load(cd, epic) or epic_state.init(cd, epic, order)
+    if state["order"] != order:
+        text = (
+            f"the plan's order {order} differs from the recorded order "
+            f"{state['order']} in {epic_state.state_path(cd, epic)}"
+        )
+        return _halt("order-changed", text, order, {})
+
+    def halt(reason: str, text: str) -> tuple[dict[str, Any], int]:
+        return _halt(reason, text, order, state["completed"])
+
+    done = state["completed"]
+    if done:
+        branches = [done[str(t)]["branch"] for t in order if str(t) in done]
+        lines, _ = drift_check.check(branches, deps.drift_run)
+        for line in lines:
+            print(line, file=sys.stderr)
+    if epic_state.next_node(state) is None:
+        return {"status": "done", "completed": order, "total": len(order)}, 0
+
+    runner = _pickup_runner(deps.skill_glob)
+    if runner is None:
+        return halt("capability", "no ticket-pickup with pickup_runner.py run --new")
+    head = [sys.executable, str(runner)]
+    limits = [
+        "--session-limit",
+        str(session_limit),
+        "--weekly-limit",
+        str(weekly_limit),
+    ]
+
+    pf_dir = Path(cd) / f"preflight-{epic}"
+    pf_dir.mkdir(parents=True, exist_ok=True)
+    res = deps.launch(
+        [*head, "preflight", "--run-dir", str(pf_dir), *limits], 600, pf_dir
+    )
+    pf = _last_json(res["stdout"])
+    if res["timed_out"] or res["code"] != 0 or not pf.get("ok"):
+        return halt(
+            "preflight", f"preflight failed: {pf.get('message') or 'no result'}"
+        )
+    minutes = node_timeout or pf.get("max_run_minutes")
+    if (
+        isinstance(minutes, bool)
+        or not isinstance(minutes, int | float)
+        or minutes <= 0
+    ):
+        return halt("preflight", "preflight gave no max_run_minutes")
+    timeout_s = minutes * 60
+
+    verdict = pf.get("usage_verdict")
+    prev_run_id = None
+    while (node := epic_state.next_node(state)) is not None:
+        node_dir = Path(cd) / "nodes" / str(node)
+        if prev_run_id is not None:
+            argv = [*head, "status", "--run-id", prev_run_id, *limits]
+            verdict = _last_json(deps.launch(argv, 60, node_dir)["stdout"]).get(
+                "usage_verdict"
+            )
+        if verdict == "low":
+            return halt("low-usage", f"usage is below the limits before #{node}")
+        if verdict != "ok":
+            print(f"epic_runner: no usage reading before #{node}", file=sys.stderr)
+
+        pending = _pending(cd, runs, node)
+        if pending is not None and _runner_state(pending) == "done":
+            argv = None
+        elif pending is not None:
+            argv = [*head, "run", "--run-id", os.path.basename(pending), *limits]
+        else:
+            base = epic_state.resume_base(state, node)
+            prep = epic_node.prepare(node, repo, base, deps.run_shell)
+            if prep["status"] != "ready":
+                return halt("prepare", prep["message"])
+            if not (Path(cd) / f"baseline-{node}").exists():
+                epic_node.baseline(node, cd, runs)
+            argv = [
+                *head,
+                *("run", "--new", "--ticket", str(node), "--epic", str(epic)),
+                *("--base", prep["ticket_base"], *limits),
+            ]
+
+        if argv is not None:
+            res = deps.launch(argv, timeout_s, node_dir)
+            if res["timed_out"]:
+                return halt("timeout", f"node #{node} ran past {minutes} minutes")
+            out = _last_json(res["stdout"])
+            reason = out.get("halt_reason")
+            if out.get("status") == "halted" and reason in _USAGE:
+                return halt(reason, f"node #{node} stopped: {reason}; re-run resumes")
+            if out.get("status") == "halted":
+                return halt(f"node-halted:{reason}", f"node #{node} halted: {reason}")
+            if out.get("status") != "done":
+                error = out.get("error") or "no parseable result"
+                return halt("node-output", f"node #{node} gave no result: {error}")
+
+        c = epic_node.confirm(cd, epic, node, repo, deps.run_shell, runs)
+        if c["status"] != "complete":
+            text = f"node #{node} not confirmed ({c['reason']})"
+            if c["reason"] == "node-failed":
+                text += (
+                    f"; delete {cd}/baseline-{node} so a re-run starts a "
+                    "fresh run --new"
+                )
+            return halt(f"confirm:{c['reason']}", text)
+        m = len(state["completed"]) + 1
+        print(
+            f"[{m}/{len(order)}] #{node} -> {c['branch']} ({c['pr_url']})",
+            file=sys.stderr,
+        )
+        prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
+        state = epic_state.load(cd, epic)
+    return {"status": "done", "completed": order, "total": len(order)}, 0
+
+
+def start(argv_tail: list[str], *, context_dir: str, epic: int) -> dict[str, Any]:
+    Path(context_dir).mkdir(parents=True, exist_ok=True)
+    log = Path(context_dir) / f"epic-{epic}.log"
+    with open(log, "a") as fh:
+        child = subprocess.Popen(  # nosec B603
+            [sys.executable, str(Path(__file__).resolve()), "run", *argv_tail],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=fh,
+            stderr=fh,
+        )
+    return {"status": "started", "pid": child.pid, "log": str(log)}
+
+
+def status(epic: int, *, deps: Deps) -> dict[str, Any]:
+    cd = deps.context_dir
+    state = epic_state.load(cd, epic)
+    pid = _lock_pid(cd, epic)
+    lock = {
+        "held": (Path(cd) / f"epic-{epic}.lock").is_dir(),
+        "pid": pid,
+        "since": _lock_info(cd, epic).get("started"),
+        "alive": pid is not None and _alive(pid),
+    }
+    node = epic_state.next_node(state) if state else None
+    pending = _pending(cd, deps.runs_dir, node) if node else None
+    runner = _pickup_runner(deps.skill_glob) if pending else None
+    node_run = None
+    if pending and runner:
+        argv = [sys.executable, str(runner), "status", "--run-id"]
+        # Not nodes/<N>: launch_child truncates that dir's stdout under a live node.
+        res = deps.launch([*argv, os.path.basename(pending)], 60, Path(cd) / "status")
+        node_run = _last_json(res["stdout"]) or None
+    return {"state": state, "lock": lock, "next_node": node, "node_run": node_run}
+
+
+def _minutes(value: str) -> float:
+    minutes = float(value)
+    if not minutes > 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return minutes
+
+
+def _exit_on_signals() -> None:
+    def handler(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, handler)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    parser = argparse.ArgumentParser(prog="epic_runner", add_help=False)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("run", "start"):
+        p = sub.add_parser(name, add_help=False)
+        p.add_argument("--plan-file", required=True)
+        p.add_argument("--node-timeout", type=_minutes)
+        p.add_argument("--session-limit", type=float, default=25)
+        p.add_argument("--weekly-limit", type=float, default=5)
+    sub.add_parser("status", add_help=False).add_argument(
+        "--epic", required=True, type=int
+    )
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        print(json.dumps({"status": "failed", "error": "invalid arguments"}))
+        return 2
+    code = 0
+    try:
+        if args.command == "status":
+            result = status(args.epic, deps=Deps())
+        elif args.command == "start":
+            try:
+                epic = load_plan(args.plan_file)["epic"]
+            except PlanError as exc:
+                result, code = _invalid_plan(args.plan_file, exc)
+            else:
+                result = start(argv[1:], context_dir=_CONTEXT_DIR, epic=epic)
+        else:
+            _exit_on_signals()
+            result, code = run(
+                args.plan_file,
+                node_timeout=args.node_timeout,
+                session_limit=args.session_limit,
+                weekly_limit=args.weekly_limit,
+                deps=Deps(),
+            )
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop
+        print(json.dumps({"status": "failed", "error": f"{type(exc).__name__}: {exc}"}))
+        return 1
+    print(json.dumps(result))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

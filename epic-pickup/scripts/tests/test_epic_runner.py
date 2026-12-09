@@ -1,0 +1,443 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import epic_runner
+import epic_state
+import pytest
+from epic_runner import Deps
+
+CTX = ".context/epic-pickup"
+RUNS = Path(".context/runs")
+LOCK = Path(CTX) / "epic-621.lock"
+USAGE = ("usage-exhausted", "low-usage")
+
+
+class Fake:
+    def __init__(self, current: str = "", porcelain: str = ""):
+        self.preflight = {
+            "ok": True,
+            "message": "ok",
+            "usage_verdict": "ok",
+            "remaining": {"five_hour": 80, "seven_day": 50},
+            "max_run_minutes": 600,
+        }
+        self.status = {"state": "done", "usage_verdict": "ok"}
+        self.results: dict[int, dict] = {}
+        self.phase6 = "success"
+        self.run_timed_out = False
+        self.current = current
+        self.porcelain = porcelain
+        self.argvs: list[list[str]] = []
+        self.calls: list[list[str]] = []
+        self.drift_calls: list[list[str]] = []
+        self.n = 0
+
+    def launch(self, argv: list[str], timeout_s: float, log_dir: Path) -> dict:
+        self.argvs.append(argv)
+        cmd = argv[2]
+        if cmd == "preflight":
+            out = self.preflight
+        elif cmd == "status":
+            out = self.status
+        elif self.run_timed_out:
+            return {"code": -9, "stdout": "", "timed_out": True}
+        else:
+            if "--new" in argv:
+                ticket = int(argv[argv.index("--ticket") + 1])
+                self.n += 1
+                run_dir = RUNS / f"20261209T00000{self.n}Z-ticket-{ticket}-1"
+            else:
+                run_dir = RUNS / argv[argv.index("--run-id") + 1]
+                ticket = int(run_dir.name.split("-")[2])
+            out = self.results.get(ticket, {"status": "done"})
+            state = "done" if out["status"] == "done" else "halted"
+            write_run(run_dir, state, self.phase6)
+        return {
+            "code": 0,
+            "stdout": "noise\n" + json.dumps(out) + "\n\n",
+            "timed_out": False,
+        }
+
+    def shell(self, cmd: list[str]) -> str:
+        self.calls.append(cmd)
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return self.porcelain
+        if cmd[:3] == ["git", "branch", "--show-current"]:
+            return self.current + "\n"
+        if cmd[:2] == ["git", "checkout"] and "--detach" not in cmd:
+            self.current = cmd[-1]
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return f"https://github.com/o/r/pull/{cmd[3].split('-')[0]}\n"
+        if cmd[:3] == ["gh", "issue", "develop"] and "--list" in cmd:
+            return f"{cmd[3]}-slug\n"
+        return ""
+
+    def drift(self, cmd: list[str]) -> tuple[int, str]:
+        self.drift_calls.append(cmd)
+        return 0, ""
+
+    def subcommands(self) -> list[str]:
+        return [a[2] for a in self.argvs]
+
+    def runs(self) -> list[list[str]]:
+        return [a for a in self.argvs if a[2] == "run"]
+
+    def pr_viewed(self) -> bool:
+        return any(c[:3] == ["gh", "pr", "view"] for c in self.calls)
+
+
+def write_run(run_dir: Path, state: str, phase6: str = "success") -> None:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    record = {
+        "runner": {"state": state},
+        "phase_state": {"phase6": phase6},
+        "loop_review": {"outcome": "converged"},
+    }
+    (run_dir / "run.json").write_text(json.dumps(record))
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scripts = tmp_path / "tp/1.0/scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "pickup_runner.py").write_text("p.add_argument('--new')\n")
+    skill = tmp_path / "tp/1.0/skills/ticket-pickup"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("--base <ref>\n")
+    write_plan()
+    return tmp_path
+
+
+def write_plan(**fields) -> None:
+    plan = {"epic": 621, "repo": "o/r", "order": [631, 632], **fields}
+    Path("plan.json").write_text(json.dumps(plan))
+
+
+def deps(fake: Fake) -> Deps:
+    return Deps(
+        run_shell=fake.shell,
+        drift_run=fake.drift,
+        launch=fake.launch,
+        skill_glob=str(Path.cwd() / "tp/*/skills/ticket-pickup/SKILL.md"),
+    )
+
+
+def go(fake: Fake) -> tuple[dict, int]:
+    return epic_runner.run(
+        "plan.json",
+        node_timeout=None,
+        session_limit=25,
+        weekly_limit=5,
+        deps=deps(fake),
+    )
+
+
+def init_state(order=(631, 632), completed=()) -> None:
+    epic_state.init(CTX, 621, list(order))
+    for t in completed:
+        epic_state.mark_complete(CTX, 621, t, f"{t}-slug", f"https://x/pull/{t}")
+
+
+def completed() -> dict:
+    return epic_state.load(CTX, 621)["completed"]
+
+
+def write_baseline(ticket: int, text: str = "") -> Path:
+    path = Path(CTX) / f"baseline-{ticket}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_fresh_run_completes_all_nodes(env):
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert result["completed"] == [631, 632] and result["total"] == 2
+    assert set(completed()) == {"631", "632"}
+    assert fake.subcommands() == ["preflight", "run", "status", "run"]
+    first, second = fake.runs()
+    assert "--new" in first and first[first.index("--base") + 1] == "origin/main"
+    assert "--new" in second and second[second.index("--base") + 1] == "631-slug"
+    status = fake.argvs[2]
+    assert status[status.index("--run-id") + 1] == "20261209T000001Z-ticket-631-1"
+    assert first[first.index("--session-limit") + 1] == "25"
+    assert not LOCK.exists()
+
+
+def test_resume_k_completed_runs_drift_and_uses_previous_branch(env):
+    init_state(completed=[631])
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert fake.drift_calls[0] == ["git", "fetch", "origin"]
+    assert ["git", "checkout", "631-slug"] in fake.calls
+    (only,) = fake.runs()
+    assert only[only.index("--base") + 1] == "631-slug"
+    assert not LOCK.exists()
+
+
+def test_order_changed_halts(env):
+    init_state(order=(632, 631))
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["reason"], code) == ("order-changed", 1)
+    assert str(epic_state.state_path(CTX, 621)) in result["message"]
+    assert fake.argvs == []
+    assert not LOCK.exists()
+
+
+def test_finished_but_unrecorded_node_confirms_without_rerun(env):
+    write_plan(order=[631])
+    init_state(order=[631])
+    write_baseline(631)
+    write_run(RUNS / "20261208T000000Z-ticket-631-9", "done")
+    fake = Fake(current="631-slug")
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert fake.runs() == []
+    assert completed()["631"]["branch"] == "631-slug"
+    assert not LOCK.exists()
+
+
+def test_resume_mid_ticket_uses_run_id(env):
+    write_plan(order=[631])
+    init_state(order=[631])
+    old = RUNS / "20261207T000000Z-ticket-631-8"
+    old.mkdir(parents=True)
+    path = write_baseline(631, str(old))
+    write_run(RUNS / "20261208T000000Z-ticket-631-9", "halted")
+    fake = Fake(current="631-slug", porcelain=" M a.py\n")
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    (argv,) = fake.runs()
+    assert argv[argv.index("--run-id") + 1] == "20261208T000000Z-ticket-631-9"
+    assert "--new" not in argv and "--base" not in argv
+    assert path.read_text() == str(old)
+    assert not any(c[:2] == ["git", "checkout"] for c in fake.calls)
+    assert not LOCK.exists()
+
+
+def test_failed_node_halts_without_marking(env):
+    fake = Fake()
+    fake.phase6 = "failure"
+    result, code = go(fake)
+    assert (result["reason"], code) == ("confirm:node-failed", 1)
+    assert f"{CTX}/baseline-631" in result["message"]
+    assert completed() == {}
+    assert not LOCK.exists()
+
+
+def test_stale_lock_reclaimed(env, capsys):
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    LOCK.mkdir(parents=True)
+    (LOCK / "info").write_text(f"pid={child.pid}\nstarted=x\n")
+    result, code = go(Fake())
+    assert (result["status"], code) == ("done", 0)
+    assert f"reclaimed stale lock (pid {child.pid})" in capsys.readouterr().err
+    assert not LOCK.exists()
+
+
+def test_live_lock_refused(env):
+    LOCK.mkdir(parents=True)
+    (LOCK / "info").write_text(f"pid={os.getpid()}\nstarted=x\n")
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["reason"], code) == ("lock-held", 1)
+    assert result["message"].startswith("Halt: ")
+    assert result["message"].endswith(
+        "Stack stopped after 0/2 nodes. Remaining: 631, 632."
+    )
+    assert LOCK.exists()
+    assert fake.argvs == []
+
+
+def test_all_complete_returns_done_without_capability(env):
+    init_state(completed=[631, 632])
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert fake.argvs == []
+    assert not LOCK.exists()
+
+
+def test_node_timeout_halts_and_unlocks(env):
+    fake = Fake()
+    fake.run_timed_out = True
+    result, code = go(fake)
+    assert (result["reason"], code) == ("timeout", 1)
+    assert result["message"].endswith(
+        "Stack stopped after 0/2 nodes. Remaining: 631, 632."
+    )
+    assert not LOCK.exists()
+
+
+def test_launch_child_kills_group_on_timeout(tmp_path, monkeypatch):
+    monkeypatch.setattr(epic_runner, "_GRACE_S", 1)
+    procs = []
+    real = subprocess.Popen
+
+    def spy(*args, **kwargs):
+        procs.append(real(*args, **kwargs))
+        return procs[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    code = (
+        "import signal,time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+    )
+    res = epic_runner.launch_child([sys.executable, "-c", code], 1, tmp_path / "n")
+    assert res["timed_out"] is True
+    with pytest.raises(ProcessLookupError):
+        os.killpg(procs[0].pid, 0)
+
+
+@pytest.mark.parametrize("remaining", [{"five_hour": 10}, {"seven_day": 2}])
+def test_low_usage_halts_before_prepare(env, remaining):
+    fake = Fake()
+    fake.preflight.update(usage_verdict="low", remaining=remaining)
+    result, code = go(fake)
+    assert (result["reason"], code) == ("low-usage", 3)
+    assert ["git", "status", "--porcelain"] not in fake.calls
+    assert not LOCK.exists()
+
+
+def test_unknown_usage_continues_with_log(env, capsys):
+    fake = Fake()
+    fake.preflight.update(usage_verdict="unknown", remaining={})
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert "no usage reading before #631" in capsys.readouterr().err
+
+
+def test_preflight_denial_halts_before_any_node(env):
+    fake = Fake()
+    fake.preflight.update(ok=False, message="Bash(git:*) is denied")
+    result, code = go(fake)
+    assert (result["reason"], code) == ("preflight", 1)
+    assert "Bash(git:*) is denied" in result["message"]
+    assert fake.runs() == []
+    assert not LOCK.exists()
+
+
+@pytest.mark.parametrize(
+    "fields", [{"order": ["631"]}, {"order": [True]}, {"repo": "o/$(rm)"}]
+)
+def test_invalid_plan_halts_before_lock(env, fields):
+    write_plan(**fields)
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["reason"], code) == ("invalid-plan", 1)
+    if "repo" in fields:
+        assert result["message"].endswith(
+            "Stack stopped after 0/2 nodes. Remaining: 631, 632."
+        )
+    assert not Path(CTX).exists()
+    assert fake.argvs == []
+
+
+def test_usage_exhausted_halts_resumably_then_resumes_run_id(env):
+    write_plan(order=[631])
+    fake = Fake()
+    fake.results[631] = {"status": "halted", "halt_reason": "usage-exhausted"}
+    result, code = go(fake)
+    assert (result["reason"], code) == ("usage-exhausted", 3)
+    assert completed() == {}
+    assert not fake.pr_viewed()
+    assert not LOCK.exists()
+
+    fake.results.clear()
+    fake.argvs.clear()
+    fake.porcelain = " M a.py\n"
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    first = fake.runs()[0]
+    assert first[first.index("--run-id") + 1] == "20261209T000001Z-ticket-631-1"
+
+
+def test_node_runner_other_halt_does_not_confirm(env):
+    fake = Fake()
+    fake.results[631] = {"status": "halted", "halt_reason": "timeout:implement"}
+    result, code = go(fake)
+    assert (result["reason"], code) == ("node-halted:timeout:implement", 1)
+    assert not fake.pr_viewed()
+    assert not LOCK.exists()
+
+
+def test_capability_missing_new_flag_halts(env):
+    (env / "tp/1.0/scripts/pickup_runner.py").write_text("run only\n")
+    fake = Fake()
+    result, code = go(fake)
+    assert (result["reason"], code) == ("capability", 1)
+    assert fake.argvs == []
+    assert not LOCK.exists()
+
+
+def test_main_invalid_args_prints_one_json_line(capsys):
+    assert epic_runner.main(["run"]) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert [json.loads(line) for line in out] == [
+        {"status": "failed", "error": "invalid arguments"}
+    ]
+
+
+def test_main_rejects_non_positive_node_timeout(capsys):
+    argv = ["run", "--plan-file", "p", "--node-timeout", "0"]
+    assert epic_runner.main(argv) == 2
+
+
+def test_status_reports_state_and_lock(env):
+    init_state()
+    LOCK.mkdir(parents=True)
+    (LOCK / "info").write_text(f"pid={os.getpid()}\nstarted=2026-12-09T00:00:00Z\n")
+    fake = Fake()
+    result = epic_runner.status(621, deps=deps(fake))
+    assert result["state"] == epic_state.load(CTX, 621)
+    assert result["lock"] == {
+        "held": True,
+        "pid": os.getpid(),
+        "since": "2026-12-09T00:00:00Z",
+        "alive": True,
+    }
+    assert result["next_node"] == 631
+    assert result["node_run"] is None
+    assert fake.argvs == []
+
+
+def test_status_reports_pending_node_run(env):
+    init_state()
+    write_baseline(631)
+    write_run(RUNS / "20261208T000000Z-ticket-631-9", "halted")
+    fake = Fake()
+    result = epic_runner.status(621, deps=deps(fake))
+    assert result["lock"]["held"] is False
+    assert result["node_run"] == fake.status
+    (argv,) = fake.argvs
+    assert argv[2:] == ["status", "--run-id", "20261208T000000Z-ticket-631-9"]
+
+
+def test_start_invalid_plan_fails_in_foreground(env, monkeypatch, capsys):
+    write_plan(order=[])
+
+    def boom(*args, **kwargs):
+        raise AssertionError("spawned")
+
+    monkeypatch.setattr(subprocess, "Popen", boom)
+    assert epic_runner.main(["start", "--plan-file", "plan.json"]) == 1
+    (line,) = capsys.readouterr().out.splitlines()
+    assert json.loads(line)["reason"] == "invalid-plan"
+
+
+def test_failed_result_halts_node_output(env):
+    fake = Fake()
+    fake.results[631] = {"status": "failed", "error": "invalid arguments"}
+    result, code = go(fake)
+    assert (result["reason"], code) == ("node-output", 1)
+    assert "invalid arguments" in result["message"]
+    assert not fake.pr_viewed()
+    assert not LOCK.exists()
