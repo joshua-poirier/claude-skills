@@ -91,7 +91,7 @@ def read_remaining(stream: str) -> dict[str, float]:
 def usage_verdict(
     remaining: dict[str, float], session_limit: float, weekly_limit: float
 ) -> str:
-    """ "low" at or below a limit, "unknown" when neither window is reported."""
+    """Verdict: low at or below a limit, unknown when neither window is reported."""
     five_hour, seven_day = remaining.get("five_hour"), remaining.get("seven_day")
     if five_hour is None and seven_day is None:
         return "unknown"
@@ -115,7 +115,7 @@ def usage_exhausted(stream: str) -> bool:
 
 
 def _denial(entry: Any) -> str:
-    """ "<tool> <first word of command>"; other input values are never logged."""
+    """Tool name plus the first command word; other input values are never logged."""
     entry = _dict(entry)
     command = _dict(entry.get("tool_input")).get("command")
     words = [
