@@ -43,8 +43,8 @@ Otherwise, use these sections of `.context/self-improvement.md`:
     `git diff "<pr_base>"...HEAD -- "<path>"`) — during this analysis phase, this
     is the only command you may run beyond reading the file. Skip any path
     containing a double quote, backtick or `$` rather than passing it to the
-    shell. (The backlog
-    search (`gh issue list`), the recurrence recording (`recurrence.py`), and
+    shell. (The backlog search (`gh issue list`), the recurrence recording
+    (`recurrence.py`), and
     filing via `gh issue create --body-file` — all per the filing steps below —
     are a separate phase and are unaffected by this restriction.)
 
