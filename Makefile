@@ -9,7 +9,7 @@ help: ## Show this help message
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 install: ## Create uv environment and install dependencies
-	uv sync --dev
+	uv sync --dev --locked
 
 lint: lint-python lint-spellcheck lint-yaml lint-security type-checking ## Run all linting checks
 
