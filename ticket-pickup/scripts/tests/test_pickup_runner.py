@@ -1657,7 +1657,8 @@ def test_phase5_auto_commit_timeout_reports_timeout(tmp_path: Path) -> None:
     assert rec(run_dir)["loop_review"]["outcome"] == "aborted"
     [failure] = [body for k, body in shell.comments if k == "failure"]
     assert "auto_commit.py timed out after 20 min" in failure
-    assert "Check for a stale .git/index.lock or a partial commit" in failure
+    assert "A git process may still be running" in failure
+    assert "check for a stale .git/index.lock or a partial commit" in failure
     assert "```" not in failure
 
 
@@ -2399,5 +2400,8 @@ def test_commit_test_timeout_skips_cleanup(tmp_path: Path) -> None:
     assert code == 0
     notes = rec(run_dir)["notes"]
     assert notes["acceptance_test"] == "warning: failed"
-    assert any("acceptance test persistence failed" in w for w in notes["warning"])
+    assert any(
+        f"git rm --cached -- {path}" in w and "timed out after 20 min" in w
+        for w in notes["warning"]
+    )
     assert rm_calls(shell) == []

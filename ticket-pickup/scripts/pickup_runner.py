@@ -885,8 +885,9 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                 if proc.returncode == TIMEOUT_RC:
                     body = (
                         f"Loop review round {n}: auto_commit.py timed out after"
-                        f" {ctx.caps['auto_commit']} min. Check for a stale"
-                        " .git/index.lock or a partial commit before resuming.\n"
+                        f" {ctx.caps['auto_commit']} min. A git process may still be"
+                        " running; once none is, check for a stale .git/index.lock"
+                        " or a partial commit before resuming.\n"
                     )
                 else:
                     body = (
@@ -1132,13 +1133,18 @@ def _auto_commit(ctx: Ctx, msg: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _persistence_failed(ctx: Ctx) -> str:
-    _note(
-        ctx,
-        "warning",
+def _persistence_failed(ctx: Ctx, timed_out_path: Any = None) -> str:
+    text = (
         "acceptance test persistence failed; review and delete any"
-        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file",
+        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file"
     )
+    if timed_out_path is not None:
+        text += (
+            f"; auto_commit.py timed out after {ctx.caps['auto_commit']} min and"
+            " a git process may still be running. Once none is, unstage the file"
+            f" with `git rm --cached -- {timed_out_path}`"
+        )
+    _note(ctx, "warning", text)
     return "warning: failed"
 
 
@@ -1154,7 +1160,7 @@ def _commit_test(ctx: Ctx, path: Any, encoded: list[str], reported: Path) -> str
     )
     proc = _auto_commit(ctx, msg)
     if proc.returncode == TIMEOUT_RC:
-        return _persistence_failed(ctx)
+        return _persistence_failed(ctx, path)
     out = _json(proc.stdout)
     if out.get("status") == "committed":
         return f"committed: {path}"
