@@ -1,16 +1,17 @@
 """bug-loop (#510): pick the highest-impact ready `bug` ticket, run /ticket-pickup
-on it headlessly, and repeat until the five-hour session budget runs low.
+on it headlessly, and repeat until the usage budget runs low.
 
-Spike result — reading usage headlessly: `claude -p ... --output-format
-stream-json --verbose` emits a `rate_limit_event` whose
-`rate_limit_info.unifiedWindows.five_hour.utilization` is a 0-1 fraction
-(observed `0.28` live on claude 2.1.302). Statusline `rate_limits` does not
-fire under `-p`. Decision: read the last `rate_limit_event` in each
-iteration's own stream (no extra probe call, no extra spend);
-`remaining% = (1 - utilization) * 100`. Anything missing, non-numeric, or
-outside 0-1 is unknown, and the loop stops (fail closed). The reader is one
-function, `read_remaining_pct`, so it is swappable when the undocumented event
-changes.
+Reading usage headlessly: `claude -p ... --output-format stream-json --verbose`
+emits a `rate_limit_event` whose `rate_limit_info.unifiedWindows` maps a window
+name to a 0-1 `utilization` fraction. Claude 2.1.325 and 2.1.332 report only
+`seven_day`; 2.1.302 reported `five_hour` as well. The last event in each
+iteration's own stream is read (no extra probe, no extra spend) and
+`remaining% = (1 - utilization) * 100` per window. A verdict of `unknown` (no
+usable window) logs and continues: the stream is the only usage signal, and
+failing closed would stop the loop after every ticket on the current CLI.
+Exhaustion (`status: "rejected"` or an HTTP 429 result) and permission
+denials stop the loop. The reader is `read_remaining`, swappable when the
+undocumented event changes.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import subprocess  # nosec B404
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 _MISNAMED_PRIORITY_RE = re.compile(r"(critical|high|medium|low)-priority")
 PRIORITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -30,10 +31,12 @@ UNLABELLED_RANK = 4
 EXCLUDED_LABELS = frozenset({"epic", "initiative", "needs-grooming", "open-decision"})
 ISSUE_LIMIT = 1000
 DEFAULT_SESSION_LIMIT = 25.0
+DEFAULT_WEEKLY_LIMIT = 5.0
 DEFAULT_TICKET_TIMEOUT_MIN = 45
 
 _BLOCKED_BY_RE = re.compile(r"(?im)^[^\w#\n]*blocked by[^\w#\n]*(.*)$")
 _PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+_ENV_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
 
 
 class BlockerLookupError(RuntimeError):
@@ -49,6 +52,7 @@ class RunResult:
     ok: bool
     pr_url: str | None
     stream: str  # claude's stdout; "" when claude never ran, partial on timeout
+    denied: str | None = None  # "<tool> <command word>" of the first denied tool call
 
 
 def _events(stream: str) -> Iterator[dict[str, Any]]:
@@ -61,37 +65,82 @@ def _events(stream: str) -> Iterator[dict[str, Any]]:
             yield event  # pyright: ignore[reportUnknownMemberType]
 
 
-def read_remaining_pct(stream: str) -> float | None:
-    """Remaining five-hour allowance in percent, from the last `rate_limit_event`
-    in a `claude -p --output-format stream-json --verbose` stream. None when it
-    cannot be determined."""
-    remaining: float | None = None
+def _dict(value: Any) -> dict[str, Any]:
+    return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
+
+
+def read_remaining(stream: str) -> dict[str, float]:
+    """Remaining percent per window of the last `rate_limit_event` in a
+    `claude -p --output-format stream-json --verbose` stream; {} when there is
+    none. Utilization above 1 reads as 0 remaining; negative, boolean and
+    non-numeric values are dropped."""
+    remaining: dict[str, float] = {}
     for event in _events(stream):
         if event.get("type") != "rate_limit_event":
             continue
-        util: Any
-        try:
-            util = event["rate_limit_info"]["unifiedWindows"]["five_hour"][
-                "utilization"
-            ]
-        except (KeyError, TypeError):
-            util = None
-        remaining = None
-        if isinstance(util, (int, float)) and not isinstance(util, bool):
-            if 0 <= util <= 1:
-                remaining = round((1 - util) * 100, 2)
+        remaining = {}
+        windows = _dict(_dict(event.get("rate_limit_info")).get("unifiedWindows"))
+        for name, window in windows.items():
+            util: Any = _dict(window).get("utilization")
+            if isinstance(util, (int, float)) and not isinstance(util, bool):
+                if util >= 0:
+                    remaining[name] = round((1 - min(util, 1)) * 100, 2)
     return remaining
 
 
-def parse_result(stream: str) -> tuple[bool, str | None]:
-    """(succeeded, last PR URL mentioned) from the stream's `result` event."""
-    ok, url = False, None
+def usage_verdict(
+    remaining: dict[str, float], session_limit: float, weekly_limit: float
+) -> str:
+    """ "low" at or below a limit, "unknown" when neither window is reported."""
+    five_hour, seven_day = remaining.get("five_hour"), remaining.get("seven_day")
+    if five_hour is None and seven_day is None:
+        return "unknown"
+    if (five_hour is not None and five_hour <= session_limit) or (
+        seven_day is not None and seven_day <= weekly_limit
+    ):
+        return "low"
+    return "ok"
+
+
+def usage_exhausted(stream: str) -> bool:
+    """The last `rate_limit_event` was rejected, or a `result` carried HTTP 429."""
+    rejected = False
+    for event in _events(stream):
+        if event.get("type") == "rate_limit_event":
+            info = _dict(event.get("rate_limit_info"))
+            rejected = info.get("status") == "rejected"
+        elif event.get("type") == "result" and event.get("api_error_status") == 429:
+            return True
+    return rejected
+
+
+def _denial(entry: Any) -> str:
+    """ "<tool> <first word of command>"; other input values are never logged."""
+    entry = _dict(entry)
+    command = _dict(entry.get("tool_input")).get("command")
+    words = [
+        w
+        for w in (command.split() if isinstance(command, str) else [])
+        if not _ENV_ASSIGNMENT_RE.match(w)
+    ]
+    tool = str(entry.get("tool_name") or "unknown")
+    return f"{tool} {words[0]}" if words else tool
+
+
+def parse_result(stream: str) -> tuple[bool, str | None, str | None]:
+    """(succeeded, last PR URL mentioned, first permission denial) from the
+    stream's `result` event. A run with any permission denial did not succeed."""
+    ok, url, denial = False, None, None
     for event in _events(stream):
         if event.get("type") == "result":
-            ok = event.get("is_error") is False
+            denials: Any = event.get("permission_denials")
+            denial = (
+                _denial(denials[0]) if isinstance(denials, list) and denials else None
+            )  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+            ok = event.get("is_error") is False and not denials
             urls = _PR_URL_RE.findall(str(event.get("result") or ""))
             url = urls[-1] if urls else None
-    return ok, url
+    return ok, url, denial
 
 
 def _priority(issue: dict[str, Any]) -> int:
@@ -298,33 +347,40 @@ def run_ticket(n: int, timeout_min: int) -> RunResult:
         if isinstance(partial, bytes):
             partial = partial.decode(errors="replace")
         return RunResult(False, None, partial or "")
-    ok, pr_url = parse_result(proc.stdout)
+    ok, pr_url, denied = parse_result(proc.stdout)
     # The agent's final text need not mention the PR; ask GitHub for the branch's.
     pr_url = pr_url or _pr_url_for_branch(f"bug-loop/{n}")
-    return RunResult(ok and proc.returncode == 0, pr_url, proc.stdout)
+    return RunResult(ok and proc.returncode == 0, pr_url, proc.stdout, denied)
 
 
 def loop(
     select: Callable[[set[int]], int | None],
     run: Callable[[int], RunResult],
-    read_usage: Callable[[str], float | None],
+    read_usage: Callable[[str], dict[str, float]],
     session_limit: float,
+    weekly_limit: float,
     log: Callable[[str], None] = lambda line: print(line, flush=True),
 ) -> str:
-    """Returns why it stopped: no-candidates, low-budget, or usage-unknown."""
+    """Returns why it stopped: no-candidates, low-budget, usage-exhausted, or
+    permission-denied."""
     skipped: set[int] = set()
     while (n := select(skipped)) is not None:
         result = run(n)
         skipped.add(n)  # nothing is ever retried, success or failure
+        if usage_exhausted(result.stream):
+            return "usage-exhausted"
+        if result.denied:
+            log(f"#{n} FAILED (permission denied: {result.denied})")
+            return "permission-denied"
         remaining = read_usage(result.stream)
-        shown = "unknown" if remaining is None else f"{remaining:g}%"
+        shown = ", ".join(f"{name} {pct:g}%" for name, pct in remaining.items())
         status = "ok" if result.ok else "FAILED"
-        log(f"#{n} {status} pr={result.pr_url or 'n/a'} remaining={shown}")
-        if remaining is None:
-            log("usage unknown — failing closed")
-            return "usage-unknown"
-        if remaining <= session_limit:
+        log(f"#{n} {status} pr={result.pr_url or 'n/a'} remaining={shown or 'unknown'}")
+        verdict = usage_verdict(remaining, session_limit, weekly_limit)
+        if verdict == "low":
             return "low-budget"
+        if verdict == "unknown":
+            log("usage unknown")
     return "no-candidates"
 
 
@@ -348,7 +404,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="bug_loop.py",
         description="Run /ticket-pickup on the highest-impact ready bug until the "
-        "five-hour session budget runs low.",
+        "usage budget runs low.",
     )
     parser.add_argument(
         "--session-limit",
@@ -356,6 +412,13 @@ def main(argv: list[str]) -> int:
         default=DEFAULT_SESSION_LIMIT,
         metavar="PCT",
         help="stop at or below PCT of the five-hour allowance left (0-100, default 25)",
+    )
+    parser.add_argument(
+        "--weekly-limit",
+        type=_session_limit,
+        default=DEFAULT_WEEKLY_LIMIT,
+        metavar="PCT",
+        help="stop at or below PCT of the seven-day allowance left (0-100, default 5)",
     )
     parser.add_argument(
         "--ticket-timeout",
@@ -374,8 +437,9 @@ def main(argv: list[str]) -> int:
         reason = loop(
             lambda skipped: select_next(repo, skipped),
             lambda n: run_ticket(n, args.ticket_timeout),
-            read_remaining_pct,
+            read_remaining,
             args.session_limit,
+            args.weekly_limit,
         )
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
@@ -393,7 +457,7 @@ def main(argv: list[str]) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"stopped: {reason}")
-    return 2 if reason == "usage-unknown" else 0
+    return 1 if reason == "permission-denied" else 0
 
 
 if __name__ == "__main__":
