@@ -1769,3 +1769,72 @@ def test_phase6_permission_denied_halts(tmp_path: Path) -> None:
     )
     assert (code, result["halt_reason"]) == (1, "permission-denied:web_check")
     assert rec(run_dir)["phase_state"]["phase6"] == "started"
+
+
+def rm_calls(shell: FakeShell) -> list[list[str]]:
+    return [a for a in shell.calls if a[:3] == ["git", "--literal-pathspecs", "rm"]]
+
+
+def test_reported_path_with_newline_is_not_reported(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    path = "README.md\ntests/test_issue_625_acceptance.py"
+    _, code, shell, _ = go6(
+        tmp_path,
+        acceptance={"output": met(tmp_path, "crit A")},
+        acceptance_persistence={
+            "output": {"path": path, "report": "passed", "encoded": []}
+        },
+    )
+    assert code == 0
+    assert not (run_dir / "acceptance-reported-path.txt").exists()
+    [finalize] = shell.sub("finalize")
+    assert "--reported-path-file" not in finalize
+    assert rm_calls(shell) == []
+    assert rec(run_dir)["notes"]["acceptance_test"] == "not committed"
+
+
+def test_auto_commit_failure_removes_test_with_nul_pathspec(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    path = "tests/test_issue_625_acceptance.py"
+    shell = FakeShell()
+    shell.commits = [{"status": "noop"}]
+    shell.answer(
+        (*GUARD, "finalize"),
+        {"status": "staged", "path": path, "reason": None, "changed_hash": None},
+    )
+    _, code, _, _ = go6(
+        tmp_path,
+        shell,
+        acceptance={"output": met(tmp_path, "crit A")},
+        acceptance_persistence={
+            "output": {"path": path, "report": "passed", "encoded": ["crit A"]}
+        },
+    )
+    assert code == 0
+    [rm] = rm_calls(shell)
+    reported = (run_dir / "acceptance-reported-path.txt").resolve()
+    assert f"--pathspec-from-file={reported}" in rm
+    assert "--pathspec-file-nul" in rm
+    assert rec(run_dir)["notes"]["acceptance_test"] == "not committed"
+
+
+@pytest.mark.parametrize(
+    "ans", [(1, '{"status":"failed","error":"x"}'), (1, "Traceback: boom")]
+)
+def test_finalize_failed_unstages_new_test_files(
+    tmp_path: Path, ans: tuple[int, str]
+) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[(*GUARD, "finalize")] = ans
+    _, code, _, _ = go6(tmp_path, shell, acceptance={"output": met(tmp_path, "c")})
+    assert code == 0
+    [diff] = [a for a in shell.calls if a[:3] == ["git", "diff", "--cached"]]
+    assert diff[-1] == ":(glob)**/test_issue_625_acceptance.*"
+    [rm] = rm_calls(shell)
+    assert "--cached" in rm
+    assert "--pathspec-file-nul" in rm
+    notes = rec(run_dir)["notes"]
+    assert notes["acceptance_test"] == "warning: failed"
+    assert any("acceptance test persistence failed" in w for w in notes["warning"])
+    assert rec(run_dir)["phase_state"]["phase6"] == "success"

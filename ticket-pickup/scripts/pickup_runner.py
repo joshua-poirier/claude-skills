@@ -777,11 +777,9 @@ def _cell(text: Any) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
-def _render_report(ctx: Ctx, final: dict[str, Any]) -> None:
+def _render_report(ctx: Ctx, final: dict[str, Any], n: int, m: int) -> None:
     d = ctx.run_dir
     (d / "runner" / "acceptance-final.json").write_text(json.dumps(final))
-    acc: dict[str, Any] = _read(d).get("acceptance") or {}
-    n, m = acc.get("met", 0), acc.get("verified_met", 0)
     lines = [
         "## Acceptance Criteria Check",
         f"**Ticket:** #{ctx.inputs['ticket']}",
@@ -869,7 +867,7 @@ def _acceptance(ctx: Ctx) -> str:
             for row in met:
                 row["status"] = "Partial (unverified: probe check unavailable)"
     _locked(d, run_state.record_acceptance, len(met), verified)
-    _render_report(ctx, {"rows": rows, "overall": res["overall"]})
+    _render_report(ctx, {"rows": rows, "overall": res["overall"]}, len(met), verified)
     return "success"
 
 
@@ -914,6 +912,7 @@ def _commit_test(ctx: Ctx, path: Any, encoded: list[str], reported: Path) -> str
             "-q",
             "--ignore-unmatch",
             f"--pathspec-from-file={reported}",
+            "--pathspec-file-nul",
         ]
     )
     return "not committed"
@@ -968,6 +967,7 @@ def _persistence(ctx: Ctx) -> str:
             and isinstance(path, str)
             and not Path(path).is_absolute()
             and ".." not in Path(path).parts
+            and path.isprintable()
             and re.fullmatch(rf"test_issue_{n}_acceptance\..*", Path(path).name)
         ):
             reported.write_text(path)
@@ -1083,15 +1083,13 @@ def _web_check(ctx: Ctx) -> str:
         for r in hit:
             r.update(status="Partial", notes="web check FAIL")
         if hit:
-            acc = _read(d)["acceptance"]
-            k = len(hit)
-            _locked(
-                d,
-                run_state.record_acceptance,
-                acc["met"] - k,
-                acc["verified_met"] - k,
-            )
-            _render_report(ctx, final)
+            # Rewrite the file first: a kill before record_acceptance then
+            # under-counts on resume instead of subtracting twice.
+            acc: dict[str, Any] = _read(d).get("acceptance") or {}
+            met = max(acc.get("met", 0) - len(hit), 0)
+            verified = min(max(acc.get("verified_met", 0) - len(hit), 0), met)
+            _render_report(ctx, final, met, verified)
+            _locked(d, run_state.record_acceptance, met, verified)
     return token
 
 
