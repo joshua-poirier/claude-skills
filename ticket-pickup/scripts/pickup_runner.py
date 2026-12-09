@@ -297,6 +297,7 @@ def _claim(run_dir: Path) -> None:
         if isinstance(pid, int) and pid > 0 and pid != os.getpid() and _alive(pid):
             raise Halt("runner-active")
         runner["pid"] = os.getpid()
+        runner["child_pgid"] = None
         _write_run(str(run_dir), record)
 
 
@@ -368,6 +369,7 @@ def run_child(
             ctx.caps[cap or step] * 60,
             model,
             binary=ctx.binary,
+            on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
         )
     except Exception as exc:
         raise fail("launch-failed") from exc
@@ -386,7 +388,10 @@ def run_child(
     except Exception as exc:  # noqa: BLE001 — telemetry never halts a run
         print(f"pickup_runner: record_child failed: {exc}", file=sys.stderr)
     parsed = headless.parse_stream(log)
-    fields: dict[str, Any] = {"last_session_id": launched["session_id"]}
+    fields: dict[str, Any] = {
+        "last_session_id": launched["session_id"],
+        "child_pgid": None,
+    }
     if parsed["remaining"]:
         fields["remaining"] = parsed["remaining"]
     update_runner(ctx.run_dir, **fields)
