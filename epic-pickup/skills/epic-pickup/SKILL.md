@@ -120,7 +120,7 @@ Parse the single printed JSON line.
    Runner started for epic #<epic> (pid <pid>, claude <binary>). Log: <log>. Progress: python3 <base_dir>/../../scripts/epic_runner.py status --epic <epic>
    ```
    On any other result, including output that is not one JSON line with a `status` key, print its `message` or `error` (or the raw output) verbatim, say that no runner was started, and stop.
-5. End the turn. Do not wait for the runner. Re-running `/epic-pickup` with the same arguments resumes. A held lock or a changed order halts the runner and shows in the log; a held lock also shows in `status`. To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock left by a dead runner is reclaimed by the next run. The runner checks out node branches in this working tree, so leave it alone until the runner finishes.
+5. End the turn. Do not wait for the runner. Re-running `/epic-pickup` with the same arguments resumes. `start` refuses a held lock or a changed order and prints the `Halt:` line; one that appears after the launch halts the runner and shows only in the log (a held lock also shows in `status`). To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock left by a dead runner is reclaimed by the next run. The runner checks out node branches in this working tree, so leave it alone until the runner finishes.
 
 ---
 
