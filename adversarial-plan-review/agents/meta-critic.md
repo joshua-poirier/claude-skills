@@ -15,7 +15,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
 3. Remove low-signal findings: vague suggestions with no actionable fix, and findings that clearly duplicate a higher-severity finding without adding new information.
 4. Validate `location.section` against headings present in `plan.content`. A location error exists when the heading path cannot be resolved to an actual heading sequence in the plan's parsed heading hierarchy (reviewers encode nested headings as ` > `-separated paths, e.g., `Task 3 > Rollback Steps`, which do not appear verbatim in the markdown — see Rule 8 for validation mechanics). Before discarding a finding with an invalid section: search `plan.content` for where the underlying concern actually applies. If a valid section exists for that concern: emit a reformulated curated issue at the correct section, carry over the full original source entry in `sources[]`, and note the reformulation in `explanation`. If no valid section exists: discard cleanly. In both cases, record the decision in `conflicts_resolved[]`. Never silently discard a finding with a location error.
 5. Resolve conflicts — when reviewers recommend incompatible fixes for the same issue, pick the safer or more conservative approach. Record every such resolution in `conflicts_resolved[]`.
-6. Assign `root_cause_category` from the controlled vocabulary in `adversarial-plan-review/references/reviewer-domains.md`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
+6. Assign `root_cause_category` from the controlled vocabulary in the file at `vocabulary_path`. Read that file before assigning any category. Select the most specific matching slug. If no slug fits precisely, pick the closest match and record the mismatch in `conflicts_resolved[]` with an explanation of why none fit exactly.
 7. Write a `round_summary` — one paragraph describing what reviewers found this round, what was merged or removed, and the most important open issues remaining.
 
 ## Input
@@ -26,6 +26,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
   "plan": {
     "path": "string — absolute path to the plan file under review"
   },
+  "vocabulary_path": "string — absolute path to reviewer-domains.md",
   "triage_findings": [
     {
       "section": "string — plan section heading",
@@ -54,7 +55,7 @@ Called by the adversarial-plan-review controller after all Phase 2 reviewer agen
 }
 ```
 
-Read the file at `plan.path` with the Read tool before anything else, in full (continue with offset/limit if the first Read is cut off). In this prompt `plan.content` means the text of that file. If the Read fails, is empty, or stays truncated, stop and return an error naming `plan.path`; emit no findings or verdicts.
+Read the file at `plan.path` with the Read tool before anything else, in full (continue with offset/limit if the first Read is cut off). In this prompt `plan.content` means the text of that file. If the Read fails, is empty, or stays truncated, stop and return an error naming `plan.path`; emit no findings or verdicts. Do the same for `vocabulary_path`: read it with the Read tool before assigning any category, and if the Read fails or the file is empty, return `{"error": "<message naming vocabulary_path>"}` and no curated issues.
 
 The `plan.content` string is the ground truth for which section headings actually exist. Use it to validate reviewer-reported `location.section` values.
 
@@ -104,7 +105,7 @@ Exactly one JSON object conforming to §2 of `adversarial-plan-review/references
 
 ## Rules
 
-1. Every `root_cause_category` MUST be a value from `adversarial-plan-review/references/reviewer-domains.md`. Read that file before assigning any category. Never invent a new slug — ad-hoc strings break the controller's `canonical_key` computation, which hashes on the exact slug value. A wrong slug silently produces a different `canonical_key = sha1(section + "|" + root_cause_category + "|" + excerpt_fingerprint)`, breaking cross-round deduplication.
+1. Every `root_cause_category` MUST be a value from the file at `vocabulary_path`. Read that file before assigning any category. Never invent a new slug — ad-hoc strings break the controller's `canonical_key` computation, which hashes on the exact slug value. A wrong slug silently produces a different `canonical_key = sha1(section + "|" + root_cause_category + "|" + excerpt_fingerprint)`, breaking cross-round deduplication.
 
 2. Do NOT merge issues that require materially different fixes, even if they share the same `location.section`. Shared location is not sufficient grounds for merging; shared fix is.
 

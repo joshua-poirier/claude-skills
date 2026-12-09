@@ -164,7 +164,14 @@ def test_stdout_one_json_line(
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 1
     res = json.loads(lines[0])
-    assert set(res) == {"total", "by_severity", "ledger", "findings", "report"}
+    assert set(res) == {
+        "total",
+        "by_severity",
+        "unknown_slugs",
+        "ledger",
+        "findings",
+        "report",
+    }
     assert set(res["by_severity"]) == set(build_ledger.TIERS)
     for k in ("ledger", "findings", "report"):
         assert Path(res[k]).is_absolute() and Path(res[k]).exists()
@@ -199,3 +206,74 @@ def test_report_exact_layout(tmp_path: Path) -> None:
         "curated)\n" + reviewers + "\n### Round Summary\nsum\n\n---\n"
         "Re-run: /adversarial-plan-review p.md\n"
     )
+
+
+VOCAB = (
+    "| Value | Meaning |\n|---|---|\n"
+    "| `risk-data-loss` | x |\n| `completeness-missing-step` | y |\n"
+)
+
+
+def vocab_file(tmp_path: Path, text: str = VOCAB) -> str:
+    path = tmp_path / "vocab.md"
+    path.write_text(text)
+    return str(path)
+
+
+def with_cat(item: dict[str, Any], cat: str) -> dict[str, Any]:
+    return {**item, "root_cause_category": cat}
+
+
+def test_unknown_slug_reported_not_dropped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    items = [
+        with_cat(issue("A", "high"), "risk-data-loss"),
+        with_cat(issue("B", "low"), "risk-made-up"),
+    ]
+    assert go(tmp_path, items, "--vocabulary", vocab_file(tmp_path)) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["unknown_slugs"] == [{"id": "APR-R1-002", "slug": "risk-made-up"}]
+    assert len(load(tmp_path, "ledger.json")) == 2
+
+
+def test_known_slugs_report_empty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    items = [with_cat(issue("A", "low"), "completeness-missing-step")]
+    assert go(tmp_path, items, "--vocabulary", vocab_file(tmp_path)) == 0
+    assert json.loads(capsys.readouterr().out)["unknown_slugs"] == []
+    assert go(tmp_path, items, out="plain") == 0
+    assert json.loads(capsys.readouterr().out)["unknown_slugs"] == []
+
+
+def test_missing_category_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert go(tmp_path, [with_cat(issue("A", "low"), "")], "--vocabulary",
+              vocab_file(tmp_path)) == 0  # fmt: skip
+    res = json.loads(capsys.readouterr().out)
+    assert res["unknown_slugs"] == [{"id": "APR-R1-001", "slug": ""}]
+    assert len(load(tmp_path, "ledger.json")) == 1
+
+
+def test_unreadable_vocabulary_exits_2(tmp_path: Path) -> None:
+    missing = str(tmp_path / "nope.md")
+    assert go(tmp_path, [issue("A", "low")], "--vocabulary", missing) == 2
+
+
+def test_empty_vocabulary_exits_2(tmp_path: Path) -> None:
+    empty = vocab_file(tmp_path, "| Value | Meaning |\n|---|---|\n")
+    assert go(tmp_path, [issue("A", "low")], "--vocabulary", empty) == 2
+
+
+def test_real_vocabulary_parses() -> None:
+    real = (
+        Path(build_ledger.__file__).parent.parent / "references" / "reviewer-domains.md"
+    )
+    slugs = build_ledger.load_vocabulary(real)
+    assert {
+        "completeness-missing-step",
+        "risk-data-loss",
+        "risk-dependency-blocker",
+    } <= slugs
