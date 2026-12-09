@@ -367,7 +367,8 @@ def test_preflight_denial_halts_before_any_node(env):
 
 
 @pytest.mark.parametrize(
-    "fields", [{"order": ["631"]}, {"order": [True]}, {"repo": "o/$(rm)"}]
+    "fields",
+    [{"order": ["631"]}, {"order": [True]}, {"order": [631, 631]}, {"repo": "o/$(rm)"}],
 )
 def test_invalid_plan_halts_before_lock(env, fields):
     write_plan(**fields)

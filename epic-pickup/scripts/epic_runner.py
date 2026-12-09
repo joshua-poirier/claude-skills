@@ -99,6 +99,8 @@ def load_plan(path: str) -> dict[str, Any]:
     order = plan.get("order")
     if not (isinstance(order, list) and order and all(map(_positive_int, order))):
         raise PlanError("order must be a non-empty list of positive integers")
+    if len(set(order)) != len(order):
+        raise PlanError("order must not repeat a ticket")
     tickets = plan.get("tickets", [])
     if not (isinstance(tickets, list) and all(map(_positive_int, tickets))):
         raise PlanError("tickets must be a list of positive integers")
@@ -119,7 +121,7 @@ def _halt(
 ) -> tuple[dict[str, Any], int]:
     remaining = [t for t in order if str(t) not in completed]
     done = len(order) - len(remaining)
-    text = text.removeprefix("Halt: ").rstrip(".")
+    text = text.rstrip(".")
     message = (
         f"Halt: {text}. Stack stopped after {done}/{len(order)} nodes. "
         f"Remaining: {', '.join(map(str, remaining))}."
@@ -440,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
             except PlanError as exc:
                 result, code = _invalid_plan(args.plan_file, exc)
             else:
-                result = start(argv[1:], context_dir=_CONTEXT_DIR, epic=epic)
+                result = start(argv[1:], context_dir=Deps().context_dir, epic=epic)
         else:
             _exit_on_signals()
             result, code = run(
