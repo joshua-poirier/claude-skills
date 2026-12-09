@@ -1,4 +1,4 @@
-"""Run /ticket-pickup Phases 3-6 and the terminal summary as headless child steps,
+"""Run /ticket-pickup Phases 1-6 and the terminal summary as headless child steps,
 resumable from run.json."""
 
 import argparse
@@ -32,8 +32,17 @@ from run_state import _read_run, _write_run  # pyright: ignore[reportPrivateUsag
 SCRIPTS = Path(__file__).resolve().parent
 PHASE_DIR = headless.PLUGIN_ROOT / "skills" / "ticket-pickup" / "phases"
 PLAN = ".context/implementation-plan.md"
+TICKET = ".context/ticket.md"
+FLAGS = (
+    "improve-review",
+    "full-review",
+    "no-skip-small",
+    "allow-large",
+    "skip-web-check",
+)
 
 STEP_CAPS: dict[str, int] = {
+    "plan": 90,
     "implement": 120,
     "adversarial_review": 90,
     "phase5_reviewer": 45,
@@ -42,6 +51,7 @@ STEP_CAPS: dict[str, int] = {
     "acceptance_persistence": 10,
 }
 LONGEST_PATH: tuple[tuple[str, int], ...] = (
+    ("plan", 1),
     ("implement", 1),
     ("adversarial_review", 1),
     ("phase5_reviewer", 2 * ROUND_CAP),
@@ -143,6 +153,65 @@ def _load(path: Path) -> dict[str, Any]:
 
 def _positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def new_run(
+    ticket: int,
+    *,
+    epic: int | None = None,
+    base: str | None = None,
+    flags: list[str] | None = None,
+    context_dir: str = ".context",
+    run_shell: RunShell | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+) -> str:
+    """Do SKILL.md Steps 1-3 and return the new run id."""
+    root = Path(cwd or os.getcwd()).resolve()
+    shell = run_shell or partial(default_run_shell, cwd=str(root))
+    base = "origin/main" if base is None else base
+    if not _positive_int(ticket):
+        raise Halt("invalid-inputs:ticket")
+    if not (epic is None or _positive_int(epic)):
+        raise Halt("invalid-inputs:epic")
+    if not (
+        _REF.fullmatch(base)
+        and shell(["git", "rev-parse", "--verify", base, "--"]).returncode == 0
+    ):
+        raise Halt("invalid-inputs:pr_base")
+    proc = shell(
+        ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]
+    )
+    repo = proc.stdout.strip()
+    if proc.returncode != 0 or not _REPO.fullmatch(repo):
+        raise Halt("repo-not-inferred")
+    (root / ".context").mkdir(parents=True, exist_ok=True)
+    gitignore = root / ".gitignore"
+    text = gitignore.read_text() if gitignore.exists() else ""
+    if not any(
+        line.strip() in (".context/", "/.context/") for line in text.splitlines()
+    ):
+        lead = "\n" if text and not text.endswith("\n") else ""
+        gitignore.write_text(f"{text}{lead}.context/\n")
+    head = shell(["git", "rev-parse", "HEAD"])
+    if head.returncode != 0:
+        raise Halt("git-rev-parse-failed")
+    now = datetime.datetime.now(datetime.UTC)
+    run_id = f"{now:%Y%m%dT%H%M%SZ}-ticket-{ticket}-{os.getpid()}"
+    run_dir = root / context_dir / "runs" / run_id
+    run_dir.mkdir(parents=True)
+    kept = [f for f in FLAGS if f in (flags or [])]
+    run_state.init_run(
+        str(run_dir),
+        "ticket-pickup",
+        ticket,
+        epic,
+        head.stdout.strip(),
+        repo,
+        base,
+        kept,
+    )
+    (run_dir / "runner.log").write_text(json.dumps({"run_id": run_id}) + "\n")
+    return run_id
 
 
 def load_inputs(run_dir: Path, run_shell: RunShell) -> dict[str, Any]:
@@ -335,6 +404,113 @@ def _prompt(ctx: Ctx, phase_file: str, step_text: str, output_line: str) -> str:
         step_text=step_text,
         output_line=output_line,
     )
+
+
+def _call(ctx: Ctx, argv: list[str]) -> tuple[int, dict[str, Any]]:
+    try:
+        proc = ctx.run_shell(argv)
+    except Exception as exc:  # noqa: BLE001 — counts as a failed read or claim
+        return 1, {"errors": [str(exc)]}
+    return proc.returncode, _json(proc.stdout)
+
+
+def _phase1(ctx: Ctx) -> None:
+    d, n, repo = ctx.run_dir, str(ctx.inputs["ticket"]), ctx.inputs["github_repo"]
+    _locked(d, run_state.update_phase, "phase1", "started")
+    argv = ["python3", str(SCRIPTS / "ticket_read.py"), "--ticket", n, "--repo", repo]
+    argv += ["--out", TICKET]
+    if ctx.inputs["epic"]:
+        argv += ["--epic", str(ctx.inputs["epic"])]
+    rc, out = _call(ctx, argv)
+    if rc or out.get("status") != "success" or not (ctx.cwd / TICKET).is_file():
+        _locked(d, run_state.update_phase, "phase1", "failure")
+        raise Halt("phase1-failed")
+    _locked(d, run_state.update_phase, "phase1", "success")
+    _locked(d, run_state.record_artifact_hash, "ticket.md", str(ctx.cwd / TICKET))
+    claim = ["python3", str(SCRIPTS / "ticket_claim.py"), "--ticket", n, "--repo", repo]
+    rc, out = _call(ctx, claim)
+    if rc or out.get("status") != "success":
+        errors = out.get("errors")
+        text = "; ".join(map(str, errors)) if isinstance(errors, list) else ""
+        _note(ctx, "warning", f"could not fully claim #{n}: {text or f'exit {rc}'}")
+
+
+def _plan_valid(ctx: Ctx, out: Path) -> bool:
+    res = _load(out)
+    profile, reviewers, rationale = (
+        res.get(k) for k in ("profile", "reviewers", "rationale")
+    )
+    skipped = res.get("plan_review_skipped", False)
+    variant, count = res.get("variant"), res.get("sub_issue_count")
+    if not (
+        profile in loop_tier.PROFILES
+        and isinstance(reviewers, list)
+        and all(isinstance(r, str) for r in cast("list[Any]", reviewers))
+        and isinstance(rationale, str)
+        and isinstance(skipped, bool)
+        and variant in (None, "decomposed")
+        and (count is None if variant is None else _positive_int(count))
+        and (ctx.cwd / PLAN).is_file()
+    ):
+        return False
+    if not skipped:
+        run_id = _load(ctx.cwd / ".adversarial-plan-review" / "run.json").get("run_id")
+        outcome = None
+        if isinstance(run_id, str) and _NAME.fullmatch(run_id):
+            log = ctx.cwd / "adversarial-plan-review-log" / f"{run_id}.json"
+            outcome = _load(log).get("outcome")
+        if outcome == "integrity-violation" or (
+            outcome == "decompose-required" and variant is None
+        ):
+            return False
+    _note(ctx, "profile", str(profile))
+    _note(ctx, "rationale", str(rationale))
+    if skipped:
+        _note(ctx, "plan_review_skipped", "true")
+    if count is not None:
+        _note(ctx, "sub_issue_count", str(count))
+    _locked(
+        ctx.run_dir,
+        run_state.record_artifact_hash,
+        "implementation-plan.md",
+        str(ctx.cwd / PLAN),
+    )
+    if variant is not None:
+        _note(
+            ctx,
+            "variant",
+            "decomposed-no-handoff" if ctx.inputs["epic"] else "handed-off",
+        )
+    return True
+
+
+def _phase2(ctx: Ctx) -> None:
+    notes = _read(ctx.run_dir).get("notes", {})
+    if "variant" in notes or "sub_issue_count" in notes:
+        raise Halt("phase2-reconcile")
+    (ctx.cwd / PLAN).unlink(missing_ok=True)
+    out = ctx.run_dir / "runner" / "plan.json"
+    flags = ", ".join(f"--{f}" for f in _flags(ctx) if f in FLAGS) or "none"
+    step_text = (
+        f"steps 1-7 for ticket #{ctx.inputs['ticket']} in {ctx.inputs['github_repo']}"
+        f" with base '{ctx.inputs['pr_base']}'. The input is {TICKET}; write the"
+        f" plan to {PLAN}. This run's flags: {flags};"
+        f" --epic: {ctx.inputs['epic'] or 'not passed'}."
+        " At step 7d run breakdown.py as written, but never invoke /epic-pickup,"
+        " whether or not --epic was passed, and do not run the Terminal summary."
+        " Skip every record-note, record-plan-lint and run-state line."
+        " Do not stop to ask questions or offer choices; continue through step 7."
+    )
+    output_line = (
+        "Only when the phase would continue to Phase 3, or stops at step 7d after"
+        ' breakdown.py reports created, write {"profile": "<profile>", "reviewers":'
+        ' ["<reviewer>", ...], "rationale": "<rationale>", "plan_review_skipped":'
+        ' true|false, "variant": "decomposed", "sub_issue_count": <sub-issues'
+        f" created>}} as JSON to {out}, with variant and sub_issue_count only after"
+        " created. On any other stop, write no file."
+    )
+    prompt = _prompt(ctx, "phase-2.md", step_text, output_line)
+    run_child(ctx, "plan", "phase2", None, prompt, out, lambda: _plan_valid(ctx, out))
 
 
 def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
@@ -1277,6 +1453,8 @@ def _summary(ctx: Ctx) -> Path:
 
 
 _PHASES: dict[str, Callable[[Ctx], None]] = {
+    "phase1": _phase1,
+    "phase2": _phase2,
     "phase3": _phase3,
     "phase4": _phase4,
     "phase5": _phase5,
@@ -1296,7 +1474,7 @@ def run(
     cwd: str | os.PathLike[str] | None = None,
     binary: str | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """Run Phases 3-6 and the terminal summary from where run.json left off;
+    """Run Phases 1-6 and the terminal summary from where run.json left off;
     return (result, exit code)."""
     root = Path(cwd or os.getcwd()).resolve()
     shell = run_shell or partial(default_run_shell, cwd=str(root))
@@ -1320,9 +1498,6 @@ def run(
                 weekly_limit,
                 binary,
             )
-            nxt = run_state.current_phase(str(run_dir))["next"]
-            if nxt in ("phase1", "phase2"):
-                raise Halt(f"not-ready:{nxt}")
             _check_branch(ctx)
             try:
                 while (nxt := run_state.current_phase(str(run_dir))["next"]) in _PHASES:
@@ -1330,6 +1505,10 @@ def run(
                 result: dict[str, Any] = {"status": "done", "next": nxt}
                 if nxt == "summary":
                     result["summary"] = str(_summary(ctx))
+                if _read(run_dir).get("notes", {}).get("variant") == "handed-off":
+                    raise Halt(
+                        f"decomposed: run /epic-pickup --epic {inputs['ticket']}"
+                    )
             except SystemExit:
                 update_runner(run_dir, state="halted", halt_reason="runner-interrupted")
                 raise
@@ -1472,7 +1651,17 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("run", "start", "status"):
         p = sub.add_parser(name, add_help=False)
-        p.add_argument("--run-id", required=True)
+        if name == "run":
+            g = p.add_mutually_exclusive_group(required=True)
+            g.add_argument("--run-id")
+            g.add_argument("--new", action="store_true")
+            p.add_argument("--ticket", type=int)
+            p.add_argument("--epic", type=int)
+            p.add_argument("--base")
+            for flag in FLAGS:
+                p.add_argument(f"--{flag}", action="store_true")
+        else:
+            p.add_argument("--run-id", required=True)
         p.add_argument("--context-dir", default=".context")
         p.add_argument("--session-limit", type=float)
         p.add_argument("--weekly-limit", type=float)
@@ -1508,6 +1697,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = _build_parser().parse_args(argv)
         caps = parse_timeouts(getattr(args, "timeout", []))
+        if getattr(args, "new", False) and args.ticket is None:
+            raise ValueError("--new needs --ticket")
     except (SystemExit, ValueError):
         print(json.dumps({"status": "failed", "error": "invalid arguments"}))
         return 2
@@ -1515,8 +1706,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             _exit_on_signals()
+            run_id = args.run_id
+            if args.new:
+                run_id = new_run(
+                    args.ticket,
+                    epic=args.epic,
+                    base=args.base,
+                    flags=[f for f in FLAGS if getattr(args, f.replace("-", "_"))],
+                    context_dir=args.context_dir,
+                )
+                print(json.dumps({"run_id": run_id}), file=sys.stderr, flush=True)
             result, code = run(
-                args.run_id,
+                run_id,
                 context_dir=args.context_dir,
                 caps=caps,
                 session_limit=args.session_limit,
