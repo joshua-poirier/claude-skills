@@ -25,7 +25,7 @@ Determine outcome per `references/iteration-policy.md` §Run Outcomes by evaluat
 
 1. `incomplete` — at least one **primary** reviewer (`generalist` or `security`) that was eligible this run (final status not `skipped`) has final status `blocked`. This is evaluated first because a dropped core dimension invalidates a clean-looking pass; it takes precedence over `degraded`, `cap-hit`, and every `converged-*` outcome. (Open issue IDs are still printed below, so `cap-hit` information is not lost when both conditions hold.)
 2. `degraded` — no primary is blocked (condition 1 did not fire), but at least one **non-primary** reviewer (`architecture`/`iac`/`iac_ci`) eligible this run has final status `blocked` **and its scope genuinely matched**: `iac`/`iac_ci` are eligible (not `skipped`), or `architecture` has `scope_genuinely_matched == true` (its scope-map filter matched ≥ 1 diff file on the blocking dispatch — NOT the best-effort fallback path). A non-primary block that does NOT meet the genuine-match condition (e.g. architecture dispatched via fallback only, `scope_genuinely_matched == false`) does not satisfy this condition and falls through to condition 4. Like condition 1, this keys on final status `blocked` regardless of block reason (so an FM-7 block of a scope-matched non-primary also lands here).
-3. `cap-hit` — round cap reached with >= 1 open issue >= min_severity.
+3. `cap-hit` — round cap reached with >= 1 open issue >= min_severity, OR the run stopped while the last `verification_runs` entry contains a `failed` command (the verification gate's early cap-hit stop, a skipped ledger integration, or a `deferred`/`rejected` verdict can all leave no open issue, so the failure is read from `verification_runs` directly).
 4. `converged-with-blocked-reviewers` — converged, but >= 1 (non-primary) reviewer's final status is `blocked` and it did NOT meet condition 2's genuine-scope-match test (e.g. architecture dispatched via the best-effort fallback only).
 5. `converged-with-unresolved-issues` — converged, but >= 1 issue is `deferred` or `rejected`.
 6. `converged-clean` — every reviewer converged/skipped; no open issue >= min_severity.
@@ -60,6 +60,8 @@ Open issue IDs:
 - AR-<id> (if any open issues remain)
 
 Forced rounds (new-code gate): <"none" if forced_rounds is empty; otherwise a comma-separated list like "round 1 (80 lines), round 3 (120 lines)">
+
+Unresolved verification failure: <"none" unless the last verification_runs entry contains a failed command; otherwise each failed command's cmd_signature, comma-separated>
 
 Verification gate: <evaluate in order; emit the first matching branch>
   1. dry-run mode → "N/A (dry-run)" (the gate never runs in dry-run)

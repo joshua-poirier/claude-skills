@@ -28,7 +28,7 @@ Default: `max_rounds: 3` (overridable in config or via `--max-rounds`).
 
 A round is one full cycle of reviewer fan-out + meta-critic curation + optional implementer handling.
 
-If the cap is reached with open issues at or above `min_severity`, the run terminates as **cap-hit** and reports the open issue IDs.
+If the cap is reached with open issues at or above `min_severity`, the run terminates as **cap-hit** and reports the open issue IDs. A run that stops while the last verification-gate result is a failure is also **cap-hit** (see Run Outcomes).
 
 ---
 
@@ -175,6 +175,6 @@ Phase D reviews the implementer's micro-diff with *narrow* context (the micro-di
 | `converged-clean` | Every reviewer converged/skipped; no open issue >= min_severity |
 | `converged-with-unresolved-issues` | Converged, but >= 1 issue is `deferred` or `rejected` |
 | `converged-with-blocked-reviewers` | Converged, but >= 1 *non-primary* reviewer's final status is `blocked` **and its scope did NOT genuinely match** (e.g. architecture dispatched via the best-effort fallback only) — a genuine-match block yields `degraded` instead. |
-| `cap-hit` | Round cap reached with >= 1 open issue >= min_severity |
+| `cap-hit` | Round cap reached with >= 1 open issue >= min_severity, or the run stopped while the last verification-gate result was a failure (even with no open ledger issue) |
 
 (The order of rows above is a reference list, not the authoritative ordered evaluation. The authoritative first-match ordering lives in `references/controller-terminal.md` §Terminal summary: `incomplete` → `degraded` → `cap-hit` → `converged-with-blocked-reviewers` → `converged-with-unresolved-issues` → `converged-clean`.)
