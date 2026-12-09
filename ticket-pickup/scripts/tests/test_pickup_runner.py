@@ -796,19 +796,28 @@ def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> No
 
 
 @pytest.mark.parametrize(
-    ("ans", "text"),
+    ("ans", "text", "ticket_exists"),
     [
-        ((1, '{"status":"failed","error":"gh: not found"}'), "gh: not found"),
-        ((1, '{"status":"failed","errors":["boom","bang"]}'), "boom; bang"),
-        ((0, "nope"), "exit 0"),
+        ((1, '{"status":"failed","error":"gh: not found"}'), "gh: not found", True),
+        ((1, '{"status":"failed","errors":["boom","bang"]}'), "boom; bang", True),
+        ((0, "nope"), "exit 0", True),
+        (
+            (0, '{"status":"success"}'),
+            "ticket_read.py reported success but .context/ticket.md is missing",
+            False,
+        ),
     ],
 )
-def test_phase1_failure_halts(tmp_path: Path, ans: tuple[int, str], text: str) -> None:
+def test_phase1_failure_halts(
+    tmp_path: Path, ans: tuple[int, str], text: str, ticket_exists: bool
+) -> None:
     shell = FakeShell()
     shell.answers[("python3", "ticket_read.py")] = ans
     launch = FakeLaunch(shell)
     run_id = new_run(625, run_shell=shell, cwd=tmp_path)
-    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    (tmp_path / ".context" / "ticket.md").unlink(missing_ok=True)
+    if ticket_exists:
+        (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
     result, code = run(
         run_id, cwd=tmp_path, launch=launch, run_shell=shell, binary="claude"
     )
