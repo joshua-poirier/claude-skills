@@ -1,28 +1,21 @@
-"""bug-loop (#510): pick the highest-impact ready `bug` ticket, run /ticket-pickup
-on it headlessly, and repeat until the usage budget runs low.
-
-Reading usage headlessly: `claude -p ... --output-format stream-json --verbose`
-emits a `rate_limit_event` whose `rate_limit_info.unifiedWindows` maps a window
-name to a 0-1 `utilization` fraction. Claude 2.1.325 and 2.1.332 report only
-`seven_day`; 2.1.302 reported `five_hour` as well. The last event in each
-iteration's own stream is read (no extra probe, no extra spend) and
-`remaining% = (1 - utilization) * 100` per window. A verdict of `unknown` (no
-usable window) logs and continues: the stream is the only usage signal, and
-failing closed would stop the loop after every ticket on the current CLI.
-Exhaustion (`status: "rejected"` or an HTTP 429 result) and permission
-denials stop the loop. The reader is `read_remaining`, swappable when the
-undocumented event changes.
+"""bug-loop (#510): pick the highest-impact ready `bug` ticket, run it through
+`pickup_runner.py`, and repeat until the usage budget runs low. Usage and
+permission-denial policy live in `pickup_runner.py`.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import re
+import signal
 import subprocess  # nosec B404
 import sys
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, cast
 
 _MISNAMED_PRIORITY_RE = re.compile(r"(critical|high|medium|low)-priority")
@@ -32,11 +25,15 @@ EXCLUDED_LABELS = frozenset({"epic", "initiative", "needs-grooming", "open-decis
 ISSUE_LIMIT = 1000
 DEFAULT_SESSION_LIMIT = 25.0
 DEFAULT_WEEKLY_LIMIT = 5.0
-DEFAULT_TICKET_TIMEOUT_MIN = 45
+STOP_GRACE_SEC = 30
+RUNNER = (
+    Path(__file__).resolve().parents[2]
+    / "ticket-pickup"
+    / "scripts"
+    / "pickup_runner.py"
+)
 
 _BLOCKED_BY_RE = re.compile(r"(?im)^[^\w#\n]*blocked by[^\w#\n]*(.*)$")
-_PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
-_ENV_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
 
 
 class BlockerLookupError(RuntimeError):
@@ -47,100 +44,69 @@ class DirtyTreeError(RuntimeError):
     """Tracked files have uncommitted changes, so a new branch is not independent."""
 
 
+class RunnerError(RuntimeError):
+    """pickup_runner.py is missing, halted its preflight, or printed no JSON."""
+
+
 @dataclass
 class RunResult:
     ok: bool
     pr_url: str | None
-    stream: str  # claude's stdout; "" when claude never ran, partial on timeout
-    denied: str | None = None  # "<tool> <command word>" of the first denied tool call
+    halt_reason: str | None = None
+    verdict: str = "unknown"
+    remaining: dict[str, float] = field(default_factory=dict[str, float])
 
 
-def _events(stream: str) -> Iterator[dict[str, Any]]:
-    for line in stream.splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            yield event  # pyright: ignore[reportUnknownMemberType]
-
-
-def _dict(value: Any) -> dict[str, Any]:
+def _obj(value: Any) -> dict[str, Any]:
     return cast("dict[str, Any]", value) if isinstance(value, dict) else {}
 
 
-def read_remaining(stream: str) -> dict[str, float]:
-    """Remaining percent per window of the last `rate_limit_event` in a
-    `claude -p --output-format stream-json --verbose` stream; {} when there is
-    none. Utilization above 1 reads as 0 remaining; negative, boolean and
-    non-numeric values are dropped."""
-    remaining: dict[str, float] = {}
-    for event in _events(stream):
-        if event.get("type") != "rate_limit_event":
-            continue
-        remaining = {}
-        windows = _dict(_dict(event.get("rate_limit_info")).get("unifiedWindows"))
-        for name, window in windows.items():
-            util: Any = _dict(window).get("utilization")
-            if isinstance(util, (int, float)) and not isinstance(util, bool):
-                if util >= 0:
-                    remaining[name] = round((1 - min(util, 1)) * 100, 2)
-    return remaining
+def _last_object(text: str) -> dict[str, Any] | None:
+    lines = [line for line in text.splitlines() if line.strip()]
+    try:
+        value: Any = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        return None
+    return _obj(value) if isinstance(value, dict) else None
 
 
-def usage_verdict(
-    remaining: dict[str, float], session_limit: float, weekly_limit: float
-) -> str:
-    """Verdict: low at or below a limit, unknown when neither window is reported."""
-    five_hour, seven_day = remaining.get("five_hour"), remaining.get("seven_day")
-    if five_hour is None and seven_day is None:
-        return "unknown"
-    if (five_hour is not None and five_hour <= session_limit) or (
-        seven_day is not None and seven_day <= weekly_limit
-    ):
-        return "low"
-    return "ok"
+def _runner_json(*args: str) -> dict[str, Any]:
+    proc = subprocess.run(  # nosec B603
+        [sys.executable, str(RUNNER), *args], capture_output=True, text=True
+    )
+    result = _last_object(proc.stdout)
+    if result is None:
+        raise RunnerError(f"pickup_runner.py {args[0]}: no JSON on stdout")
+    return result
 
 
-def usage_exhausted(stream: str) -> bool:
-    """The last `rate_limit_event` was rejected, or a `result` carried HTTP 429."""
-    rejected = False
-    for event in _events(stream):
-        if event.get("type") == "rate_limit_event":
-            info = _dict(event.get("rate_limit_info"))
-            rejected = info.get("status") == "rejected"
-        elif event.get("type") == "result" and event.get("api_error_status") == 429:
-            return True
-    return rejected
-
-
-def _denial(entry: Any) -> str:
-    """Tool name plus the first command word; other input values are never logged."""
-    entry = _dict(entry)
-    command = _dict(entry.get("tool_input")).get("command")
-    words = [
-        w
-        for w in (command.split() if isinstance(command, str) else [])
-        if not _ENV_ASSIGNMENT_RE.match(w)
+def _limit_args(session_limit: float, weekly_limit: float) -> list[str]:
+    return [
+        "--session-limit",
+        f"{session_limit:g}",
+        "--weekly-limit",
+        f"{weekly_limit:g}",
     ]
-    tool = str(entry.get("tool_name") or "unknown")
-    return f"{tool} {words[0]}" if words else tool
 
 
-def parse_result(stream: str) -> tuple[bool, str | None, str | None]:
-    """(succeeded, last PR URL mentioned, first permission denial) from the
-    stream's `result` event. A run with any permission denial did not succeed."""
-    ok, url, denial = False, None, None
-    for event in _events(stream):
-        if event.get("type") == "result":
-            denials: Any = event.get("permission_denials")
-            denial = (
-                _denial(denials[0]) if isinstance(denials, list) and denials else None
-            )  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-            ok = event.get("is_error") is False and not denials
-            urls = _PR_URL_RE.findall(str(event.get("result") or ""))
-            url = urls[-1] if urls else None
-    return ok, url, denial
+def preflight(session_limit: float, weekly_limit: float) -> dict[str, Any]:
+    run_dir = Path(".context") / "runs" / f"bug-loop-preflight-{os.getpid()}"
+    result = _runner_json(
+        "preflight",
+        "--run-dir",
+        str(run_dir),
+        *_limit_args(session_limit, weekly_limit),
+    )
+    if result.get("ok") is not True:
+        raise RunnerError(
+            str(result.get("message") or result.get("error") or "preflight failed")
+        )
+    minutes = result.get("max_run_minutes")
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or minutes < 1:
+        raise RunnerError(
+            f"preflight max_run_minutes is not a positive integer: {minutes!r}"
+        )
+    return result
 
 
 def _priority(issue: dict[str, Any]) -> int:
@@ -320,45 +286,121 @@ def _pr_url_for_branch(branch: str) -> str | None:
     return view.stdout.strip() or None if view.returncode == 0 else None
 
 
-def run_ticket(n: int, timeout_min: int) -> RunResult:
+def _signal_group(pgid: int, sig: signal.Signals) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(pgid, sig)
+
+
+def _stop(proc: subprocess.Popen[Any]) -> None:
+    # SIGTERM first: the runner's handler stops its own children.
+    _signal_group(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=STOP_GRACE_SEC)
+    except subprocess.TimeoutExpired:
+        _signal_group(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
+def _output_reason(path: Path) -> str | None:
+    try:
+        last = _last_object(path.read_text(errors="replace")) or {}
+    except OSError:
+        return None
+    reason = last.get("halt_reason") or last.get("error")
+    return reason if isinstance(reason, str) else None
+
+
+def _run_json_ok(run_dir: Path) -> bool:
+    try:
+        record = _obj(json.loads((run_dir / "run.json").read_text()))
+    except (OSError, ValueError):
+        return False
+    return (
+        _obj(record.get("phase_state")).get("phase6") == "success"
+        and _obj(record.get("loop_review")).get("outcome") == "converged"
+    )
+
+
+def run_ticket(
+    n: int, timeout_min: int, session_limit: float, weekly_limit: float
+) -> RunResult:
     _git("fetch", "origin", check=True)
     if _tree_dirty():
         raise DirtyTreeError(f"tracked files changed before #{n}; refusing to branch")
     checkout = _git("checkout", "-b", f"bug-loop/{n}", "--no-track", "origin/main")
     if checkout.returncode:
         print(f"warning: #{n}: {checkout.stderr.strip()}", file=sys.stderr)
-        return RunResult(False, None, "")
-    try:
-        proc = subprocess.run(  # nosec B603 B607
+        return RunResult(False, None)
+    out_path = Path(".context") / f"bug-loop-{n}.out"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    timed_out = False
+    with out_path.open("w") as out:
+        proc = subprocess.Popen(  # nosec B603
             [
-                "claude",
-                "-p",
-                f"/ticket-pickup --ticket {n} --base origin/main",
-                "--output-format",
-                "stream-json",
-                "--verbose",
+                sys.executable,
+                str(RUNNER),
+                "run",
+                "--new",
+                "--ticket",
+                str(n),
+                "--base",
+                "origin/main",
+                *_limit_args(session_limit, weekly_limit),
             ],
-            capture_output=True,
-            text=True,
-            timeout=timeout_min * 60,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
         )
-    except subprocess.TimeoutExpired as exc:
-        partial = exc.stdout
-        if isinstance(partial, bytes):
-            partial = partial.decode(errors="replace")
-        return RunResult(False, None, partial or "")
-    ok, pr_url, denied = parse_result(proc.stdout)
-    # The agent's final text need not mention the PR; ask GitHub for the branch's.
-    pr_url = pr_url or _pr_url_for_branch(f"bug-loop/{n}")
-    return RunResult(ok and proc.returncode == 0, pr_url, proc.stdout, denied)
+        try:
+            proc.wait(timeout=timeout_min * 60)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _stop(proc)
+        except BaseException:
+            _stop(proc)
+            raise
+    runs = sorted((Path(".context") / "runs").glob(f"*-ticket-{n}-{proc.pid}"))
+    if not runs:
+        return RunResult(
+            False,
+            None,
+            halt_reason="timeout" if timed_out else _output_reason(out_path),
+        )
+    run_dir = runs[-1]
+    pr_url = _pr_url_for_branch(f"bug-loop/{n}")
+    try:
+        status = _runner_json(
+            "status",
+            "--run-id",
+            run_dir.name,
+            *_limit_args(session_limit, weekly_limit),
+        )
+    except RunnerError:
+        status = {}
+    reason = status.get("halt_reason")
+    verdict = status.get("usage_verdict")
+    remaining = {
+        name: float(pct)
+        for name, pct in _obj(status.get("remaining")).items()
+        if isinstance(pct, (int, float)) and not isinstance(pct, bool)
+    }
+    return RunResult(
+        ok=not timed_out and _run_json_ok(run_dir),
+        pr_url=pr_url,
+        halt_reason="timeout"
+        if timed_out
+        else reason
+        if isinstance(reason, str)
+        else None,
+        verdict=verdict if verdict in ("ok", "low", "unknown") else "unknown",
+        remaining=remaining,
+    )
 
 
 def loop(
     select: Callable[[set[int]], int | None],
     run: Callable[[int], RunResult],
-    read_usage: Callable[[str], dict[str, float]],
-    session_limit: float,
-    weekly_limit: float,
     log: Callable[[str], None] = lambda line: print(line, flush=True),
 ) -> str:
     """Returns why it stopped: no-candidates, low-budget, usage-exhausted, or
@@ -367,19 +409,18 @@ def loop(
     while (n := select(skipped)) is not None:
         result = run(n)
         skipped.add(n)  # nothing is ever retried, success or failure
-        if usage_exhausted(result.stream):
+        reason = result.halt_reason
+        if reason == "usage-exhausted":
             return "usage-exhausted"
-        if result.denied:
-            log(f"#{n} FAILED (permission denied: {result.denied})")
+        if reason and reason.startswith("permission-denied"):
+            log(f"#{n} FAILED ({reason})")
             return "permission-denied"
-        remaining = read_usage(result.stream)
-        shown = ", ".join(f"{name} {pct:g}%" for name, pct in remaining.items())
-        status = "ok" if result.ok else "FAILED"
+        shown = ", ".join(f"{name} {pct:g}%" for name, pct in result.remaining.items())
+        status = "ok" if result.ok else f"FAILED ({reason or 'no reason'})"
         log(f"#{n} {status} pr={result.pr_url or 'n/a'} remaining={shown or 'unknown'}")
-        verdict = usage_verdict(remaining, session_limit, weekly_limit)
-        if verdict == "low":
+        if result.verdict == "low":
             return "low-budget"
-        if verdict == "unknown":
+        if result.verdict == "unknown":
             log("usage unknown")
     return "no-candidates"
 
@@ -423,9 +464,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--ticket-timeout",
         type=_positive_int,
-        default=DEFAULT_TICKET_TIMEOUT_MIN,
+        default=None,
         metavar="MIN",
-        help="kill a ticket run after MIN minutes (default 45)",
+        help="kill a ticket run after MIN minutes (default: the runner's "
+        "max_run_minutes)",
     )
     args = parser.parse_args(argv)
     try:
@@ -434,13 +476,21 @@ def main(argv: list[str]) -> int:
         repo = _out(
             "gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"
         ).strip()
-        reason = loop(
-            lambda skipped: select_next(repo, skipped),
-            lambda n: run_ticket(n, args.ticket_timeout),
-            read_remaining,
-            args.session_limit,
-            args.weekly_limit,
-        )
+        if not RUNNER.is_file():
+            raise RunnerError(f"pickup_runner.py not found at {RUNNER}")
+        pre = preflight(args.session_limit, args.weekly_limit)
+        timeout = args.ticket_timeout or pre["max_run_minutes"]
+        if pre.get("usage_exhausted") is True:
+            reason = "usage-exhausted"
+        elif pre.get("usage_verdict") == "low":
+            reason = "low-budget"
+        else:
+            if pre.get("usage_verdict") != "ok":
+                print("usage unknown", flush=True)
+            reason = loop(
+                lambda skipped: select_next(repo, skipped),
+                lambda n: run_ticket(n, timeout, args.session_limit, args.weekly_limit),
+            )
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
@@ -450,10 +500,10 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 1
-    except (BlockerLookupError, DirtyTreeError) as exc:
+    except (BlockerLookupError, DirtyTreeError, RunnerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    except (json.JSONDecodeError, OSError) as exc:  # bad gh output, missing gh/claude
+    except (json.JSONDecodeError, OSError) as exc:  # bad gh output, missing gh
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"stopped: {reason}")
