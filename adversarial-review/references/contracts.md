@@ -278,7 +278,8 @@ The context file's `diff_payload` object has the following structure:
         {
           "start_line": 10,
           "end_line": 14,
-          "content": [...]
+          "content": [...],
+          "added": [0, 2]
         }
       ],
       "renamed_from": null
