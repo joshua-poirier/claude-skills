@@ -12,7 +12,7 @@ import inspect
 import sys
 from pathlib import Path
 
-from tests._ticket_pickup_text import ticket_pickup_text
+from tests._ticket_pickup_text import RUNNER, runner_def, ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT / "epic-pickup" / "scripts") not in sys.path:
@@ -24,6 +24,7 @@ SCRIPT = REPO_ROOT / "ticket-pickup" / "scripts" / "web_check.py"
 SUMMARY = REPO_ROOT / "ticket-pickup" / "scripts" / "summary.py"
 
 _HEADING = "### Web check"
+_WEB_CHECK = runner_def("_web_check")
 
 
 @functools.cache  # safe: no test mutates the SKILL.md files
@@ -48,17 +49,17 @@ def test_flag_in_argument_table():
 def test_section_between_persistence_and_context_builder():
     text = _text(SKILL)
     assert text.count(_HEADING) == 1
-    assert (
-        text.index("### Acceptance test persistence")
-        < text.index(_HEADING)
-        < text.index("### Context builder")
-    )
+    assert text.index("### Acceptance test persistence") < text.index(_HEADING)
+    positions = [
+        RUNNER.index(f'("{step}", _{step}')
+        for step in ("persistence", "web_check", "context_builder")
+    ]
+    assert positions == sorted(positions)
 
 
 def test_gates_in_order_with_skip_line():
-    block = _block()
-    assert 'web_check.py" gate' in block
-    assert "Web check skipped:" in block
+    assert '[*script, "gate"' in _WEB_CHECK
+    assert 'f"skipped: {reason}"' in _WEB_CHECK
     source = _text(SCRIPT)
     reasons = [
         '"--skip-web-check"',
@@ -71,10 +72,9 @@ def test_gates_in_order_with_skip_line():
 
 
 def test_pr_body_section_written_via_file():
-    block = _block()
-    assert "## Web check" in block
-    assert 'web_check.py" record' in block
-    assert ".context/web-check-table.md" in block
+    assert '[*script, "record", "--table-file"' in _WEB_CHECK
+    assert '".context" / "web-check-table.md"' in _WEB_CHECK
+    assert "## Web check" in _text(SCRIPT)
     assert '"--body-file"' in _text(SCRIPT)
 
 
@@ -85,10 +85,9 @@ def test_no_inline_gate_shell():
 
 
 def test_never_blocks_and_leaves_phase6_status_alone():
-    block = _block()
-    assert "best-effort" in block
-    assert "phase6" in block
-    assert "Warning: web check failed; continuing." in block
+    assert "_best_effort(halt)" in _WEB_CHECK
+    assert "state=None" in _WEB_CHECK
+    assert "update_phase" not in _WEB_CHECK
     assert "web check failed; continuing." in _text(SCRIPT)
 
 
@@ -103,9 +102,9 @@ def test_run_continues_after_skill_returns():
 def test_fail_leads_terminal_summary_and_criterion_not_met():
     source = _text(SUMMARY)
     assert source.index("WEB CHECK FAIL") < source.index("Ticket pickup complete.")
-    block = _block()
-    assert "record-note" in block and "--key web_check" in block
-    assert "`Met`" in block
+    assert '("web_check", _web_check, "web_check")' in RUNNER
+    assert 'r.get("status") == "Met"' in _WEB_CHECK
+    assert 'r.update(status="Partial", notes="web check FAIL")' in _WEB_CHECK
 
 
 def test_epic_pickup_runs_one_stack_tip_check():

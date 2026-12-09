@@ -16,7 +16,7 @@ import redact_secrets
 import run_state
 from classify_profile import PROFILES
 
-from tests._ticket_pickup_text import ticket_pickup_text
+from tests._ticket_pickup_text import runner_def, ticket_pickup_text
 
 SKILL_MD = ticket_pickup_text()
 AGENT_MD = (
@@ -50,12 +50,6 @@ def test_default_profile_does_not_fan_out_to_all_reviewers() -> None:
     assert "--reviewers <reviewers, comma-joined>" in SKILL_MD
 
 
-BUILDER_CALL = (
-    'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/build_self_improvement.py" '
-    '--out .context/self-improvement.md --base "<pr_base>"'
-)
-
-
 def test_skill_md_still_bounds_self_improvement_artifact_by_count() -> None:
     assert bsi.COUNT_CAP == 40
     capped = bsi.cap([{"createdAt": f"2026-01-01T00:00:{i:02d}Z"} for i in range(45)])
@@ -68,22 +62,18 @@ def test_skill_md_still_redacts_untrusted_text_via_extracted_script() -> None:
 
 
 def test_context_builder_is_a_foreground_script_step() -> None:
-    lines = SKILL_MD.splitlines()
-    start = next(
-        i for i, ln in enumerate(lines) if ln.startswith("### Context builder")
-    )
-    end = next(i for i, ln in enumerate(lines) if ln.startswith("### Sibling 2a"))
-    assert 0 < end - start <= 25
-    section = "\n".join(lines[start:end])
-    assert BUILDER_CALL in section
-    assert (
-        "Warning: context builder failed to write .context/self-improvement.md; "
-        "continuing." in section
-    )
-    assert "Redaction failed:" in section
-    assert "Redaction failed: PR Record and Copilot Record omitted." in section
-    assert "missing script, or unparsable output" in section
-    assert "skip both siblings" in section
+    builder = runner_def("_context_builder")
+    assert len(builder.rstrip().splitlines()) <= 25
+    for guard in (
+        '"build_self_improvement.py"',
+        '"--out", ".context/self-improvement.md", "--base", base',
+        'if status not in ("written", "skipped", "failed"):',
+        "context build {status}",
+        'f"Redaction failed: {why}"',
+        "PR Record and Copilot Record omitted.",
+    ):
+        assert guard in builder, guard
+    assert "_NO_BUILDER" in RUNNER_PY
     assert "/tmp/si-" not in SKILL_MD
     assert "--purpose context-builder" not in SKILL_MD
 
@@ -248,7 +238,13 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
     assert SKILL_MD.count("record-note") >= 8
     assert "Working-set (total)" not in SKILL_MD
     keys = set(re.findall(r"--key (\w+)", SKILL_MD))
-    runner_keys = {"context_builder", "sibling_2a", "sibling_2b"}
+    runner_keys = {
+        "acceptance_test",
+        "web_check",
+        "context_builder",
+        "sibling_2a",
+        "sibling_2b",
+    }
     assert all(f'"{k}"' in RUNNER_PY for k in runner_keys)
     assert keys <= run_state.NOTE_KEYS, keys - run_state.NOTE_KEYS
     assert keys | runner_keys == run_state.NOTE_KEYS, run_state.NOTE_KEYS - keys
@@ -273,9 +269,9 @@ def test_phase6_downgrades_unverified_met_rows_and_records_acceptance() -> None:
         '"pattern-present" | "pattern-absent" | "file-exists" | "test-passes"'
         in SKILL_MD
     )
-    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/verify_probes.py"' in SKILL_MD
-    assert "Partial (unverified: no probe)" in SKILL_MD
-    assert 'record-acceptance --run-dir ".context/runs/$RUN_ID"' in SKILL_MD
+    assert "verify_probes.aggregate(" in RUNNER_PY
+    assert "run_state.record_acceptance, len(met), verified" in RUNNER_PY
+    assert "Partial (unverified: no probe)" in RUNNER_PY
     assert "PROBES_BEGIN" in SKILL_MD
 
 
@@ -301,7 +297,7 @@ def test_skill_md_invokes_helper_scripts_via_plugin_root() -> None:
 
 
 def test_skill_md_keeps_context_builder_redaction_fail_closed() -> None:
-    assert "Redaction failed:" in SKILL_MD
+    assert 'print(f"Redaction failed: {why}", file=sys.stderr)' in RUNNER_PY
 
 
 def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
@@ -329,7 +325,7 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
     web_check = (pathlib.Path(__file__).parent.parent / "web_check.py").read_text()
     assert "except RuntimeError:" in web_check
     assert "label lookup failed; checking anyway." in web_check
-    assert "print `Warning: <warning>`" in SKILL_MD
+    assert '_note(ctx, "warning", str(gate["warning"]))' in RUNNER_PY
     for a, b in zip(lines, lines[1:], strict=False):
         if a.rstrip().endswith("\\"):
             assert not b.lstrip().startswith('python3 "${CLAUDE_PLUGIN_ROOT}'), a

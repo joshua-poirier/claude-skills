@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests._ticket_pickup_text import ticket_pickup_text
+from tests._ticket_pickup_text import runner_def, ticket_pickup_text
 
 
 def _text():
@@ -16,20 +16,12 @@ def test_no_tmp_si_paths():
 
 def test_references_build_script():
     # "`grep -c 'build_self_improvement.py' ...SKILL.md` is at least `1`"
-    assert "build_self_improvement.py" in _text()
+    assert "build_self_improvement.py" in runner_def("_context_builder")
 
 
 def test_context_builder_section_at_most_25_lines():
     # "The `### Context builder` section is at most 25 lines"
-    lines = _text().splitlines()
-    start = next(
-        i for i, ln in enumerate(lines) if ln.startswith("### Context builder")
-    )
-    end = next(
-        (i for i in range(start + 1, len(lines)) if lines[i].startswith("#")),
-        len(lines),
-    )
-    assert end - start <= 25
+    assert len(runner_def("_context_builder").rstrip().splitlines()) <= 25
 
 
 def test_no_context_builder_purpose_dispatch():

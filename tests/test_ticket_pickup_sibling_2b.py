@@ -31,7 +31,7 @@ import functools
 import re
 from pathlib import Path
 
-from tests._ticket_pickup_text import ticket_pickup_text
+from tests._ticket_pickup_text import runner_def, ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
@@ -124,8 +124,10 @@ def test_sibling_2b_gated_on_builder_completion():
 
 def test_sibling_2b_skipped_when_builder_failed():
     assert '_NO_BUILDER = "skipped: builder failed/skipped"' in RUNNER
-    text = " ".join(_full_text().split())
-    assert "skip both siblings" in text
+    assert (
+        'if steps.get("context_builder") != "written":\n        return _NO_BUILDER'
+        in runner_def("_sibling")
+    )
 
 
 def test_sibling_2b_dispatched_alongside_sibling_2a():
