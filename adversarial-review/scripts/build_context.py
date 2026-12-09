@@ -70,8 +70,8 @@ def _read_run(run_path: Path) -> tuple[str, int, str]:
         raise ValueError(f"{run_path}: invalid base_ref {base_ref!r}")
     if isinstance(round_num, bool) or not isinstance(round_num, int) or round_num < 1:
         raise ValueError(f"{run_path}: invalid current_round {round_num!r}")
-    mode: object = run.get("mode", "apply")
-    return base_ref, round_num, mode if isinstance(mode, str) else "apply"
+    mode: object = run.get("mode")
+    return base_ref, round_num, mode if isinstance(mode, str) else ""
 
 
 def _abort(mode: str, message: str) -> tuple[dict[str, Any], None]:
@@ -335,10 +335,15 @@ def _enrich(
             check_ruff_format,  # pyright: ignore[reportUnknownVariableType]
         )
 
+        autofix = config["ruff_format_autofix"]
+        if autofix and mode not in ("apply", "dry-run"):
+            log.append(
+                f"[ruff_format_failures] autofix disabled — unrecognised run mode {mode!r}"
+            )
         return check_ruff_format(  # pyright: ignore[reportUnknownVariableType]
             payload,
             repo_root=repo_root,
-            autofix=config["ruff_format_autofix"] and mode != "dry-run",
+            autofix=autofix and mode == "apply",
         )
 
     def stale_base_overlaps() -> Any:
