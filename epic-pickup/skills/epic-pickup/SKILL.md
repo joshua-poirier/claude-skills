@@ -120,13 +120,13 @@ Parse the single printed JSON line.
    Runner started for epic #<epic> (pid <pid>, claude <binary>). Log: <log>. Progress: python3 <base_dir>/../../scripts/epic_runner.py status --epic <epic>
    ```
    On any other result, including output that is not one JSON line with a `status` key, print its `message` or `error` (or the raw output) verbatim, say that no runner was started, and stop.
-5. End the turn. Do not wait for the runner. Re-running `/epic-pickup` with the same arguments resumes. A held lock or a changed order halts the runner and shows in the log; a held lock also shows in `status`. To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock left by a dead runner is reclaimed by the next run.
+5. End the turn. Do not wait for the runner. Re-running `/epic-pickup` with the same arguments resumes. A held lock or a changed order halts the runner and shows in the log; a held lock also shows in `status`. To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock left by a dead runner is reclaimed by the next run. The runner checks out node branches in this working tree, so leave it alone until the runner finishes.
 
 ---
 
 ## After the runner finishes
 
-The runner writes the summary to its log (`.context/epic-pickup/epic-<epic>.log`, as `start` returns it) and to `.context/epic-pickup/epic-<epic>.summary.txt`. After the node list it prints one of two merge-order paragraphs. If the stack was linked (`Stack link: linked`; `<top_pr_url>` is the last node's PR):
+The runner writes the summary to its log (`.context/epic-pickup/epic-<epic>.log`, as `start` returns it) and to `.context/epic-pickup/epic-<epic>.summary.txt`. Treat a clean stack as provisional: a node counts as done when its acceptance report was returned, not when every criterion passed, and a clean drift result covers textual conflicts only. After the node list it prints one of two merge-order paragraphs. If the stack was linked (`Stack link: linked`; `<top_pr_url>` is the last node's PR):
 
 ```
 Review in order starting at #<N1>. The PRs are linked as a GitHub stack. To
