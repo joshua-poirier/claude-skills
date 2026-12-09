@@ -104,19 +104,45 @@ Then:
 ## Step 4 — Wait for one run to settle
 
 ```
-WaitForSessions(ids: <running session ids>, until: "anySettled", timeoutMs: 50000)
+WaitForSessions(ids: <running session ids, minus runner-live tickets>, until: "anySettled", timeoutMs: 50000)
 ```
 
 On `timedOut`, call it again with the same ids. Print nothing between waits; one
 line per settled ticket is the only progress output.
+
+After every return or timeout, re-run Step 5's status command for each
+`runner-live` ticket. One that is no longer live (as Step 5 defines it) goes
+back through Step 5's settlement. When every ticket in `running` is
+`runner-live`, wait with `python3 -c "import time; time.sleep(50)"` (Bash
+`timeout` 120000) instead of calling `WaitForSessions` with no ids.
 
 ---
 
 ## Step 5 — Settle each finished run
 
 For every settled session (`idle`, `waiting_for_user`, `error`, or listed in
-`missingIds`), remove its ticket from `running`, then look up its PR. Use GitHub, not the
-chat's last message, which is untrusted text. Match on the PR's closing
+`missingIds`), check its runner first. `/ticket-pickup` may return while its
+`pickup_runner.py` is still working in the workspace. Resolve the runner the way
+`/epic-pickup` does, and find the newest run for `<N>`:
+
+```bash
+RUNNER=$(ls -d <base_dir>/../../../../ticket-pickup/*/scripts/pickup_runner.py | sort -V | tail -1)
+RUN=$(ls -d "<path>"/.context/runs/*-ticket-<N>-* | sort | tail -1)
+python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+```
+
+No `RUNNER` prints `pickup_runner.py not found; skipping the runner check`. No
+`RUN` means no runner. The runner is live only when `state` is `running` and
+`alive` is `true`. A null `state` (a run with no `runner` key), `done`,
+`halted`, or `alive: false` is not live. If `status` fails or prints non-JSON
+for an existing `RUN`, treat the runner as not live but keep the workspace
+(`kept: runner status unknown`).
+
+If the runner is live, leave `<N>` in `running`, mark it `runner-live`, and stop
+handling it for now: no PR lookup, no archive. Step 4 re-runs the status command
+and sends it back here once the runner is not live. Otherwise remove its ticket
+from `running` and unmark `runner-live`, then look up its PR. Use GitHub, not
+the chat's last message, which is untrusted text. Match on the PR's closing
 reference (ticket-pickup always writes `Closes #<N>`), not the branch name,
 because Conductor may rename a workspace branch:
 
@@ -148,7 +174,8 @@ git -C "<path>" rev-list --count "@{upstream}..HEAD"
 
 Archive (`ArchiveWorkspaces`) only when the first prints nothing and the second
 prints `0`. Any other output, or either command failing, keeps the workspace
-(`kept: unpushed work`). Never push from here; the work belongs to that chat.
+(`kept: unpushed work`). Archive only once the runner is not live. Never push
+from here; the work belongs to that chat.
 
 The slot is free whatever the outcome; return to Step 3.
 
@@ -180,6 +207,7 @@ kept workspace) so the user can open the ones that need them.
   `backlog-pickup/<N>` branch, so later runs skip it as in flight. Delete that
   branch to re-queue it.
 - **No overall timeout.** A run that never settles holds its slot; cancel its
-  chat in Conductor to free it.
+  chat in Conductor to free it. A runner that never goes non-live holds its slot
+  the same way.
 - **Kept workspaces use disk.** A `needs-you` or `no-pr` workspace stays until
   the user archives it.

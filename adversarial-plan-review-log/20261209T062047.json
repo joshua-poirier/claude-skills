@@ -1,0 +1,104 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T062047",
+  "ts": "2026-12-09T06:28:01Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/roseau/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 6,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 16,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 10,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 5,
+      "modified": 5,
+      "rejected": 6,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261209T062047-003",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The skill already documents that a run which never settles holds its slot and is cancelled by hand, so a bounded wait would add a second timeout policy. The runner enforces its own per-step caps, and a crashed runner reads as alive false, which ends the wait. A reused PID is too remote to justify ne",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T062047-009",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The ticket fixes this behavior: unknown logs and continues. A consecutive-unknown stop would contradict the acceptance criterion that unknown usage continues. The runner also halts a low-usage resume itself, so a status failure here does not remove the guard.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T062047-010",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "An acceptance criterion binds the default to exactly max_run_minutes; adding a margin would violate it. max_run_minutes is the sum of the runner's per-step caps over the longest path, so each step is already bounded by its own cap and the group kill is only a backstop.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T062047-011",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "run --new never creates a branch. _check_branch records the current branch, and _implement_ok requires the child's branch to equal _current_branch, so the PR is on the bug-loop/<n> branch that bug_loop checked out.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T062047-012",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "The ticket prescribes reading ok from run.json this way, and the schema is real: loop_tier.report records loop_review.outcome 'converged' via run_state.record_loop_decision, and /epic-pickup's confirm step reads the same two keys. status does not return ok, so it cannot replace this.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T062047-014",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "status takes --context-dir with default '.context', resolved against the cwd. bug_loop finds the run dir under the same cwd-relative .context/runs/, and run --new creates it from os.getcwd(), so the default and the lookup agree and an explicit flag adds nothing.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 400,
+      "threshold": 300,
+      "allow_large": true,
+      "skip_below": null,
+      "gated": false,
+      "overridden": true,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
