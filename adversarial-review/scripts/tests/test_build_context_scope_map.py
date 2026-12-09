@@ -1,7 +1,9 @@
+import fnmatch
 from pathlib import Path
 
 import pytest
 from build_context import derive_scope_map, discover_architecture_docs
+from build_reviewer_inputs import _scope_filter  # pyright: ignore[reportPrivateUsage]
 
 DEFAULT = "docs/architecture/**"
 
@@ -78,6 +80,65 @@ def test_span_with_spaces_split_into_tokens() -> None:
 
 def test_rejected_suffix_absent_when_map_nonempty() -> None:
     assert _scope("`**/*.py`", ["src/app/**"]) == (["src/app/**"], ["**/*.py"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[src/api/](docs/x.md)",
+        "**src/api/**",
+        "__src/api/__",
+        '"src/api/"',
+        "'src/api/'",
+        "src/api/?",
+        "src/api/!",
+        "<src/api/>",
+        "\u201csrc/api/\u201d",
+        "\u2018src/api/\u2019",
+    ],
+)
+def test_wrapped_bare_tokens_match_real_file(text: str) -> None:
+    scope, rejected = _scope(f"see {text} now")
+    assert scope == ["src/api/**"] and rejected == []
+    assert any(fnmatch.fnmatch("src/api/x.py", p) for p in scope)
+
+
+def test_bare_bold_leading_glob_still_rejected() -> None:
+    assert _scope("**/auth/**") == ([], ["**/auth/**"])
+
+
+@pytest.mark.parametrize("text", ["__init__.py", "__tests__/foo.py", "`src/v?`"])
+def test_dunder_and_wildcard_question_mark_unchanged(text: str) -> None:
+    scope = _scope(text)[0]
+    assert scope == [text.strip("`")] or scope == []
+    assert not any(p.startswith("tests") for p in scope)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "prose",
+        "[docs](https://x.io/a/b.py)",
+        "[x](https://en.wikipedia.org/wiki/Foo_(bar))",
+        "<>",
+        "[](x)",
+    ],
+)
+def test_non_path_tokens_ignored(text: str) -> None:
+    assert _scope(text) == ([], [])
+
+
+def test_scope_filter_matches_dot_slash_and_brackets() -> None:
+    docs = "`./packages/config/**` and `app/[id]/page.tsx`"
+    scope = _scope(docs)[0]
+    files = [{"path": "packages/config/a.py"}, {"path": "app/[id]/page.tsx"}]
+    assert _scope_filter(files, list(scope)) == files
+
+
+def test_scope_filter_literal_form_is_additive_only() -> None:
+    files = [{"path": "src/a.py"}, {"path": "src/c.py"}]
+    assert _scope_filter(files, ["src/[ab].py"]) == files[:1]
+    assert _scope_filter(files, ["./**", "./"]) == []
 
 
 def _write(root: Path, rel: str, text: str = "x") -> Path:

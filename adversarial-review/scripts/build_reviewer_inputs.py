@@ -143,11 +143,22 @@ def _dict_entries(items: Any) -> list[dict[str, Any]]:
     return [e for e in entries if isinstance(e, dict)]
 
 
+def _literal_pattern(pattern: str) -> str:
+    rest = pattern.removeprefix("./")
+    if not rest.strip("*/"):
+        return pattern
+    return re.sub(r"[\[\]]", lambda m: f"[{m.group()}]", rest)
+
+
 def _scope_filter(files: list[dict[str, Any]], patterns: list[Any]) -> list[Any]:
     return [
         f
         for f in files
-        if any(fnmatch.fnmatch(_text(f.get("path")), str(p)) for p in patterns)
+        if any(
+            fnmatch.fnmatch(_text(f.get("path")), str(p))
+            or fnmatch.fnmatch(_text(f.get("path")), _literal_pattern(str(p)))
+            for p in patterns
+        )
     ]
 
 
