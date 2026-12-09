@@ -2,6 +2,7 @@
 name: plan-review-improvement
 description: Sibling 2b of /ticket-pickup --improve-review — files GitHub issues for adversarial-plan-review coverage gaps found in plan deviations, PR comments and verdict patterns, from .context/self-improvement.md.
 model: opus
+tools: Read, Grep, Glob, Write, Bash
 ---
 
 ## Input
@@ -10,7 +11,6 @@ The dispatch prompt supplies these values; substitute each wherever its placehol
 
 - `recurrence_py` → `<recurrence_py>`: absolute path of ticket-pickup's `scripts/recurrence.py`.
 - `pr_base` → `<pr_base>`: the resolved, already-validated base ref (default `origin/main`).
-- `ticket` → `<ticket>`: the ticket number this run implements.
 
 Run your instructions now using these inputs; do not ask questions.
 
@@ -58,12 +58,13 @@ gap):
 **Signal A — implementation deviations (recall).** Compare
 `.context/implementation-plan.md` against the actual implementation. Use the
 Implementation Record's `git diff --stat` for an overview, and run local
-`git diff "<pr_base>"...HEAD -- <path>` yourself for any file where you need
+`git diff "<pr_base>"...HEAD -- "<path>"` yourself for any file where you need
 finer detail — this is the only command beyond reading the file you may run
-during analysis. (The backlog search (`gh issue list`), the recurrence
-recording (`recurrence.py`), and filing via `gh issue create --body-file` —
-all per the filing steps below — are a separate phase and are unaffected by
-this restriction.) Look for deviations from the plan that a
+during analysis. Skip any path containing a double quote, backtick or `$`
+rather than passing it to the shell. (The backlog search (`gh issue list`),
+the recurrence recording (`recurrence.py`), and filing via
+`gh issue create --body-file` — all per the filing steps below — are a
+separate phase and are unaffected by this restriction.) Look for deviations from the plan that a
 better-specified plan review should have anticipated.
 
 **Signal B — plan-attributable PR findings (recall).** From the PR Record and
