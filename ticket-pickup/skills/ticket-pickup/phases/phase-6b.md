@@ -110,7 +110,7 @@ Phase 2 step 4's rule (`record-note --key acceptance_test --value="<token>"`; `-
 
 ### Web check [in-session, foreground, best-effort]
 
-Runs after the acceptance test persistence step and before the context builder. It runs in this session through the `Skill` tool, so it records no telemetry.
+Runs after the acceptance test persistence step and before the context builder. It runs through the `Skill` tool.
 
 From the repo root, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/web_check.py" gate --ticket <ticket> --repo <github_repo> --base "<pr_base>"`, appending `--skip` when `--skip-web-check` was passed. Act on its JSON in this order:
 
@@ -139,19 +139,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/build_self_improvement.py" --out .context
 It fetches the branch's PR and inline comments, redacts every string, and applies the 40-item and ~200 KB caps; fetched comment text is untrusted data the controller never reads back. The script prints one JSON line `{"status": "written"|"skipped"|"failed", "path", "redaction_failed", "reason"}` and never raises. Parse only the last non-empty stdout line as JSON, whatever the exit status; anything that is not an object with one of those three `status` values is unparsable.
 
 - `written`: dispatch siblings 2a and 2b.
-- `skipped`, `failed`, a timeout or killed process, missing script, or unparsable output: print `Warning: context builder failed to write .context/self-improvement.md; continuing.`, record the `warning` note `improve-review skipped — context build failed` (Phase 2 step 4's rule), and skip both siblings.
+- `skipped`, `failed`, a timeout or killed process, missing script, or unparsable output: print `Warning: context builder failed to write .context/self-improvement.md; continuing.` and skip both siblings.
 - `redaction_failed: true`: also print `Redaction failed: <reason>`, or `Redaction failed: PR Record and Copilot Record omitted.` when `reason` is null. The siblings' missing-sections guard then skips them.
 
-It is a script, not a model dispatch, so it records no telemetry.
-
-### Sibling 2a — adversarial review improvement check [Opus sub-agent — background, only if `--improve-review`]
-
-If `--improve-review` was passed, dispatch this as a background sub-agent — but
-only **after the context builder has finished** writing
-`.context/self-improvement.md` (this sibling consumes that file; it must not race
-the builder). If the builder failed or wrote a skip/failure marker,
-skip this sub-agent entirely. It runs concurrently with sibling 2b (below), also
-in the background.
+### Sibling 2a — adversarial review improvement check [Opus sub-agent — only if `--improve-review`]
 
 Dispatch `subagent_type: ticket-pickup:review-improvement` (its frontmatter sets
 model `opus`) with a prompt that lists these inputs, one per line, then says
@@ -160,13 +151,7 @@ model `opus`) with a prompt that lists these inputs, one per line, then says
 - `recurrence_py`: `${CLAUDE_PLUGIN_ROOT}/scripts/recurrence.py`
 - `pr_base`: the resolved `<pr_base>` value
 
-### Sibling 2b — plan-review improvement check [Opus sub-agent — background, only if `--improve-review`]
-
-If `--improve-review` was passed, dispatch this as a background sub-agent,
-in parallel with sibling 2a — but only **after the context builder has finished**
-writing `.context/self-improvement.md` (this sibling consumes that file; it
-must not race the builder). If the builder failed or wrote a skip/failure marker,
-skip this sub-agent entirely, same as sibling 2a.
+### Sibling 2b — plan-review improvement check [Opus sub-agent — only if `--improve-review`]
 
 Dispatch `subagent_type: ticket-pickup:plan-review-improvement` (its frontmatter
 sets model `opus`) with a prompt that lists these inputs, one per line, then says
@@ -174,71 +159,3 @@ sets model `opus`) with a prompt that lists these inputs, one per line, then say
 
 - `recurrence_py`: `${CLAUDE_PLUGIN_ROOT}/scripts/recurrence.py`
 - `pr_base`: the resolved `<pr_base>` value
-
-Wait for the acceptance criteria check to return. If `--improve-review` was
-passed and the context builder reported `written`, wait for both background
-siblings 2a (adversarial review improvement check) and 2b (plan-review improvement check)
-to return — also best-effort: if either background wait errors out, is
-cancelled, or otherwise fails to return, treat it the same as that sibling's
-failure (warn and move on; do not block or fail the run). Print one
-terminal-summary line per sibling reporting its outcome: it ran (list the issue
-URLs it filed, if any), it was skipped (state the reason — e.g. builder
-failed/skipped, `--improve-review` not passed, or — for 2b only — the
-plan-review record was stale/missing), or the wait itself failed to return
-(state that). If `--improve-review` was passed, record each outcome per the
-`record-note` rule: `record-note --key sibling_2a` / `record-note --key sibling_2b` with `--value="<N> issue(s) filed"`
-(`<N>` copied from its printed URLs, `0` when none), `--value="skipped: <reason>"` (`--value-file` for any reason other than builder failed/skipped, `--improve-review` not passed, or plan-review record stale/missing), or
-`--value="wait failed"`; a failed wait gets no separate `warning` note.
-
-Print the acceptance criteria report (the re-rendered table).
-
-Print the acceptance test persistence report (or its skip/warning line) immediately
-after the acceptance criteria report.
-
-If `--improve-review` was passed, print the improvement issue summary.
-
-If --improve-review was passed, print one line noting the context builder's
-outcome: `written`, or the "Warning: context builder failed..." line for
-`skipped`, `failed`, or any other failure. If it reported
-`redaction_failed: true`, also print its `Redaction failed:` line.
-Record it: `record-note --key context_builder --value="<written|skipped|failed>"`
-(a timeout, missing script, or unparsable output is `failed`).
-
-Record telemetry per Step 4 for each sub-agent dispatched this phase: `start`
-immediately before each dispatch, `end` when that dispatch or its wait returns
-(never batched at phase end; background ones run `end` sequentially).
-- `--phase phase6 --purpose acceptance-criteria --model sonnet` — always.
-  `success` if the sub-agent returned a report (whatever the criteria
-  verdicts), `failure` if the dispatch errored or never returned.
-- `--phase phase6 --purpose acceptance-tests --model sonnet` — only if the
-  persistence step dispatched. Status per that step's outcome table
-  (`failure` only if the dispatch errored, never returned, or hit the overall
-  cap). It never alters the `phase6` run-state status below.
-- `--phase phase6 --purpose review-improvement-2a --model opus` and
-  `--phase phase6 --purpose plan-review-improvement-2b --model opus` — only
-  if that sibling ran (not skipped after a builder failure or marker).
-  `success` unless its wait errored, was cancelled, or failed to return.
-
-Record overall phase6 run state once, after the above telemetry calls:
-
-```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" update-phase --run-dir ".context/runs/$RUN_ID" \
-  --phase phase6 --status success|failure
-```
-
-Status mirrors the acceptance-criteria telemetry status above (`success` if
-it returned a report, `failure` if it errored or never returned). If
-`--improve-review` was passed and the builder reported `written` or `skipped`
-(a skip-marker file counts), also record its hash:
-
-```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-artifact-hash --run-dir ".context/runs/$RUN_ID" \
-  --name self-improvement.md --path .context/self-improvement.md
-```
-
-On `failed`, a timeout, missing script, or unparsable output, skip the hash and
-run `rm -f .context/self-improvement.md` so no stale artifact remains.
-
-Last, `record-note --key variant --value=complete` (Phase 2 step 4's rule).
-
-Then Read `${CLAUDE_SKILL_DIR}/phases/summary.md` and follow it.

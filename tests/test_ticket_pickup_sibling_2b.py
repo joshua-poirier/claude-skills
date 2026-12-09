@@ -7,9 +7,9 @@ fetching PR or plan-review data itself, and is gated by fail-closed guards
 that keep it from filing spurious public GitHub issues off missing/partial/
 stale state:
 
-  1. orchestrator-level: 2b is dispatched only *after* the builder completes,
-     alongside sibling 2a, and is skipped entirely when the builder failed or
-     wrote a skip/failure marker;
+  1. runner-level: pickup_runner.py dispatches 2b only *after* the builder
+     completes, right after sibling 2a, and skips it entirely when the builder
+     failed or wrote a skip/failure marker;
   2. sub-agent-level: 2b re-checks the file state (missing / skip-marker /
      truncated-missing-sections), same as sibling 2a;
   3. sub-agent-level, 2b-specific: 2b additionally guards on the Plan-Review
@@ -36,6 +36,9 @@ from tests._ticket_pickup_text import ticket_pickup_text
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 AGENT = REPO_ROOT / "ticket-pickup" / "agents" / "plan-review-improvement.md"
+RUNNER = (REPO_ROOT / "ticket-pickup" / "scripts" / "pickup_runner.py").read_text(
+    encoding="utf-8"
+)
 
 _HEADING = "### Sibling 2b"
 
@@ -57,14 +60,15 @@ def _frontmatter() -> str:
 
 
 def _sibling_2b_block() -> str:
-    """The Phase 6 text from the sibling-2b heading to the acceptance-check wait.
+    """The Phase 6 text from the sibling-2b heading to the next heading.
 
     Anchoring assertions to this block keeps the guards from being satisfied by
     unrelated prose elsewhere in the file.
     """
     text = _full_text()
     start = text.index(_HEADING)
-    end = text.index("Wait for the acceptance criteria check to return", start)
+    match = re.search(r"\n#{1,3} ", text[start + len(_HEADING) :])
+    end = start + len(_HEADING) + match.start() if match else len(text)
     return text[start:end]
 
 
@@ -75,8 +79,8 @@ def test_sibling_2b_heading_present_and_background():
     # exactly one sibling-2b heading — guards against a duplicate/renamed heading
     # (a bare `_HEADING in block` would be tautological: the block starts with it).
     assert _full_text().count(_HEADING) == 1
-    block = _sibling_2b_block()
-    assert "background sub-agent" in block
+    assert "subagent_type: ticket-pickup:plan-review-improvement" in _sibling_2b_block()
+    assert '"ticket-pickup:plan-review-improvement"' in RUNNER
     assert "model: opus" in _frontmatter()
 
 
@@ -114,23 +118,21 @@ def test_agent_name_matches_stem_and_dispatch():
 
 
 def test_sibling_2b_gated_on_builder_completion():
-    block = _sibling_2b_block()
-    assert "after the context builder has finished" in block
-    assert "must not race" in block
+    assert 'steps.get("context_builder") != "written"' in RUNNER
+    assert "return _NO_BUILDER" in RUNNER
 
 
 def test_sibling_2b_skipped_when_builder_failed():
-    block = _sibling_2b_block()
-    lower = block.lower()
-    assert "skip/failure marker" in lower
-    assert "skip this sub-agent entirely" in lower
+    assert '_NO_BUILDER = "skipped: builder failed/skipped"' in RUNNER
+    text = " ".join(_full_text().split())
+    assert "skip both siblings" in text
 
 
 def test_sibling_2b_dispatched_alongside_sibling_2a():
-    # anchored to the 2b block so an unrelated "concurrently" elsewhere in the
-    # file cannot satisfy this guard.
-    block = _sibling_2b_block()
-    assert "in parallel with sibling 2a" in block
+    # the runner registers both siblings in the same improve-review step list.
+    two_a = RUNNER.index('("sibling_2a", "ticket-pickup:review-improvement")')
+    two_b = RUNNER.index('("sibling_2b", "ticket-pickup:plan-review-improvement")')
+    assert 0 < two_b - two_a < 200
 
 
 # --- guard 2: sub-agent-level file-state check -------------------------------
@@ -255,7 +257,6 @@ def test_sibling_2b_body_template_has_reviewer_and_root_cause_fields():
 
 
 def test_sibling_2b_wait_and_report_in_terminal_summary_paragraph():
-    full = _full_text()
-    idx = full.index("Wait for the acceptance criteria check to return")
-    wait_para = full[idx : idx + 1500]
-    assert "2a" in wait_para and "2b" in wait_para
+    assert 'return "wait failed"' in RUNNER
+    assert 'return f"{len(_issues(out) or [])} issue(s) filed"' in RUNNER
+    assert "if key:\n                _note(ctx, key, token)" in RUNNER

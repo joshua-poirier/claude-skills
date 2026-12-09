@@ -5,11 +5,11 @@ description: End-to-end ticket pickup workflow — read GitHub ticket(s) → pla
 
 ## Overview
 
-Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementation plan, lints it for over-engineering, adversarially reviews it, archives it to the ticket, implements via subagent-driven development, runs adversarial + loop review, and verifies acceptance criteria. All ephemeral artifacts live under `.context/`.
+Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementation plan, lints it for over-engineering, adversarially reviews it, and archives it to the ticket. `pickup_runner.py` then implements it, runs adversarial + loop review, and verifies acceptance criteria as headless children (Phases 3-6). All ephemeral artifacts live under `.context/`.
 
 **Depends on:** `superpowers` plugin (writing-plans, subagent-driven-development, finishing-a-development-branch, requesting-code-review, receiving-code-review), `adversarial-plan-review` plugin, `adversarial-review` plugin, `ponytail` plugin (ponytail-review).
 
-**Run variables:** `ticket`, `epic`, `github_repo`, `pr_base`, `RUN_ID`, and the flags passed this run (`--improve-review`, `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`). Step 3's `init` stores all of them in `.context/runs/$RUN_ID/run.json` (`RUN_ID` is that directory's name); a later phase re-reads them from there when they are no longer in context.
+**Run variables:** `ticket`, `epic`, `github_repo`, `pr_base`, `RUN_ID`, and the flags passed this run (`--improve-review`, `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`). Step 3's `init` stores all of them in `.context/runs/$RUN_ID/run.json` (`RUN_ID` is that directory's name); later phases and the runner re-read them from there.
 
 ---
 
@@ -40,7 +40,7 @@ Error: ticket number must be a positive integer (e.g. --ticket 697).
 
 Hold the resolved value — `<ref>` if `--base` was passed, `origin/main` otherwise — as `<pr_base>` for the rest of this run. If `--base` was passed, validate it BEFORE running any command with it: reject any value that does not match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` (no leading `-`, `.`, or `/`). Do this allowlist check first, since the verification command is itself a shell command built from `<ref>`. Only once `<ref>` passes the allowlist, verify it resolves via `git rev-parse --verify "<ref>" --` (always double-quoted, with `--` AFTER `<ref>`; before it, rev-parse treats `<ref>` as a pathspec and always fails); abort the run with a clear error before Phase 2 begins if either check fails.
 
-**Quoting requirement — applies everywhere `<pr_base>` is used below.** `<pr_base>` (and any substring derived from it) is always double-quoted when embedded in an actual shell/git command, e.g. `git diff "<pr_base>"...HEAD` — never interpolated bare. This applies at every one of the sites below, including inside a dispatched sub-agent prompt's own command text: sub-agents do not inherit this session variable, so before sending each dispatch prompt in Phase 6, substitute the literal resolved value for `<pr_base>` into its text with the same double-quoting applied to the substituted value. Every review/self-improvement diff command in Phase 3 (`${CLAUDE_SKILL_DIR}/phases/phase-3.md`) and Phase 6 (`${CLAUDE_SKILL_DIR}/phases/phase-6.md` and `phase-6b.md`) uses `<pr_base>` instead of a hardcoded `origin/main`.
+**Quoting requirement — applies everywhere `<pr_base>` is used below.** `<pr_base>` (and any substring derived from it) is always double-quoted when embedded in an actual shell/git command, e.g. `git diff "<pr_base>"...HEAD` — never interpolated bare. This applies at every site, including a sub-agent prompt's own command text: sub-agents do not inherit this session variable, so substitute the literal resolved value with the same double-quoting. Every review/self-improvement diff command in Phases 3-6 (`${CLAUDE_SKILL_DIR}/phases/`) uses `<pr_base>` instead of a hardcoded `origin/main`.
 
 ---
 
@@ -91,8 +91,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
   hasn't moved since. Because HEAD is compared, a run started from another
   branch starts fresh; check out the feature branch first to resume. (`epic`
   is not matched; it is metadata only.) Reuse that run: set `RUN_ID` to the
-  basename of its `run_dir` field, skip Phases 1–4 entirely, and resume
-  directly at **Phase 5**. Print:
+  basename of its `run_dir` field and skip Phases 1–4 entirely. Print:
   ```
   Resuming run <RUN_ID> for ticket #<ticket> — Phase 5 (loop review) previously did not complete.
   ```
@@ -100,9 +99,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" resume --run-dir ".context/runs/$RUN_ID" --pr-base "<pr_base>"
   ```
-  It starts a new attempt (warnings recorded earlier print as `(earlier attempt)` in the summary) and overwrites the stored `pr_base` and flags with this invocation's. If the JSON's `report` is non-null, print it verbatim; the new values are the ones to use from here on.
-  Re-entering the loop is safe because `auto_commit.py` no-ops when nothing
-  is staged.
+  It starts a new attempt (warnings recorded earlier print as `(earlier attempt)` in the summary) and overwrites the stored `pr_base` and flags with this invocation's. If the JSON's `report` is non-null, print it verbatim; the new values are the ones to use from here on. If its `error` contains `runner-active`, that run's runner is still working and nothing was changed: print that, then `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py" status --run-id <RUN_ID>` with the literal `RUN_ID`, and stop.
+  Then go to **Launch the runner**; the runner resumes Phase 5 from `run.json`.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
   exited non-zero or printed unparseable output): proceed as a fresh run —
   compute `RUN_ID` and create the run directory, then initialise `run.json`:
@@ -124,28 +122,13 @@ Append one `--flag <name>` per flag passed this run, the name without its leadin
 
 When `--epic` was not passed this run, substitute `<epic>` as the empty string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates false and the `--epic` segment is omitted; `init`'s `--epic` is an `int`, so the literal text `<epic>` makes `init` warn and write no `run.json`.
 
-`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every telemetry call in Step 4, every run-state call below, and the phases that follow. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide. `RUN_ID` is computed once in Step 3 and held in your own context, not a persisted shell variable — substitute its literal value into every later command that references it. One writer per ticket: concurrent `/ticket-pickup` invocations for the same ticket are unsupported.
-
----
-
-## Step 4 — Telemetry pattern
-
-Every sub-agent dispatch in Phases 4, 5, and 6 is recorded; Phase 1's ticket read and Phase 3's archive step are mechanical `gh` calls and record nothing.
-
-```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" start --run-dir ".context/runs/$RUN_ID" \
-  --phase <phase-name> --purpose <purpose> --model <model-tier> --prompt-bytes <n>
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry.py" end --run-dir ".context/runs/$RUN_ID" \
-  --purpose <purpose> --status success|failure --output-bytes <n>
-```
-
-Run `start` just before the dispatch and `end` when it returns; for a backgrounded dispatch, run `end` when its completion is observed. Run `end` even after `start` printed a warning (it then writes an untimed `unknown` record), relaying the warning. A timed-out dispatch records `failure` (`timeout` is unused). Never pass prompt or output text as an argument, only byte counts, piped straight into `wc -c` (e.g. `PROMPT_BYTES=$(printf '%s' "$PROMPT" | wc -c)`), never via a scratch file. On any abort path, record `end --status failure` before the phase halts. Telemetry never blocks or fails a phase.
+`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every run-state call below and the phases that follow. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide. `RUN_ID` is computed once in Step 3 and held in your own context, not a persisted shell variable — substitute its literal value into every later command that references it. One writer per ticket: concurrent `/ticket-pickup` invocations for the same ticket are unsupported.
 
 ---
 
 ## Phase-file loop
 
-Every phase lives in `${CLAUDE_SKILL_DIR}/phases/`: `phase-1.md`, `phase-2.md`, `phase-3.md`, `phase-4.md`, `phase-5.md`, `phase-6.md` (which continues in `phase-6b.md`; Phase 6 is not done until both are followed, so Read both files at the start of Phase 6, before its first dispatch), and `summary.md` for the Terminal summary. At the start of each phase, Read its file and follow it, even if you read it earlier in this session.
+Phases 1 and 2 live in `${CLAUDE_SKILL_DIR}/phases/`: `phase-1.md` and `phase-2.md`; `summary.md` is the Terminal summary Phase 2's step 7 stops use. At the start of each phase, Read its file and follow it, even if you read it earlier in this session. `phase-3.md`, `phase-4.md`, `phase-5.md` and `phase-6.md` (which continues in `phase-6b.md`) are read by the runner's children, never this session: when Phase 2 records `success` and continues to Phase 3, go straight to **Launch the runner**.
 
 Phase files are read as-is, without this file's substitution: in their commands, in sub-agent prompts you dispatch from them (substitute before sending) and in prompt input values, replace each `{CLAUDE_PLUGIN_ROOT}` placeholder (with its leading `$`) with `${CLAUDE_PLUGIN_ROOT}` and each `{CLAUDE_SKILL_DIR}` placeholder (with its leading `$`) with `${CLAUDE_SKILL_DIR}`, before applying any phase instruction to change nothing else in a command. A command that still contains the literal `{CLAUDE_PLUGIN_ROOT}` is wrong: replace it before running. When a step cites a rule in another phase (e.g. Phase 2 step 4's `record-note` rule), Read that phase file.
 
@@ -155,4 +138,26 @@ If you are unsure which phase is next (for example after a context compaction), 
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" current-phase --run-dir ".context/runs/$RUN_ID"
 ```
 
-and continue from its `next` (`summary` means read `summary.md`). If `phase_state` already shows `failure` for `next` (only possible for `phase1` or `phase2`: Phase 4 records only `success` in `phase_state`, and phases 3, 5 and 6 count as done after `failure`), the run stopped there on purpose: report it and stop; do not re-run it. Phases 3 and 6 are recorded only when they end, so `next` can name a phase that was cut off mid-way: re-Read its file, but skip each step whose effect already exists (the plan comment on the ticket, commits on the branch, an open PR per `gh pr view`, issues already filed) instead of repeating it. If that phase had already aborted (e.g. Phase 3's merge-base or empty-diff check), report it and stop. Re-read the run variables from `.context/runs/$RUN_ID/run.json`. Values a phase held only in context (Phase 2's `profile`/`reviewers`, Phase 3's `undeclared` list) are not saved: after a compaction re-Read the current phase file, re-run its classification step if `profile` is needed, and treat `undeclared` as unavailable. If `RUN_ID` itself is lost, it is the newest `.context/runs/*-ticket-<ticket>-*` directory (names start with a timestamp); if none exists, stop and report.
+and continue from its `next`: `phase1` or `phase2` means re-Read that file; `phase3` to `phase6` means go to **Launch the runner**; `summary` means a decompose or handoff stop, so read `summary.md`. If `phase_state` already shows `failure` for `phase1` or `phase2`, the run stopped there on purpose: report it and stop; do not re-run it. A phase cut off mid-way: re-Read its file, but skip each step whose effect already exists (the plan comment on the ticket, issues already filed) instead of repeating it. Re-read the run variables from `.context/runs/$RUN_ID/run.json`. Values Phase 2 held only in context (`profile`/`reviewers`) are not saved: after a compaction re-Read `phase-2.md` and re-run its classification step if `profile` is needed. If `RUN_ID` itself is lost, it is the newest `.context/runs/*-ticket-<ticket>-*` directory (names start with a timestamp); if none exists, stop and report.
+
+---
+
+## Launch the runner (Phases 3-6)
+
+Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" current-phase --run-dir ".context/runs/$RUN_ID"` and continue only when it prints a `next` of exactly `phase3`, `phase4`, `phase5` or `phase6`. A `next` of `summary` (a decompose or handoff stop, whose Phase 2 already ran the summary) or any other value skips it: end as `phase-2.md` and `summary.md` specify. The runner reads only `notes.profile`, which Phase 2 step 4 already recorded; record nothing more.
+
+The start command is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py" start --run-id <RUN_ID>` with the literal `RUN_ID`. Every stop below leaves `phase2: success` and, when it prints that command, lets the operator continue without planning again.
+
+1. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py" preflight --run-dir ".context/runs/$RUN_ID"` with a Bash timeout of 330000 ms (its probe may take 300 s). It prints one JSON line.
+   - Unparseable output: print it raw, then the start command, and stop.
+   - `binary` null: print exactly the line below and stop.
+     ```
+     Error: /ticket-pickup needs the Claude Code CLI to run Phases 3-6; none was found on PATH or in $CLAUDE_CODE_EXECPATH.
+     ```
+   - `ok` false: print `message` verbatim, then the start command, and stop.
+2. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py" start --run-id "$RUN_ID"`; the runner reads this run's flags from `run.json`, so forward nothing. On `"status": "started"` print, substituting `pid`, `log`, `binary` and `version`:
+   ```
+   Runner started for run <RUN_ID> (pid <pid>, claude <path> <version>). Log: <log>. Progress: python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py" status --run-id <RUN_ID>
+   ```
+   For any other result print its `error` (e.g. `runner-active`) or `halt_reason`, say no runner was started, print the start command, and stop.
+3. End the turn. Do not wait for the runner.
