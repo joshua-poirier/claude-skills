@@ -8,13 +8,18 @@ Mirrors tests/test_ticket_pickup_acceptance_tests.py.
 from __future__ import annotations
 
 import functools
+import inspect
+import sys
 from pathlib import Path
 
 from tests._ticket_pickup_text import ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT / "epic-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "epic-pickup" / "scripts"))
+import epic_runner  # noqa: E402
+
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
-EPIC = REPO_ROOT / "epic-pickup" / "skills" / "epic-pickup" / "SKILL.md"
 SCRIPT = REPO_ROOT / "ticket-pickup" / "scripts" / "web_check.py"
 SUMMARY = REPO_ROOT / "ticket-pickup" / "scripts" / "summary.py"
 
@@ -91,9 +96,8 @@ def test_run_continues_after_skill_returns():
     block = _block()
     invoke = block.index("invoke the `web-check` skill via the `Skill` tool")
     assert block.index("is not the end of this run", invoke) > invoke
-    step6 = _text(EPIC)[_text(EPIC).index("## Step 6") :]
-    invoke = step6.index("Invoke the `web-check` skill via the `Skill` tool")
-    assert step6.index("is not the end of this run", invoke) > invoke
+    prompt = inspect.getsource(epic_runner.web_check_child)
+    assert "wait for its result table" in prompt
 
 
 def test_fail_leads_terminal_summary_and_criterion_not_met():
@@ -105,13 +109,12 @@ def test_fail_leads_terminal_summary_and_criterion_not_met():
 
 
 def test_epic_pickup_runs_one_stack_tip_check():
-    text = _text(EPIC)
-    step6 = text[text.index("## Step 6") :]
-    assert "Web check: #" in step6
-    assert ".claude/skills/web-check/SKILL.md" in step6
-    assert "epic-<epic>.web-check" in step6
-    assert "one time" in step6
+    tip = inspect.getsource(epic_runner._stack_tip_check)
+    assert "[Ww]eb check: *#" in tip
+    assert ".claude/skills/web-check/SKILL.md" in tip
+    assert 'f"epic-{epic}.web-check"' in tip
+    assert inspect.getsource(epic_runner._finish).count("_stack_tip_check(") == 1
     # guards before the checkout: branch allowlist and a clean tree
-    checkout = step6.index('git checkout "<tip_branch>"')
-    assert step6.index("ref-name allowlist") < checkout
-    assert step6.index("git status --porcelain") < checkout
+    checkout = tip.index('sh(["git", "checkout", tip])')
+    assert tip.index("epic_node.ALLOWLIST.fullmatch(tip)") < checkout
+    assert tip.index('"git", "status", "--porcelain"') < checkout
