@@ -701,7 +701,7 @@ def _phase5(ctx: Ctx) -> None:
             loop_tier.start,
             str(ctx.cwd / ".context/ticket.md"),
             held,
-            "--full-review" in (record.get("flags") or []),
+            "full-review" in (record.get("flags") or []),
         )
         if res["action"] == "skip":
             return
@@ -1037,7 +1037,7 @@ def _web_check(ctx: Ctx) -> str:
     script = ["python3", str(SCRIPTS / "web_check.py")]
     repo = ctx.inputs["github_repo"]
     argv = [*script, "gate", "--ticket", str(n), "--repo", repo, "--base", base]
-    if "--skip-web-check" in _flags(ctx):
+    if "skip-web-check" in _flags(ctx):
         argv.append("--skip")
     gate = _json(ctx.run_shell(argv).stdout)
     if gate.get("warning"):
@@ -1184,7 +1184,7 @@ def _phase6(ctx: Ctx) -> None:
         ("persistence", _persistence, "acceptance_test"),
         ("web_check", _web_check, "web_check"),
     ]
-    if "--improve-review" in _flags(ctx):
+    if "improve-review" in _flags(ctx):
         subs += [
             ("context_builder", _context_builder, "context_builder"),
             *(
@@ -1242,7 +1242,7 @@ def _summary(ctx: Ctx) -> Path:
     ]
     if ctx.inputs["epic"]:
         argv += ["--epic", str(ctx.inputs["epic"])]
-    if "--improve-review" in _flags(ctx):
+    if "improve-review" in _flags(ctx):
         argv.append("--improve-review")
     proc = ctx.run_shell(argv)
     text = proc.stdout

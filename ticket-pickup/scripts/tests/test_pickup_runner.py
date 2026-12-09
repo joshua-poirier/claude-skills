@@ -1527,7 +1527,7 @@ def test_phase6_without_improve_review_never_launches_siblings(
 def test_phase6_builder_skipped_skips_siblings_and_records_note(
     tmp_path: Path,
 ) -> None:
-    run_dir = make_run(tmp_path, P5, flags=["--improve-review"])
+    run_dir = make_run(tmp_path, P5, flags=["improve-review"])
     shell = FakeShell()
     shell.answer(
         BUILDER,
@@ -1549,7 +1549,7 @@ def test_phase6_builder_skipped_skips_siblings_and_records_note(
 
 
 def test_phase6_improve_review_runs_siblings_sequentially(tmp_path: Path) -> None:
-    run_dir = make_run(tmp_path, P5, flags=["--improve-review"])
+    run_dir = make_run(tmp_path, P5, flags=["improve-review"])
     (tmp_path / ".context" / "self-improvement.md").write_text("ctx\n")
     urls = ["https://github.com/o/r/issues/1", "https://github.com/o/r/issues/2"]
     _, code, _, launch = go6(
@@ -1570,7 +1570,7 @@ def test_phase6_improve_review_runs_siblings_sequentially(tmp_path: Path) -> Non
 
 
 def test_skip_web_check_launches_no_web_check_child(tmp_path: Path) -> None:
-    run_dir = make_run(tmp_path, P5, flags=["--skip-web-check"])
+    run_dir = make_run(tmp_path, P5, flags=["skip-web-check"])
     shell = FakeShell()
     shell.answer(GATE, {"run": False, "reason": "--skip-web-check", "warning": None})
     _, code, _, launch = go6(tmp_path, shell)
