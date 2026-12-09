@@ -64,6 +64,7 @@ class FakeShell:
         self.pr = {**PR, "state": pr_state}
         self.calls: list[list[str]] = []
         self.head = 0
+        self.head_rc = 0
         self.commits: list[Any] = []
         self.comments: list[tuple[str, str]] = []
         self.comment_rc = 0
@@ -81,7 +82,9 @@ class FakeShell:
             [argv[0], Path(argv[1]).name, *argv[2:]] if argv[0] == "python3" else argv
         )
         if argv[:3] == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(argv, 0, f"{self.head:040x}\n", "")
+            return subprocess.CompletedProcess(
+                argv, self.head_rc, f"{self.head:040x}\n", ""
+            )
         if norm[:2] == ["python3", "auto_commit.py"]:
             out = self.commits.pop(0) if self.commits else {"status": "committed"}
             if isinstance(out, dict) and out.get("status") == "committed":
@@ -1172,6 +1175,28 @@ def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> No
     text = out if isinstance(out, str) else json.dumps(out, indent=2)
     assert failure.startswith("Loop review round 1: auto_commit.py did not commit.")
     assert f"```json\n{text}\n```" in failure
+
+
+def test_phase5_comment_redacts_secrets(tmp_path: Path) -> None:
+    make5(tmp_path)
+    token = "ghp_" + "a1B2" * 9
+    _, code, shell, _ = go5(tmp_path, [[{**MED, "summary": f"leaked {token}"}], []])
+    assert code == 0
+    assert shell.comments
+    assert all(token not in body for _, body in shell.comments)
+
+
+def test_phase5_rev_parse_failure_halts(tmp_path: Path) -> None:
+    run_dir = make5(
+        tmp_path,
+        {**P4, "phase5": "started"},
+        runner={"loop": loop(1, "commit", f"{0:040x}")},
+    )
+    shell = FakeShell()
+    shell.head_rc = 1
+    result, code, _, _ = go5(tmp_path, [], shell=shell)
+    assert (code, result["halt_reason"]) == (1, "git-rev-parse-failed")
+    assert rec(run_dir)["phase_state"]["phase5"] == "started"
 
 
 @pytest.mark.parametrize(

@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import headless
 import loop_tier
+import redact_secrets
 import run_state
 import telemetry
 from headless import _private_log  # pyright: ignore[reportPrivateUsage]
@@ -541,7 +542,7 @@ def _comment(ctx: Ctx, n: int, kind: str, body: str) -> None:
     path = ctx.run_dir / "runner" / f"comment-{n}-{kind}.md"
     path.parent.mkdir(exist_ok=True)
     with _private_log(path) as fh:
-        fh.write(body.encode())
+        fh.write(redact_secrets.redact(body).encode())
     repo = ctx.inputs["github_repo"]
     argv = ["gh", "pr", "comment", _current_branch(ctx), "--repo", repo]
     if ctx.run_shell([*argv, "--body-file", str(path)]).returncode != 0:
