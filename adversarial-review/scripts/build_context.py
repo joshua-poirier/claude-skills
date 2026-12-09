@@ -338,7 +338,7 @@ def _enrich(
         autofix = config["ruff_format_autofix"]
         if autofix and mode not in ("apply", "dry-run"):
             log.append(
-                f"[ruff_format_failures] autofix disabled — unrecognised run mode {mode!r}"
+                f"[ruff_format_failures] autofix disabled — unknown run mode {mode!r}"
             )
         return check_ruff_format(  # pyright: ignore[reportUnknownVariableType]
             payload,
