@@ -1,11 +1,14 @@
 import json
 import os
+import re
 import signal
 import subprocess  # nosec B404
 import threading
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import loop_tier
 import pickup_runner
 import pytest
 import run_state
@@ -60,6 +63,10 @@ class FakeShell:
         self.pr_exists = pr_exists
         self.pr = {**PR, "state": pr_state}
         self.calls: list[list[str]] = []
+        self.head = 0
+        self.commits: list[Any] = []
+        self.comments: list[tuple[str, str]] = []
+        self.comment_rc = 0
         self.answers: dict[tuple[str, ...], Any] = {
             ("git", "rev-parse", "--verify"): (0, "abc\n"),
             ("git", "branch", "--show-current"): (0, "625-x\n"),
@@ -73,6 +80,18 @@ class FakeShell:
         norm = (
             [argv[0], Path(argv[1]).name, *argv[2:]] if argv[0] == "python3" else argv
         )
+        if argv[:3] == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(argv, 0, f"{self.head:040x}\n", "")
+        if norm[:2] == ["python3", "auto_commit.py"]:
+            out = self.commits.pop(0) if self.commits else {"status": "committed"}
+            if isinstance(out, dict) and out.get("status") == "committed":
+                self.head += 1
+            text = out if isinstance(out, str) else json.dumps(out, indent=2)
+            return subprocess.CompletedProcess(argv, 0, text, "")
+        if argv[:3] == ["gh", "pr", "comment"]:
+            body = Path(argv[argv.index("--body-file") + 1])
+            self.comments.append((body.stem.split("-")[-1], body.read_text()))
+            return subprocess.CompletedProcess(argv, self.comment_rc, "", "")
         matches = [a for k, a in self.answers.items() if norm[: len(k)] == list(k)]
         if matches:
             ans = matches[0]
@@ -165,6 +184,18 @@ class FakeLaunch:
                 logs.mkdir(parents=True, exist_ok=True)
                 outcome = b.get("outcome", "converged-clean")
                 (logs / "new.json").write_text(json.dumps({"outcome": outcome}))
+            elif step.startswith("phase5_"):
+                m = re.search(r"as JSON to (\S+\.json)", self.calls[-1][1])
+                assert m
+                out: Any = b.get("output")
+                if out is None and step == "phase5_reviewer":
+                    queue = b.get("reviews", [])
+                    out = {"issues": queue.pop(0) if queue else []}
+                elif out is None:
+                    msg = log.parent / f"msg-{len(self.calls)}.txt"
+                    msg.write_text("fix: round\n")
+                    out = {"commit_message_file": os.path.relpath(msg, cwd)}
+                Path(m[1]).write_text(json.dumps(out))
         return {
             "session_id": f"s-{step}",
             "exit_code": 0,
@@ -205,14 +236,14 @@ def test_fresh_after_phase2_starts_phase3(tmp_path: Path) -> None:
     launch = FakeLaunch(shell)
     result, code = go(tmp_path, shell, launch)
     assert code == 0
-    assert launch.steps == ["implement", "adversarial_review"]
+    assert launch.steps == ["implement", "adversarial_review", "phase5_reviewer"]
     r = rec(run_dir)
     assert r["phase_state"]["phase3"] == "success"
     assert r["phase_state"]["phase3archive"] == "success"
     assert r["phase_state"]["phase4"] == "success"
     assert r["runner"]["steps"] == {"archive": "success", "scope_drift": "success"}
     assert r["runner"]["state"] == "done"
-    assert result["next"] == "phase5"
+    assert result["next"] == "phase6"
 
 
 def test_success_phase_skipped(tmp_path: Path) -> None:
@@ -220,7 +251,7 @@ def test_success_phase_skipped(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
     assert shell.ran("archive_plan.py") == shell.ran("scope_drift.py") == 0
 
 
@@ -235,7 +266,7 @@ def test_idempotent_steps_left_started_rerun(tmp_path: Path) -> None:
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
     assert shell.ran("archive_plan.py") == shell.ran("scope_drift.py") == 1
-    assert launch.steps == ["adversarial_review"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
 
 
 def test_phase4_started_rerun(tmp_path: Path) -> None:
@@ -243,7 +274,7 @@ def test_phase4_started_rerun(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -307,7 +338,7 @@ def test_failure_phase_reattempted(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -406,7 +437,7 @@ def test_low_usage_halts_then_resumes(tmp_path: Path) -> None:
     assert "phase4" not in state
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch, session_limit=25)[1] == 0
-    assert launch.steps == ["adversarial_review"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -474,7 +505,7 @@ def test_usage_exhausted_leaves_started_then_resume(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase4"] == "started"
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.steps == ["adversarial_review"]
+    assert launch.steps == ["adversarial_review", "phase5_reviewer"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
@@ -608,7 +639,7 @@ def test_sentinel_never_in_argv_or_prompt(tmp_path: Path) -> None:
     assert all("SENTINEL-625-XYZ" not in " ".join(a) for a in shell.calls)
     assert all("SENTINEL-625-XYZ" not in repr(kw) for _, _, kw in launch.calls)
     prompts = list((run_dir / "runner").glob("*-prompt.md"))
-    assert len(prompts) == 2
+    assert len(prompts) == 3
     assert all("SENTINEL-625-XYZ" not in p.read_text() for p in prompts)
     implement = launch.calls[0][1]
     assert "phases/phase-3.md" in implement
@@ -626,6 +657,7 @@ def test_record_child_called_per_child(tmp_path: Path) -> None:
     assert [json.loads(line)["purpose"] for line in lines] == [
         "implement",
         "adversarial_review",
+        "phase5_reviewer",
     ]
 
 
@@ -978,3 +1010,338 @@ def test_implement_output_rejected(tmp_path: Path, arm: str) -> None:
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
     assert rec(run_dir)["phase_state"]["phase3"] == "failure"
+
+
+P4 = {**P3, "phase4": "success"}
+MED = {"severity": "medium", "file": "a.py", "summary": "bug"}
+ESCALATION = loop_tier.decide_escalation("sonnet")["trigger"]
+
+
+def make5(
+    tmp_path: Path,
+    phase_state: dict[str, str] = P4,
+    runner: dict[str, Any] | None = None,
+    profile: str = "standard",
+) -> Path:
+    return make_run(tmp_path, phase_state, runner, notes={"profile": profile})
+
+
+def go5(
+    tmp_path: Path,
+    reviews: list[list[dict[str, Any]]],
+    shell: FakeShell | None = None,
+    **behaviours: dict[str, Any],
+) -> tuple[dict[str, Any], int, FakeShell, FakeLaunch]:
+    shell = shell or FakeShell()
+    behaviours.setdefault("phase5_reviewer", {})["reviews"] = list(reviews)
+    launch = FakeLaunch(shell, behaviours)
+    result, code = go(tmp_path, shell, launch)
+    return result, code, shell, launch
+
+
+def models(launch: FakeLaunch) -> list[str | None]:
+    return [kw["model"] for s, _, kw in launch.calls if s == "phase5_reviewer"]
+
+
+def loop(round_: int, step: str, head_sha: str | None = None) -> dict[str, Any]:
+    return {
+        "tier": "sonnet",
+        "trigger": None,
+        "round": round_,
+        "step": step,
+        "head_sha": head_sha,
+        "fixed": 0,
+    }
+
+
+def write_runner(run_dir: Path, name: str, data: dict[str, Any]) -> Path:
+    path = run_dir / "runner" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_phase5_converged_round_1(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    result, code, shell, launch = go5(tmp_path, [[]])
+    assert (code, result["next"]) == (0, "phase6")
+    r = rec(run_dir)
+    assert r["phase_state"]["phase5"] == "success"
+    assert r["loop_review"] == {
+        "tier": "sonnet",
+        "trigger": None,
+        "rounds": 1,
+        "outcome": "converged",
+    }
+    assert launch.steps == ["phase5_reviewer"]
+    assert [k for k, _ in shell.comments] == ["review"]
+    first = shell.comments[0][1].splitlines()[0]
+    assert first == "Loop review round 1 (sonnet): 0 issue(s), 0 medium+."
+    assert r["runner"]["loop"] is None
+    assert r["base_sha"] == f"{0:040x}"
+
+
+def test_phase5_converged_round_3(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    _, code, shell, launch = go5(tmp_path, [[MED], [MED], []])
+    assert code == 0
+    assert launch.steps == ["phase5_reviewer", "phase5_fixer"] * 2 + ["phase5_reviewer"]
+    assert shell.ran("auto_commit.py") == shell.head == 2
+    assert [k for k, _ in shell.comments] == ["review", "resolved"] * 2 + ["review"]
+    assert "- medium a.py: bug" in shell.comments[0][1]
+    assert shell.comments[1][1] == (
+        "Loop review round 1: resolved 1 medium+ issue(s) in 0000000.\n"
+    )
+    review = rec(run_dir)["loop_review"]
+    assert (review["rounds"], review["outcome"]) == (3, "converged")
+
+
+def test_phase5_cap_then_escalate_then_converge(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    _, code, shell, launch = go5(tmp_path, [[MED]] * ROUND_CAP + [[]])
+    assert code == 0
+    assert models(launch) == ["sonnet"] * ROUND_CAP + ["opus"]
+    r = rec(run_dir)
+    assert r["loop_review"] == {
+        "tier": "opus",
+        "rounds": ROUND_CAP + 1,
+        "outcome": "converged",
+        "trigger": ESCALATION,
+    }
+    assert r["phase_state"]["phase5"] == "success"
+    caps = [body for k, body in shell.comments if k == "cap"]
+    assert len(caps) == 1
+    assert caps[0].splitlines()[0] == (
+        f"Loop review stopped at the round cap ({ROUND_CAP}) at sonnet:"
+        f" {ROUND_CAP} round(s), {ROUND_CAP} issue(s) fixed."
+        " Outstanding from the last review:"
+    )
+
+
+def test_phase5_cap_at_opus_fails(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path, profile="data-security")
+    result, code, shell, launch = go5(tmp_path, [[MED]] * ROUND_CAP)
+    assert (code, result["next"]) == (0, "phase6")
+    assert models(launch) == ["opus"] * ROUND_CAP
+    r = rec(run_dir)
+    assert r["phase_state"]["phase5"] == "failure"
+    assert (r["loop_review"]["outcome"], r["loop_review"]["tier"]) == (
+        "cap-reached",
+        "opus",
+    )
+    [cap] = [body for k, body in shell.comments if k == "cap"]
+    assert "\n- medium a.py: bug\n" in cap
+    assert f"Round {ROUND_CAP}'s fixes were committed but not re-reviewed." in cap
+
+
+def test_phase5_cap_at_sonnet_then_opus_fails(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    result, code, shell, launch = go5(tmp_path, [[MED]] * (2 * ROUND_CAP))
+    assert (code, result["next"]) == (0, "phase6")
+    assert models(launch) == ["sonnet"] * ROUND_CAP + ["opus"] * ROUND_CAP
+    r = rec(run_dir)
+    assert r["loop_review"] == {
+        "tier": "opus",
+        "rounds": 2 * ROUND_CAP,
+        "outcome": "cap-reached",
+        "trigger": ESCALATION,
+    }
+    assert r["phase_state"]["phase5"] == "failure"
+    assert [k for k, _ in shell.comments].count("cap") == 2
+
+
+@pytest.mark.parametrize(
+    "out", [{"status": "noop"}, {"status": "failed", "stage": "push"}, "not json"]
+)
+def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> None:
+    run_dir = make5(tmp_path)
+    shell = FakeShell()
+    shell.commits = [out]
+    result, code, _, launch = go5(tmp_path, [[MED]], shell)
+    assert (code, result["next"]) == (0, "phase6")
+    assert launch.steps == ["phase5_reviewer", "phase5_fixer"]
+    r = rec(run_dir)
+    assert r["loop_review"]["outcome"] == "aborted"
+    assert r["phase_state"]["phase5"] == "failure"
+    [failure] = [body for k, body in shell.comments if k == "failure"]
+    text = out if isinstance(out, str) else json.dumps(out, indent=2)
+    assert failure.startswith("Loop review round 1: auto_commit.py did not commit.")
+    assert f"```json\n{text}\n```" in failure
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        {"issues": "x"},
+        {"issues": [{"severity": "medium", "summary": "s"}]},
+        {"issues": [{**MED, "severity": "blocker"}]},
+    ],
+)
+def test_phase5_invalid_reviewer_output_halts(
+    tmp_path: Path, out: dict[str, Any]
+) -> None:
+    run_dir = make5(tmp_path)
+    result, code, _, _ = go5(tmp_path, [], phase5_reviewer={"output": out})
+    assert (code, result["halt_reason"]) == (1, "invalid-output:phase5_reviewer")
+    assert rec(run_dir)["phase_state"]["phase5"] == "started"
+
+
+@pytest.mark.parametrize(
+    "arm", ["missing-key", "outside", "symlink", "missing-file", "relative-outside"]
+)
+def test_phase5_invalid_fixer_output_halts(tmp_path: Path, arm: str) -> None:
+    run_dir = make5(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("msg\n")
+    (run_dir / "runner").mkdir()
+    link = run_dir / "runner" / "link.txt"
+    link.symlink_to(outside)
+    out = {
+        "missing-key": {},
+        "outside": {"commit_message_file": str(outside)},
+        "symlink": {"commit_message_file": str(link)},
+        "missing-file": {"commit_message_file": str(run_dir / "runner" / "no.txt")},
+        "relative-outside": {"commit_message_file": ".context/runs/r1/../../x.txt"},
+    }[arm]
+    (tmp_path / ".context" / "x.txt").write_text("msg\n")
+    result, code, shell, _ = go5(tmp_path, [[MED]], phase5_fixer={"output": out})
+    assert (code, result["halt_reason"]) == (1, "invalid-output:phase5_fixer")
+    assert rec(run_dir)["phase_state"]["phase5"] == "started"
+    assert shell.ran("auto_commit.py") == 0
+
+
+def test_phase5_skip_when_already_capped_at_opus(tmp_path: Path) -> None:
+    prior = {"tier": "opus", "outcome": "cap-reached", "rounds": 5, "trigger": None}
+    run_dir = make_run(tmp_path, P4, loop_review=prior)
+    result, code, _, launch = go5(tmp_path, [])
+    assert (code, result["next"]) == (0, "phase6")
+    assert launch.steps == []
+    r = rec(run_dir)
+    assert r["phase_state"]["phase5"] == "failure"
+    assert r["loop_review"] == prior
+
+
+def test_phase5_resume_after_review_runs_fix(tmp_path: Path) -> None:
+    run_dir = make5(
+        tmp_path,
+        {**P4, "phase5": "started"},
+        runner={"loop": {**loop(2, "fix"), "fixed": 1}},
+    )
+    write_runner(run_dir, "review-2.json", {"issues": [MED]})
+    _, code, shell, launch = go5(tmp_path, [[]])
+    assert code == 0
+    assert launch.steps == ["phase5_fixer", "phase5_reviewer"]
+    assert shell.ran("auto_commit.py") == 1
+    review = rec(run_dir)["loop_review"]
+    assert (review["rounds"], review["outcome"]) == (3, "converged")
+
+
+def test_phase5_resume_at_fix_without_review_file_reruns_reviewer(
+    tmp_path: Path,
+) -> None:
+    run_dir = make5(
+        tmp_path, {**P4, "phase5": "started"}, runner={"loop": loop(2, "fix")}
+    )
+    _, code, _, launch = go5(tmp_path, [[]])
+    assert code == 0
+    assert launch.steps == ["phase5_reviewer"]
+    assert rec(run_dir)["loop_review"]["rounds"] == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"), [("committed", "converged"), ("noop", "aborted")]
+)
+def test_phase5_resume_after_fix_reruns_auto_commit(
+    tmp_path: Path, status: str, outcome: str
+) -> None:
+    run_dir = make5(
+        tmp_path,
+        {**P4, "phase5": "started"},
+        runner={"loop": loop(1, "commit", f"{0:040x}")},
+    )
+    write_runner(run_dir, "review-1.json", {"issues": [MED]})
+    msg = run_dir / "runner" / "msg.txt"
+    msg.write_text("fix: x\n")
+    write_runner(run_dir, "fix-1.json", {"commit_message_file": str(msg)})
+    shell = FakeShell()
+    shell.commits = [{"status": status}]
+    _, code, shell, launch = go5(tmp_path, [[]], shell)
+    assert code == 0
+    assert shell.ran("auto_commit.py") == 1
+    assert launch.steps == (["phase5_reviewer"] if status == "committed" else [])
+    assert rec(run_dir)["loop_review"]["outcome"] == outcome
+
+
+def test_phase5_resume_after_commit_does_not_recommit(tmp_path: Path) -> None:
+    run_dir = make5(
+        tmp_path,
+        {**P4, "phase5": "started"},
+        runner={"loop": loop(1, "commit", "f" * 40)},
+    )
+    write_runner(run_dir, "review-1.json", {"issues": [MED]})
+    _, code, shell, launch = go5(tmp_path, [[]])
+    assert code == 0
+    assert shell.ran("auto_commit.py") == 0
+    assert launch.steps == ["phase5_reviewer"]
+    assert [k for k, _ in shell.comments] == ["resolved", "review"]
+    review = rec(run_dir)["loop_review"]
+    assert (review["rounds"], review["outcome"]) == (2, "converged")
+
+
+def test_phase5_records_profile_note_when_none_held(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P4)
+    (tmp_path / ".context" / "ticket.md").write_text("Rename a helper.\n")
+    _, code, _, _ = go5(tmp_path, [[]])
+    assert code == 0
+    assert rec(run_dir)["notes"]["profile"] in loop_tier.PROFILES
+
+
+def test_phase5_stale_loop_not_resumed(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path, runner={"loop": loop(3, "commit", "f" * 40)})
+    _, code, _, launch = go5(tmp_path, [[]])
+    assert code == 0
+    assert launch.steps == ["phase5_reviewer"]
+    assert rec(run_dir)["loop_review"]["rounds"] == 1
+
+
+def test_phase5_comment_failure_does_not_halt(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    shell = FakeShell()
+    shell.comment_rc = 1
+    _, code, _, _ = go5(tmp_path, [[MED], []], shell)
+    assert code == 0
+    review = rec(run_dir)["loop_review"]
+    assert (review["rounds"], review["outcome"]) == (2, "converged")
+
+
+def test_phase5_convergence_rule_and_cap_constants(tmp_path: Path) -> None:
+    assert pickup_runner.BLOCKING == {"critical", "high", "medium"}
+    assert "low" not in pickup_runner.BLOCKING
+    assert pickup_runner.SEVERITIES == ("critical", "high", "medium", "low")
+    run_dir = make5(tmp_path)
+    low = {"severity": "low", "file": "b.py", "summary": "nit", "extra": 1}
+    _, code, _, launch = go5(tmp_path, [[low]])
+    assert code == 0
+    assert launch.steps == ["phase5_reviewer"]
+    assert rec(run_dir)["loop_review"]["outcome"] == "converged"
+
+    other = tmp_path / "b"
+    make5(other)
+    _, _, _, launch = go5(other, [[MED]] * (3 * ROUND_CAP))
+    assert Counter(models(launch)) == {"sonnet": ROUND_CAP, "opus": ROUND_CAP}
+
+
+def test_phase5_untrusted_text_only_in_body_files(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    sentinel = "$(touch /tmp/pwned) SENTINEL-626"
+    issue = {"severity": "high", "file": "x.py", "summary": sentinel}
+    _, code, shell, launch = go5(tmp_path, [[issue], []])
+    assert code == 0
+    assert all("SENTINEL-626" not in " ".join(a) for a in shell.calls)
+    assert all("SENTINEL-626" not in text for _, text, _ in launch.calls)
+    prompts = list((run_dir / "runner").glob("*-prompt.md"))
+    assert all("SENTINEL-626" not in p.read_text() for p in prompts)
+    assert any(sentinel in body for _, body in shell.comments)
+    reviewer, fixer = launch.calls[0][1], launch.calls[1][1]
+    assert "/requesting-code-review against base 'origin/main' for round 1" in reviewer
+    assert str(run_dir / "runner" / "review-1.json") in fixer
