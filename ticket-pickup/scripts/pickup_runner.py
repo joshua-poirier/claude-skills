@@ -734,11 +734,13 @@ def _phase3(ctx: Ctx) -> None:
 
 def _review_log_dirs(cwd: Path) -> list[Path]:
     # adversarial-review writes its log under its own plugin root, which is the
-    # plugin cache when installed and the repo only when run from claude-skills.
+    # plugin cache (possibly versioned) when installed and the repo only when
+    # run from claude-skills.
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     dirs = [
         cwd / "adversarial-review-log",
         *config.glob("plugins/cache/*/adversarial-review/adversarial-review-log"),
+        *config.glob("plugins/cache/*/adversarial-review/*/adversarial-review-log"),
     ]
     return list(dict.fromkeys(d.resolve() for d in dirs))
 

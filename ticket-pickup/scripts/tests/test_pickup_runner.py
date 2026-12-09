@@ -420,6 +420,19 @@ def test_phase4_reads_record_from_installed_plugin_root(
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
+def test_phase4_reads_record_from_versioned_plugin_root(
+    tmp_path: Path, config_dir: Path
+) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    logs = (
+        config_dir / "plugins/cache/mkt/adversarial-review/1.2.3/adversarial-review-log"
+    )
+    launch = FakeLaunch(shell, {"adversarial_review": {"log_dir": logs}})
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert rec(run_dir)["phase_state"]["phase4"] == "success"
+
+
 def test_phase4_ambiguous_record_rejected(tmp_path: Path, config_dir: Path) -> None:
     run_dir = make_run(tmp_path, P3)
     other = config_dir / "plugins/cache/mkt/adversarial-review/adversarial-review-log"
