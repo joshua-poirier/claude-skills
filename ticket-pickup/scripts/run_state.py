@@ -92,7 +92,7 @@ def resume_run(
         changes.append(f"pr_base {record.get('pr_base')!r} -> {pr_base!r}")
         record["pr_base"] = pr_base
     old_flags: list[str] = record.get("flags") or []
-    if sorted(new_flags) != sorted(old_flags):
+    if set(new_flags) != set(old_flags):
         added = sorted(set(new_flags) - set(old_flags))
         removed = sorted(set(old_flags) - set(new_flags))
         changes.append(
