@@ -609,7 +609,7 @@ def status(
     record = _read(run_dir_for(run_id, context_dir))
     runner = record.get("runner", {})
     pid = runner.get("pid")
-    remaining = runner.get("remaining") or {}
+    remaining: dict[str, Any] = runner.get("remaining") or {}
     return {
         "phase_state": record.get("phase_state"),
         "state": runner.get("state"),

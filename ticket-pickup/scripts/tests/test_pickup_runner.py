@@ -676,14 +676,10 @@ def test_status_reports_from_disk(tmp_path: Path) -> None:
 def test_preflight_adds_verdict_and_max_minutes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(
-        pickup_runner.headless,
-        "preflight",
-        lambda *a, **k: {
-            "ok": True,
-            "remaining": {"five_hour": 80.0, "seven_day": 80.0},
-        },
-    )
+    def preflight(*_: Any, **__: Any) -> dict[str, Any]:
+        return {"ok": True, "remaining": {"five_hour": 80.0, "seven_day": 80.0}}
+
+    monkeypatch.setattr(pickup_runner.headless, "preflight", preflight)
     out = pickup_runner.preflight_cmd(
         tmp_path, session_limit=None, weekly_limit=None, binary=None
     )
@@ -731,7 +727,10 @@ def test_start_returns_fast_and_child_outlives_parent(tmp_path: Path) -> None:
 def test_start_without_binary_spawns_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(pickup_runner.headless, "resolve_binary", lambda b=None: None)
+    def resolve_binary(_: str | None = None) -> None:
+        return None
+
+    monkeypatch.setattr(pickup_runner.headless, "resolve_binary", resolve_binary)
     run_dir = make_run(tmp_path, {})
     out = pickup_runner.start(
         "r1", context_dir=str(tmp_path / ".context"), extra_args=[]
@@ -744,9 +743,11 @@ def test_start_refuses_live_runner(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     spawned: list[Any] = []
-    monkeypatch.setattr(
-        pickup_runner.subprocess, "Popen", lambda *a, **k: spawned.append(a)
-    )
+
+    def popen(*a: Any, **_: Any) -> None:
+        spawned.append(a)
+
+    monkeypatch.setattr(pickup_runner.subprocess, "Popen", popen)
     make_run(tmp_path, {}, {"pid": os.getpid()})
     out = pickup_runner.start(
         "r1", context_dir=str(tmp_path / ".context"), extra_args=[]
