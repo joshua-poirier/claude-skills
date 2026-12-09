@@ -1,0 +1,61 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T154318",
+  "ts": "2026-12-09T15:49:44Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "631-t53-epic-pickup-add-epic_runnerpy-to-drive-the-node-loop-not-yet-wired",
+    "head_sha": "d5cc83f1e4c50cdc98cb88acb6762daf19a97d1f",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 5,
+      "open": 0,
+      "by_status": {
+        "accepted": 3,
+        "modified": 0,
+        "rejected": 0,
+        "deferred": 2,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "published",
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    }
+  }
+}
