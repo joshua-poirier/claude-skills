@@ -469,9 +469,6 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
         return reject(f"malformed {out.name}")
     if not (ctx.cwd / PLAN).is_file():
         return reject(f"no plan at {PLAN}")
-    floor = profile != "standard" or {"full-review", "no-skip-small"} & set(_flags(ctx))
-    if skipped and (floor or variant is not None):
-        return reject("plan review skipped where it must run")
     apr = ctx.cwd / ".adversarial-plan-review" / "run.json"
     if not skipped or apr.exists():
         run_id = _load(apr).get("run_id")
@@ -485,6 +482,10 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
             return reject(f"plan-review {run_id} reported integrity-violation")
         if (outcome == "decompose-required") != (variant == "decomposed"):
             return reject(f"plan-review outcome {outcome} disagrees with variant")
+        skipped = skipped or outcome == "skipped-small"
+    floor = profile != "standard" or {"full-review", "no-skip-small"} & set(_flags(ctx))
+    if skipped and (floor or variant is not None):
+        return reject("plan review skipped where it must run")
     _note(ctx, "profile", str(profile))
     _note(ctx, "rationale", str(rationale))
     if skipped:

@@ -675,7 +675,7 @@ def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> No
     assert code == 0
     r = rec(run_dir)
     assert r["phase_state"]["phase2"] == "success"
-    assert ("plan_review_skipped" in r["notes"]) is skipped
+    assert r["notes"]["plan_review_skipped"] == "true"
 
 
 @pytest.mark.parametrize(
@@ -736,6 +736,7 @@ def test_phase1_claim_failure_is_warning(tmp_path: Path) -> None:
                 "profile": "architecture",
             }
         },
+        {"output": {**PLAN_OUT, "profile": "architecture"}, "review": "skipped-small"},
         {
             "output": {
                 **PLAN_OUT,
