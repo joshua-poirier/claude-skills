@@ -94,7 +94,7 @@ This page summarises the responsibility, constraints, and interface of every age
                                     // or full unfiltered diff (fallback path)
   implementer_changes_this_round?,  // scope-map-filtered; omitted when none survive filtering
   notes?,                           // present only on fallback path
-  architecture_docs[],              // entries may carry content_integrity: "suspect"
+  architecture_docs[],
   prior_curated_issues_from_self?,
   round,
   review_mode?                      // "prompt-content" when "architecture" in prompt_modified_reviewers
@@ -315,15 +315,6 @@ Note: The `acceptance_criteria` field is optional and omitted when no linked iss
 - **When omitted**: No open PR for the branch, or `gh` unavailable/unauthenticated
   (silently skipped — not a failure). Phase D dispatches do not re-run
   context-builder, so `pr_context` is unavailable there.
-
-#### architecture_docs[].content_integrity (optional, per-entry)
-
-- **Type**: string — one of `"repaired"` | `"suspect"` — or omitted.
-- **Source**: `verify_architecture_docs.py` (former context-builder Step 6a). `build_context.py` does not call it and reads architecture docs straight from disk, so the field is not currently produced.
-  - Omitted: doc verified clean (content matched working-tree file after normalisation).
-  - `"repaired"`: content diverged from disk and was overwritten with the authoritative on-disk text. Content is trustworthy; the field is a durable audit signal only.
-  - `"suspect"`: doc could not be re-read to verify/repair (absent, unreadable, or path-traversal). Content is unreliable.
-- **Consumed by**: the **architecture reviewer only**, which refuses to ground a finding solely in a suspect doc. Repaired docs are treated identically to clean docs.
 
 ---
 

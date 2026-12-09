@@ -196,10 +196,18 @@ def test_ci_status_empty_kept_none_omitted(
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected"), [("dry-run", False), ("apply", True), ("weird", True)]
+    ("mode", "expected"),
+    [
+        ("apply", True),
+        ("dry-run", False),
+        ("aply", False),
+        ("Dry-Run", False),
+        ("", False),
+        (3, False),
+    ],
 )
 def test_autofix_by_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: Any, expected: bool
 ) -> None:
     seen: list[bool] = []
 
@@ -208,8 +216,11 @@ def test_autofix_by_mode(
         return []
 
     set_helper(monkeypatch, "ruff_format_failures", fake)
-    enrich(tmp_path, mode=mode)
+    _, _, log = enrich(tmp_path, mode=mode)
     assert seen == [expected]
+    logged = [line for line in log if "autofix disabled" in line]
+    assert len(logged) == (0 if mode in ("apply", "dry-run") else 1)
+    assert all(repr(mode) in line for line in logged)
 
 
 def test_pr_context_open_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -371,24 +382,16 @@ def test_missing_config_key_logged_not_raised(tmp_path: Path) -> None:
     assert "shared_symbols" in context["diff_payload"]
 
 
-def test_dry_run_mode_match_is_case_sensitive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[bool] = []
-
-    def fake(_p: Any, repo_root: str, autofix: bool) -> list[str]:
-        seen.append(autofix)
-        return []
-
-    set_helper(monkeypatch, "ruff_format_failures", fake)
-    enrich(tmp_path, mode="Dry-Run")
-    assert seen == [True]
-
-
 @pytest.mark.parametrize(
-    ("extra", "mode"), [({}, "apply"), ({"mode": "dry-run"}, "dry-run")]
+    ("extra", "mode"),
+    [
+        ({}, ""),
+        ({"mode": "apply"}, "apply"),
+        ({"mode": "dry-run"}, "dry-run"),
+        ({"mode": 3}, ""),
+    ],
 )
-def test_read_run_mode(tmp_path: Path, extra: dict[str, str], mode: str) -> None:
+def test_read_run_mode(tmp_path: Path, extra: dict[str, Any], mode: str) -> None:
     run = tmp_path / "run.json"
     run.write_text(json.dumps({"base_ref": "main", "current_round": 1, **extra}))
     assert vars(build_context)["_read_run"](run) == ("main", 1, mode)

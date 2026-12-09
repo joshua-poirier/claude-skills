@@ -272,19 +272,9 @@ List one line per divergence record (`path`, `reason`, `detail`). No agents are 
 
 ---
 
-## 18. Mangled Architecture-Doc Content
+## 18. Retired (FM-18) — Mangled Architecture-Doc Content
 
-**Phase:** `context-builder` Step 6a (after architecture docs are loaded, before reviewer dispatch)
-
-**Condition:** The whole-file `architecture_docs` content assembled in Step 6 does not round-trip against the working-tree file when checked by `verify_architecture_docs(architecture_docs, repo_root=<repo_root>)` from `adversarial-review/scripts/verify_architecture_docs.py`. Large docs and ASCII directory trees using Unicode box-drawing characters are the common mangling sources. A mangled architecture doc makes the architecture reviewer fabricate findings (e.g. a phantom duplicate index entry — the AR-002 self-report) and can silently mask real ones.
-
-**Action:** Repair or flag — **never abort** (architecture docs are reference material, not the artifact under review). For each diverging doc that can be re-read, overwrite its `content` with the authoritative on-disk text (repair), set `content_integrity: "repaired"`, and forward it. For each doc that cannot be re-read (absent, unreadable, path-traversal), set `content_integrity: "suspect"` and forward it unchanged; the architecture reviewer refuses to ground a finding solely in a suspect doc. If the script is missing or raises, log a single-line note and continue with the unverified docs. The `context-builder` skill references this condition as FM-18.
-
-This complements FM-17 (`verify_diff_capture`, a hard gate on `diff_payload`): FM-17 protects the diff under review; FM-18 protects the architecture reference docs. The remediation differs deliberately — phantom diff content is unrecoverable (abort), whereas a mangled reference doc is cheaply repairable from disk.
-
-**Known limitations of FM-18:**
-- *Non-atomicity*: Step 6 reads the file and Step 6a re-reads it; they are not atomic. If the working tree changes between them during a run, the repaired content may differ from what Step 6 saw. Accepted assumption: working tree is stable during a single context-builder run (same assumption made by FM-17 / Step 4a).
-- *Size cap*: Repair restores the full on-disk file; large auto-generated docs could exceed the reviewer's context window. FM-3 covers only `diff_payload`; architecture docs are not size-gated. This is a pre-existing property of Step 6 (which already loads full files today); no size cap is added in this change (YAGNI / scope).
+Retired. `build_context.py` reads architecture docs from the working tree itself, so there is no model transcription to verify; the former verifier script and its per-doc integrity field were removed. The number is kept so FM-19 and later do not shift.
 
 ---
 

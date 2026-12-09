@@ -4,11 +4,8 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-# Shared capture/normalisation helpers used by both verify_diff_capture.py
-# (FM-17 diff-capture gate) and verify_architecture_docs.py (FM-18 architecture-
-# doc fidelity guard). These were originally private to verify_diff_capture; they
-# are intentionally public here so cross-module imports do not couple to private
-# symbols whose names could change in a refactor.
+# Capture/normalisation helpers for verify_diff_capture.py (FM-17 diff-capture
+# gate).
 
 
 def _truncate(s: str, n: int = 40) -> str:
