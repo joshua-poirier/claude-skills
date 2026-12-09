@@ -61,14 +61,16 @@ def _halt(
 def _recreate(
     ticket: int, repo: str, base: str, branch: str, run_shell: _Shell
 ) -> dict[str, Any]:
-    name = f"{ticket}-?"
-    detail = None
     try:
         title = run_shell(
             ["gh", "issue", "view", str(ticket), "--repo", repo]
             + ["--json", "title", "-q", ".title"]
         ).strip()
-        name = f"{ticket}-{slugify(title) or 'node'}"
+    except RuntimeError:
+        title = ""
+    name = f"{ticket}-{slugify(title) or 'node'}"
+    detail = None
+    try:
         run_shell(
             ["gh", "issue", "develop", str(ticket), "--repo", repo]
             + ["--name", name, "--base", base, "--checkout"]

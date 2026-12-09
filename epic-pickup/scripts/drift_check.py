@@ -43,6 +43,9 @@ def _check(
     emit: Callable[[str], None],
     counts: dict[str, int],
 ) -> None:
+    if not branches:
+        emit("Drift: unknown — no branches to check")
+        return
     if run(["git", "fetch", "origin"])[0] != 0:
         emit("Drift: unknown — could not fetch origin")
         return
