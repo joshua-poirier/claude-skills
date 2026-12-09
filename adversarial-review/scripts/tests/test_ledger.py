@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -227,6 +229,8 @@ def test_all_attributable_withdrew_ignores_non_rerun_source() -> None:
         "bad-reviewer-outputs",
         "bad-diff",
         "bad-min-severity",
+        "round-zero",
+        "round-negative",
     ],
 )
 def test_input_errors(
@@ -244,6 +248,8 @@ def test_input_errors(
         (tmp_path / "mc.json").write_text("not json")
     elif case == "bad-diff":
         (tmp_path / "diff.json").unlink()
+    elif case.startswith("round-"):
+        argv[argv.index("--round") + 1] = "0" if case == "round-zero" else "-1"
     else:
         argv[argv.index("--min-severity") + 1] = "bogus"
     before = ledger_path.read_bytes()
@@ -438,3 +444,20 @@ def test_exact_carry_forward_merges_new_sources_and_drops_withdrawer() -> None:
     by_id, summary = _run([prior], [c], outputs)
     assert by_id["AR-R-001"]["sources"] == c["sources"]
     assert summary["open_blocking_by_reviewer"] == {"security": 1}
+
+
+def test_ledger_mode_follows_umask_and_existing_mode(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = _run_dir(tmp_path, [_entry(1)], [_curated(2)])
+    ledger_path = tmp_path / "ledger.json"
+    ledger_path.unlink()
+    old = os.umask(0o022)
+    try:
+        assert _main(argv, capsys)[0] == 0
+        assert stat.S_IMODE(ledger_path.stat().st_mode) == 0o644
+        ledger_path.chmod(0o664)
+        assert _main(argv, capsys)[0] == 0
+        assert stat.S_IMODE(ledger_path.stat().st_mode) == 0o664
+    finally:
+        os.umask(old)
