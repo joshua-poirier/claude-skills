@@ -81,11 +81,15 @@ def _sanitise(row: str) -> str:
         row = re.sub(r"\[([^\[\]]*)\]\[[^\]]*\]", r"\1", row)
     row = re.sub(r"\]\([^)]*\)|\]\[[^\]]*\]", "]", row)
     row = re.sub(r"(?:https?:)?//[^\s|]+|www\.[^\s|]+", "", row, flags=re.I)
+    return row.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _neutralise(row: str) -> str:
     # A zero-width space after the trigger stops GitHub linking mentions and
     # #N / owner/repo#N / GH-N refs, which also disarms closing keywords.
     row = re.sub(r"(@|#|\bGH-)(?=\w)", "\\1\u200b", row, flags=re.I)
     # GitHub decodes entities such as &commat; before linking, so escape & too.
-    return row.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return row.replace("&", "&amp;")
 
 
 def _cells(row: str) -> list[str]:
@@ -138,7 +142,7 @@ def _table_section(table: list[str] | None) -> tuple[str, str, list[str]]:
         token = "PASS" if "UNSURE" not in values else "UNSURE"
     else:
         token = "UNSURE"
-    return token, "\n".join(_sanitise(r) for r in table) + "\n\n", failed
+    return token, "\n".join(_neutralise(_sanitise(r)) for r in table) + "\n\n", failed
 
 
 def overall_token(table_text: str) -> tuple[str, list[str]]:
