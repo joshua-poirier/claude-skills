@@ -26,7 +26,7 @@ def test_no_phase_or_terminal_summary_headings():
         assert not h.startswith("## Terminal summary")
 
 
-def test_skill_md_keeps_arguments_steps_telemetry_and_phase_loop():
+def test_skill_md_keeps_arguments_steps_runner_launch_and_phase_loop():
     """SKILL.md still contains the argument table with the literal `--base <ref>`,
     Steps 1-3, the runner launch, and the Phase loop."""
     text = SKILL.read_text(encoding="utf-8")

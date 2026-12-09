@@ -1,6 +1,6 @@
 ## Phase 3 — Implement
 
-### Implementation [current session]
+### Implementation
 
 Invoke the `superpowers:subagent-driven-development` skill, passing `.context/implementation-plan.md` as the plan.
 
