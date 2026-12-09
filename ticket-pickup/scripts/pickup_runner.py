@@ -441,6 +441,10 @@ def _phase1(ctx: Ctx) -> None:
 
 
 def _plan_valid(ctx: Ctx, out: Path) -> bool:
+    def reject(why: str) -> bool:
+        _note(ctx, "warning", f"phase 2 output rejected: {why}")
+        return False
+
     res = _load(out)
     stop = res.get("stop")
     if isinstance(stop, str) and stop.strip():
@@ -459,21 +463,22 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
         and isinstance(skipped, bool)
         and variant in (None, "decomposed")
         and (count is None if variant is None else _positive_int(count))
-        and (ctx.cwd / PLAN).is_file()
     ):
-        return False
+        return reject(f"malformed {out.name}")
+    if not (ctx.cwd / PLAN).is_file():
+        return reject(f"no plan at {PLAN}")
     if not skipped:
         run_id = _load(ctx.cwd / ".adversarial-plan-review" / "run.json").get("run_id")
         if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
-            return False
+            return reject("no valid .adversarial-plan-review/run.json run_id")
         log = ctx.cwd / "adversarial-plan-review-log" / f"{run_id}.json"
         outcome = _load(log).get("outcome")
-        if (
-            not isinstance(outcome, str)
-            or outcome == "integrity-violation"
-            or (outcome == "decompose-required") != (variant == "decomposed")
-        ):
-            return False
+        if not isinstance(outcome, str):
+            return reject(f"no outcome in plan-review log {run_id}")
+        if outcome == "integrity-violation":
+            return reject(f"plan-review {run_id} reported integrity-violation")
+        if (outcome == "decompose-required") != (variant == "decomposed"):
+            return reject(f"plan-review outcome {outcome} disagrees with variant")
     _note(ctx, "profile", str(profile))
     _note(ctx, "rationale", str(rationale))
     if skipped:
@@ -507,7 +512,10 @@ def _phase2(ctx: Ctx) -> None:
         f"steps 1-7 for ticket #{ctx.inputs['ticket']} in {ctx.inputs['github_repo']}"
         f" with base '{ctx.inputs['pr_base']}'. The input is {TICKET}; write the"
         f" plan to {PLAN}. This run's flags: {flags};"
-        f" --epic: {ctx.inputs['epic'] or 'not passed'}."
+        f" --epic: {ctx.inputs['epic'] or 'not passed'};"
+        f" RUN_ID is {ctx.run_dir.name}."
+        " If plan review ran but left no readable record, stop rather than"
+        " continue: this run requires the record."
         " At step 7d run breakdown.py as written, but never invoke /epic-pickup,"
         " whether or not --epic was passed, and do not run the Terminal summary."
         " Skip every record-note, record-plan-lint and run-state line."

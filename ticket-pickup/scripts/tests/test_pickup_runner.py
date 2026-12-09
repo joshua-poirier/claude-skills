@@ -720,6 +720,7 @@ def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) 
     assert r["phase_state"]["phase2"] == "failure"
     assert launch.steps == ["plan"]
     assert "variant" not in r.get("notes", {})
+    assert r["notes"]["warning"][-1].startswith("phase 2 output rejected: ")
 
 
 def test_phase2_stop_records_reason(tmp_path: Path) -> None:
