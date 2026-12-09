@@ -1083,8 +1083,8 @@ def _web_check(ctx: Ctx) -> str:
         for r in hit:
             r.update(status="Partial", notes="web check FAIL")
         if hit:
-            # Rewrite the file first: a kill before record_acceptance then
-            # under-counts on resume instead of subtracting twice.
+            # Rewrite the file first: a kill before record_acceptance leaves the
+            # counts too high on resume, never subtracted twice.
             acc: dict[str, Any] = _read(d).get("acceptance") or {}
             met = max(acc.get("met", 0) - len(hit), 0)
             verified = min(max(acc.get("verified_met", 0) - len(hit), 0), met)

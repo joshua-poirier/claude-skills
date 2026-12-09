@@ -1778,6 +1778,7 @@ def rm_calls(shell: FakeShell) -> list[list[str]]:
 def test_reported_path_with_newline_is_not_reported(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P5)
     path = "README.md\ntests/test_issue_625_acceptance.py"
+    (run_dir / "acceptance-reported-path.txt").write_text("stale.py")
     _, code, shell, _ = go6(
         tmp_path,
         acceptance={"output": met(tmp_path, "crit A")},
