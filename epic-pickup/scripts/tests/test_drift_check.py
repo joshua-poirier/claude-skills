@@ -201,18 +201,23 @@ def test_main_usage_error_exits_zero(capsys: pytest.CaptureFixture[str]) -> None
     assert out[-1] == '{"conflicts": 0, "failed": 0, "total": 0}'
 
 
-def test_empty_branches_after_fetch() -> None:
-    run, _ = _fake()
-    lines, _ = drift_check.check([], run)
-    assert lines == [
-        "Drift: none — all 0 node branch(es) merge cleanly into origin/main."
+def test_empty_branches_is_unknown_without_fetching() -> None:
+    run, calls = _fake()
+    lines, counts = drift_check.check([], run)
+    assert lines == ["Drift: unknown — no branches to check"]
+    assert counts == {"conflicts": 0, "failed": 0, "total": 0}
+    assert calls == []
+
+
+def test_main_empty_branches_prints_unknown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert drift_check.main(["--branches", ""]) == 0
+    out = capsys.readouterr().out.strip().splitlines()
+    assert out == [
+        "Drift: unknown — no branches to check",
+        '{"conflicts": 0, "failed": 0, "total": 0}',
     ]
-
-
-def test_empty_branches_fetch_failure() -> None:
-    run, _ = _fake(fetch=1)
-    lines, _ = drift_check.check([], run)
-    assert lines == ["Drift: unknown — could not fetch origin"]
 
 
 def test_conflict_without_blank_line() -> None:

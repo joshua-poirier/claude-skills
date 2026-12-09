@@ -198,12 +198,25 @@ def test_recreate_branch_mismatch_halts():
     assert result["message"] == recreate_message("576-foo")
 
 
-def test_recreate_view_failure_halts_without_develop():
+def test_recreate_view_failure_falls_back_to_node_slug():
     shell = bad_branch_shell({REV: "0\n", VIEW: fail()})
+    outputs = iter([BAD + "\n", "576-node\n"])
+    real_call = shell.__call__
+
+    def fake(cmd: list[str]) -> str:
+        return next(outputs) if tuple(cmd) == SHOW else real_call(cmd)
+
+    result = prepare(576, R, "main", fake)
+    assert list(named("576-node")) in shell.calls
+    assert result["branch"] == "576-node"
+
+
+def test_recreate_view_failure_then_develop_failure_halts():
+    shell = bad_branch_shell({REV: "0\n", VIEW: fail(), named("576-node"): fail()})
     result = run(shell)
     assert result["reason"] == "recreate-failed"
-    assert result["message"] == recreate_message("576-?")
-    assert not any("--name" in c for c in shell.calls)
+    assert result["message"] == recreate_message("576-node")
+    assert "boom" in result["detail"]
 
 
 def test_recreate_name_failure_halts():
