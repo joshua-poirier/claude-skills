@@ -20,7 +20,7 @@ from pickup_runner import (
     update_runner,
 )
 
-PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x"}
+PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x", "state": "OPEN"}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
 
 
@@ -56,8 +56,9 @@ def make_run(
 
 
 class FakeShell:
-    def __init__(self, pr_exists: bool = False) -> None:
+    def __init__(self, pr_exists: bool = False, pr_state: str = "OPEN") -> None:
         self.pr_exists = pr_exists
+        self.pr = {**PR, "state": pr_state}
         self.calls: list[list[str]] = []
         self.answers: dict[tuple[str, ...], Any] = {
             ("git", "rev-parse", "--verify"): (0, "abc\n"),
@@ -77,7 +78,11 @@ class FakeShell:
             ans = matches[0]
         else:
             assert norm[:3] == ["gh", "pr", "view"], argv
-            ans = (0, json.dumps(PR)) if self.pr_exists else (1, "", "no pull requests")
+            ans = (
+                (0, json.dumps(self.pr))
+                if self.pr_exists
+                else (1, "", "no pull requests")
+            )
         if isinstance(ans, Exception):
             raise ans
         rc, out, *err = ans
@@ -262,6 +267,16 @@ def test_phase4_ambiguous_record_rejected(tmp_path: Path, config_dir: Path) -> N
     shell = FakeShell()
     result, code = go(tmp_path, shell, FakeLaunch(shell))
     assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_phase4_without_record_halts_with_hint(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"run_id": "early"}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "review-no-record")
+    assert "update-phase" in result["hint"]
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
 
 
@@ -913,7 +928,9 @@ class WrongHeadShell(FakeShell):
         return super().__call__(argv)
 
 
-@pytest.mark.parametrize("arm", ["out-branch", "out-url", "head-ref", "not-ancestor"])
+@pytest.mark.parametrize(
+    "arm", ["out-branch", "out-url", "head-ref", "closed-pr", "not-ancestor"]
+)
 def test_implement_output_rejected(tmp_path: Path, arm: str) -> None:
     run_dir = make_run(tmp_path, P2)
     shell = FakeShell()
@@ -924,6 +941,8 @@ def test_implement_output_rejected(tmp_path: Path, arm: str) -> None:
         behaviours = {"implement": {"output": {**IMPLEMENT_OUT, "pr_url": "http://x"}}}
     elif arm == "head-ref":
         shell = WrongHeadShell()
+    elif arm == "closed-pr":
+        shell = FakeShell(pr_exists=True, pr_state="CLOSED")
     else:
         shell.answers[("git", "merge-base", "--is-ancestor")] = (1, "")
     launch = FakeLaunch(shell, behaviours)

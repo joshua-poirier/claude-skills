@@ -303,7 +303,12 @@ def run_child(
         raise fail("timeout")
     if parsed["usage_exhausted"]:
         raise Halt("usage-exhausted", 3)
-    if not validate():
+    try:
+        valid = validate()
+    except Halt:
+        _locked(ctx.run_dir, run_state.update_phase, phase, "failure")
+        raise
+    if not valid:
         raise fail("invalid-output")
     _locked(ctx.run_dir, run_state.update_phase, phase, "success")
 
@@ -319,9 +324,11 @@ def _prompt(ctx: Ctx, phase_file: str, step_text: str, output_line: str) -> str:
 
 def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
     repo = ctx.inputs["github_repo"]
-    argv = ["gh", "pr", "view", branch, "--repo", repo, "--json", "url,headRefName"]
+    fields = "url,headRefName,state"
+    argv = ["gh", "pr", "view", branch, "--repo", repo, "--json", fields]
     proc = ctx.run_shell(argv)
-    return _json(proc.stdout) if proc.returncode == 0 else None
+    pr = _json(proc.stdout) if proc.returncode == 0 else {}
+    return pr if pr.get("state") == "OPEN" else None
 
 
 def _implement_output(ctx: Ctx) -> Path:
@@ -456,6 +463,13 @@ def _review_ok(ctx: Ctx) -> bool:
     records = [
         r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))
     ]
+    if not records:
+        raise Halt(
+            "review-no-record",
+            hint=f"adversarial-review run {run_id} wrote no run-metrics record"
+            " (an early exit or a failed write). Check its output, then record"
+            " phase4 with run_state.py update-phase.",
+        )
     if len(records) != 1:
         return False
     outcome = records[0].get("outcome")
