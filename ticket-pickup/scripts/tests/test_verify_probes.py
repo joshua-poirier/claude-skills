@@ -88,9 +88,27 @@ def test_invalid_probes_return_verdicts(tmp_path: pathlib.Path) -> None:
         {"class": "test-passes", "test": "t.py\n", "runner": ["pytest"]},
         {"class": "test-passes", "test": "setup.py", "runner": ["pytest"]},
         {"class": "test-passes", "test": "test_link.py", "runner": ["pytest"]},
+        {
+            "class": "test-passes",
+            "test": "tests\\test_x.py::test_y",
+            "runner": ["pytest"],
+        },
+        {"class": "test-passes", "test": "test_t.py[a\\b]", "runner": ["pytest"]},
     ]
     assert [_one(tmp_path, **c)["verdict"] for c in cases] == ["invalid"] * len(cases)
     assert vp.verify(["not-a-dict"], str(tmp_path))[0]["verdict"] == "invalid"
+
+
+def test_backslash_allowed_in_param_part(tmp_path: pathlib.Path) -> None:
+    res = _one(
+        tmp_path,
+        **{
+            "class": "test-passes",
+            "test": "tests/test_x.py::test_y[a/\\udcff-b]",
+            "runner": ["pytest"],
+        },
+    )
+    assert (res["verdict"], res["detail"]) == ("fail", "test file not found")
 
 
 def test_test_passes_pass_fail_and_timeout(
