@@ -455,12 +455,14 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
         return False
     if not skipped:
         run_id = _load(ctx.cwd / ".adversarial-plan-review" / "run.json").get("run_id")
-        outcome = None
-        if isinstance(run_id, str) and _NAME.fullmatch(run_id):
-            log = ctx.cwd / "adversarial-plan-review-log" / f"{run_id}.json"
-            outcome = _load(log).get("outcome")
-        if outcome == "integrity-violation" or (
-            outcome == "decompose-required" and variant is None
+        if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
+            return False
+        log = ctx.cwd / "adversarial-plan-review-log" / f"{run_id}.json"
+        outcome = _load(log).get("outcome")
+        if (
+            not isinstance(outcome, str)
+            or outcome == "integrity-violation"
+            or (outcome == "decompose-required" and variant is None)
         ):
             return False
     _note(ctx, "profile", str(profile))
@@ -489,6 +491,7 @@ def _phase2(ctx: Ctx) -> None:
     if "variant" in notes or "sub_issue_count" in notes:
         raise Halt("phase2-reconcile")
     (ctx.cwd / PLAN).unlink(missing_ok=True)
+    (ctx.cwd / ".adversarial-plan-review" / "run.json").unlink(missing_ok=True)
     out = ctx.run_dir / "runner" / "plan.json"
     flags = ", ".join(f"--{f}" for f in _flags(ctx) if f in FLAGS) or "none"
     step_text = (

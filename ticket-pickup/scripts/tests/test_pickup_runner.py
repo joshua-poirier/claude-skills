@@ -244,13 +244,14 @@ class FakeLaunch:
                 m = re.search(r"as JSON to (\S+\.json)", self.calls[-1][1])
                 assert m
                 Path(m[1]).write_text(json.dumps(b.get("output", PLAN_OUT)))
-                apr = Path(cwd) / ".adversarial-plan-review"
-                apr.mkdir(exist_ok=True)
-                (apr / "run.json").write_text('{"run_id": "pr1"}')
-                logs = Path(cwd) / "adversarial-plan-review-log"
-                logs.mkdir(exist_ok=True)
                 outcome = b.get("review", "revised")
-                (logs / "pr1.json").write_text(json.dumps({"outcome": outcome}))
+                if outcome is not None:
+                    apr = Path(cwd) / ".adversarial-plan-review"
+                    apr.mkdir(exist_ok=True)
+                    (apr / "run.json").write_text('{"run_id": "pr1"}')
+                    logs = Path(cwd) / "adversarial-plan-review-log"
+                    logs.mkdir(exist_ok=True)
+                    (logs / "pr1.json").write_text(json.dumps({"outcome": outcome}))
             elif step == "implement":
                 out = b.get("output", IMPLEMENT_OUT)
                 (log.parent / "implement.json").write_text(json.dumps(out))
@@ -627,6 +628,36 @@ def test_phase2_deletes_stale_plan_before_launch(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase2"] == "failure"
 
 
+def test_phase2_deletes_stale_plan_review_record(tmp_path: Path) -> None:
+    apr = tmp_path / ".adversarial-plan-review"
+    apr.mkdir()
+    (apr / "run.json").write_text('{"run_id": "old"}')
+    logs = tmp_path / "adversarial-plan-review-log"
+    logs.mkdir()
+    (logs / "old.json").write_text('{"outcome": "revised"}')
+
+    def check() -> None:
+        assert not (apr / "run.json").exists()
+
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"review": None, "check": check}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert rec(run_dir)["phase_state"]["phase2"] == "failure"
+
+
+@pytest.mark.parametrize("skipped", [True, False])
+def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": skipped}
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": "skipped-small"}})
+    _, code, run_dir = go_new(tmp_path, shell, launch)
+    assert code == 0
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "success"
+    assert ("plan_review_skipped" in r["notes"]) is skipped
+
+
 @pytest.mark.parametrize("ans", [(1, '{"status":"failed","error":"x"}'), (0, "nope")])
 def test_phase1_failure_halts(tmp_path: Path, ans: tuple[int, str]) -> None:
     shell = FakeShell()
@@ -664,6 +695,7 @@ def test_phase1_claim_failure_is_warning(tmp_path: Path) -> None:
         {"write_output": False},
         {"review": "integrity-violation"},
         {"review": "decompose-required"},
+        {"review": None},
     ],
 )
 def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) -> None:
