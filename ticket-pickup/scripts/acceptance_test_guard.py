@@ -281,7 +281,9 @@ def finalize(
     changed = "config" if config_changed else None
     head_moved = _head(git) != base["head"]
     moved = "; HEAD moved since baseline" if head_moved else ""
-    pattern = re.compile(rf"test_issue_{ticket}_acceptance\.[A-Za-z0-9]+")
+    pattern = re.compile(
+        rf"test_issue_{ticket}_acceptance\.(?:tftest\.hcl|(?:test|spec)\.[A-Za-z0-9]+|[A-Za-z0-9]+)"
+    )
     rel = _valid_target(root, git, pattern, reported_path) if reported_path else None
 
     if rel is None:
