@@ -540,7 +540,7 @@ def test_new_run_records_inputs(tmp_path: Path) -> None:
     assert gitignore.read_text() == "node_modules\n.context/\n"
     new_run(626, run_shell=shell, cwd=tmp_path)
     assert gitignore.read_text() == "node_modules\n.context/\n"
-    log = (run_dir / "runner.log").read_text().splitlines()
+    log = (run_dir / "runner" / "runner.log").read_text().splitlines()
     assert json.dumps({"run_id": run_id}) in log
 
     other = tmp_path / "b"
@@ -650,6 +650,22 @@ def test_phase2_deletes_stale_plan_review_record(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase2"] == "failure"
 
 
+def test_skipped_plan_review_without_record_is_valid(tmp_path: Path) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": True}
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": None}})
+    _, code, _ = go_new(tmp_path, shell, launch)
+    assert code == 0
+
+
+def test_skipped_plan_review_needs_skip_allowed(tmp_path: Path) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": True}
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": "skipped-small"}})
+    result, code, _ = go_new(tmp_path, shell, launch, flags=["full-review"])
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+
+
 @pytest.mark.parametrize("skipped", [True, False])
 def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> None:
     shell = FakeShell()
@@ -709,6 +725,26 @@ def test_phase1_claim_failure_is_warning(tmp_path: Path) -> None:
         {"review": "integrity-violation"},
         {"review": "decompose-required"},
         {"review": None},
+        {
+            "output": {**PLAN_OUT, "plan_review_skipped": True},
+            "review": "integrity-violation",
+        },
+        {
+            "output": {
+                **PLAN_OUT,
+                "plan_review_skipped": True,
+                "profile": "architecture",
+            }
+        },
+        {
+            "output": {
+                **PLAN_OUT,
+                "plan_review_skipped": True,
+                "variant": "decomposed",
+                "sub_issue_count": 2,
+            },
+            "review": None,
+        },
     ],
 )
 def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) -> None:

@@ -210,7 +210,9 @@ def new_run(
         base,
         kept,
     )
-    (run_dir / "runner.log").write_text(json.dumps({"run_id": run_id}) + "\n")
+    (run_dir / "runner").mkdir()
+    with _private_log(run_dir / "runner" / "runner.log") as fh:
+        fh.write(json.dumps({"run_id": run_id}).encode() + b"\n")
     return run_id
 
 
@@ -467,8 +469,12 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
         return reject(f"malformed {out.name}")
     if not (ctx.cwd / PLAN).is_file():
         return reject(f"no plan at {PLAN}")
-    if not skipped:
-        run_id = _load(ctx.cwd / ".adversarial-plan-review" / "run.json").get("run_id")
+    floor = profile != "standard" or {"full-review", "no-skip-small"} & set(_flags(ctx))
+    if skipped and (floor or variant is not None):
+        return reject("plan review skipped where it must run")
+    apr = ctx.cwd / ".adversarial-plan-review" / "run.json"
+    if not skipped or apr.exists():
+        run_id = _load(apr).get("run_id")
         if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
             return reject("no valid .adversarial-plan-review/run.json run_id")
         log = ctx.cwd / "adversarial-plan-review-log" / f"{run_id}.json"
