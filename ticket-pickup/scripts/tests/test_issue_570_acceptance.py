@@ -10,13 +10,24 @@ USAGE = {
     "cache_creation_input_tokens": 3,
     "cache_read_input_tokens": 4,
 }
-NOTES = {"profile": "code", "rationale": "r", "acceptance_test": "ok", "web_check": "PASS"}
+NOTES = {
+    "profile": "code",
+    "rationale": "r",
+    "acceptance_test": "ok",
+    "web_check": "PASS",
+}
 
 
 def rec(**loop):
     return {
         "notes": dict(NOTES),
-        "loop_review": {"tier": "opus", "trigger": None, "rounds": 1, "outcome": "converged", **loop},
+        "loop_review": {
+            "tier": "opus",
+            "trigger": None,
+            "rounds": 1,
+            "outcome": "converged",
+            **loop,
+        },
         "scope_drift": {"undeclared": 0},
     }
 
@@ -26,7 +37,9 @@ def test_converged_and_cap_reached_render():
     out = render(rec(), None, 7, 3, False)
     assert out.startswith("Ticket pickup complete.\n")
     assert "Phase 5 — loop review (no medium+ issues)" in out
-    assert "Phase 5 — loop review (stopped: cap-reached)" in render(rec(outcome="cap-reached"), None, 7, 3, False)
+    assert "Phase 5 — loop review (stopped: cap-reached)" in render(
+        rec(outcome="cap-reached"), None, 7, 3, False
+    )
 
 
 def test_handed_off_variant():
@@ -54,7 +67,9 @@ def test_web_check_fail_first_line():
     assert first.startswith("WEB CHECK FAIL")
 
 
-def test_no_run_json_exits_zero(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]):
+def test_no_run_json_exits_zero(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+):
     # AC: run dir with no `run.json` (all `unavailable`, exit 0)
     d = str(tmp_path)
     assert main(["--run-dir", d, "--context-dir", d, "--ticket", "7"]) == 0
@@ -65,9 +80,14 @@ def test_no_run_json_exits_zero(tmp_path: pathlib.Path, capsys: pytest.CaptureFi
 
 
 def test_tokens_lines_and_null_reason():
-    # AC: `Tokens:` lines render from a `summarize` result; null tokens renders `Tokens: unavailable (<reason>)`
-    ok = {"call_count": 1, "failure_count": 0, "working_set_bytes": 5,
-          "tokens": {"total": USAGE, "by_phase": {}}}
+    # AC: `Tokens:` lines render from a `summarize` result; null tokens renders
+    # `Tokens: unavailable (<reason>)`
+    ok = {
+        "call_count": 1,
+        "failure_count": 0,
+        "working_set_bytes": 5,
+        "tokens": {"total": USAGE, "by_phase": {}},
+    }
     out = render(rec(), ok, 7, 3, False)
     assert "  Tokens:\n" in out
     assert "in 1 / out 2 / cache-create 3 / cache-read 4" in out
@@ -76,7 +96,8 @@ def test_tokens_lines_and_null_reason():
 
 
 def test_record_note_allowed_warning_and_rejected(tmp_path: pathlib.Path):
-    # AC: `record-note` for an allowed key, the `warning` list, and a rejected unknown key
+    # AC: `record-note` for an allowed key, the `warning` list, and a rejected unknown
+    # key
     d = str(tmp_path)
     init_run(d, "ticket", 7, None, "abc")
     assert record_note(d, "web_check", "PASS")["notes"]["web_check"] == "PASS"

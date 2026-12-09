@@ -8,7 +8,8 @@ if TYPE_CHECKING:
     from normalize_diff import DiffPayload
 
 # Regex: matches `import X` or `from X import ...`
-# from-branch: allows dots (group 1 = "requests.auth" for `from requests.auth import ...`).
+# from-branch: allows dots (group 1 = "requests.auth" for
+#   `from requests.auth import ...`).
 # import-branch: allows dotted names and optional `as alias` per comma-separated token
 #   so `import google.cloud.storage as gcs, boto3` captures both tokens correctly.
 _IMPORT_RE = re.compile(
@@ -20,7 +21,8 @@ _IMPORT_RE = re.compile(
 )
 # Split comma-separated names in `import a, b, c`
 _COMMA_SPLIT_RE = re.compile(r"\s*,\s*")
-# PEP 508 package name: letters/digits/dots/hyphens/underscores, must start and end with alphanum
+# PEP 508 package name: letters/digits/dots/hyphens/underscores, must start and end
+# with alphanum
 _PKG_NAME_RE = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
 # stdlib module names — available since Python 3.10
@@ -28,7 +30,7 @@ _STDLIB_NAMES: frozenset[str] = frozenset(sys.stdlib_module_names)
 
 
 def extract_python_imports(content_lines: list[str]) -> list[tuple[str, int]]:
-    """Return (top_level_module, line_index) for each import statement in content_lines."""
+    """Return (top_level_module, line_index) per import statement in content_lines."""
     results: list[tuple[str, int]] = []
     for i, line in enumerate(content_lines):
         m = _IMPORT_RE.match(line)
@@ -48,7 +50,7 @@ def extract_python_imports(content_lines: list[str]) -> list[tuple[str, int]]:
 
 
 def normalize_package_name(name: str) -> str:
-    """Normalize per PEP 503: lowercase and collapse any run of [-_.] to a single hyphen."""
+    """Normalize per PEP 503: lowercase, collapse any run of [-_.] to one hyphen."""
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
@@ -98,8 +100,9 @@ def parse_declared_dependencies(pyproject_path: str) -> frozenset[str] | None:
 
     project = data.get("project", {})
     dep_groups = data.get("dependency-groups", {})
-    # Return None only for truly unsupported formats (e.g. Poetry-only, no [project] table).
-    # A [project] table with no `dependencies` key is valid PEP 621 with zero declared deps.
+    # Return None only for truly unsupported formats (e.g. Poetry-only, no [project]
+    # table). A [project] table with no `dependencies` key is valid PEP 621 with zero
+    # declared deps.
     if not project and not dep_groups:
         return None
 
@@ -126,7 +129,8 @@ def parse_declared_dependencies(pyproject_path: str) -> frozenset[str] | None:
                 for dep in group_deps:
                     if isinstance(dep, str):
                         _add_dep_name(dep, names)
-                    # dict entries (e.g. {include-group = "..."}) are group references, not packages
+                    # dict entries (e.g. {include-group = "..."}) are group
+                    # references, not packages
     return frozenset(names)
 
 
@@ -134,21 +138,24 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
     """
     Scan Python files in the diff for imports absent from the nearest pyproject.toml.
 
-    Checks [project.dependencies], [project.optional-dependencies], and [dependency-groups].
+    Checks [project.dependencies], [project.optional-dependencies], and
+    [dependency-groups].
     Import-name to package-name mapping is by normalization only (lowercase, _ -> -);
     packages where the import name differs from the PyPI name (e.g. PIL -> Pillow) will
-    not be detected. If no dependency declarations are found in the nearest pyproject.toml
-    (e.g. Poetry format), the file is skipped to avoid false positives.
+    not be detected. If no dependency declarations are found in the nearest
+    pyproject.toml (e.g. Poetry format), the file is skipped to avoid false positives.
 
     Returns a list of gap dicts, one per undeclared top-level import.
     """
     stdlib = _STDLIB_NAMES
     gaps: list[dict] = []
-    seen: set[tuple[str, str]] = set()  # (importer_file, normalized) — dedup across hunks
+    # (importer_file, normalized) — dedup across hunks
+    seen: set[tuple[str, str]] = set()
     # Per-call caches: many Python files share a pyproject.toml; avoid re-walking and
     # re-parsing for each file.
     _dir_to_pyproject: dict[str, str | None] = {}  # abs dir  → abs pyproject path
-    _pyproject_to_declared: dict[str, frozenset[str] | None] = {}  # abs path → declared names
+    # abs path → declared names
+    _pyproject_to_declared: dict[str, frozenset[str] | None] = {}
 
     for file_entry in diff_payload.get("files", []):
         path: str = file_entry.get("path") or ""
@@ -163,7 +170,9 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
             continue
 
         if pyproject_path not in _pyproject_to_declared:
-            _pyproject_to_declared[pyproject_path] = parse_declared_dependencies(pyproject_path)
+            _pyproject_to_declared[pyproject_path] = parse_declared_dependencies(
+                pyproject_path
+            )
         declared = _pyproject_to_declared[pyproject_path]
         if declared is None:
             # No supported dependency sections found; likely uses an unsupported
@@ -184,25 +193,35 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
                 key = (path, normalized)
                 if normalized not in declared and key not in seen:
                     seen.add(key)
-                    gaps.append({
-                        "importer_file": path,
-                        "importer_line": start_line + line_offset,
-                        "import_name": module_name,
-                        "normalized": normalized,
-                        "pyproject_toml": rel_pyproject,
-                        "severity": "high",
-                        "title": f"Import '{module_name}' not declared in {rel_pyproject}",
-                        "explanation": (
-                            f"'{path}' imports '{module_name}' (normalized: '{normalized}') "
-                            f"but this package is absent from any dependency section in "
-                            f"'{rel_pyproject}'. In a non-workspace (installed) environment "
-                            f"this causes ModuleNotFoundError at import time."
-                        ),
-                        "suggestion": (
-                            f"Declare the distribution that provides '{module_name}' in the "
-                            f"appropriate dependency section of '{rel_pyproject}'. "
-                            f"Note: the import name ('{module_name}') may differ from the PyPI "
-                            f"distribution name — verify the correct package name before adding."
-                        ),
-                    })
+                    title = f"Import '{module_name}' not declared in {rel_pyproject}"
+                    explanation = (
+                        f"'{path}' imports '{module_name}' "
+                        f"(normalized: '{normalized}') "
+                        f"but this package is absent from any dependency section in "
+                        f"'{rel_pyproject}'. In a non-workspace (installed) "
+                        f"environment "
+                        f"this causes ModuleNotFoundError at import time."
+                    )
+                    suggestion = (
+                        f"Declare the distribution that provides '{module_name}' in "
+                        f"the "
+                        f"appropriate dependency section of '{rel_pyproject}'. "
+                        f"Note: the import name ('{module_name}') may differ from the "
+                        f"PyPI "
+                        f"distribution name — verify the correct package name before "
+                        f"adding."
+                    )
+                    gaps.append(
+                        {
+                            "importer_file": path,
+                            "importer_line": start_line + line_offset,
+                            "import_name": module_name,
+                            "normalized": normalized,
+                            "pyproject_toml": rel_pyproject,
+                            "severity": "high",
+                            "title": title,
+                            "explanation": explanation,
+                            "suggestion": suggestion,
+                        }
+                    )
     return gaps

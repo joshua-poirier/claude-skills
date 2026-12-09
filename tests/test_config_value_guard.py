@@ -12,6 +12,7 @@ mapping by (a) confirming the guidance phrases the finding as an unhandled edge
 case, and (b) asserting no new category slug was added to the controlled
 vocabulary or pinned in meta-critic.
 """
+
 from __future__ import annotations
 
 import re
@@ -49,7 +50,8 @@ def test_generalist_has_config_value_completeness_scope_bullet() -> None:
     text = _read(GENERALIST)
     # Case-insensitive match to tolerate benign capitalisation or hyphen variants.
     assert re.search(r"config[ -]value completeness", text, re.IGNORECASE), (
-        "reviewer-generalist.md must add a 'Config value completeness' Scope bullet (issue #63)"
+        "reviewer-generalist.md must add a 'Config value completeness' Scope bullet "
+        "(issue #63)"
     )
 
 
@@ -63,7 +65,8 @@ def test_generalist_names_the_three_guard_forms() -> None:
 
 def test_generalist_specifies_medium_severity_for_missing_guard() -> None:
     # The guidance subsection must tie the missing-guard finding to medium severity.
-    # Uses the section-aware extractor to avoid false positives from unrelated occurrences.
+    # Uses the section-aware extractor to avoid false positives from unrelated
+    # occurrences.
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Config Value Guard Completeness")
     assert section, "### Config Value Guard Completeness subsection not found"
@@ -117,15 +120,25 @@ def test_no_new_category_slug_added_to_vocabulary() -> None:
     # Uses word-boundary regex to catch hyphen and underscore variants.
     domains = _read(DOMAINS)
     assert "correctness-unhandled-edge-case" in domains
-    for forbidden in (r"config[_-]value", r"config[_-]guard", r"unsupported[_-]config[_-]value"):
+    for forbidden in (
+        r"config[_-]value",
+        r"config[_-]guard",
+        r"unsupported[_-]config[_-]value",
+    ):
         assert not re.search(r"\b" + forbidden + r"\b", domains), (
-            f"issue #63 requires NO new slug; found '{forbidden}' variant in reviewer-domains.md"
+            f"issue #63 requires NO new slug; found '{forbidden}' variant in "
+            "reviewer-domains.md"
         )
 
 
 def test_meta_critic_unchanged_no_new_config_slug() -> None:
     meta = _read(META_CRITIC)
-    for forbidden in (r"config[_-]value", r"config[_-]guard", r"unsupported[_-]config[_-]value"):
+    for forbidden in (
+        r"config[_-]value",
+        r"config[_-]guard",
+        r"unsupported[_-]config[_-]value",
+    ):
         assert not re.search(r"\b" + forbidden + r"\b", meta), (
-            f"issue #63 requires NO new slug; found '{forbidden}' variant in meta-critic.md"
+            f"issue #63 requires NO new slug; found '{forbidden}' variant in "
+            "meta-critic.md"
         )

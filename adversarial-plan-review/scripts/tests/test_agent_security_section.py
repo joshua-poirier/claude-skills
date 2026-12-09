@@ -46,7 +46,8 @@ def _security_section_body(text: str, filename: str) -> str:
     headings = _headings_with_spans(text)
     security_indices = [i for i, (h, _, _) in enumerate(headings) if h == "## Security"]
     assert len(security_indices) == 1, (
-        f"{filename}: expected exactly one '## Security' heading, found {len(security_indices)}"
+        f"{filename}: expected exactly one '## Security' heading, "
+        f"found {len(security_indices)}"
     )
     idx = security_indices[0]
 
@@ -85,7 +86,8 @@ def test_security_section_body_names_the_untrusted_fields() -> None:
         body = _security_section_body(text, filename)
         for substring in required_substrings:
             assert substring in body, (
-                f"{filename}: '## Security' body missing expected reference to {substring!r}"
+                f"{filename}: '## Security' body missing expected reference to "
+                f"{substring!r}"
             )
 
 
@@ -104,5 +106,6 @@ def test_security_section_names_plan_path_as_source() -> None:
         )
         if "reviewer-domains.md" in text:
             assert "reference files this prompt names" in body, (
-                f"{filename}: Security forbids the reviewer-domains.md read its rules require"
+                f"{filename}: Security forbids the reviewer-domains.md read its "
+                "rules require"
             )

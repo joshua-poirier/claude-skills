@@ -35,5 +35,6 @@ def test_rule_in_both_reviewers() -> None:
 def test_slug_registered_and_scoped() -> None:
     assert f"`{SLUG}`" in DOMAINS.read_text(encoding="utf-8")
     assert SLUG in _rule(GENERALIST)
-    # Security reviewers report only security issues (rule 2): never the correctness slug.
+    # Security reviewers report only security issues (rule 2): never the correctness
+    # slug.
     assert SLUG not in SECURITY.read_text(encoding="utf-8")

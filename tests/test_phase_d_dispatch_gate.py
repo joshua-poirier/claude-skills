@@ -1,4 +1,6 @@
-"""Content guard for Phase D's tightened generalist dispatch gate (issue #179 / SI-4, epic #174).
+"""Content guard for Phase D's tightened generalist dispatch gate.
+
+Issue #179 / SI-4, epic #174.
 
 Phase D previously added `generalist` to its per-round dispatch set
 unconditionally whenever the implementer touched any file at all — the only

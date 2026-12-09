@@ -1,4 +1,7 @@
-"""Acceptance tests for #574: ticket-pickup SKILL.md is a dispatcher over phase files."""
+"""Acceptance tests for #574.
+
+ticket-pickup SKILL.md is a dispatcher over phase files.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +31,8 @@ def _cli(run_dir: Path) -> str:
 
 
 def test_skill_md_references_phase_files_and_current_phase():
-    """SKILL.md contains `${CLAUDE_SKILL_DIR}/phases/` and `current-phase`, and still contains the literal `--base <ref>`."""
+    """SKILL.md contains `${CLAUDE_SKILL_DIR}/phases/` and `current-phase`,
+    and still contains the literal `--base <ref>`."""
     skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert "${CLAUDE_SKILL_DIR}/phases/" in skill
     assert "current-phase" in skill
@@ -42,7 +46,8 @@ def test_current_phase_fresh_run_is_phase1(tmp_path):
 
 
 def test_current_phase_phase5_started_is_phase5(tmp_path):
-    """`test_run_state.py` covers ... phases 1-4 `success` and phase 5 `started` (`phase5`)."""
+    """`test_run_state.py` covers ... phases 1-4 `success` and phase 5
+    `started` (`phase5`)."""
     init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
     for p in ("phase1", "phase2", "phase3archive", "phase4"):
         update_phase(str(tmp_path), p, "success")
@@ -59,11 +64,25 @@ def test_current_phase_all_success_is_summary(tmp_path):
 
 
 def test_init_records_pr_base_and_flags(tmp_path):
-    """A test asserts `run.json` written by `init` contains `pr_base` and the flags passed."""
+    """A test asserts `run.json` written by `init` contains `pr_base`
+    and the flags passed."""
     d = tmp_path / "run"
     rc = main(
-        ["init", "--run-dir", str(d), "--source", "ticket-pickup", "--ticket", "1",
-         "--base-sha", "abc", "--pr-base", "origin/main", "--flag", "allow-large"]
+        [
+            "init",
+            "--run-dir",
+            str(d),
+            "--source",
+            "ticket-pickup",
+            "--ticket",
+            "1",
+            "--base-sha",
+            "abc",
+            "--pr-base",
+            "origin/main",
+            "--flag",
+            "allow-large",
+        ]
     )
     run = json.loads((d / "run.json").read_text())
     assert rc == 0

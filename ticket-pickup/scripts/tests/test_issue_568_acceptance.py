@@ -48,7 +48,8 @@ def run_gate(sh, skip=False):
 
 
 def test_gate_reasons_warning_and_git_failure(cwd):
-    """covers test_web_check.py covering each gate reason, label fail-open warning, git failure"""
+    """covers test_web_check.py covering each gate reason, label fail-open
+    warning, git failure"""
     assert run_gate(shell({}), skip=True)["reason"] == "--skip-web-check"
 
     out = run_gate(shell({LABELS: "needs-desktop-check\n"}))
@@ -86,15 +87,20 @@ def test_gate_reasons_warning_and_git_failure(cwd):
     ],
 )
 def test_token_rules(rows, header, expected):
-    """covers Token tests: any FAIL, PASS+NOT RUN, PASS+UNSURE, lower-case pass, no Result column"""
+    """covers Token tests: any FAIL, PASS+NOT RUN, PASS+UNSURE, lower-case
+    pass, no Result column"""
     assert overall_token(table(*rows, header=header))[0] == expected
 
 
 def test_existing_section_replaced_not_duplicated(cwd):
-    """covers existing ## Web check section is replaced, surrounding text preserved byte-for-byte"""
+    """covers existing ## Web check section is replaced, surrounding text
+    preserved byte-for-byte"""
     before = "# Title\n\nintro  text\n\n"
     after = "## Notes\n\nkeep this\n"
-    body = before + "## Web check\n\n| Step | Result |\n|---|---|\n| old | FAIL |\n\nOverall: FAIL\n\n" + after
+    body = (
+        before + "## Web check\n\n| Step | Result |\n|---|---|\n| old | FAIL |\n\n"
+        "Overall: FAIL\n\n" + after
+    )
     (cwd / "t.md").write_text(table("| new | PASS |"))
     sh = shell({VIEW: body, EDIT: ""})
     out = record(str(cwd / "t.md"), sh)
@@ -108,7 +114,8 @@ def test_existing_section_replaced_not_duplicated(cwd):
 
 
 def test_empty_body_no_edit(cwd):
-    """covers empty fetched body results in no gh pr edit call and pr_body_updated false"""
+    """covers empty fetched body results in no gh pr edit call and
+    pr_body_updated false"""
     (cwd / "t.md").write_text(table("| a | PASS |"))
     sh = shell({VIEW: "  \n"})
     out = record(str(cwd / "t.md"), sh)
@@ -117,11 +124,10 @@ def test_empty_body_no_edit(cwd):
 
 
 def test_script_tags_and_link_targets_not_written(cwd):
-    """covers <script> tags and link targets from the table do not appear in written body"""
+    """covers <script> tags and link targets from the table do not appear
+    in written body"""
     (cwd / "t.md").write_text(
-        table(
-            "| <script>alert(1)</script>shot [see](https://evil.example/x) | PASS |"
-        )
+        table("| <script>alert(1)</script>shot [see](https://evil.example/x) | PASS |")
     )
     record(str(cwd / "t.md"), shell({VIEW: "body\n", EDIT: ""}))
     written = (cwd / ".context/pr-body.md").read_text()

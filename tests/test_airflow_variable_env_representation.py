@@ -14,6 +14,7 @@ see the plan's scope decision. Both failure modes are correctness bugs with no
 attacker involved, which is reviewer-generalist's own documented boundary for
 owning a finding.
 """
+
 from __future__ import annotations
 
 import re
@@ -42,7 +43,9 @@ def _extract_subsection(text: str, heading: str) -> str:
 
 def test_generalist_has_scope_bullet() -> None:
     text = _read(GENERALIST)
-    assert re.search(r"airflow variable vs\.? os environment variable", text, re.IGNORECASE), (
+    assert re.search(
+        r"airflow variable vs\.? os environment variable", text, re.IGNORECASE
+    ), (
         "reviewer-generalist.md must add an 'Airflow Variable vs. OS environment "
         "variable representation' Scope bullet (issue #275)"
     )

@@ -1,11 +1,18 @@
-"""Acceptance tests for #575: ticket-pickup phases 4-6 live in phase files, not SKILL.md."""
+"""Acceptance tests for #575: ticket-pickup phases 4-6 live in phase files, not
+SKILL.md."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-SKILL = Path(__file__).resolve().parents[1] / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
+SKILL = (
+    Path(__file__).resolve().parents[1]
+    / "ticket-pickup"
+    / "skills"
+    / "ticket-pickup"
+    / "SKILL.md"
+)
 
 
 def _headings() -> list[str]:
@@ -20,7 +27,8 @@ def test_no_phase_or_terminal_summary_headings():
 
 
 def test_skill_md_keeps_arguments_steps_telemetry_and_phase_loop():
-    """SKILL.md still contains the argument table with the literal `--base <ref>`, Steps 1-3, the telemetry convention, and the Phase loop."""
+    """SKILL.md still contains the argument table with the literal `--base <ref>`,
+    Steps 1-3, the telemetry convention, and the Phase loop."""
     text = SKILL.read_text(encoding="utf-8")
     assert "--base <ref>" in text
     joined = "\n".join(_headings())

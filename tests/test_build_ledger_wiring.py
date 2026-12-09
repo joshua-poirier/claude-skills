@@ -56,4 +56,6 @@ def test_plan_reviser_security_marks_findings_file_untrusted() -> None:
     text = PLAN_REVISER.read_text(encoding="utf-8")
     body = text.split("## Security", 1)[1].split("## Evaluation Criteria", 1)[0]
     sentence = next((s for s in body.split(". ") if "findings_path" in s), "")
-    assert "untrusted" in sentence, "plan-reviser Security must mark findings_path untrusted"
+    assert "untrusted" in sentence, (
+        "plan-reviser Security must mark findings_path untrusted"
+    )

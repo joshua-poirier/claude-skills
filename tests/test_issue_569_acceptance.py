@@ -35,6 +35,7 @@ def test_skill_has_no_inline_frontend_web_path():
 
 
 def test_outcome_token_table_unchanged():
-    # criterion: outcome-token table (skipped: no criteria marked Met ... warning: failed) unchanged
+    # criterion: outcome-token table (skipped: no criteria marked Met ... warning:
+    # failed) unchanged
     for token in OUTCOME_TOKENS:
         assert f"`{token}`" in TEXT, token
