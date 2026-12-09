@@ -1,0 +1,89 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T220752",
+  "ts": "2026-12-09T22:15:17Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 5,
+        "low": 2,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 1,
+      "modified": 2,
+      "rejected": 4,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261209T220752-002",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The runner's PROMPT template already tells every child to read the phase file and 'do only this step', and the _acceptance step text names one sub-agent task. The removed 'every controller step' clause never covered the trailing 'Next, Read' line, so an added stop clause would repeat an existing res",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T220752-003",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "The sweep was done for this review. The only phase-6/6b step texts are acceptance, persistence and sibling, plus the web-check text that names no section; apart from the _acceptance 'controller step' clause that Task 2 already removes, none tells a child to skip controller, gate or record steps, and",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T220752-004",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "phase-3.md was read in full: it has only the Implementation section, with no archive or run_state instruction. The ticket states the same, so there is nothing for the directive to skip.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T220752-007",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "The ticket's deselection applies only if the separate fix has not landed. It has: commit 74571e8 (#742), 'route a failed plan snapshot only through --skip-evidence', is already in this branch's history and is what the named test checks.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 296,
+      "threshold": 300,
+      "allow_large": true,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
