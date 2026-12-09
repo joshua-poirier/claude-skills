@@ -1,4 +1,4 @@
-"""Acceptance tests for #632 (epic_runner.py finish: link, summary, drift, web check)."""
+"""Acceptance tests for #632: epic_runner.py stack finish."""
 
 import json
 from pathlib import Path
