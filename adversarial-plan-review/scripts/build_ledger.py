@@ -41,7 +41,7 @@ def _render(i: dict[str, Any]) -> str:
     loc = i["location"]
     srcs = ", ".join(f"{s['reviewer']} ({s['source_issue_id']})" for s in i["sources"])
     return (
-        f"**{i['id']}** | {i['root_cause_category']} | {loc['section']}\n"
+        f"**{i['id']}** | {i['root_cause_category']} | {loc['section'] or '(none)'}\n"
         f'> "{loc["excerpt"]}"\n**{i["title"]}**\n{i["explanation"]}\n'
         f"Suggestion: {i['suggestion']}\nSources: {srcs}\n"
     )
@@ -56,6 +56,14 @@ def build(
 ) -> tuple[
     list[dict[str, Any]], list[dict[str, Any]], str | None, list[dict[str, Any]]
 ]:
+    reviewers: Any = run["reviewers"]
+    if isinstance(reviewers, str):
+        reviewers = [reviewers]
+    if not isinstance(reviewers, list) or not all(
+        isinstance(r, str) for r in cast("list[Any]", reviewers)
+    ):
+        raise ValueError("run.json reviewers must be a string or a list of strings")
+    run = {**run, "reviewers": reviewers}
     curated = meta["curated_issues"]
     if not isinstance(curated, list):
         raise TypeError("curated_issues must be a list")
@@ -69,6 +77,8 @@ def build(
     unknown: list[dict[str, Any]] = []
     for seq, i in enumerate(issues, 1):
         loc = i["location"]
+        section = loc.get("section")
+        section = section if isinstance(section, str) else ""
         if vocabulary is not None and i.get("root_cause_category") not in vocabulary:
             unknown.append(
                 {
@@ -76,7 +86,7 @@ def build(
                     "slug": i.get("root_cause_category") or "",
                 }
             )
-        fp, key = identity(loc["section"], i["root_cause_category"], loc["excerpt"])
+        fp, key = identity(section, i["root_cause_category"], loc["excerpt"])
         core = {
             "id": f"APR-{run['run_id']}-{seq:03d}",
             "root_cause_category": i["root_cause_category"],
@@ -85,7 +95,7 @@ def build(
             "explanation": i["explanation"],
             "suggestion": i["suggestion"],
         }
-        place = {"section": loc["section"], "excerpt": loc["excerpt"]}
+        place = {"section": section, "excerpt": loc["excerpt"]}
         findings.append({**core, "location": place})
         ledger.append(
             {
@@ -130,6 +140,14 @@ def build(
     return ledger, findings, out + "\n", unknown
 
 
+def _load_meta(path: str) -> Any:
+    text = Path(path).read_text(encoding="utf-8").strip()
+    lines = text.splitlines()
+    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1] == "```":
+        text = "\n".join(lines[1:-1])
+    return json.loads(text)
+
+
 def _dump(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", "utf-8")
 
@@ -144,12 +162,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--raised", action="append", default=[])
     args = ap.parse_args(argv)
     try:
-        meta = json.loads(Path(args.meta_critic).read_text(encoding="utf-8"))
+        meta = _load_meta(args.meta_critic)
         run = json.loads(Path(args.run_json).read_text(encoding="utf-8"))
         raised: dict[str, int] = {}
         for item in args.raised:
             name, count = item.split("=")
-            raised[name] = int(count)
+            raised[name.strip()] = int(count)
         vocabulary = load_vocabulary(args.vocabulary) if args.vocabulary else None
         ledger, findings, report, unknown = build(
             meta, run, args.ticket, raised, vocabulary

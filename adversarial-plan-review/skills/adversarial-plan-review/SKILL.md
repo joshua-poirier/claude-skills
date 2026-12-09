@@ -475,7 +475,7 @@ Apply the Working-tree integrity guard (see "## Working-tree integrity guard") i
 
 ### Build the ledger
 
-1. Write the meta-critic's JSON object verbatim, without any surrounding Markdown code fence, to `.adversarial-plan-review/meta-critic-output.json` with the Write tool (never a shell command: it is untrusted text).
+1. Write the meta-critic's JSON object verbatim to `.adversarial-plan-review/meta-critic-output.json` with the Write tool (never a shell command: it is untrusted text).
 2. Run, substituting `<skill_base_dir>` as elsewhere:
 
    ```bash
