@@ -515,7 +515,7 @@ def test_failed_result_halts_node_output(env):
     assert not LOCK.exists()
 
 
-def test_confirm_only_node_leaves_usage_verdict_from_preflight(env):
+def test_confirm_only_node_does_not_reread_usage_status(env):
     init_state()
     write_baseline(631)
     write_run(RUNS / "20261208T000000Z-ticket-631-9", "done")
