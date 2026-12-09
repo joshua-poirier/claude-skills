@@ -4,6 +4,7 @@ The security reviewer must verify that security-critical branches introduced or
 modified in the diff are exercised by at least one test, and flag those that are
 not. The check lives in a prompt spec, so this test pins the guidance against edits.
 """
+
 from __future__ import annotations
 
 import re
@@ -61,11 +62,13 @@ def test_section_lists_trigger_branch_categories() -> None:
     assert section, "branch-coverage section missing"
     # S_ISREG is a POSIX constant, not a private symbol — safe to pin
     assert "S_ISREG" in section, (
-        "branch-coverage section must name S_ISREG as a file mode/type guard example (issue #215)"
+        "branch-coverage section must name S_ISREG as a file mode/type guard example "
+        "(issue #215)"
     )
     # fail-closed is a well-known security term, safe to pin
     assert "fail-closed" in section, (
-        "branch-coverage section must name fail-closed security error handlers (issue #215)"
+        "branch-coverage section must name fail-closed security error handlers "
+        "(issue #215)"
     )
     # For containment boundary checks: assert the CONCEPT, not a private symbol
     # (_within_root is a private function name from one codebase; future impls may
@@ -75,7 +78,8 @@ def test_section_lists_trigger_branch_categories() -> None:
         "(do not require a specific private symbol name) (issue #215)"
     )
     assert re.search(r"allowlist|allow-list", section, re.IGNORECASE), (
-        "branch-coverage section must name allowlist/path-rejection branches (issue #215)"
+        "branch-coverage section must name allowlist/path-rejection branches "
+        "(issue #215)"
     )
 
 
@@ -91,7 +95,8 @@ def test_section_maps_to_new_slug() -> None:
     section = _extract_section(_read(SECURITY), SECTION_HEADING)
     assert section, "branch-coverage section missing"
     assert "missing-test-security-branch" in section, (
-        "branch-coverage guidance must reference the missing-test-security-branch slug (issue #215)"
+        "branch-coverage guidance must reference the missing-test-security-branch "
+        "slug (issue #215)"
     )
 
 
@@ -99,7 +104,8 @@ def test_section_includes_resolve_executable_worked_example() -> None:
     section = _extract_section(_read(SECURITY), SECTION_HEADING)
     assert section, "branch-coverage section missing"
     assert "resolve_executable" in section, (
-        "branch-coverage guidance must include the resolve_executable worked example (issue #215)"
+        "branch-coverage guidance must include the resolve_executable worked example "
+        "(issue #215)"
     )
 
 
@@ -107,7 +113,8 @@ def test_section_permits_test_suite_grep_carveout() -> None:
     section = _extract_section(_read(SECURITY), SECTION_HEADING)
     assert section, "branch-coverage section missing"
     assert re.search(r"\bGrep\b", section), (
-        "branch-coverage guidance must permit a Grep carve-out to search the test suite (issue #215)"
+        "branch-coverage guidance must permit a Grep carve-out to search the test "
+        "suite (issue #215)"
     )
 
 
@@ -124,7 +131,8 @@ def test_section_has_do_not_flag_guardrails() -> None:
     section = _extract_section(_read(SECURITY), SECTION_HEADING)
     assert section, "branch-coverage section missing"
     assert "Do NOT flag" in section, (
-        "branch-coverage guidance must include a 'Do NOT flag' false-positive guardrail list (issue #215)"
+        "branch-coverage guidance must include a 'Do NOT flag' false-positive "
+        "guardrail list (issue #215)"
     )
 
 
@@ -132,7 +140,8 @@ def test_section_is_scoped_to_diff_introduced_branches() -> None:
     section = _extract_section(_read(SECURITY), SECTION_HEADING)
     assert section, "branch-coverage section missing"
     assert re.search(r"introduced or modified|in the diff", section, re.IGNORECASE), (
-        "branch-coverage guidance must scope to branches introduced/modified in the diff, "
+        "branch-coverage guidance must scope to branches introduced/modified in the "
+        "diff, "
         "not a repo-wide sweep (issue #215)"
     )
 
@@ -147,7 +156,8 @@ def test_meta_critic_pins_new_slug() -> None:
     """The reviewer names `missing-test-security-branch`, so the meta-critic must pin
     it (like the incomplete-Deny and lifecycle slugs) to keep canonical_key stable
     across rounds. Without a pinning rule the meta-critic could re-bucket the finding
-    to the generic `maintainability-missing-test`, breaking cross-round dedup (issue #215).
+    to the generic `maintainability-missing-test`, breaking cross-round dedup
+    (issue #215).
     """
     assert "missing-test-security-branch" in _read(META_CRITIC), (
         "meta-critic must pin the missing-test-security-branch category for a stable "
@@ -161,8 +171,12 @@ def test_meta_critic_prefers_security_slug_over_maintainability() -> None:
     re-normalised to maintainability-missing-test (issue #215).
     """
     text = _read(META_CRITIC)
-    assert "missing-test-security-branch" in text and "maintainability-missing-test" in text, (
-        "meta-critic pinning rule must mention both slugs to disambiguate them (issue #215)"
+    assert (
+        "missing-test-security-branch" in text
+        and "maintainability-missing-test" in text
+    ), (
+        "meta-critic pinning rule must mention both slugs to disambiguate them "
+        "(issue #215)"
     )
 
 

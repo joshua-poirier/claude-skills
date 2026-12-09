@@ -147,6 +147,7 @@ diff --git a/infra/db.tf b/infra/db.tf
 
 def test_anchor_line_with_no_newline_eof_marker():
     from normalize_diff import diff_snippet, parse_diff
+
     diff = """diff --git a/infra/kms.tf b/infra/kms.tf
 --- a/infra/kms.tf
 +++ b/infra/kms.tf
@@ -161,7 +162,9 @@ def test_anchor_line_with_no_newline_eof_marker():
     out = check_lifecycle_protection_removal(diff)
     assert len(out) == 1
     payload = parse_diff(diff, "origin/main", 1)
-    snippet = diff_snippet(payload, out[0]["file"], out[0]["anchor_line"], out[0]["anchor_line"])
+    snippet = diff_snippet(
+        payload, out[0]["file"], out[0]["anchor_line"], out[0]["anchor_line"]
+    )
     assert isinstance(snippet, list) and len(snippet) > 0, (
         "anchor_line must remain resolvable when a no-newline marker is present"
     )
@@ -235,7 +238,10 @@ def test_malformed_hunk_header_does_not_raise():
 
 
 def test_two_forward_pending_removals_anchor_to_distinct_lines():
-    """Two consecutive removal lines before any new-side line must not collapse to one anchor."""
+    """Two consecutive removal lines before any new-side line must not collapse.
+
+    They must not collapse to one anchor.
+    """
     diff = """diff --git a/infra/kms.tf b/infra/kms.tf
 --- a/infra/kms.tf
 +++ b/infra/kms.tf
@@ -255,6 +261,7 @@ def test_two_forward_pending_removals_anchor_to_distinct_lines():
 
 def test_anchor_line_matches_parse_diff_numbering():
     from normalize_diff import diff_snippet, parse_diff
+
     diff = """diff --git a/infra/kms.tf b/infra/kms.tf
 --- a/infra/kms.tf
 +++ b/infra/kms.tf
@@ -267,7 +274,10 @@ def test_anchor_line_matches_parse_diff_numbering():
 """
     out = check_lifecycle_protection_removal(diff)
     payload = parse_diff(diff, "origin/main", 1)
-    snippet = diff_snippet(payload, out[0]["file"], out[0]["anchor_line"], out[0]["anchor_line"])
+    snippet = diff_snippet(
+        payload, out[0]["file"], out[0]["anchor_line"], out[0]["anchor_line"]
+    )
     assert isinstance(snippet, list) and len(snippet) > 0, (
-        "anchor_line must be resolvable by diff_snippet (else controller drops the finding)"
+        "anchor_line must be resolvable by diff_snippet "
+        "(else controller drops the finding)"
     )

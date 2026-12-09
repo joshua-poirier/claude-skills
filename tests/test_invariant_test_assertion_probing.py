@@ -1,4 +1,5 @@
-"""Content guard for the reviewer-generalist invariant-enforcing test probing scope (issue #283).
+"""Content guard for the reviewer-generalist invariant-enforcing test probing scope
+(issue #283).
 
 The generalist reviewer must adversarially probe the assertions/regexes inside a test
 whose purpose is to enforce an invariant (especially a security invariant), rather than
@@ -6,10 +7,10 @@ trusting the test as an oracle. The check lives in a prompt spec, so this test p
 guidance against edits.
 
 Issue #283 requires the finding map to the EXISTING `correctness-logic-error` root-cause
-category with no new slug (same choice issue #202 made). Because the generalist does not
-emit categories itself (meta-critic assigns them), we verify the mapping by (a) confirming
-the guidance phrases the finding as a false-pass / logic error, and (b) asserting no new
-category slug was added to the controlled vocabulary.
+category with no new slug (same choice issue #202 made). Because the generalist does
+not emit categories itself (meta-critic assigns them), we verify the mapping by (a)
+confirming the guidance phrases the finding as a false-pass / logic error, and (b)
+asserting no new category slug was added to the controlled vocabulary.
 """
 
 from __future__ import annotations
@@ -46,7 +47,8 @@ def test_generalist_has_invariant_test_probing_scope_bullet() -> None:
     assert re.search(
         r"invariant-enforcing test assertion probing", text, re.IGNORECASE
     ), (
-        "reviewer-generalist.md must add an 'Invariant-enforcing test assertion probing' "
+        "reviewer-generalist.md must add an "
+        "'Invariant-enforcing test assertion probing' "
         "Scope bullet (issue #283)"
     )
 
@@ -142,7 +144,8 @@ def test_no_new_category_slug_added_to_vocabulary() -> None:
         r"test[_-]assertion[_-]prob",
     ):
         assert not re.search(r"\b" + forbidden, domains), (
-            f"issue #283 requires NO new slug; found '{forbidden}' variant in reviewer-domains.md"
+            f"issue #283 requires NO new slug; found '{forbidden}' variant in "
+            "reviewer-domains.md"
         )
 
 
@@ -154,5 +157,6 @@ def test_meta_critic_unchanged_no_new_invariant_test_slug() -> None:
         r"test[_-]assertion[_-]prob",
     ):
         assert not re.search(r"\b" + forbidden, meta), (
-            f"issue #283 requires NO new slug; found '{forbidden}' variant in meta-critic.md"
+            f"issue #283 requires NO new slug; found '{forbidden}' variant in "
+            "meta-critic.md"
         )

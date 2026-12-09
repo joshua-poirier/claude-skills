@@ -4,6 +4,7 @@ Gap 1: KMS CMKs and other irreversibly-stateful resources must appear in the
 lifecycle-protection resource set. Gap 2 sentinels are added in later tasks.
 The checks live in prompt specs, so this test pins the guidance against edits.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -51,7 +52,8 @@ def test_iac_consumes_lifecycle_protection_removals_field():
 
 def test_iac_describes_removal_detection():
     text = _read(IAC).lower()
-    # the prompt must describe flagging REMOVAL of an existing protection, not just missing-on-new
+    # the prompt must describe flagging REMOVAL of an existing protection,
+    # not just missing-on-new
     assert "remov" in text and "prevent_destroy" in text
     assert "deletion_protection" in text and "termination_protection" in text
 
@@ -70,5 +72,6 @@ def test_new_slug_in_vocabulary():
 
 def test_meta_critic_pins_new_slug():
     assert NEW_SLUG in _read(META_CRITIC), (
-        "meta-critic must pin the removed-lifecycle-protection category for stable canonical_key"
+        "meta-critic must pin the removed-lifecycle-protection category for stable "
+        "canonical_key"
     )

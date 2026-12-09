@@ -52,7 +52,8 @@ _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def _is_distinctive(stripped: str) -> bool:
-    """A line is distinctive if it has >10 stripped chars and isn't a lone brace/blank."""
+    """A line is distinctive if it has >10 stripped chars and isn't a lone
+    brace/blank."""
     if not stripped:
         return False
     if stripped in ("{", "}", "[", "]", "(", ")"):
@@ -61,7 +62,8 @@ def _is_distinctive(stripped: str) -> bool:
 
 
 def check_lifecycle_protection_removal(diff_text: str) -> list[dict]:
-    """Return findings for removed prevent_destroy/deletion_protection/termination_protection.
+    """Return findings for removed
+    prevent_destroy/deletion_protection/termination_protection.
 
     Input is RAW unified git diff text (NOT the parsed diff_payload). One finding
     dict per removed protection line, in document order. Returns [] (never raises)
@@ -272,9 +274,7 @@ def _resolve_pending(
         pr["seen"] += 1
         if _is_distinctive(stripped) and not has_claimed_this_line:
             findings.append(
-                _make_finding(
-                    pr["new_path"], line_no, pr["removed_line"], pr["attr"]
-                )
+                _make_finding(pr["new_path"], line_no, pr["removed_line"], pr["attr"])
             )
             has_claimed_this_line = True
         elif pr["seen"] >= 5:
@@ -308,9 +308,7 @@ def _make_finding(
         "removed_line": removed_line_safe,
         "protection_attr": attr,
         "severity": "high",
-        "title": (
-            f"Removed `{attr} = true` from an existing resource ({file_path})"
-        ),
+        "title": (f"Removed `{attr} = true` from an existing resource ({file_path})"),
         "explanation": (
             # Use the validated attr name rather than the raw diff line so
             # that trailing comment text (e.g. "prevent_destroy = true  # INJECT")

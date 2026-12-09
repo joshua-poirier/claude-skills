@@ -8,7 +8,8 @@ _TERRAFORM_REF = re.compile(r"terraform", re.IGNORECASE)
 
 
 def detect_iac_ci(diff_payload: "DiffPayload") -> bool:
-    """Return True when the diff contains both a Terraform file and a CI workflow that references Terraform."""
+    """Return True when the diff contains both a Terraform file and a CI workflow
+    that references Terraform."""
     has_tf = False
     has_ci_workflow = False
 
@@ -25,11 +26,7 @@ def detect_iac_ci(diff_payload: "DiffPayload") -> bool:
 
 
 def _is_terraform_file(path: str) -> bool:
-    return (
-        path.endswith(".tf")
-        or path.endswith(".tfvars")
-        or path.endswith(".tf.json")
-    )
+    return path.endswith(".tf") or path.endswith(".tfvars") or path.endswith(".tf.json")
 
 
 def _is_terraform_ci_workflow(path: str, file_entry: dict) -> bool:

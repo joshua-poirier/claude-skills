@@ -12,6 +12,7 @@ root-cause category with NO new slug. Because the generalist does not emit categ
 phrases the finding as error handling and (b) asserting no new slug was added to the
 controlled vocabulary or pinned in meta-critic.
 """
+
 from __future__ import annotations
 
 import re
@@ -45,7 +46,8 @@ def test_generalist_has_narrow_exception_scope_scope_bullet() -> None:
     # AC #1: guidance on narrow exception scope is present.
     text = _read(GENERALIST)
     assert re.search(r"narrow exception scope", text, re.IGNORECASE), (
-        "reviewer-generalist.md must add a 'Narrow exception scope' Scope bullet (issue #71)"
+        "reviewer-generalist.md must add a 'Narrow exception scope' Scope bullet "
+        "(issue #71)"
     )
 
 
@@ -56,7 +58,8 @@ def test_generalist_names_os_catch_plus_non_os_operations() -> None:
     assert "OSError" in section, "guidance must name the OS-level catch (OSError)"
     # The escaping non-OS surface — SQLAlchemy is the canonical example.
     assert "sqlalchemy" in section.lower(), (
-        "guidance must identify a non-OS operation surface that escapes the catch (issue #71 AC #2)"
+        "guidance must identify a non-OS operation surface that escapes the catch "
+        "(issue #71 AC #2)"
     )
 
 
@@ -90,7 +93,8 @@ def test_generalist_maps_to_existing_error_handling_category() -> None:
     section = _extract_subsection(_read(GENERALIST), "Narrow Exception Scope")
     assert section, "### Narrow Exception Scope subsection not found"
     assert "correctness-error-handling" in section, (
-        "guidance must name the existing correctness-error-handling category (issue #71 AC #3)"
+        "guidance must name the existing correctness-error-handling category "
+        "(issue #71 AC #3)"
     )
 
 
@@ -100,7 +104,8 @@ def test_generalist_disambiguates_from_overly_broad_check() -> None:
     section = _extract_subsection(_read(GENERALIST), "Narrow Exception Scope")
     assert section, "### Narrow Exception Scope subsection not found"
     assert re.search(r"overly[- ]broad|inverse|too broad", section, re.IGNORECASE), (
-        "guidance must distinguish the narrow-scope check from the overly-broad catch check (issue #71)"
+        "guidance must distinguish the narrow-scope check from the overly-broad "
+        "catch check (issue #71)"
     )
 
 
@@ -110,7 +115,8 @@ def test_generalist_states_false_positive_guardrail() -> None:
     section = _extract_subsection(_read(GENERALIST), "Narrow Exception Scope")
     assert section, "### Narrow Exception Scope subsection not found"
     assert re.search(r"do not flag", section, re.IGNORECASE), (
-        "guidance must include explicit do-not-flag guardrails to bound false positives (issue #71)"
+        "guidance must include explicit do-not-flag guardrails to bound false "
+        "positives (issue #71)"
     )
     assert re.search(r"except Exception|catch-all|catch all", section), (
         "guardrails must exclude catch-all handlers from this check (issue #71)"
@@ -126,9 +132,14 @@ def test_no_new_category_slug_added_to_vocabulary() -> None:
     # as a CI guardrail against future accidental additions.
     domains = _read(DOMAINS)
     assert "correctness-error-handling" in domains
-    for forbidden in (r"narrow[_-]exception", r"exception[_-]scope", r"narrow[_-]catch"):
+    for forbidden in (
+        r"narrow[_-]exception",
+        r"exception[_-]scope",
+        r"narrow[_-]catch",
+    ):
         assert not re.search(r"\b" + forbidden + r"\b", domains), (
-            f"issue #71 requires NO new slug; found '{forbidden}' variant in reviewer-domains.md"
+            f"issue #71 requires NO new slug; found '{forbidden}' variant in "
+            "reviewer-domains.md"
         )
 
 
@@ -137,7 +148,12 @@ def test_meta_critic_unchanged_no_new_exception_scope_slug() -> None:
     # meta-critic.md was not modified to pin a new slug — the plan explicitly leaves
     # meta-critic.md and reviewer-domains.md untouched.
     meta = _read(META_CRITIC)
-    for forbidden in (r"narrow[_-]exception", r"exception[_-]scope", r"narrow[_-]catch"):
+    for forbidden in (
+        r"narrow[_-]exception",
+        r"exception[_-]scope",
+        r"narrow[_-]catch",
+    ):
         assert not re.search(r"\b" + forbidden + r"\b", meta), (
-            f"issue #71 requires NO new slug; found '{forbidden}' variant in meta-critic.md"
+            f"issue #71 requires NO new slug; found '{forbidden}' variant in "
+            "meta-critic.md"
         )

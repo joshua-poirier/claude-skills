@@ -1,4 +1,7 @@
-"""Acceptance tests for #591: dead multi-round and dry-run text removed from plan-review agents."""
+"""Acceptance tests for #591.
+
+Dead multi-round and dry-run text removed from plan-review agents.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +17,8 @@ def _read(path: pathlib.Path) -> str:
 
 
 def test_no_prior_issue_identifiers_in_reviewers_or_skill():
-    """grep for prior_curated_issues_from_self or prior_issue_actions in the 5 reviewers and SKILL.md prints nothing"""
+    """grep for prior_curated_issues_from_self or prior_issue_actions in the 5
+    reviewers and SKILL.md prints nothing"""
     paths = [AGENTS / f"reviewer-{r}.md" for r in REVIEWERS]
     paths.append(PLUGIN / "skills" / "adversarial-plan-review" / "SKILL.md")
     for path in paths:
@@ -37,7 +41,8 @@ def test_plan_reviser_has_no_dry_run_or_revised_content():
 
 
 def test_agents_have_no_stale_controller_name_or_provisional_schema_note():
-    """grep for plan-review-loop-controller or This input schema is provisional in agents/ prints nothing"""
+    """grep for plan-review-loop-controller or This input schema is provisional in
+    agents/ prints nothing"""
     for path in sorted(AGENTS.glob("*.md")):
         text = _read(path)
         assert "plan-review-loop-controller" not in text, path

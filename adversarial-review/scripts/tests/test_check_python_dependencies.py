@@ -1,4 +1,3 @@
-import pytest
 from check_python_dependencies import (
     check_python_dependencies,
     extract_python_imports,
@@ -11,6 +10,7 @@ from check_python_dependencies import (
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _payload(files):
     return {"base_ref": "origin/main", "round": 1, "files": files}
 
@@ -19,8 +19,15 @@ def _py_file(path, content_lines, side="new"):
     return {
         "path": path,
         "side": side,
-        # end_line=1 is a sentinel when content_lines is empty (mirrors test_detect_iac.py convention)
-        "hunks": [{"start_line": 1, "end_line": max(1, len(content_lines)), "content": content_lines}],
+        # end_line=1 is a sentinel when content_lines is empty
+        # (mirrors test_detect_iac.py convention)
+        "hunks": [
+            {
+                "start_line": 1,
+                "end_line": max(1, len(content_lines)),
+                "content": content_lines,
+            }
+        ],
         "renamed_from": None,
     }
 
@@ -29,7 +36,13 @@ def _non_py_file(path, content_lines):
     return {
         "path": path,
         "side": "new",
-        "hunks": [{"start_line": 1, "end_line": max(1, len(content_lines)), "content": content_lines}],
+        "hunks": [
+            {
+                "start_line": 1,
+                "end_line": max(1, len(content_lines)),
+                "content": content_lines,
+            }
+        ],
         "renamed_from": None,
     }
 
@@ -37,6 +50,7 @@ def _non_py_file(path, content_lines):
 # ---------------------------------------------------------------------------
 # extract_python_imports
 # ---------------------------------------------------------------------------
+
 
 def test_simple_import():
     assert extract_python_imports(["import requests"]) == [("requests", 0)]
@@ -105,11 +119,15 @@ def test_future_import_captured():
 
 def test_from_submodule_import():
     # from X.submodule import Y — should extract top-level package X
-    assert extract_python_imports(["from requests.auth import HTTPBasicAuth"]) == [("requests", 0)]
+    assert extract_python_imports(["from requests.auth import HTTPBasicAuth"]) == [
+        ("requests", 0)
+    ]
 
 
 def test_from_deep_submodule_import():
-    assert extract_python_imports(["from sqlalchemy.orm.session import Session"]) == [("sqlalchemy", 0)]
+    assert extract_python_imports(["from sqlalchemy.orm.session import Session"]) == [
+        ("sqlalchemy", 0)
+    ]
 
 
 def test_import_multi_with_alias():
@@ -146,6 +164,7 @@ def test_dotted_import_aliased_comma_separated():
 # normalize_package_name
 # ---------------------------------------------------------------------------
 
+
 def test_already_normalized():
     assert normalize_package_name("requests") == "requests"
 
@@ -169,6 +188,7 @@ def test_hyphens_kept():
 # ---------------------------------------------------------------------------
 # find_pyproject_toml
 # ---------------------------------------------------------------------------
+
 
 def test_finds_pyproject_in_same_directory(tmp_path):
     pyproject = tmp_path / "pyproject.toml"
@@ -220,6 +240,7 @@ def test_returns_pyproject_colocated_with_git_root(tmp_path):
 # parse_declared_dependencies
 # ---------------------------------------------------------------------------
 
+
 def test_parses_bare_names(tmp_path):
     p = tmp_path / "pyproject.toml"
     p.write_text('[project]\ndependencies = ["requests", "flask"]\n')
@@ -253,24 +274,25 @@ def test_normalizes_names(tmp_path):
 
 def test_empty_dependencies(tmp_path):
     p = tmp_path / "pyproject.toml"
-    p.write_text('[project]\ndependencies = []\n')
+    p.write_text("[project]\ndependencies = []\n")
     result = parse_declared_dependencies(str(p))
     assert result == frozenset()
 
 
 def test_project_table_no_dependencies_key_returns_own_name(tmp_path):
-    # PEP 621: [project] with no `dependencies` key is a supported format with zero external deps.
+    # PEP 621: [project] with no `dependencies` key is a supported format
+    # with zero external deps.
     # The project's own name is always included to suppress self-import false positives.
     p = tmp_path / "pyproject.toml"
     p.write_text('[project]\nname = "mypackage"\nversion = "1.0"\n')
     result = parse_declared_dependencies(str(p))
-    assert result is not None           # supported format — not skipped
-    assert "mypackage" in result        # own name suppresses self-imports
+    assert result is not None  # supported format — not skipped
+    assert "mypackage" in result  # own name suppresses self-imports
 
 
 def test_no_project_section(tmp_path):
     p = tmp_path / "pyproject.toml"
-    p.write_text('[tool.ruff]\nline-length = 88\n')
+    p.write_text("[tool.ruff]\nline-length = 88\n")
     result = parse_declared_dependencies(str(p))
     assert result is None
 
@@ -310,10 +332,7 @@ def test_parses_dependency_groups(tmp_path):
 def test_dependency_groups_skips_include_entries(tmp_path):
     # {include-group = "..."} entries are group references, not package names
     p = tmp_path / "pyproject.toml"
-    p.write_text(
-        '[dependency-groups]\n'
-        'dev = ["pytest", {include-group = "test"}]\n'
-    )
+    p.write_text('[dependency-groups]\ndev = ["pytest", {include-group = "test"}]\n')
     result = parse_declared_dependencies(str(p))
     assert "pytest" in result
     assert "include-group" not in result
@@ -323,13 +342,16 @@ def test_dependency_groups_skips_include_entries(tmp_path):
 # check_python_dependencies (integration)
 # ---------------------------------------------------------------------------
 
+
 def test_undeclared_import_detected(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     pkg = tmp_path / "packages" / "cli"
     pkg.mkdir(parents=True)
     (pkg / "pyproject.toml").write_text('[project]\ndependencies = ["requests"]\n')
 
-    payload = _payload([_py_file("packages/cli/sync.py", ["import requests", "import duckdb"])])
+    payload = _payload(
+        [_py_file("packages/cli/sync.py", ["import requests", "import duckdb"])]
+    )
     gaps = check_python_dependencies(payload)
 
     assert len(gaps) == 1
@@ -349,7 +371,7 @@ def test_declared_import_no_gap(tmp_path, monkeypatch):
 
 def test_stdlib_import_no_gap(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
 
     payload = _payload([_py_file("app.py", ["import os", "import sys", "import json"])])
     assert check_python_dependencies(payload) == []
@@ -357,14 +379,14 @@ def test_stdlib_import_no_gap(tmp_path, monkeypatch):
 
 def test_future_import_no_gap(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
     payload = _payload([_py_file("app.py", ["from __future__ import annotations"])])
     assert check_python_dependencies(payload) == []
 
 
 def test_non_python_file_ignored(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
 
     payload = _payload([_non_py_file("README.md", ["import missing_pkg"])])
     assert check_python_dependencies(payload) == []
@@ -372,7 +394,7 @@ def test_non_python_file_ignored(tmp_path, monkeypatch):
 
 def test_deleted_file_ignored(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
 
     payload = _payload([_py_file("app.py", ["import missing_pkg"], side="old")])
     assert check_python_dependencies(payload) == []
@@ -387,7 +409,7 @@ def test_no_pyproject_toml_returns_no_gaps(tmp_path, monkeypatch):
 
 def test_multiple_gaps_reported(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
 
     payload = _payload([_py_file("app.py", ["import duckdb", "import polars"])])
     gaps = check_python_dependencies(payload)
@@ -399,15 +421,19 @@ def test_multiple_hunks_all_checked(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["requests"]\n')
     # Two hunks: first has a declared import, second has an undeclared one
-    payload = _payload([{
-        "path": "app.py",
-        "side": "new",
-        "hunks": [
-            {"start_line": 1, "end_line": 1, "content": ["import requests"]},
-            {"start_line": 10, "end_line": 10, "content": ["import duckdb"]},
-        ],
-        "renamed_from": None,
-    }])
+    payload = _payload(
+        [
+            {
+                "path": "app.py",
+                "side": "new",
+                "hunks": [
+                    {"start_line": 1, "end_line": 1, "content": ["import requests"]},
+                    {"start_line": 10, "end_line": 10, "content": ["import duckdb"]},
+                ],
+                "renamed_from": None,
+            }
+        ]
+    )
     gaps = check_python_dependencies(payload)
     assert len(gaps) == 1
     assert gaps[0]["import_name"] == "duckdb"
@@ -424,8 +450,10 @@ def test_normalized_declared_name_matches_normalized_import(tmp_path, monkeypatc
 
 def test_import_name_differs_from_pypi_name_is_known_limitation(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    # PIL is the import name; Pillow is the PyPI name. Simple normalization can't bridge this.
-    # Expected behavior: the checker flags PIL as missing (documented false-positive limitation).
+    # PIL is the import name; Pillow is the PyPI name. Simple normalization
+    # can't bridge this.
+    # Expected behavior: the checker flags PIL as missing (documented
+    # false-positive limitation).
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["Pillow"]\n')
     payload = _payload([_py_file("app.py", ["from PIL import Image"])])
     gaps = check_python_dependencies(payload)
@@ -437,7 +465,7 @@ def test_no_gap_for_dev_dep_in_optional_dependencies(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # pytest lives in [project.optional-dependencies] test — should not be flagged
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\ndependencies = []\n'
+        "[project]\ndependencies = []\n"
         '[project.optional-dependencies]\ntest = ["pytest>=7"]\n'
     )
     payload = _payload([_py_file("tests/test_foo.py", ["import pytest"])])
@@ -448,7 +476,7 @@ def test_no_gap_for_dev_dep_in_dependency_groups(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # pytest lives in [dependency-groups] dev (uv / PEP 735) — should not be flagged
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\ndependencies = []\n'
+        "[project]\ndependencies = []\n"
         '[dependency-groups]\ndev = ["pytest>=7", "ruff"]\n'
     )
     payload = _payload([_py_file("tests/test_foo.py", ["import pytest"])])
@@ -457,8 +485,10 @@ def test_no_gap_for_dev_dep_in_dependency_groups(tmp_path, monkeypatch):
 
 def test_relative_import_produces_no_gap(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
-    payload = _payload([_py_file("pkg/module.py", ["from . import utils", "from .helpers import fmt"])])
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
+    payload = _payload(
+        [_py_file("pkg/module.py", ["from . import utils", "from .helpers import fmt"])]
+    )
     assert check_python_dependencies(payload) == []
 
 
@@ -468,7 +498,7 @@ def test_gap_references_correct_pyproject(tmp_path, monkeypatch):
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["requests"]\n')
     pkg = tmp_path / "packages" / "cli"
     pkg.mkdir(parents=True)
-    (pkg / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (pkg / "pyproject.toml").write_text("[project]\ndependencies = []\n")
 
     payload = _payload([_py_file("packages/cli/app.py", ["import requests"])])
     gaps = check_python_dependencies(payload)
@@ -483,7 +513,7 @@ def test_empty_files_list():
 
 def test_empty_content_lines(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
 
     payload = _payload([_py_file("app.py", [])])
     assert check_python_dependencies(payload) == []
@@ -492,15 +522,21 @@ def test_empty_content_lines(tmp_path, monkeypatch):
 def test_self_import_not_flagged(tmp_path, monkeypatch):
     # A project importing its own package name should not be flagged as a missing dep
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "mypackage"\ndependencies = []\n')
-    payload = _payload([_py_file("src/mypackage/utils.py", ["from mypackage import helpers"])])
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "mypackage"\ndependencies = []\n'
+    )
+    payload = _payload(
+        [_py_file("src/mypackage/utils.py", ["from mypackage import helpers"])]
+    )
     assert check_python_dependencies(payload) == []
 
 
 def test_self_import_case_insensitive(tmp_path, monkeypatch):
     # Self-import suppression respects PEP 503 normalization (My_Package → my-package)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "My_Package"\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "My_Package"\ndependencies = []\n'
+    )
     payload = _payload([_py_file("src/my_package/module.py", ["import my_package"])])
     assert check_python_dependencies(payload) == []
 
@@ -508,18 +544,18 @@ def test_self_import_case_insensitive(tmp_path, monkeypatch):
 def test_title_uses_original_import_name(tmp_path, monkeypatch):
     # Title should use the original import name (module_name), not the normalized form
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
     payload = _payload([_py_file("app.py", ["from PIL import Image"])])
     gaps = check_python_dependencies(payload)
     assert len(gaps) == 1
-    assert "PIL" in gaps[0]["title"]       # original name
-    assert "pil" not in gaps[0]["title"]   # normalized form should NOT appear in title
+    assert "PIL" in gaps[0]["title"]  # original name
+    assert "pil" not in gaps[0]["title"]  # normalized form should NOT appear in title
 
 
 def test_pyproject_toml_path_in_gap_is_relative(tmp_path, monkeypatch):
     # pyproject_toml field must be repo-relative, not an absolute filesystem path
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
     payload = _payload([_py_file("app.py", ["import duckdb"])])
     gaps = check_python_dependencies(payload)
     assert len(gaps) == 1
@@ -530,16 +566,20 @@ def test_pyproject_toml_path_in_gap_is_relative(tmp_path, monkeypatch):
 def test_duplicate_import_across_hunks_deduplicated(tmp_path, monkeypatch):
     # Same undeclared import in two hunks must produce only one gap entry
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = []\n')
-    payload = _payload([{
-        "path": "app.py",
-        "side": "new",
-        "hunks": [
-            {"start_line": 1, "end_line": 1, "content": ["import duckdb"]},
-            {"start_line": 20, "end_line": 20, "content": ["import duckdb"]},
-        ],
-        "renamed_from": None,
-    }])
+    (tmp_path / "pyproject.toml").write_text("[project]\ndependencies = []\n")
+    payload = _payload(
+        [
+            {
+                "path": "app.py",
+                "side": "new",
+                "hunks": [
+                    {"start_line": 1, "end_line": 1, "content": ["import duckdb"]},
+                    {"start_line": 20, "end_line": 20, "content": ["import duckdb"]},
+                ],
+                "renamed_from": None,
+            }
+        ]
+    )
     gaps = check_python_dependencies(payload)
     assert len(gaps) == 1
     assert gaps[0]["import_name"] == "duckdb"
@@ -547,7 +587,8 @@ def test_duplicate_import_across_hunks_deduplicated(tmp_path, monkeypatch):
 
 
 def test_dependencies_string_instead_of_list_skipped(tmp_path, monkeypatch):
-    # dependencies = "requests" is valid TOML but invalid PEP 517 — must not iterate characters
+    # dependencies = "requests" is valid TOML but invalid PEP 517 — must not
+    # iterate characters
     monkeypatch.chdir(tmp_path)
     p = tmp_path / "pyproject.toml"
     p.write_text('[project]\ndependencies = "requests"\n')

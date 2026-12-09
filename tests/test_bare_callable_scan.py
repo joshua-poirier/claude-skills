@@ -11,6 +11,7 @@ categories (meta-critic assigns them), we verify the mapping by (a) confirming t
 guidance names that category, and (b) asserting no new category slug was added to
 the controlled vocabulary.
 """
+
 from __future__ import annotations
 
 import re
@@ -56,13 +57,17 @@ def test_generalist_has_bare_callable_scan_scope_bullet() -> None:
 def test_generalist_has_bare_callable_scan_subsection() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
 
 
 def test_generalist_scopes_to_system_boundary() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     assert "system boundary" in section.lower(), (
         "the bare callable scan must scope to system-boundary functions (CLI entry "
         "point, request handler, background task) to limit false positives (issue #70)"
@@ -72,7 +77,9 @@ def test_generalist_scopes_to_system_boundary() -> None:
 def test_generalist_distinguishes_pre_and_post_workflow() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     assert "pre-workflow" in section.lower(), (
         "the bare callable scan must call out pre-workflow calls (top of function) "
         "(issue #70)"
@@ -86,7 +93,9 @@ def test_generalist_distinguishes_pre_and_post_workflow() -> None:
 def test_generalist_includes_both_position_example() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     # The worked example must show both positions in one function body.
     # Assert structural intent (PRE- and POST-workflow labels) rather than
     # incidental symbol names, so the test survives example rewordings.
@@ -102,7 +111,9 @@ def test_generalist_includes_both_position_example() -> None:
 def test_generalist_specifies_medium_severity() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     assert "medium" in section.lower(), (
         "the bare callable scan guidance must specify medium severity (issue #70)"
     )
@@ -111,7 +122,9 @@ def test_generalist_specifies_medium_severity() -> None:
 def test_generalist_maps_to_correctness_error_handling() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     assert "correctness-error-handling" in section, (
         "the guidance must map findings to the existing correctness-error-handling "
         "category — no new slug needed (issue #70)"
@@ -121,7 +134,9 @@ def test_generalist_maps_to_correctness_error_handling() -> None:
 def test_generalist_has_do_not_flag_guardrails() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     assert re.search(r"do not flag", section, re.IGNORECASE), (
         "the bare callable scan guidance must include a 'Do NOT flag' list of "
         "false-positive guardrails (issue #70)"
@@ -131,7 +146,9 @@ def test_generalist_has_do_not_flag_guardrails() -> None:
 def test_generalist_states_diff_local_scope_guard() -> None:
     text = _read(GENERALIST)
     section = _extract_subsection(text, "Bare Callable Scan")
-    assert section, "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    assert section, (
+        "### Bare Callable Scan subsection not found in reviewer-generalist.md"
+    )
     assert "diff-local" in section.lower(), (
         "the guidance must state the check is diff-local only — do not grep the repo "
         "(issue #70)"

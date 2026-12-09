@@ -45,4 +45,6 @@ def test_read_only_agents_have_no_write_or_bash_access() -> None:
 
 def test_plan_reviser_is_scoped_to_read_and_edit_only() -> None:
     tools = _tools(AGENTS_DIR / "plan-reviser.md")
-    assert tools == PLAN_REVISER_TOOLS, f"plan-reviser.md: expected {PLAN_REVISER_TOOLS}, got {tools!r}"
+    assert tools == PLAN_REVISER_TOOLS, (
+        f"plan-reviser.md: expected {PLAN_REVISER_TOOLS}, got {tools!r}"
+    )

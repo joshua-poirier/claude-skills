@@ -15,7 +15,8 @@ def _span() -> list[str]:
 
 
 def test_no_provenance_strings_in_span():
-    """`grep -cE 'T[0-9], issue #|has not landed as of this ticket'` on SKILL.md is `0` for lines within the span."""
+    """`grep -cE 'T[0-9], issue #|has not landed as of this ticket'` on SKILL.md is
+    `0` for lines within the span."""
     pattern = re.compile(r"T[0-9], issue #|has not landed as of this ticket")
     hits = [ln for ln in _span() if pattern.search(ln)]
     assert hits == []

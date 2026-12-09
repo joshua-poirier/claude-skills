@@ -24,14 +24,18 @@ META_CRITIC = AR / "agents" / "meta-critic.md"
 
 NEW_SLUG = "missing-control-incomplete-deny"
 
-# One representative action per S3 family — guards that each family appears in the reviewer prompts.
-# Using one rep per family ensures removing an entire family row still fails the test (PR #619 regression).
+# One representative action per S3 family — guards that each family appears in the
+# reviewer prompts.
+# Using one rep per family ensures removing an entire family row still fails the test
+# (PR #619 regression).
 FAMILY_ACTIONS = [
-    "s3:GetObjectAttributes",  # Object read family (unique — not a prefix of any other listed action)
-    "s3:GetObjectAcl",        # Object ACL/tag read family
-    "s3:RestoreObject",        # Object mutation family (unique — not a prefix of any other listed action)
+    # Object read family (unique — not a prefix of any other listed action)
+    "s3:GetObjectAttributes",
+    "s3:GetObjectAcl",  # Object ACL/tag read family
+    # Object mutation family (unique — not a prefix of any other listed action)
+    "s3:RestoreObject",
     "s3:ListMultipartUploadParts",  # Multipart family
-    "s3:GetBucketPolicy",     # Bucket-configuration read family
+    "s3:GetBucketPolicy",  # Bucket-configuration read family
 ]
 
 
@@ -58,7 +62,9 @@ def _extract_s3_family_table(path: Path) -> str:
         text,
         re.DOTALL,
     )
-    assert m, f"{path.name} is missing the '| Family | Actions to verify present |' table"
+    assert m, (
+        f"{path.name} is missing the '| Family | Actions to verify present |' table"
+    )
     table = m.group(0).strip()
     rows = [ln for ln in table.splitlines() if re.match(r"[ \t]*\|[^|\-]", ln)]
     assert len(rows) >= 6, (
@@ -73,14 +79,13 @@ def test_reviewer_names_family_exemplars(reviewer_path: Path) -> None:
     table_text = _extract_s3_family_table(reviewer_path)
     missing = [a for a in FAMILY_ACTIONS if a not in table_text]
     assert not missing, (
-        f"{reviewer_path.name} missing family exemplars in S3 action family table: {missing}"
+        f"{reviewer_path.name} missing family exemplars in S3 action family table: "
+        f"{missing}"
     )
 
 
 def test_new_slug_in_vocabulary() -> None:
-    assert NEW_SLUG in _read(DOMAINS), (
-        f"controlled vocabulary must define `{NEW_SLUG}`"
-    )
+    assert NEW_SLUG in _read(DOMAINS), f"controlled vocabulary must define `{NEW_SLUG}`"
 
 
 def test_reviewers_reference_new_slug() -> None:
@@ -98,6 +103,7 @@ def test_s3_family_tables_are_identical() -> None:
     sec_table = _extract_s3_family_table(SECURITY)
     iac_table = _extract_s3_family_table(IAC)
     assert sec_table == iac_table, (
-        "S3 action family table in reviewer-security.md and reviewer-iac.md have diverged. "
+        "S3 action family table in reviewer-security.md and reviewer-iac.md have "
+        "diverged. "
         "Keep them in sync or extract to a shared reference file."
     )

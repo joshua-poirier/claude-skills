@@ -18,7 +18,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-@functools.lru_cache(maxsize=None)  # safe: no test mutates pyproject.toml
+@functools.cache  # safe: no test mutates pyproject.toml
 def _pyproject() -> dict[str, Any]:
     try:
         return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -28,10 +28,11 @@ def _pyproject() -> dict[str, Any]:
         pytest.fail(f"Cannot parse pyproject.toml: {exc}")
 
 
-@functools.lru_cache(maxsize=None)  # safe: no test mutates plugin.json files
+@functools.cache  # safe: no test mutates plugin.json files
 def _plugin_json_paths() -> tuple[Path, ...]:
     # Intentionally matches only top-level plugins (<name>/.claude-plugin/plugin.json).
-    # If a plugin is ever nested deeper, add it to version_variables and update this glob.
+    # If a plugin is ever nested deeper, add it to version_variables and
+    # update this glob.
     return tuple(sorted(REPO_ROOT.glob("*/.claude-plugin/plugin.json")))
 
 
@@ -56,7 +57,9 @@ def test_every_plugin_version_matches_pyproject() -> None:
             mismatches.append(f"{rel}: malformed JSON — {exc}")
             continue
         if not isinstance(data, dict):
-            mismatches.append(f"{rel}: JSON root is not an object (got {type(data).__name__})")
+            mismatches.append(
+                f"{rel}: JSON root is not an object (got {type(data).__name__})"
+            )
             continue
         version = data.get("version")
         if version is None:
@@ -100,7 +103,9 @@ def test_iac_agents_present() -> None:
 
 
 def test_controller_has_iac_gating() -> None:
-    assert CONTROLLER_SKILL.is_file(), f"controller skill file missing: {CONTROLLER_SKILL}"
+    assert CONTROLLER_SKILL.is_file(), (
+        f"controller skill file missing: {CONTROLLER_SKILL}"
+    )
     text = CONTROLLER_SKILL.read_text(encoding="utf-8")
     for token in ("iac_detected", "iac_ci_detected"):
         assert token in text, f"controller missing gating token: {token}"

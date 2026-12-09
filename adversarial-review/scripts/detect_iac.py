@@ -10,7 +10,10 @@ _CF_MARKERS = re.compile(r'AWSTemplateFormatVersion|Type: AWS::|"Type":\s*"AWS::
 
 
 def detect_iac(diff_payload: "DiffPayload") -> bool:
-    """Return True if any file in the diff is an IaC file (Terraform, CloudFormation, Pulumi)."""
+    """Return True if any file in the diff is an IaC file.
+
+    Covers Terraform, CloudFormation, and Pulumi.
+    """
     for file_entry in diff_payload.get("files", []):
         path: str = file_entry.get("path") or ""
         if _is_terraform(path):

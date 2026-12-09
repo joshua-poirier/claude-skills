@@ -14,6 +14,7 @@ def _make_runner(deleted_files: list[str], present_in_index: list[str]):
             if cmd[-1] == path:
                 return path
         return ""
+
     return run_shell
 
 
