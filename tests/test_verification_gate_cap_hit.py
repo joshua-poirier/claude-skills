@@ -1,4 +1,4 @@
-"""A run stopping with the verification gate still failing is never clean (issue #682)."""
+"""An unresolved verification-gate failure is never reported clean (#682)."""
 
 from __future__ import annotations
 
