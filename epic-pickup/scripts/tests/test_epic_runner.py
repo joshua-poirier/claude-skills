@@ -510,7 +510,9 @@ def start_cli(monkeypatch, capsys) -> tuple[dict, int, Mock]:
     popen = Mock(return_value=Mock(pid=4242))
     monkeypatch.setattr(epic_runner.subprocess, "Popen", popen)
     code = epic_runner.main(["start", "--plan-file", "plan.json"])
-    return json.loads(capsys.readouterr().out), code, popen
+    out, err = capsys.readouterr()
+    assert err == ""
+    return json.loads(out), code, popen
 
 
 @pytest.mark.parametrize("info", [f"pid={os.getpid()}\nstarted=x\n", "garbage\n", None])

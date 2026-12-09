@@ -275,14 +275,15 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _take_lock(context_dir: str, epic: int) -> dict[str, Any]:
+def _take_lock(context_dir: str, epic: int, notice: bool = True) -> dict[str, Any]:
     got = epic_node.lock(context_dir, epic)
     if got.get("reason") == "held":
         pid = _lock_pid(context_dir, epic)
         if pid is not None and not _alive(pid):
             epic_node.unlock(context_dir, epic)
             got = epic_node.lock(context_dir, epic)
-            print(f"epic_runner: reclaimed stale lock (pid {pid})", file=sys.stderr)
+            if notice:
+                _err(f"epic_runner: reclaimed stale lock (pid {pid})")
     return got
 
 
@@ -344,7 +345,8 @@ def _precheck(
     context_dir: str, plan: dict[str, Any]
 ) -> tuple[dict[str, Any], int] | None:
     epic = plan["epic"]
-    got = _take_lock(context_dir, epic)
+    # SKILL.md reads start's output as a single JSON line.
+    got = _take_lock(context_dir, epic, notice=False)
     if got["status"] != "locked":
         return _lock_halt(got, context_dir, plan)
     try:
