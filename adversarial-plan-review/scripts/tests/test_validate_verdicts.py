@@ -357,9 +357,9 @@ def test_cli_ledger_edge_cases(
     assert (
         go({"verdicts": [_v("weird", issue_id="A"), _v("accepted", issue_id="A")]}) == 0
     )
-    assert "**A** [weird] \n\n" in summary.read_text(encoding="utf-8")
+    assert "**A** [weird] (untitled)\n\n" in summary.read_text(encoding="utf-8")
 
-    assert go({"verdicts": [_v("accepted", issue_id="A")]}, [{"id": "A"}]) == 2
+    assert go({"verdicts": [_v("accepted", issue_id="A")]}, [{"id": 1}]) == 2
     assert go([]) == 2
     assert go({"x": 1}) == 2
     capsys.readouterr()
@@ -383,3 +383,29 @@ def test_cli_ledger_edge_cases(
     assert "summary" not in o
 
     assert go({"verdicts": [_v("accepted", issue_id="A")]}, out=tmp_path) == 2
+
+
+def test_null_title_renders_untitled(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    summary = tmp_path / "s.md"
+    ledger = [{"id": "A", "title": None}, {"id": "B"}]
+    verdicts = {"verdicts": [_v("accepted", issue_id="A", title=None)]}
+    assert main(_ledger_cli(tmp_path, verdicts, ledger, "{}", summary)) == 0
+    assert _out(capsys)["missing_verdicts"] == [{"id": "B", "title": "(untitled)"}]
+    ledger = ledger[:1]
+    assert main(_ledger_cli(tmp_path, verdicts, ledger, "{}", summary)) == 0
+    assert "**A** [accepted] (untitled)" in summary.read_text(encoding="utf-8")
+
+
+def test_skip_evidence_still_checks_ledger(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    verdicts = {"verdicts": [_v("rejected", issue_id="A", title="t")]}
+    argv = _ledger_cli(tmp_path, verdicts, [{"id": "A"}, {"id": "B"}], "{}")
+    del argv[argv.index("--plan") : argv.index("--plan") + 2]
+    assert main([*argv, "--skip-evidence"]) == 0
+    out = _out(capsys)
+    assert out["unsupported_rejections"] is None
+    assert out["verdict_detail"] == []
+    assert out["missing_verdicts"] == [{"id": "B", "title": "(untitled)"}]

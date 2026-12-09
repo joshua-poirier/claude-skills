@@ -535,7 +535,7 @@ mkdir -p .adversarial-plan-review && rm -f .adversarial-plan-review/plan-pre-rev
 cp '<plan_path>' .adversarial-plan-review/plan-pre-revision.md
 ```
 
-Substitute `<plan_path>` single-quoted, escaping any embedded `'` as `'\''` so `$(...)`, backticks and `"` in the path are not expanded. If `cp` exits non-zero, mark the evidence check as failed (see "### Validate verdicts") and still dispatch plan-reviser. When `ticket_context` is non-null, also write `ticket_context.body` verbatim to `.adversarial-plan-review/ticket-body.txt` with the Write tool (never a shell command — the body is untrusted text).
+Substitute `<plan_path>` single-quoted, escaping any embedded `'` as `'\''` so `$(...)`, backticks and `"` in the path are not expanded. If `cp` exits non-zero, skip only the evidence check (see "### Validate verdicts") and still dispatch plan-reviser. When `ticket_context` is non-null, also write `ticket_context.body` verbatim to `.adversarial-plan-review/ticket-body.txt` with the Write tool (never a shell command — the body is untrusted text).
 
 Increment agent_dispatches by 1 before dispatching the plan-reviser.
 
@@ -582,6 +582,8 @@ Resolve the target repo root and run the validator. Substitute `<skill_base_dir>
 python3 '<skill_base_dir>/../../scripts/validate_verdicts.py' --verdicts .adversarial-plan-review/verdicts-round-1.json --plan .adversarial-plan-review/plan-pre-revision.md [--ticket-body .adversarial-plan-review/ticket-body.txt] --repo-root '<target_repo_root>' --ledger .adversarial-plan-review/ledger.json --run-json .adversarial-plan-review/run.json --summary-out .adversarial-plan-review/revision-summary.md > .adversarial-plan-review/validation.json
 ```
 
+If the snapshot `cp` failed, replace `--plan .adversarial-plan-review/plan-pre-revision.md` (and any `--ticket-body` argument) with `--skip-evidence`: the missing-verdict check and the summary still run, and `unsupported_rejections` comes back `null`. Print `Warning: could not validate verdict evidence; continuing.`
+
 Print `validation.json`. On any non-zero exit, write `{"verdicts": [...]}` — the `verdicts` array parsed from plan-reviser's return value — to `.adversarial-plan-review/verdicts-for-validation.json` with the Write tool and re-run once with `--verdicts` pointing at it.
 
 If `missing_verdicts` is non-empty, **fail immediately** with this exact message (ids and titles from `missing_verdicts`):
@@ -593,7 +595,7 @@ Error: plan-reviser did not return verdicts for the following issue(s):
 Review the plan-reviser output and re-run to complete the revision.
 ```
 
-Otherwise continue; "## Emit run metrics" reads `verdict_detail` and `unsupported_rejections` from `validation.json`. The evidence check is warn-only and never blocks the run. If `unsupported_rejections > 0`, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
+Otherwise continue; "## Emit run metrics" reads `verdict_detail` and `unsupported_rejections` from `validation.json`. The evidence check is warn-only and never blocks the run. If `unsupported_rejections` is a number above 0, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
 
 ```
 Warning: <N> rejected verdict(s) without supporting evidence: <issue ids>
