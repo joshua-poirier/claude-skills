@@ -302,6 +302,7 @@ def run_child(
     if launched["timed_out"]:
         raise fail("timeout")
     if parsed["usage_exhausted"]:
+        _locked(ctx.run_dir, run_state.update_phase, phase, "started")
         raise Halt("usage-exhausted", 3)
     try:
         valid = validate()
@@ -422,6 +423,11 @@ def _phase3(ctx: Ctx) -> None:
             archive = pool.submit(ctx.run_shell, argv)
         try:
             _implement(ctx)
+        except BaseException:
+            # phase-3.md tells the child to write phase3archive itself; a
+            # leftover success/failure would let resume skip Phase 3.
+            _locked(d, run_state.update_phase, "phase3archive", "started")
+            raise
         finally:
             if archive is not None:
                 steps["archive"] = _archive_status(ctx, archive.result())

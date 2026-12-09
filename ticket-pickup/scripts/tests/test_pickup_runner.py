@@ -536,6 +536,35 @@ def test_denials_halt(tmp_path: Path) -> None:
     assert (code, result["halt_reason"]) == (1, "permission-denied:implement")
 
 
+def test_child_written_phase3archive_overwritten_on_implement_halt(
+    tmp_path: Path,
+) -> None:
+    run_dir = make_run(tmp_path, P2)
+
+    def child_writes_state() -> None:
+        run_state.update_phase(str(run_dir), "phase3archive", "success")
+
+    shell = FakeShell()
+    behaviour = {"check": child_writes_state, "denials": [{"tool_name": "Bash"}]}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert (code, result["halt_reason"]) == (1, "permission-denied:implement")
+    assert rec(run_dir)["phase_state"]["phase3archive"] == "started"
+    assert run_state.current_phase(str(run_dir))["next"] == "phase3"
+
+
+def test_child_written_phase4_overwritten_on_usage_exhausted(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+
+    def child_writes_state() -> None:
+        run_state.update_phase(str(run_dir), "phase4", "success")
+
+    shell = FakeShell()
+    behaviour = {"check": child_writes_state, "exhausted": True}
+    launch = FakeLaunch(shell, {"adversarial_review": behaviour})
+    assert go(tmp_path, shell, launch)[1] == 3
+    assert rec(run_dir)["phase_state"]["phase4"] == "started"
+
+
 def test_timeout_halts(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P3)
     shell = FakeShell()
