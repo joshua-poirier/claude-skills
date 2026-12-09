@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import epic_runner
@@ -293,6 +294,46 @@ def test_launch_child_kills_group_on_timeout(tmp_path, monkeypatch):
     )
     res = epic_runner.launch_child([sys.executable, "-c", code], 1, tmp_path / "n")
     assert res["timed_out"] is True
+    with pytest.raises(ProcessLookupError):
+        os.killpg(procs[0].pid, 0)
+
+
+def test_launch_child_sends_sigterm_when_interrupted(tmp_path, monkeypatch):
+    monkeypatch.setattr(epic_runner, "_GRACE_S", 5)
+    ready, marker = tmp_path / "ready", tmp_path / "marker"
+    code = (
+        "import pathlib,signal,sys,time\n"
+        "def h(*a):\n"
+        f"    pathlib.Path({str(marker)!r}).write_text('term')\n"
+        "    sys.exit(0)\n"
+        "signal.signal(signal.SIGTERM, h)\n"
+        f"pathlib.Path({str(ready)!r}).write_text('')\n"
+        "time.sleep(60)\n"
+    )
+    procs = []
+    real_popen, real_wait = subprocess.Popen, subprocess.Popen.wait
+
+    def spy(*args, **kwargs):
+        procs.append(real_popen(*args, **kwargs))
+        return procs[-1]
+
+    interrupted = []
+
+    def wait(self, timeout=None):
+        if not interrupted:
+            interrupted.append(True)
+            deadline = time.monotonic() + 10
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            raise KeyboardInterrupt
+        return real_wait(self, timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    monkeypatch.setattr(real_popen, "wait", wait)
+    with pytest.raises(KeyboardInterrupt):
+        epic_runner.launch_child([sys.executable, "-c", code], 60, tmp_path / "n")
+    assert marker.read_text() == "term"
+    assert procs[0].returncode == 0
     with pytest.raises(ProcessLookupError):
         os.killpg(procs[0].pid, 0)
 

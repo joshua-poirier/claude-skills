@@ -35,6 +35,17 @@ def _killpg(pid: int, sig: int) -> None:
         os.killpg(pid, sig)
 
 
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    # SIGTERM first: pickup_runner's SystemExit unwind is what kills its own
+    # claude grandchild, which runs in a separate process group.
+    _killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(_GRACE_S)
+    except subprocess.TimeoutExpired:
+        _killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
 def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, Any]:
     log_dir.mkdir(parents=True, exist_ok=True)
     stdout = log_dir / "stdout"
@@ -48,19 +59,12 @@ def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, 
             stderr=log,
         )
         try:
-            try:
-                proc.wait(timeout_s)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                _killpg(proc.pid, signal.SIGTERM)
-                try:
-                    proc.wait(_GRACE_S)
-                except subprocess.TimeoutExpired:
-                    _killpg(proc.pid, signal.SIGKILL)
-                    proc.wait()
+            proc.wait(timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _stop(proc)
         except BaseException:
-            _killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+            _stop(proc)
             raise
     text = stdout.read_text(errors="replace")
     return {"code": proc.returncode, "stdout": text, "timed_out": timed_out}
