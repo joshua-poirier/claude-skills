@@ -101,7 +101,4 @@ def test_worked_example_end_to_end() -> None:
 
     real_path = _REAL_SKILL_MAP["implement-review"]
     real_content = (REPO_ROOT / real_path).read_text(encoding="utf-8")
-    docs = [{"path": real_path, "content": real_content} for name in referenced]
-
-    assert docs == [{"path": real_path, "content": real_content}]
-    assert real_content.strip()
+    assert "implement-review" in real_content

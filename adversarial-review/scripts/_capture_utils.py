@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 # Capture/normalisation helpers for verify_diff_capture.py (FM-17 diff-capture
-# gate), kept public so cross-module imports do not couple to private symbols.
+# gate).
 
 
 def _truncate(s: str, n: int = 40) -> str:
