@@ -20,10 +20,12 @@ from bug_loop import (
     main,
     parse_result,
     rank_candidates,
-    read_remaining_pct,
+    read_remaining,
     run_ticket,
     select_next,
     select_ready,
+    usage_exhausted,
+    usage_verdict,
 )
 
 # A rate_limit_event captured from `claude -p --output-format stream-json --verbose`.
@@ -121,39 +123,109 @@ def test_body_blockers() -> None:
 # --- usage and result parsing ----------------------------------------------
 
 
-def test_read_remaining_pct_from_live_event() -> None:
-    assert read_remaining_pct(RATE % "0.28") == 72.0
+SEVEN = (
+    '{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", '
+    '"unifiedWindows": {"seven_day": {"utilization": 0.75}}}}'
+)
 
 
-def test_last_event_wins() -> None:
-    assert (
-        read_remaining_pct("\n".join([RATE % "0.1", "not json", RATE % "0.5"])) == 50.0
-    )
+def result_event(**kw: Any) -> str:
+    return json.dumps({"type": "result", **kw})
 
 
-@pytest.mark.parametrize("util", ['"0.3"', "true", "1.5", "-0.1", "null"])
-def test_unusable_utilization_is_unknown(util: str) -> None:
-    assert read_remaining_pct(RATE % util) is None
+def test_read_remaining_five_hour_fixture_unchanged() -> None:
+    assert read_remaining(RATE % "0.28") == {"five_hour": 72.0, "seven_day": 93.0}
 
 
-def test_no_event_or_bad_last_event_is_unknown() -> None:
-    assert read_remaining_pct("") is None
-    assert read_remaining_pct('{"type": "result"}') is None
-    assert read_remaining_pct(RATE % "0.2" + "\n" + RATE % "9") is None
-    assert read_remaining_pct('{"type": "rate_limit_event"}') is None
+def test_read_remaining_seven_day_only() -> None:
+    assert read_remaining(SEVEN) == {"seven_day": 25.0}
+
+
+def test_unusable_window_is_dropped_and_overlimit_clamped() -> None:
+    for util in ('"0.3"', "-0.1", "true", "null"):
+        assert read_remaining(RATE % util) == {"seven_day": 93.0}
+    assert read_remaining(RATE % "1.5") == {"five_hour": 0.0, "seven_day": 93.0}
+
+
+def test_no_event_is_empty_and_last_event_wins() -> None:
+    assert read_remaining("") == {}
+    assert read_remaining('{"type": "result"}') == {}
+    assert read_remaining('{"type": "rate_limit_event"}') == {}
+    stream = "\n".join([RATE % "0.1", "not json", SEVEN])
+    assert read_remaining(stream) == {"seven_day": 25.0}
+
+
+def test_usage_verdict() -> None:
+    assert usage_verdict({"seven_day": 25.0}, 25, 5) == "ok"
+    assert usage_verdict({"seven_day": 25.0}, 25, 30) == "low"
+    assert usage_verdict({"five_hour": 20.0}, 25, 5) == "low"
+    assert usage_verdict({"five_hour": 0.0, "seven_day": 90.0}, 25, 5) == "low"
+    assert usage_verdict({"seven_day": 5.0}, 25, 5) == "low"
+    assert usage_verdict({"seven_day": 5.01}, 25, 5) == "ok"
+    assert usage_verdict({}, 25, 5) == "unknown"
+    assert usage_verdict({"other": 1.0}, 25, 5) == "unknown"
+
+
+def test_usage_exhausted() -> None:
+    assert usage_exhausted(SEVEN.replace("allowed_warning", "rejected"))
+    assert usage_exhausted(result_event(api_error_status=429))
+    assert not usage_exhausted(SEVEN)
+    assert not usage_exhausted(result_event(api_error_status=500))
+    assert not usage_exhausted("")
+    rejected_then_allowed = SEVEN.replace("allowed_warning", "rejected") + "\n" + SEVEN
+    assert not usage_exhausted(rejected_then_allowed)
 
 
 def test_parse_result() -> None:
-    def result(**kw: Any) -> str:
-        return json.dumps({"type": "result", **kw})
-
     text = "PRs https://github.com/o/r/pull/1 then https://github.com/o/r/pull/22"
-    assert parse_result(result(is_error=False, result=text)) == (
+    assert parse_result(result_event(is_error=False, result=text)) == (
         True,
         "https://github.com/o/r/pull/22",
+        None,
     )
-    assert parse_result(result(is_error=True, result="x")) == (False, None)
-    assert parse_result(RATE % "0.1") == (False, None)
+    assert parse_result(result_event(is_error=True, result="x")) == (False, None, None)
+    assert parse_result(RATE % "0.1") == (False, None, None)
+
+
+def denial(*entries: Any) -> tuple[bool, str | None, str | None]:
+    return parse_result(
+        result_event(is_error=False, result="", permission_denials=list(entries))
+    )
+
+
+def test_permission_denial_is_not_ok() -> None:
+    bash = {"tool_name": "Bash", "tool_input": {"command": "git push origin x"}}
+    assert denial(bash) == (False, None, "Bash git")
+    assert denial() == (True, None, None)
+
+
+@pytest.mark.parametrize(
+    "entry,expected",
+    [
+        ({"tool_name": "Bash", "tool_input": {}}, "Bash"),
+        ({"tool_name": "Bash", "tool_input": "git push"}, "Bash"),
+        ({"tool_name": "Bash", "tool_input": {"command": ""}}, "Bash"),
+        ({"tool_name": "Bash", "tool_input": {"command": 7}}, "Bash"),
+        ({"tool_input": {"command": "ls -l"}}, "unknown ls"),
+        ({"tool_name": "Write", "tool_input": {"file_path": "/etc/x"}}, "Write"),
+        (
+            {"tool_name": "Bash", "tool_input": {"command": "API_KEY=s3 git push"}},
+            "Bash git",
+        ),
+        ({"tool_name": "Bash", "tool_input": {"command": "A=1 B=2"}}, "Bash"),
+        ("not a dict", "unknown"),
+    ],
+)
+def test_denial_message_shapes(entry: Any, expected: str) -> None:
+    assert denial(entry)[2] == expected
+
+
+def test_denial_uses_first_entry_only_and_never_logs_secret() -> None:
+    first = {"tool_name": "Bash", "tool_input": {"command": "TOKEN=hunter2 git push"}}
+    second: dict[str, Any] = {"tool_name": "Edit", "tool_input": {}}
+    message = denial(first, second)[2]
+    assert message == "Bash git"
+    assert "hunter2" not in message
 
 
 # --- selection -------------------------------------------------------------
@@ -298,8 +370,9 @@ def test_no_priority_warning_without_priority_labels(
 def drive(
     queue: list[int],
     results: dict[int, RunResult],
-    usage: list[float | None],
+    usage: list[dict[str, float]],
     limit: float = 25,
+    weekly: float = 5,
 ) -> tuple[str, list[int], list[set[int]], list[str]]:
     """Run loop() with a fake selector, claude runner and usage reader."""
     ran: list[int] = []
@@ -316,12 +389,14 @@ def drive(
         ran.append(n)
         return results[n]
 
-    reason = loop(select, run, lambda _s: next(readings), limit, lines.append)
+    reason = loop(select, run, lambda _s: next(readings), limit, weekly, lines.append)
     return reason, ran, seen, lines
 
 
 GOOD = RunResult(True, "https://github.com/o/r/pull/1", "")
 BAD = RunResult(False, None, "")
+FIVE = {"five_hour": 80.0}
+SEVEN_OK = {"seven_day": 25.0}
 
 
 def test_no_candidates() -> None:
@@ -330,37 +405,78 @@ def test_no_candidates() -> None:
 
 
 def test_low_budget_stops_after_iteration() -> None:
-    reason, ran, _, _ = drive([1, 2], {1: GOOD, 2: GOOD}, [20.0, 90.0])
+    reason, ran, _, _ = drive([1, 2], {1: GOOD, 2: GOOD}, [{"five_hour": 20.0}, FIVE])
     assert (reason, ran) == ("low-budget", [1])
 
 
 def test_budget_equal_to_limit_stops_and_above_continues() -> None:
-    assert drive([1, 2], {1: GOOD, 2: GOOD}, [25.0, 90.0])[0] == "low-budget"
-    reason, ran, _, _ = drive([1, 2], {1: GOOD, 2: GOOD}, [26.0, 90.0])
+    assert drive([1, 2], {1: GOOD, 2: GOOD}, [{"five_hour": 25.0}, FIVE])[0] == (
+        "low-budget"
+    )
+    reason, ran, _, _ = drive([1, 2], {1: GOOD, 2: GOOD}, [{"five_hour": 26.0}, FIVE])
     assert (reason, ran) == ("no-candidates", [1, 2])
 
 
+def test_weekly_limit_decides_when_only_seven_day_is_reported() -> None:
+    reason, ran, _, _ = drive(
+        [1, 2], {1: GOOD, 2: GOOD}, [SEVEN_OK, SEVEN_OK], weekly=5
+    )
+    assert (reason, ran) == ("no-candidates", [1, 2])
+    reason, ran, _, _ = drive(
+        [1, 2], {1: GOOD, 2: GOOD}, [SEVEN_OK, SEVEN_OK], weekly=30
+    )
+    assert (reason, ran) == ("low-budget", [1])
+
+
 def test_failed_ticket_is_skipped_and_loop_moves_on() -> None:
-    reason, ran, seen, _ = drive([1, 2], {1: BAD, 2: GOOD}, [80.0, 70.0])
+    reason, ran, seen, lines = drive([1, 2], {1: BAD, 2: GOOD}, [FIVE, FIVE])
     assert ran == [1, 2]
     assert seen[1] == {1}
     assert reason == "no-candidates"
+    assert lines[0].startswith("#1 FAILED")
 
 
-def test_unknown_usage_fails_closed() -> None:
-    reason, ran, _, lines = drive([1, 2], {1: GOOD, 2: GOOD}, [None, 90.0])
-    assert (reason, ran) == ("usage-unknown", [1])
-    assert lines[-1].startswith("usage unknown")
+def test_unknown_usage_logs_and_continues() -> None:
+    reason, ran, _, lines = drive([1, 2], {1: GOOD, 2: GOOD}, [{}, {}])
+    assert (reason, ran) == ("no-candidates", [1, 2])
+    assert "usage unknown" in lines
 
 
-def test_failed_run_with_no_usage_event_stops_as_unknown() -> None:
-    assert drive([1, 2], {1: BAD, 2: GOOD}, [None, 90.0])[0] == "usage-unknown"
+def test_rejected_event_stops_as_exhausted_without_failed_line() -> None:
+    stream = SEVEN.replace("allowed_warning", "rejected")
+    cut_off = RunResult(False, None, stream)
+    reason, ran, _, lines = drive([1, 2], {1: cut_off, 2: GOOD}, [SEVEN_OK, SEVEN_OK])
+    assert (reason, ran) == ("usage-exhausted", [1])
+    assert not any("FAILED" in line for line in lines)
+
+
+def test_http_429_result_stops_as_exhausted() -> None:
+    cut_off = RunResult(False, None, result_event(api_error_status=429))
+    assert drive([1, 2], {1: cut_off, 2: GOOD}, [{}, {}])[:2] == (
+        "usage-exhausted",
+        [1],
+    )
+
+
+def test_permission_denied_stops_the_loop() -> None:
+    denied = RunResult(False, None, "", "Bash git")
+    reason, ran, _, lines = drive([1, 2], {1: denied, 2: GOOD}, [FIVE, FIVE])
+    assert (reason, ran) == ("permission-denied", [1])
+    assert lines == ["#1 FAILED (permission denied: Bash git)"]
 
 
 def test_iteration_log_line() -> None:
-    _, _, _, lines = drive([1, 2], {1: GOOD, 2: BAD}, [72.0, 61.5])
-    assert lines[0] == "#1 ok pr=https://github.com/o/r/pull/1 remaining=72%"
-    assert lines[1] == "#2 FAILED pr=n/a remaining=61.5%"
+    both = {"five_hour": 72.0, "seven_day": 93.0}
+    _, _, _, lines = drive([1, 2], {1: GOOD, 2: BAD}, [both, {"five_hour": 61.5}])
+    assert lines[0] == (
+        "#1 ok pr=https://github.com/o/r/pull/1 remaining=five_hour 72%, seven_day 93%"
+    )
+    assert lines[1] == "#2 FAILED pr=n/a remaining=five_hour 61.5%"
+
+
+def test_iteration_log_line_without_usage() -> None:
+    _, _, _, lines = drive([1], {1: GOOD}, [{}])
+    assert lines[0].endswith("remaining=unknown")
 
 
 # --- CLI -------------------------------------------------------------------
@@ -379,6 +495,9 @@ def test_session_limit_rejects(text: str) -> None:
         bug_loop._session_limit(text)  # pyright: ignore[reportPrivateUsage]
 
 
+weekly_limits: list[float] = []
+
+
 def patch_main(
     monkeypatch: pytest.MonkeyPatch, outcome: Any, dirty: bool = False
 ) -> list[float]:
@@ -386,6 +505,7 @@ def patch_main(
 
     def fake_loop(*args: Any) -> str:
         limits.append(args[3])
+        weekly_limits.append(args[4])
         if isinstance(outcome, BaseException):
             raise outcome
         return outcome
@@ -401,7 +521,8 @@ def patch_main(
     [
         ("no-candidates", 0),
         ("low-budget", 0),
-        ("usage-unknown", 2),
+        ("usage-exhausted", 0),
+        ("permission-denied", 1),
         (BlockerLookupError("x"), 1),
         (DirtyTreeError("x"), 1),
         (json.JSONDecodeError("bad", "", 0), 1),
@@ -430,6 +551,18 @@ def test_main_default_and_override_session_limit(
     main([])
     main(["--session-limit", "40"])
     assert limits == [25.0, 40.0]
+
+
+def test_main_default_and_override_weekly_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    weekly_limits.clear()
+    patch_main(monkeypatch, "low-budget")
+    main([])
+    main(["--weekly-limit", "30"])
+    assert weekly_limits == [5.0, 30.0]
+    with pytest.raises(SystemExit):
+        main(["--weekly-limit", "101"])
 
 
 def test_main_rejects_bad_session_limit(monkeypatch: pytest.MonkeyPatch) -> None:
