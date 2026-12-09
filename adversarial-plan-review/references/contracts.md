@@ -222,7 +222,7 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
   round: 1,
   plan: { path },
   triage_findings?,        // orientation context only
-  reviewer_outputs: [ { reviewer, issues, prior_issue_actions? } ],
+  reviewer_outputs: [ { reviewer, issues } ],
   skipped_reviewers: []
 }
 ```
@@ -236,14 +236,14 @@ CLI flags: <plan-file> [--ticket <N>] [--dry-run] [--reviewers <list>] [--allow-
 
 ### Must do
 - Emit exactly one verdict (`accepted | modified | rejected | deferred`) per entry in `findings[]` — no silent omissions.
-- In `apply` mode: `Read(plan.path)` before the first `Edit`, then make surgical edits only.
+- `Read(plan.path)` before the first `Edit`, then make surgical edits only.
 - Re-read the file after each edit before deriving `old_string` for a later edit to the same section.
 - Copy `issue_id`, `root_cause_category`, and `title` verbatim from the curated issue.
 - Write the full §3 output object to `.adversarial-plan-review/verdicts-round-1.json`.
 - Push back on incorrect or counterproductive findings — this is not a rubber stamp.
 
 ### Must NOT do
-- Emit both `implementer_notes` and `revised_content` for the same verdict.
+- Emit `revised_content`; plan-reviser always runs in apply mode and edits the plan file directly.
 - Reject a finding solely because applying it is inconvenient.
 - Mint new issue IDs or decide convergence.
 
