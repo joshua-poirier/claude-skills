@@ -84,6 +84,15 @@ def _sanitise(row: str) -> str:
     return row.replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _neutralise(row: str) -> str:
+    # A zero-width space after the trigger stops GitHub linking mentions and
+    # #N / owner/repo#N / GH-N refs, which also disarms closing keywords.
+    row = re.sub(r"(@|#|\bGH-)(?=\w)", "\\1\u200b", row, flags=re.I)
+    # GitHub decodes entities such as &commat; before linking, so escape & too,
+    # except the &lt;/&gt; that _sanitise just made.
+    return re.sub(r"&(?!(?:lt|gt);)", "&amp;", row)
+
+
 def _cells(row: str) -> list[str]:
     cells = [c.strip() for c in re.split(r"(?<!\\)\|", row.strip())]
     if cells and cells[0] == "":
@@ -134,7 +143,7 @@ def _table_section(table: list[str] | None) -> tuple[str, str, list[str]]:
         token = "PASS" if "UNSURE" not in values else "UNSURE"
     else:
         token = "UNSURE"
-    return token, "\n".join(_sanitise(r) for r in table) + "\n\n", failed
+    return token, "\n".join(_neutralise(_sanitise(r)) for r in table) + "\n\n", failed
 
 
 def overall_token(table_text: str) -> tuple[str, list[str]]:
