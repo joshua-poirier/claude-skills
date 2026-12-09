@@ -10,6 +10,10 @@ Fail-soft contract: the library layer raises on structurally invalid input
 (`evidence_ok: false`) without affecting the others. The CLI layer turns
 read/parse/shape errors into exit code 2 so the caller can warn and continue.
 
+`--skip-evidence` (requires `--ledger`, no `--plan`) skips the evidence check
+and reports `unsupported_rejections: null`, for when the pre-revision plan
+snapshot is unavailable.
+
 With `--ledger`, also report ledger issues lacking a known verdict and the
 verdict counts; `--summary-out` then writes the Plan Revision Summary
 (header from `--run-json`) when none are missing.
@@ -87,6 +91,7 @@ def validate_verdicts(
     return {"unsupported_rejections": unsupported, "verdict_detail": detail}
 
 
+_UNTITLED = "(untitled)"
 _BUCKETS = ("accepted", "modified", "rejected", "deferred")
 
 
@@ -95,9 +100,11 @@ def _check_ledger_shape(ledger: list[Any]) -> None:
         if not (
             isinstance(rec, dict)
             and isinstance(rec.get("id"), str)  # pyright: ignore[reportUnknownMemberType]
-            and isinstance(rec.get("title"), str)  # pyright: ignore[reportUnknownMemberType]
+            and isinstance(rec.get("title", ""), (str, type(None)))  # pyright: ignore[reportUnknownMemberType]
         ):
-            raise ValueError("ledger records need string id and title")
+            raise ValueError(
+                "ledger records need a string id and a string or null title"
+            )
 
 
 def _well_formed(verdicts: list[Any]) -> list[dict[str, Any]]:
@@ -122,7 +129,9 @@ def check_ledger(verdicts: list[Any], ledger: list[dict[str, Any]]) -> dict[str,
     seen = {v["issue_id"] for v in verdicts if v["verdict"] in _BUCKETS}
     return {
         "missing_verdicts": [
-            {"id": r["id"], "title": r["title"]} for r in ledger if r["id"] not in seen
+            {"id": r["id"], "title": r.get("title") or _UNTITLED}
+            for r in ledger
+            if r["id"] not in seen
         ],
         "verdict_counts": _counts(verdicts),
     }
@@ -143,7 +152,7 @@ def render_summary(verdicts: list[Any], run: dict[str, Any]) -> str:
     ]
     for v in sorted(verdicts, key=lambda v: v["issue_id"]):
         kind = v["verdict"]
-        lines.append(f"**{v['issue_id']}** [{kind}] {v.get('title', '')}")
+        lines.append(f"**{v['issue_id']}** [{kind}] {v.get('title') or _UNTITLED}")
         if kind in ("accepted", "modified"):
             lines.append(f"  {v.get('implementer_notes') or ''}")
         elif kind in ("rejected", "deferred"):
@@ -159,7 +168,8 @@ def render_summary(verdicts: list[Any], run: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--verdicts", required=True)
-    ap.add_argument("--plan", required=True)
+    ap.add_argument("--plan")
+    ap.add_argument("--skip-evidence", action="store_true")
     ap.add_argument("--ticket-body")
     ap.add_argument("--repo-root", default=".")
     ap.add_argument("--ledger")
@@ -168,18 +178,30 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if (args.run_json or args.summary_out) and not args.ledger:
         ap.error("--run-json and --summary-out require --ledger")
+    if args.skip_evidence and not args.ledger:
+        ap.error("--skip-evidence requires --ledger")
+    if not args.skip_evidence and not args.plan:
+        ap.error("--plan is required unless --skip-evidence is given")
     try:
         data: Any = json.loads(Path(args.verdicts).read_text(encoding="utf-8"))
-        plan = Path(args.plan).read_text(encoding="utf-8")
-        ticket = (
-            Path(args.ticket_body).read_text(encoding="utf-8")
-            if args.ticket_body
-            else None
-        )
         # a non-object top level raises AttributeError on .get
-        result = validate_verdicts(
-            data.get("verdicts"), plan, ticket, Path(args.repo_root)
-        )
+        if args.skip_evidence:
+            if not isinstance(data.get("verdicts"), list):
+                raise ValueError("verdicts must be a list")
+            result: dict[str, Any] = {
+                "unsupported_rejections": None,
+                "verdict_detail": [],
+            }
+        else:
+            plan = Path(args.plan).read_text(encoding="utf-8")
+            ticket = (
+                Path(args.ticket_body).read_text(encoding="utf-8")
+                if args.ticket_body
+                else None
+            )
+            result = validate_verdicts(
+                data.get("verdicts"), plan, ticket, Path(args.repo_root)
+            )
         if args.ledger:
             ledger: Any = json.loads(Path(args.ledger).read_text(encoding="utf-8"))
             run: Any = (

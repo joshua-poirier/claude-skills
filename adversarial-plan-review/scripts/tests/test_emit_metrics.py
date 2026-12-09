@@ -190,7 +190,7 @@ def test_missing_inputs_fail(
     capsys.readouterr()
     assert _emit(tmp_path, monkeypatch, _session("revised"), files) != 0
     assert "already exists" in capsys.readouterr().err
-    bad: dict[str, Any] = {"ledger.json": [{"severity": "urgent"}]}
+    bad: dict[str, Any] = {"ledger.json": {"severity": "urgent"}}
     assert _emit(tmp_path, monkeypatch, _session("dry-run"), bad) != 0
 
 
@@ -212,3 +212,34 @@ def test_plan_path_outside_repo_is_basename(
     run = {**RUN, "plan_path": str(outside)}
     assert _emit(root, monkeypatch, _session("no-findings"), run=run) == 0
     assert _detail(root)["plan_path"] == "plan.md"
+
+
+def test_non_list_verdict_detail_is_absent_with_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    files: dict[str, Any] = {
+        "ledger.json": [],
+        "validation.json": {"verdict_detail": {"a": 1}, "unsupported_rejections": 2},
+    }
+    assert _emit(tmp_path, monkeypatch, _session("revised"), files) == 0
+    detail = _detail(tmp_path)
+    assert detail["verdict_detail"] == []
+    assert detail["unsupported_rejections"] is None
+    assert "verdict_detail" in json.loads(capsys.readouterr().out)["warnings"][0]
+
+
+def test_unknown_severity_and_verdict_warn_and_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    files = {
+        "ledger.json": _ledger("high", "urgent"),
+        "verdicts-round-1.json": _verdicts("accepted", "bogus"),
+    }
+    assert _emit(tmp_path, monkeypatch, _session("revised"), files) == 0
+    detail = _detail(tmp_path)
+    assert detail["issue_counts"]["total"] == 1
+    assert detail["issue_counts"]["by_severity"]["high"] == 1
+    assert detail["verdicts"]["accepted"] == 1
+    warnings = json.loads(capsys.readouterr().out)["warnings"]
+    assert len(warnings) == 2
+    assert all(w.startswith("unknown:") for w in warnings)
