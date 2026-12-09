@@ -101,16 +101,31 @@ def reconcile(
     claimed: set[str] = set()
     carried: list[str] = []
     pending: list[int] = []
+    seen: dict[str, dict[str, Any] | None] = {}
     for n, rec in enumerate(records):
-        entry = next(
-            (e for e in by_key[rec["canonical_key"]] if e["id"] not in claimed), None
-        )
+        key = rec["canonical_key"]
+        if key in seen:
+            target = seen[key]
+            if target is not None:
+                target["sources"] = _merge_sources(
+                    target["sources"], set(), rec["sources"]
+                )
+            continue
+        candidates = by_key[key]
+        if add_only:
+            candidates = sorted(candidates, key=lambda e: e["status"] in _TERMINAL)
+        entry = next((e for e in candidates if e["id"] not in claimed), None)
         if entry is None:
             pending.append(n)
+            if add_only:
+                seen[key] = rec
             continue
         claimed.add(entry["id"])
         if add_only:
-            continue
+            if entry["status"] not in _TERMINAL:
+                seen[key] = None
+                continue
+            seen[key] = entry
         entry.update(
             {k: v for k, v in rec.items() if k not in ("guidance_section", "sources")},
             sources=_merge_sources(

@@ -100,7 +100,7 @@ Reviewers whose run-level status is `skipped` (e.g., `no-architecture-docs`, `ex
 
 Reviewers in the Phase D dispatch set receive a micro-diff input only — they do NOT receive `prior_curated_issues_from_self`, `acceptance_criteria`, `changelog_inconsistencies`, or `shared_symbols`. Phase D is a fresh-eyes pass for NEW regressions introduced by the fix, not a revisit of prior issues.
 
-**Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` already exists in the ledger are silently skipped. Source attribution from the meta-critic's curated output is preserved (i.e., a Phase D security finding is attributed to `security`).
+**Ledger integration:** New issues found in Phase D are added to the ledger with `status=open` and `first_seen_round = N` (the current round number). Issues whose `canonical_key` matches a live (`open`, `accepted`, `modified`, `rejected`, `deferred`) ledger entry are silently skipped; a match with a `resolved` or `withdrawn` entry reopens it (same exact carry-forward as Stage 1 step 1: `status=open`, same `id`), so it counts toward `open_blocking_by_reviewer` again. Duplicate keys within one input yield one entry with the merged sources. Source attribution from the meta-critic's curated output is preserved (i.e., a Phase D security finding is attributed to `security`).
 
 **Effect on convergence:** If Phase D adds any open issue at or above `min_severity`, the attributable reviewers will no longer be converged (per §Convergence) and the run continues to round N+1.
 

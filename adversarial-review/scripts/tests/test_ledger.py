@@ -461,3 +461,63 @@ def test_ledger_mode_follows_umask_and_existing_mode(
         assert stat.S_IMODE(ledger_path.stat().st_mode) == 0o664
     finally:
         os.umask(old)
+
+
+def _dup(line: int = 2) -> list[dict[str, Any]]:
+    return [_curated(line, sid="g1"), _curated(line, sid="g2")]
+
+
+def test_add_only_duplicate_incoming_keys_add_one_entry() -> None:
+    by_id, summary = _run([], _dup(), add_only=True)
+    assert len(by_id) == 1 and len(summary["added"]) == 1
+    sids = {s["source_issue_id"] for s in next(iter(by_id.values()))["sources"]}
+    assert sids == {"g1", "g2"}
+
+
+def test_add_only_duplicate_incoming_keys_with_existing_entry() -> None:
+    prior = _entry(1, "open", key=_key(_curated(2)))
+    before = json.dumps(prior)
+    by_id, summary = _run([prior], _dup(), add_only=True)
+    assert json.dumps(by_id["AR-R-001"]) == before
+    assert len(by_id) == 1 and summary["added"] == []
+
+
+def test_add_only_duplicate_incoming_keys_reopen_merges_sources() -> None:
+    prior = _entry(1, "resolved", key=_key(_curated(2)))
+    by_id, summary = _run([prior], _dup(), add_only=True)
+    assert len(by_id) == 1 and summary["added"] == []
+    assert by_id["AR-R-001"]["status"] == "open"
+    sids = {s["source_issue_id"] for s in by_id["AR-R-001"]["sources"]}
+    assert sids == {"generalist1", "g1", "g2"}
+
+
+@pytest.mark.parametrize("status", ["resolved", "withdrawn"])
+def test_add_only_reopens_terminal_entry(status: str) -> None:
+    c = _curated(2, severity="medium")
+    prior = _entry(1, status, key=_key(c))
+    by_id, summary = _run([prior], [c], add_only=True)
+    e = by_id["AR-R-001"]
+    assert e["status"] == "open"
+    assert (e["first_seen_round"], e["last_seen_round"]) == (1, 2)
+    assert (e["severity"], e["title"]) == ("medium", c["title"])
+    assert {s["source_issue_id"] for s in e["sources"]} == {"generalist1", "g1"}
+    assert summary["carried"] == ["AR-R-001"] and summary["added"] == []
+    assert summary["open_blocking_total"] == 1
+
+
+def test_add_only_prefers_live_entry_over_terminal() -> None:
+    key = _key(_curated(2))
+    resolved = _entry(1, "resolved", key=key)
+    live = _entry(2, "open", key=key)
+    by_id, summary = _run([resolved, live], [_curated(2)], add_only=True)
+    assert by_id["AR-R-001"] == resolved
+    assert by_id["AR-R-002"] == live
+    assert summary["carried"] == summary["added"] == []
+
+
+def test_add_only_below_min_severity_still_reopens() -> None:
+    c = _curated(2, severity="low")
+    prior = _entry(1, "resolved", key=_key(c))
+    by_id, summary = _run([prior], [c], min_severity="high", add_only=True)
+    assert by_id["AR-R-001"]["status"] == "open"
+    assert summary["open_blocking_total"] == 0
