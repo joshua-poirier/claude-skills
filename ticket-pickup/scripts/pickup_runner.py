@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable, Iterator
@@ -65,6 +66,17 @@ PROMPT = (
 _REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 _NAME = re.compile(r"[A-Za-z0-9_-]+")
+REVIEW_OUTCOMES = frozenset(
+    {
+        "converged-clean",
+        "converged-with-unresolved-issues",
+        "converged-with-blocked-reviewers",
+        "cap-hit",
+        "incomplete",
+        "degraded",
+        "dry-run",
+    }
+)
 
 
 class Halt(Exception):
@@ -209,7 +221,9 @@ def _current_branch(ctx: Ctx) -> str:
 
 def _check_branch(ctx: Ctx) -> None:
     want = ctx.inputs["record"].get("runner", {}).get("branch")
-    if want is not None and _current_branch(ctx) != want:
+    if want is None:
+        update_runner(ctx.run_dir, branch=_current_branch(ctx))
+    elif _current_branch(ctx) != want:
         raise Halt("branch-mismatch")
 
 
@@ -221,7 +235,7 @@ def run_child(
     ctx: Ctx,
     step: str,
     phase: str,
-    model: str,
+    model: str | None,
     prompt: str,
     output: Path | None,
     validate: Callable[[], bool],
@@ -270,7 +284,7 @@ def run_child(
             str(ctx.run_dir),
             phase,
             step,
-            model,
+            model or "default",
             str(log),
             started_at,
             ended_at,
@@ -430,7 +444,7 @@ def _review_ok(ctx: Ctx) -> bool:
         return False
     record = _load(ctx.cwd / "adversarial-review-log" / f"{run_id}.json")
     outcome = record.get("outcome")
-    return isinstance(outcome, str) and bool(outcome)
+    return isinstance(outcome, str) and outcome in REVIEW_OUTCOMES
 
 
 def _phase4(ctx: Ctx) -> None:
@@ -444,7 +458,7 @@ def _phase4(ctx: Ctx) -> None:
         ctx,
         "adversarial_review",
         "phase4",
-        "haiku",
+        None,
         prompt,
         None,
         lambda: _review_ok(ctx),
@@ -475,7 +489,9 @@ def run(
         inputs = load_inputs(run_dir, shell)
         _claim(run_dir)
         try:
-            update_runner(run_dir, state="running", halt_reason=None)
+            # A reading left by the previous invocation would re-halt a low-usage
+            # resume before any child could refresh it.
+            update_runner(run_dir, state="running", halt_reason=None, remaining=None)
             ctx = Ctx(
                 run_dir,
                 root,
@@ -488,8 +504,12 @@ def run(
                 binary,
             )
             _check_branch(ctx)
-            while (nxt := run_state.current_phase(str(run_dir))["next"]) in _PHASES:
-                _PHASES[nxt](ctx)
+            try:
+                while (nxt := run_state.current_phase(str(run_dir))["next"]) in _PHASES:
+                    _PHASES[nxt](ctx)
+            except SystemExit:
+                update_runner(run_dir, state="halted", halt_reason="runner-interrupted")
+                raise
             update_runner(run_dir, state="done", step=None)
             return {"status": "done", "next": nxt}, 0
         except Halt:
@@ -528,45 +548,50 @@ def start(
     binary: str | None = None,
 ) -> dict[str, Any]:
     run_dir = run_dir_for(run_id, context_dir)
-    pid = _read(run_dir).get("runner", {}).get("pid")
-    if isinstance(pid, int) and pid > 0 and _alive(pid):
-        return {"status": "failed", "error": "runner-active"}
-    found = headless.resolve_binary(binary)
-    if found is None:
-        return {
-            "status": "failed",
-            "error": "no claude binary found (checked --binary,"
-            " $CLAUDE_CODE_EXECPATH, PATH)",
-        }
-    argv = argv or [
-        sys.executable,
-        str(Path(__file__).resolve()),
-        "run",
-        f"--run-id={run_id}",
-        "--context-dir",
-        context_dir,
-        *extra_args,
-    ]
-    (run_dir / "runner").mkdir(exist_ok=True)
-    log = run_dir / "runner" / "runner.log"
-    with _private_log(log) as fh:
-        child = subprocess.Popen(  # nosec B603
-            argv,
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=fh,
-            stderr=subprocess.STDOUT,
+    with _lock(run_dir):
+        record = _read(run_dir)
+        runner = record.setdefault("runner", {})
+        pid = runner.get("pid")
+        if isinstance(pid, int) and pid > 0 and _alive(pid):
+            return {"status": "failed", "error": "runner-active"}
+        found = headless.resolve_binary(binary)
+        if found is None:
+            return {
+                "status": "failed",
+                "error": "no claude binary found (checked --binary,"
+                " $CLAUDE_CODE_EXECPATH, PATH)",
+            }
+        argv = argv or [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "run",
+            f"--run-id={run_id}",
+            "--context-dir",
+            context_dir,
+            *extra_args,
+        ]
+        (run_dir / "runner").mkdir(exist_ok=True)
+        log = run_dir / "runner" / "runner.log"
+        with _private_log(log) as fh:
+            child = subprocess.Popen(  # nosec B603
+                argv,
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=fh,
+                stderr=subprocess.STDOUT,
+            )
+        runner.update(
+            pid=child.pid,
+            pgid=child.pid,
+            state="running",
+            halt_reason=None,
+            log=str(log),
+            started_at=_now(),
+            branch=_run_branch(),
+            binary=found["path"],
+            binary_version=found["version"],
         )
-    update_runner(
-        run_dir,
-        pid=child.pid,
-        pgid=os.getpgid(child.pid),
-        log=str(log),
-        started_at=_now(),
-        branch=_run_branch(),
-        binary=found["path"],
-        binary_version=found["version"],
-    )
+        _write_run(str(run_dir), record)
     return {"status": "started", "pid": child.pid, "log": str(log)}
 
 
@@ -647,6 +672,15 @@ def _forwarded(args: argparse.Namespace) -> list[str]:
     return extra
 
 
+def _exit_on_signals() -> None:
+    # SystemExit unwinds through headless.launch, which kills the child's group.
+    def handler(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, handler)
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         args = _build_parser().parse_args(argv)
@@ -657,6 +691,7 @@ def main(argv: list[str] | None = None) -> int:
     code = 0
     try:
         if args.command == "run":
+            _exit_on_signals()
             result, code = run(
                 args.run_id,
                 context_dir=args.context_dir,

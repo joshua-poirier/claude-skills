@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess  # nosec B404
 import threading
 from pathlib import Path
@@ -150,7 +151,8 @@ class FakeLaunch:
                 (ar / "run.json").write_text(json.dumps({"run_id": run_id}))
                 logs = Path(cwd) / "adversarial-review-log"
                 logs.mkdir(exist_ok=True)
-                (logs / "new.json").write_text('{"outcome":"converged-clean"}')
+                outcome = b.get("outcome", "converged-clean")
+                (logs / "new.json").write_text(json.dumps({"outcome": outcome}))
         return {
             "session_id": f"s-{step}",
             "exit_code": 0,
@@ -338,8 +340,64 @@ def test_low_usage_halts_then_resumes(tmp_path: Path) -> None:
     assert state["phase3"] == "success"
     assert "phase4" not in state
     launch = FakeLaunch(shell)
-    assert go(tmp_path, shell, launch)[1] == 0
+    assert go(tmp_path, shell, launch, session_limit=25)[1] == 0
     assert launch.steps == ["adversarial_review"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "success"
+
+
+def test_direct_run_records_branch(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["branch"] == "625-x"
+
+
+def test_phase4_inherits_default_model(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert launch.calls[0][2]["model"] is None
+    line = (run_dir / "metrics.jsonl").read_text().splitlines()[0]
+    assert json.loads(line)["model"] == "default"
+
+
+@pytest.mark.parametrize("outcome", ["bogus", ["converged-clean"]])
+def test_unknown_review_outcome_fails_phase4(tmp_path: Path, outcome: Any) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"outcome": outcome}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_interrupt_records_halt_and_reraises(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"raises": SystemExit(143)}})
+    with pytest.raises(SystemExit):
+        go(tmp_path, shell, launch)
+    runner = rec(run_dir)["runner"]
+    assert (runner["state"], runner["halt_reason"]) == (
+        "halted",
+        "runner-interrupted",
+    )
+
+
+def test_run_signal_handlers_raise_system_exit() -> None:
+    saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        pickup_runner._exit_on_signals()  # pyright: ignore[reportPrivateUsage]
+        for sig in saved:
+            handler = signal.getsignal(sig)
+            assert callable(handler)
+            with pytest.raises(SystemExit) as exc:
+                handler(sig, None)
+            assert exc.value.code == 128 + sig
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
 
 
 def test_usage_exhausted_leaves_started_then_resume(tmp_path: Path) -> None:
@@ -695,3 +753,55 @@ def test_start_refuses_live_runner(
     )
     assert out == {"status": "failed", "error": "runner-active"}
     assert spawned == []
+
+
+def test_start_forwards_flags_to_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spawned: list[list[str]] = []
+
+    class Child:
+        pid = 4242
+
+    def popen(argv: list[str], **_: Any) -> Child:
+        spawned.append(argv)
+        return Child()
+
+    monkeypatch.setattr(pickup_runner.subprocess, "Popen", popen)
+    monkeypatch.setattr(pickup_runner, "_run_branch", lambda: "625-x")
+
+    def resolve_binary(_: str | None = None) -> dict[str, str]:
+        return {"path": "/fake/claude", "version": "1.2.3"}
+
+    monkeypatch.setattr(pickup_runner.headless, "resolve_binary", resolve_binary)
+    run_dir = make_run(tmp_path, P2, runner={"state": "halted", "halt_reason": "x"})
+    code = pickup_runner.main(
+        [
+            "start",
+            "--run-id",
+            "r1",
+            "--context-dir",
+            str(tmp_path / ".context"),
+            "--timeout",
+            "implement=5",
+            "--session-limit",
+            "30",
+            "--weekly-limit",
+            "10",
+            "--binary",
+            "/fake/claude",
+        ]
+    )
+    assert code == 0
+    [argv] = spawned
+    assert argv[2:4] == ["run", "--run-id=r1"]
+    for flag in (
+        "--timeout=implement=5",
+        "--session-limit=30.0",
+        "--weekly-limit=10.0",
+        "--binary=/fake/claude",
+    ):
+        assert flag in argv
+    runner = rec(run_dir)["runner"]
+    assert (runner["pid"], runner["pgid"]) == (4242, 4242)
+    assert (runner["state"], runner["halt_reason"]) == ("running", None)
