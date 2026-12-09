@@ -241,6 +241,36 @@ def test_web_check_pass_writes_marker(capsys):
     assert "Stack-tip web check (#700): PASS\n" + TABLE.format("PASS") in err
 
 
+def test_marker_write_error_warns_and_finishes(capsys, monkeypatch):
+    ready()
+    real = Path.write_text
+
+    def write_text(self, *args, **kwargs):
+        if self == MARKER:
+            raise OSError("disk full")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+    result, code = finish(FinishShell())
+    assert (result["status"], result["web_check"], code) == ("done", "PASS", 0)
+    assert not MARKER.exists()
+    assert "could not write" in capsys.readouterr().err
+    assert epic_state.load(CTX, 621)["runner"] == {"state": "done"}
+
+
+def test_web_check_table_control_chars_are_stripped(capsys):
+    ready()
+
+    def web_check(task, table_file, scripts):
+        table_file.write_text("| x | \x1b[2J\x1b]0;spoof\x07PASS |\n")
+        return "FAIL"
+
+    finish(FinishShell(), web_check)
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\x07" not in err
+    assert "[2J]0;spoofPASS" in err
+
+
 def test_web_check_fail_writes_no_marker():
     ready()
     result, _ = finish(FinishShell(), fake_web_check("FAIL"))
@@ -366,12 +396,16 @@ def test_web_check_dirty_tree_warns_without_checkout(capsys):
     assert WARN in capsys.readouterr().err
 
 
-def _headless():
+def _tp_module(name):
     sys.path.append(str(TP))
     try:
-        return importlib.import_module("headless")
+        return importlib.import_module(name)
     finally:
         sys.path.remove(str(TP))
+
+
+def _headless():
+    return _tp_module("headless")
 
 
 @pytest.mark.parametrize(
@@ -412,6 +446,12 @@ def test_web_check_child_outcomes(case, monkeypatch, capsys):
 
     monkeypatch.setattr(headless, "launch", launch)
     monkeypatch.setattr(headless, "parse_stream", parse_stream)
+    web_check = _tp_module("web_check")
+
+    def no_record(*_args, **_kwargs):
+        raise AssertionError("web_check.record must never run")
+
+    monkeypatch.setattr(web_check, "record", no_record)
     before = list(sys.path)
     if case in ("timeout", "exit", "usage", "denial", "no-binary"):
         with pytest.raises((RuntimeError, FileNotFoundError)) as info:

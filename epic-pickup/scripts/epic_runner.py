@@ -566,9 +566,13 @@ def _stack_tip_check(plan: dict[str, Any], state: dict[str, Any], deps: Deps) ->
     if token not in ("PASS", "FAIL", "UNSURE"):
         token = "UNSURE"
     text = table.read_text(errors="replace") if table.exists() else ""
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
     _err(f"Stack-tip web check (#{task}): {token}", text)
     if token == "PASS":
-        marker.write_text(token)
+        try:
+            marker.write_text(token)
+        except OSError as exc:
+            _err(f"Warning: could not write {marker}: {exc}; continuing.")
     return token
 
 
