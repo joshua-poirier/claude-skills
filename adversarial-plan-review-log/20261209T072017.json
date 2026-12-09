@@ -1,0 +1,76 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T072017",
+  "ts": "2026-12-09T07:25:45Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/roseau/.context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 13,
+      "by_severity": {
+        "critical": 0,
+        "high": 3,
+        "medium": 7,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 10,
+      "modified": 1,
+      "rejected": 2,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261209T072017-010",
+        "verdict": "rejected",
+        "root_cause_category": "risk-operational-visibility",
+        "justification": "The ticket fixes the printed success line, and that line already carries the status command that reports state, halt_reason and alive. Appending a max_run_minutes line adds printed output the ticket does not specify and costs size budget in a file capped at 16,000 bytes; marker files are already out",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T072017-013",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-rollback",
+        "justification": "The plan's Step 6 already lands the deletion as its own refactor commit, so it is revertible with git revert as it stands. A generic git-revert sentence adds plan text with no new instruction, and the plan is meant to stay concise.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 313,
+      "threshold": 300,
+      "allow_large": true,
+      "skip_below": null,
+      "gated": false,
+      "overridden": true,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
