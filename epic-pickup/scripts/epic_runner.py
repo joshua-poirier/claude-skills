@@ -121,7 +121,7 @@ def _halt(
 ) -> tuple[dict[str, Any], int]:
     remaining = [t for t in order if str(t) not in completed]
     done = len(order) - len(remaining)
-    text = text.rstrip(".")
+    text = text.removeprefix("Halt: ").rstrip(".")
     message = (
         f"Halt: {text}. Stack stopped after {done}/{len(order)} nodes. "
         f"Remaining: {', '.join(map(str, remaining))}."
@@ -286,6 +286,8 @@ def _loop(
         [*head, "preflight", "--run-dir", str(pf_dir), *limits], 600, pf_dir
     )
     pf = _last_json(res["stdout"])
+    if pf.get("usage_exhausted") is True:
+        return halt("usage-exhausted", "usage allowance exhausted at preflight")
     if res["timed_out"] or res["code"] != 0 or not pf.get("ok"):
         return halt(
             "preflight", f"preflight failed: {pf.get('message') or 'no result'}"

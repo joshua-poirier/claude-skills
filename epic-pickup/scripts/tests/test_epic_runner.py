@@ -366,6 +366,25 @@ def test_preflight_denial_halts_before_any_node(env):
     assert not LOCK.exists()
 
 
+def test_preflight_usage_exhausted_is_resumable(env):
+    fake = Fake()
+    fake.preflight.update(ok=False, usage_exhausted=True, message="subtype=error")
+    result, code = go(fake)
+    assert (result["reason"], code) == ("usage-exhausted", 3)
+    assert fake.runs() == []
+    assert not LOCK.exists()
+
+
+def test_dirty_tree_halts_at_prepare(env):
+    fake = Fake(porcelain=" M a.py\n")
+    result, code = go(fake)
+    assert (result["reason"], code) == ("prepare", 1)
+    assert result["message"].startswith("Halt: working tree is not clean")
+    assert result["message"].count("Halt:") == 1
+    assert fake.runs() == []
+    assert not LOCK.exists()
+
+
 @pytest.mark.parametrize(
     "fields",
     [{"order": ["631"]}, {"order": [True]}, {"order": [631, 631]}, {"repo": "o/$(rm)"}],
