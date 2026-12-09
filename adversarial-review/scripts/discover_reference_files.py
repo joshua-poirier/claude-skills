@@ -32,8 +32,7 @@ def discover_reference_files(diff_payload: DiffPayload, repo_root: str) -> list[
     `path` values come from the diff under review and are therefore untrusted:
     an absolute path or one containing `..`/backslash traversal is rejected
     outright, and the resolved sibling directory is additionally verified to
-    stay within `repo_root` before it is ever listed — mirrors the path-safety
-    check in `verify_architecture_docs.py`.
+    stay within `repo_root` before it is ever listed.
     """
     try:
         changed_paths = {

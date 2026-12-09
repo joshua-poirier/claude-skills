@@ -58,7 +58,6 @@ import sys  # noqa: E402
 sys.path.insert(0, str(REPO_ROOT / "adversarial-review" / "scripts"))
 
 from detect_skill_references import detect_skill_references  # noqa: E402
-from verify_architecture_docs import verify_architecture_docs  # noqa: E402
 
 _REAL_SKILL_MAP = {
     "review-loop-controller": (
@@ -103,10 +102,6 @@ def test_worked_example_end_to_end() -> None:
     real_path = _REAL_SKILL_MAP["implement-review"]
     real_content = (REPO_ROOT / real_path).read_text(encoding="utf-8")
     docs = [{"path": real_path, "content": real_content} for name in referenced]
-    result = verify_architecture_docs(docs, repo_root=str(REPO_ROOT))
 
-    assert len(result["architecture_docs"]) == 1
-    fetched = result["architecture_docs"][0]
-    assert fetched["path"] == real_path
-    assert fetched.get("content_integrity") != "suspect"
-    assert fetched["content"] == real_content
+    assert docs == [{"path": real_path, "content": real_content}]
+    assert real_content.strip()

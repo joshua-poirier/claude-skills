@@ -71,7 +71,7 @@ def test_limitations_moved():
         for line in text.splitlines()
         if "Known limitation" in line or "**Limitations:**" in line
     ]
-    assert len(paras) == 10
+    assert len(paras) == 9
     assert sum(line.startswith("## ") for line in text.splitlines()) >= 1
 
 

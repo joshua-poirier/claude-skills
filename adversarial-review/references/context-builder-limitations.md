@@ -1,10 +1,6 @@
 # context-builder limitations
 
-Limitations and known limitations of the enrichment and verification steps of the former `context-builder` procedure, most of which `adversarial-review/scripts/build_context.py` now runs (it does not run Step 6a). Moved verbatim from the former step-by-step `context-builder/SKILL.md`; step numbers refer to that former procedure.
-
-## Step 6a — Verify architecture-doc capture (repair or flag)
-
-**Known limitation:** Step 6 and Step 6a are non-atomic. If a file changes on disk between them during a run, Step 6a replaces the Step 6 content with a different version. This is acceptable: the same assumption (working tree is stable during a single context-builder run) is already made by Step 4a / `verify_diff_capture`. Do NOT add HEAD-hash or file-lock machinery — it is over-engineering for a single-threaded skill run. Documented in FM-18.
+Limitations and known limitations of the enrichment and verification steps of the former `context-builder` procedure, most of which `adversarial-review/scripts/build_context.py` now runs. Moved verbatim from the former step-by-step `context-builder/SKILL.md`; step numbers refer to that former procedure.
 
 ## Step 6c — Discover referenced skill docs (optional enrichment)
 
