@@ -5,12 +5,23 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, cast
 
 TIERS = ("critical", "high", "medium", "low", "info")
 ALL_REVIEWERS = {"completeness", "feasibility", "alternatives", "scope", "risk"}
+
+
+_SLUG_ROW = re.compile(r"^\|\s*`([a-z0-9]+(?:-[a-z0-9]+)+)`\s*\|", re.MULTILINE)
+
+
+def load_vocabulary(path: str | Path) -> set[str]:
+    slugs = set(_SLUG_ROW.findall(Path(path).read_text(encoding="utf-8")))
+    if not slugs:
+        raise ValueError(f"no slugs found in {path}")
+    return slugs
 
 
 def normalize(s: str) -> str:
@@ -41,7 +52,10 @@ def build(
     run: dict[str, Any],
     ticket: int | None,
     raised: dict[str, int],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+    vocabulary: set[str] | None = None,
+) -> tuple[
+    list[dict[str, Any]], list[dict[str, Any]], str | None, list[dict[str, Any]]
+]:
     curated = meta["curated_issues"]
     if not isinstance(curated, list):
         raise TypeError("curated_issues must be a list")
@@ -52,8 +66,16 @@ def build(
     issues = sorted(issues, key=lambda i: TIERS.index(i["severity"]))
     ledger: list[dict[str, Any]] = []
     findings: list[dict[str, Any]] = []
+    unknown: list[dict[str, Any]] = []
     for seq, i in enumerate(issues, 1):
         loc = i["location"]
+        if vocabulary is not None and i.get("root_cause_category") not in vocabulary:
+            unknown.append(
+                {
+                    "id": f"APR-{run['run_id']}-{seq:03d}",
+                    "slug": i.get("root_cause_category") or "",
+                }
+            )
         fp, key = identity(loc["section"], i["root_cause_category"], loc["excerpt"])
         core = {
             "id": f"APR-{run['run_id']}-{seq:03d}",
@@ -77,7 +99,7 @@ def build(
             }
         )
     if not ledger:
-        return ledger, findings, None
+        return ledger, findings, None, unknown
 
     out = (
         f"## Adversarial Plan Review — Findings\nRun: {run['run_id']} | "
@@ -105,7 +127,7 @@ def build(
     used = [r for r in run["reviewers"] if r in named]
     if set(run["reviewers"]) != ALL_REVIEWERS and used:
         out += f" --reviewers {','.join(used)}"
-    return ledger, findings, out + "\n"
+    return ledger, findings, out + "\n", unknown
 
 
 def _dump(path: Path, data: Any) -> None:
@@ -118,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run-json", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--ticket", type=int)
+    ap.add_argument("--vocabulary")
     ap.add_argument("--raised", action="append", default=[])
     args = ap.parse_args(argv)
     try:
@@ -127,7 +150,10 @@ def main(argv: list[str] | None = None) -> int:
         for item in args.raised:
             name, count = item.split("=")
             raised[name] = int(count)
-        ledger, findings, report = build(meta, run, args.ticket, raised)
+        vocabulary = load_vocabulary(args.vocabulary) if args.vocabulary else None
+        ledger, findings, report, unknown = build(
+            meta, run, args.ticket, raised, vocabulary
+        )
         out = Path(args.out_dir)
         out.mkdir(parents=True, exist_ok=True)
         _dump(out / "ledger.json", ledger)
@@ -144,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(
             {
                 "total": len(ledger),
+                "unknown_slugs": unknown,
                 "by_severity": by_sev,
                 "ledger": str((out / "ledger.json").resolve()),
                 "findings": str((out / "findings.json").resolve()),
