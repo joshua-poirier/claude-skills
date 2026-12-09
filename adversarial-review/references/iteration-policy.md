@@ -28,7 +28,7 @@ Default: `max_rounds: 3` (overridable in config or via `--max-rounds`).
 
 A round is one full cycle of reviewer fan-out + meta-critic curation + optional implementer handling.
 
-If the cap is reached with open issues at or above `min_severity`, the run terminates as **cap-hit** and reports the open issue IDs.
+If the cap is reached with open issues at or above `min_severity`, the run terminates as **cap-hit** and reports the open issue IDs. A run that stops while the last verification-gate result is a failure is also **cap-hit** (see Run Outcomes).
 
 ---
 

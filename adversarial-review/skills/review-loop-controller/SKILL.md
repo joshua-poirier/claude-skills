@@ -99,8 +99,9 @@ After the `adversarial-review` entry-point initialises `.adversarial-review/`, t
    a hard-coded 600s-per-command timeout (no `verify_timeout` config key). Also
    initialise `verification_runs = []` — a session-local list of
    `{round: N, results: [...]}` entries appended each round the gate runs, used
-   only to render the terminal summary's per-command no-silent-skip report (not
-   written to run-metrics).
+   to render the terminal summary's per-command no-silent-skip report and to classify
+   `cap-hit` when the last entry has a `failed` command (see `controller-terminal.md`
+   §Terminal summary); not written to run-metrics.
 5. Use `config["models"]` (from the Step 2 `parse_config` call — already
    deep-merged with built-in defaults per-key, so a partially-specified
    `models` block never replaces the whole thing). The built-in defaults are
