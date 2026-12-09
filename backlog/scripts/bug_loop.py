@@ -97,6 +97,8 @@ def preflight(session_limit: float, weekly_limit: float) -> dict[str, Any]:
         str(run_dir),
         *_limit_args(session_limit, weekly_limit),
     )
+    if result.get("usage_exhausted") is True:
+        return result
     if result.get("ok") is not True:
         raise RunnerError(
             str(result.get("message") or result.get("error") or "preflight failed")
@@ -479,7 +481,6 @@ def main(argv: list[str]) -> int:
         if not RUNNER.is_file():
             raise RunnerError(f"pickup_runner.py not found at {RUNNER}")
         pre = preflight(args.session_limit, args.weekly_limit)
-        timeout = args.ticket_timeout or pre["max_run_minutes"]
         if pre.get("usage_exhausted") is True:
             reason = "usage-exhausted"
         elif pre.get("usage_verdict") == "low":
@@ -487,6 +488,7 @@ def main(argv: list[str]) -> int:
         else:
             if pre.get("usage_verdict") != "ok":
                 print("usage unknown", flush=True)
+            timeout = args.ticket_timeout or pre["max_run_minutes"]
             reason = loop(
                 lambda skipped: select_next(repo, skipped),
                 lambda n: run_ticket(n, timeout, args.session_limit, args.weekly_limit),

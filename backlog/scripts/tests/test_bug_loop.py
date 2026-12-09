@@ -938,6 +938,24 @@ def test_main_exhausted_preflight_returns_usage_exhausted_without_looping(
     assert seen.runs == []
 
 
+def test_main_preflight_probe_429_stops_usage_exhausted_without_looping(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def no_loop(*_a: Any) -> str:
+        raise AssertionError("loop ran")
+
+    monkeypatch.setattr(bug_loop, "_tree_dirty", lambda: False)
+    monkeypatch.setattr(bug_loop, "_out", fake_out("o/r\n"))
+    monkeypatch.setattr(
+        bug_loop,
+        "_runner_json",
+        lambda *_a: {"ok": False, "usage_exhausted": True, "message": "429"},
+    )
+    monkeypatch.setattr(bug_loop, "loop", no_loop)
+    assert main([]) == 0
+    assert capsys.readouterr().out.strip().endswith("stopped: usage-exhausted")
+
+
 @pytest.mark.parametrize("verdict", ["unknown", None])
 def test_main_unknown_preflight_verdict_logs_and_loops(
     monkeypatch: pytest.MonkeyPatch,

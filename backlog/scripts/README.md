@@ -2,21 +2,22 @@
 
 ## `bug_loop.py` — work the bug backlog until the session budget runs low
 
-Picks the highest-impact ready `bug` ticket, runs `/ticket-pickup` on it
-headlessly, and repeats until the usage allowance is nearly spent.
+Picks the highest-impact ready `bug` ticket, runs it through
+`ticket-pickup/scripts/pickup_runner.py`, and repeats until the usage allowance
+is nearly spent.
 
 ```bash
 python3 backlog/scripts/bug_loop.py [--session-limit PCT] [--weekly-limit PCT] [--ticket-timeout MIN]
 ```
 
 Run it from a checkout of the repo with `gh` authenticated and `claude`
-installed. It is not a skill; nothing invokes it for you.
+installed. The runner owns the usage reading and permission-denial policy. It is not a skill; nothing invokes it for you.
 
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `--session-limit PCT` | `25` | Continue only while the remaining five-hour allowance, when the CLI reports one, is **above** `PCT`. A number from 0 to 100; anything else is rejected. |
 | `--weekly-limit PCT` | `5` | Continue only while the remaining seven-day allowance is **above** `PCT`. A number from 0 to 100; anything else is rejected. |
-| `--ticket-timeout MIN` | `45` | Kill one ticket's `claude` run after `MIN` minutes. The ticket counts as failed. |
+| `--ticket-timeout MIN` | `max_run_minutes` from `pickup_runner.py preflight` | Kill one ticket's runner process group after `MIN` minutes. The ticket counts as failed. |
 
 ### Selection (deterministic, no LLM)
 
@@ -36,51 +37,40 @@ without that label this filter is skipped. Ranking is `priority: critical` >
 
 ### Each iteration
 
+Once, before the loop, `pickup_runner.py preflight` checks that the child's
+tools are permitted. A halt stops the loop with its message (exit 1). Preflight
+also supplies the first usage verdict and `max_run_minutes`.
+
 1. `git fetch origin`, refuse to continue if tracked files have uncommitted
    changes, then `git checkout -b bug-loop/<N> --no-track origin/main`. Every
    bug branches from `origin/main`, never from the previous iteration's branch.
-2. `claude -p "/ticket-pickup --ticket N --base origin/main" --output-format stream-json --verbose`
-3. Find the PR URL (from the run's final message, else `gh pr view bug-loop/<N>`),
-   read the remaining allowance of every window from that run's own output,
-   print `#N ok|FAILED pr=<url|n/a> remaining=<window pct%, …|unknown>`, and
-   stop if a window is at or below its limit. Both limits are checked after the
-   ticket completes, so a single run can go past them.
+2. `pickup_runner.py run --new --ticket N --base origin/main` as a foreground
+   child in its own process group. On `--ticket-timeout` the group is killed.
+3. `ok` is read from the run's `run.json`: `phase6` is `success` and
+   `loop_review.outcome` is `converged`. The loop prints
+   `#N ok|FAILED pr=<url|n/a> remaining=<window pct%, …|unknown>` and asks
+   `pickup_runner.py status` for the usage verdict and `halt_reason`. Limits are
+   checked after the ticket completes, so a single run can go past them.
 
-A failed ticket (non-zero exit, error result, timeout, branch already exists)
-is skipped for the rest of the run. Nothing is retried.
-
-### Reading usage
-
-`claude -p … --output-format stream-json --verbose` emits a `rate_limit_event`
-whose `rate_limit_info.unifiedWindows` maps a window name to a 0–1
-`utilization` fraction. Claude 2.1.325 and 2.1.332 report only `seven_day`;
-2.1.302 also reported `five_hour`. The statusline `rate_limits` field does not
-fire under `-p`. The loop takes the last such event in each iteration's output
-and computes `remaining% = (1 - utilization) * 100` for every window; a value
-above 1 counts as 0 remaining, and a negative or non-numeric one is ignored.
-The event is undocumented, so the reader is isolated in `read_remaining()` and
-can be swapped if the CLI changes.
+A failed ticket (not `ok`, timeout, branch already exists) is skipped for the
+rest of the run. Nothing is retried.
 
 ### Usage verdicts
 
 | Verdict | When | What the loop does |
 |---------|------|--------------------|
 | `low` | `five_hour` ≤ `--session-limit` or `seven_day` ≤ `--weekly-limit` | stops with `low-budget` |
-| `unknown` | neither window is reported (no event, or no usable value) | prints `usage unknown` and continues |
+| `unknown` | the runner reports no usable window | prints `usage unknown` and continues |
 | `ok` | otherwise | continues |
 
-Unknown usage does not stop the loop: on the current CLI a failed run that
-produced no event would otherwise end every run after one ticket. Two signals
-stop it instead, and neither logs the ticket as `FAILED`:
+Two `halt_reason`s stop the loop instead:
 
-- **Exhaustion.** The last `rate_limit_event` has `status: "rejected"`, or the
-  `result` has `api_error_status: 429`. The loop stops with `usage-exhausted`.
-- **Permission denial.** A `result` with a non-empty `permission_denials` is not
-  `ok`, even though the child reports `is_error: false`. The loop prints
-  `#N FAILED (permission denied: <tool> <first word of command>)` and stops with
-  `permission-denied`, because every later ticket would hit the same denial.
-  Only the tool name and the command's first word are printed, never its other
-  arguments or leading `NAME=value` assignments.
+- **`usage-exhausted`.** The child died of an exhausted allowance. The loop
+  stops with `usage-exhausted`, exit 0, and the ticket is not logged `FAILED`.
+  A preflight probe that hits it stops the same way.
+- **`permission-denied…`.** The loop prints `#N FAILED (<reason>)` and stops
+  with `permission-denied`, because every later ticket would hit the same
+  denial.
 
 ### Stop reasons and exit codes
 
@@ -100,9 +90,6 @@ The last stdout line is `stopped: <reason>`.
   flag, and run it only against repos whose bug reporters you trust. A run that
   is denied a tool stops the loop with `permission-denied`; pre-allow what it
   needs and start again.
-- **First iteration.** There is no pre-loop budget probe, so `--session-limit`
-  and `--weekly-limit` only gate iterations after the first. Check your headroom before
-  starting.
 - **Branch state.** The script leaves you on the last `bug-loop/<N>` branch.
   Untracked files are ignored by the dirty-tree check; edits to tracked files
   stop the run (exit 1) so one ticket's leftovers never reach the next.

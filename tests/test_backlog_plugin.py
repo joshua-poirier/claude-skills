@@ -130,6 +130,10 @@ def test_pickup_registered_in_plugin_metadata() -> None:
 def test_pickup_checks_runner_status_before_archiving() -> None:
     text = PICKUP.read_text(encoding="utf-8")
     assert "pickup_runner.py" in text
-    assert text.index("pickup_runner.py") < text.index("ArchiveWorkspaces", text.index("## Step 5"))
+    assert text.index("pickup_runner.py") < text.index(
+        "ArchiveWorkspaces", text.index("## Step 5")
+    )
     assert "-ticket-<N>-" in text
     assert "alive" in text and "halted" in text
+    assert "no `runner` key" in text
+    assert "runner-live" in text
