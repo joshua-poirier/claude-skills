@@ -186,6 +186,7 @@ def test_link_success_and_summary_file(capsys):
     assert f"merge the top PR ({URL.format(632)})" in text
     assert f"for pr in {URL.format(631)} {URL.format(632)}; do" in text
     assert "Drift: none — all 2 node branch(es)" in text
+    assert f"\ndone\n\n{epic_runner._RECONCILE_NOTE}" in SUMMARY.read_text()
     err = capsys.readouterr().err
     assert "Stack link: linked" in err and "## Epic #621 stack complete" in err
     assert err.count("Drift: ") == 1
@@ -196,6 +197,7 @@ def test_summary_text_is_verbatim_step6():
     assert epic_runner._LINKED.format(**f) in SKILL_MD
     assert epic_runner._NOT_LINKED.format(**f) in SKILL_MD
     assert epic_runner._RECONCILE_INTRO in SKILL_MD
+    assert epic_runner._RECONCILE_NOTE in SKILL_MD
     snippet = epic_runner._RECONCILE.format(prs="<pr_url_or_number1> ...")
     assert snippet.replace("<pr_url_or_number1> ...", "") in SKILL_MD.replace(
         "<pr_url_or_number1> <pr_url_or_number2> ...", ""

@@ -78,6 +78,11 @@ _RECONCILE = """for pr in {prs}; do
       done
 done
 """
+_RECONCILE_NOTE = (
+    "No output means nothing to reconcile; a `gh` error means verify manually.\n"
+    "Cross-repo references (`owner/repo#N`) are not checked. "
+    "The check only lists — closing the tickets is left to the operator.\n"
+)
 
 
 class PlanError(Exception):
@@ -607,7 +612,8 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
     if counts.get("conflicts"):
         parts.append(_CASCADE)
     if valid:
-        parts.append(_RECONCILE_INTRO + "\n" + _RECONCILE.format(prs=" ".join(urls)))
+        snippet = _RECONCILE.format(prs=" ".join(urls))
+        parts.append(_RECONCILE_INTRO + "\n" + snippet + "\n" + _RECONCILE_NOTE)
     else:
         parts.append("Reconcile snippet omitted: a PR URL failed validation.\n")
     text = "\n".join(parts)
