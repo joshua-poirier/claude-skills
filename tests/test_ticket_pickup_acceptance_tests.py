@@ -14,12 +14,19 @@ cannot silently drop them. Mirrors tests/test_ticket_pickup_sibling_2a.py.
 from __future__ import annotations
 
 import functools
+import inspect
 import re
+import sys
 from pathlib import Path
 
 from tests._ticket_pickup_text import ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 GUARD = REPO_ROOT / "ticket-pickup" / "scripts" / "acceptance_test_guard.py"
 
@@ -47,10 +54,12 @@ def _block() -> str:
 def test_heading_between_criteria_check_and_context_builder():
     text = _full_text()
     assert text.count(_HEADING) == 1
+    assert text.index("### Acceptance criteria check") < text.index(_HEADING)
     assert (
-        text.index("### Acceptance criteria check")
-        < text.index(_HEADING)
-        < text.index("### Context builder")
+        RUNNER.index('("acceptance", _acceptance')
+        < RUNNER.index('("persistence", _persistence')
+        < RUNNER.index('("web_check", _web_check')
+        < RUNNER.index('("context_builder", _context_builder')
     )
 
 
@@ -71,44 +80,42 @@ def test_green_twice_under_timeout_or_not_committed():
 
 def test_controller_invariants():
     block = _block()
-    assert "baseline" in block
     assert "os.environ" in block
     assert "env -i" in block
     assert "git ls-files" in block
     assert "--collect-only" in block
-    assert 'acceptance_test_guard.py" baseline' in block
-    assert 'acceptance_test_guard.py" finalize' in block
-    assert "--reported-path-file" in block
+    runner = inspect.getsource(pickup_runner._persistence)
+    assert '"acceptance_test_guard.py"' in runner
+    assert '[*guard, "baseline",' in runner
+    assert '[*guard, "finalize",' in runner
+    assert '"--reported-path-file"' in runner
     source = GUARD.read_text(encoding="utf-8")
     assert "--porcelain" in source
     assert '"--cached"' in source
 
 
 def test_outcome_table_unchanged():
-    block = _block()
-    rows = [
-        "| No `Met` rows (not dispatched) | `skipped: no criteria marked Met` | none |",
-        "| Report missing / table unparsable (not dispatched) | `warning: failed` | none |",  # noqa: E501
-        "| Sub-agent: no test convention / not collected / nothing expressible | `skipped: <reason>` | success |",  # noqa: E501
-        "| Sub-agent: file already tracked | `already present` | success |",
-        "| Sub-agent: runs failed / timed out / env error | `not committed` | success |",  # noqa: E501
-        "| Controller step 2/3/4 rejection, or commit-stage `failed`/`noop` | `not committed` | success |",  # noqa: E501
-        "| `auto_commit.py` `committed` | `committed: <path>` | success |",
-        "| `auto_commit.py` push-stage `failed` | `warning: failed (committed locally, push failed)` | success |",  # noqa: E501
-        "| Dispatch error, never returned, or cap expired | `warning: failed` | failure |",  # noqa: E501
-    ]
-    positions = [block.index(r) for r in rows]
-    assert positions == sorted(positions)
+    for token in (
+        '"skipped: no criteria marked Met"',
+        'return "warning: failed"',
+        "skipped: <reason>",
+        "already present",
+        'return "not committed"',
+        'f"committed: {path}"',
+        '"warning: failed (committed locally, push failed)"',
+    ):
+        assert token in RUNNER, token
 
 
 def test_commit_via_auto_commit_best_effort():
-    block = _block()
-    assert '"${CLAUDE_PLUGIN_ROOT}/scripts/auto_commit.py"' in block
-    assert "-F .context/commit-message.txt" in block
-    assert '"committed"' in block
-    assert "best-effort" in block
-    assert "phase6" in block
-    assert "committed locally, push failed" in block
+    auto = inspect.getsource(pickup_runner._auto_commit)
+    assert '"auto_commit.py"), "-F"' in auto
+    commit = inspect.getsource(pickup_runner._commit_test)
+    assert '== "committed"' in commit
+    assert "committed locally, push failed" in commit
+    persistence = inspect.getsource(pickup_runner._persistence)
+    assert "_best_effort(halt)" in persistence
+    assert '"phase6"' in persistence
 
 
 def test_telemetry_purpose_listed():
@@ -118,15 +125,16 @@ def test_telemetry_purpose_listed():
 
 def test_outcome_tokens_recorded_and_summary_delegated():
     """The rendered Phase 6 line is covered by scripts/tests/test_summary.py."""
-    block = _block()
+    source = inspect.getsource(pickup_runner._persistence)
+    source += inspect.getsource(pickup_runner._commit_test)
     for token in (
-        "committed",
+        'f"committed: ',
         "already present",
-        "skipped",
-        "not committed",
-        "warning: failed",
+        '"skipped: ',
+        '"not committed"',
+        '"warning: failed"',
     ):
-        assert token in block, token
-    assert "--key acceptance_test" in block
+        assert token in source, token
+    assert '_persistence, "acceptance_test")' in RUNNER
     text = _full_text()
     assert "summary.py" in text[text.index("## Terminal summary") :]
