@@ -518,6 +518,9 @@ def run(
                 weekly_limit,
                 binary,
             )
+            nxt = run_state.current_phase(str(run_dir))["next"]
+            if nxt in ("phase1", "phase2"):
+                raise Halt(f"not-ready:{nxt}")
             _check_branch(ctx)
             try:
                 while (nxt := run_state.current_phase(str(run_dir))["next"]) in _PHASES:

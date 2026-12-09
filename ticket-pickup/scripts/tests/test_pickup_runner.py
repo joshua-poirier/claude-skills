@@ -296,6 +296,26 @@ def test_failure_phase_reattempted(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
+@pytest.mark.parametrize(
+    ("state", "nxt"),
+    [
+        ({"phase1": "success", "phase2": "failure"}, "phase2"),
+        ({"phase1": "success", "phase2": "started"}, "phase2"),
+        ({"phase1": "started"}, "phase1"),
+    ],
+)
+def test_before_phase3_halts_not_ready(
+    tmp_path: Path, state: dict[str, str], nxt: str
+) -> None:
+    run_dir = make_run(tmp_path, state)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, f"not-ready:{nxt}")
+    assert launch.steps == []
+    assert rec(run_dir)["runner"]["state"] == "halted"
+
+
 def test_live_runner_pid_refused(tmp_path: Path) -> None:
     proc = subprocess.Popen(["sleep", "30"])  # nosec B603 B607
     try:
