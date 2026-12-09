@@ -28,6 +28,7 @@ NODE = inspect.getsource(epic_node)
 
 def test_capability_probe_runs_before_the_node_loop() -> None:
     assert "--base <ref>" in inspect.getsource(epic_node.capability)
+    assert "epic_node.capability(" in inspect.getsource(epic_runner._pickup_runner)
     assert LOOP.index("_pickup_runner(") < LOOP.index(
         "while (node := epic_state.next_node("
     )
