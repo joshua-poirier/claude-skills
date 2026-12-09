@@ -438,12 +438,27 @@ def _phase3(ctx: Ctx) -> None:
     _locked(d, run_state.update_phase, "phase3archive", steps["archive"])
 
 
+def _review_log_dirs(cwd: Path) -> list[Path]:
+    # adversarial-review writes its log under its own plugin root, which is the
+    # plugin cache when installed and the repo only when run from claude-skills.
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    dirs = [
+        cwd / "adversarial-review-log",
+        *config.glob("plugins/cache/*/adversarial-review/adversarial-review-log"),
+    ]
+    return list(dict.fromkeys(d.resolve() for d in dirs))
+
+
 def _review_ok(ctx: Ctx) -> bool:
     run_id = _load(ctx.cwd / ".adversarial-review" / "run.json").get("run_id")
     if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
         return False
-    record = _load(ctx.cwd / "adversarial-review-log" / f"{run_id}.json")
-    outcome = record.get("outcome")
+    records = [
+        r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))
+    ]
+    if len(records) != 1:
+        return False
+    outcome = records[0].get("outcome")
     return isinstance(outcome, str) and outcome in REVIEW_OUTCOMES
 
 
@@ -587,7 +602,7 @@ def start(
             halt_reason=None,
             log=str(log),
             started_at=_now(),
-            branch=_run_branch(),
+            branch=runner.get("branch") or _run_branch(),
             binary=found["path"],
             binary_version=found["version"],
         )

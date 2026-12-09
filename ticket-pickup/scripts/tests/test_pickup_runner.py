@@ -24,6 +24,13 @@ PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x"}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
 
 
+@pytest.fixture(autouse=True)
+def config_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    config = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    return config
+
+
 def make_run(
     tmp_path: Path,
     phase_state: dict[str, str],
@@ -149,8 +156,8 @@ class FakeLaunch:
                 ar = Path(cwd) / ".adversarial-review"
                 ar.mkdir(exist_ok=True)
                 (ar / "run.json").write_text(json.dumps({"run_id": run_id}))
-                logs = Path(cwd) / "adversarial-review-log"
-                logs.mkdir(exist_ok=True)
+                logs = b.get("log_dir", Path(cwd) / "adversarial-review-log")
+                logs.mkdir(parents=True, exist_ok=True)
                 outcome = b.get("outcome", "converged-clean")
                 (logs / "new.json").write_text(json.dumps({"outcome": outcome}))
         return {
@@ -233,6 +240,29 @@ def test_phase4_started_rerun(tmp_path: Path) -> None:
     assert go(tmp_path, shell, launch)[1] == 0
     assert launch.steps == ["adversarial_review"]
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
+
+
+def test_phase4_reads_record_from_installed_plugin_root(
+    tmp_path: Path, config_dir: Path
+) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    logs = config_dir / "plugins/cache/mkt/adversarial-review/adversarial-review-log"
+    launch = FakeLaunch(shell, {"adversarial_review": {"log_dir": logs}})
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert not (tmp_path / "adversarial-review-log").exists()
+    assert rec(run_dir)["phase_state"]["phase4"] == "success"
+
+
+def test_phase4_ambiguous_record_rejected(tmp_path: Path, config_dir: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    other = config_dir / "plugins/cache/mkt/adversarial-review/adversarial-review-log"
+    other.mkdir(parents=True)
+    (other / "new.json").write_text('{"outcome":"converged-clean"}')
+    shell = FakeShell()
+    result, code = go(tmp_path, shell, FakeLaunch(shell))
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
 
 
 def test_implement_finished_never_recorded_is_recorded(tmp_path: Path) -> None:
@@ -806,6 +836,31 @@ def test_start_forwards_flags_to_run(
     runner = rec(run_dir)["runner"]
     assert (runner["pid"], runner["pgid"]) == (4242, 4242)
     assert (runner["state"], runner["halt_reason"]) == ("running", None)
+    assert runner["branch"] == "625-x"
+
+
+def test_start_keeps_recorded_branch_so_resume_halts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Child:
+        pid = 4242
+
+    def popen(*_: Any, **__: Any) -> Child:
+        return Child()
+
+    def resolve_binary(_: str | None = None) -> dict[str, str]:
+        return {"path": "/fake/claude", "version": "1.2.3"}
+
+    monkeypatch.setattr(pickup_runner.subprocess, "Popen", popen)
+    monkeypatch.setattr(pickup_runner, "_run_branch", lambda: "625-x")
+    monkeypatch.setattr(pickup_runner.headless, "resolve_binary", resolve_binary)
+    run_dir = make_run(tmp_path, P2, runner={"branch": "other", "state": "halted"})
+    pickup_runner.start("r1", context_dir=str(tmp_path / ".context"), extra_args=[])
+    assert rec(run_dir)["runner"]["branch"] == "other"
+    update_runner(run_dir, pid=None)
+    shell = FakeShell()
+    result, code = go(tmp_path, shell, FakeLaunch(shell))
+    assert (code, result["halt_reason"]) == (1, "branch-mismatch")
 
 
 @pytest.mark.parametrize(
