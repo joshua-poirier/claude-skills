@@ -64,7 +64,7 @@ PROMPT = (
 )
 
 _REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
-_REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_REPO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+")
 _NAME = re.compile(r"[A-Za-z0-9_-]+")
 REVIEW_OUTCOMES = frozenset(
     {

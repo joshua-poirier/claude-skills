@@ -806,3 +806,52 @@ def test_start_forwards_flags_to_run(
     runner = rec(run_dir)["runner"]
     assert (runner["pid"], runner["pgid"]) == (4242, 4242)
     assert (runner["state"], runner["halt_reason"]) == ("running", None)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("github_repo", "-x/y"),
+        ("github_repo", "a b/c"),
+        ("github_repo", "o/r/extra"),
+        ("github_repo", ""),
+        *[("ticket", v) for v in (0, -1, True, "5")],
+        *[("epic", v) for v in (0, "x")],
+    ],
+)
+def test_invalid_inputs_halt_without_launch(
+    tmp_path: Path, field: str, value: Any
+) -> None:
+    make_run(tmp_path, P2, **{field: value})
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, f"invalid-inputs:{field}")
+    assert launch.steps == []
+
+
+class WrongHeadShell(FakeShell):
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if argv[:3] == ["gh", "pr", "view"] and self.pr_exists:
+            out = json.dumps({**PR, "headRefName": "other"})
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return super().__call__(argv)
+
+
+@pytest.mark.parametrize("arm", ["out-branch", "out-url", "head-ref", "not-ancestor"])
+def test_implement_output_rejected(tmp_path: Path, arm: str) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviours: dict[str, dict[str, Any]] = {}
+    if arm == "out-branch":
+        behaviours = {"implement": {"output": {**IMPLEMENT_OUT, "branch": "other"}}}
+    elif arm == "out-url":
+        behaviours = {"implement": {"output": {**IMPLEMENT_OUT, "pr_url": "http://x"}}}
+    elif arm == "head-ref":
+        shell = WrongHeadShell()
+    else:
+        shell.answers[("git", "merge-base", "--is-ancestor")] = (1, "")
+    launch = FakeLaunch(shell, behaviours)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+    assert rec(run_dir)["phase_state"]["phase3"] == "failure"

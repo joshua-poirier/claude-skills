@@ -7,7 +7,7 @@
   "outcome": "revised",
   "tokens": null,
   "detail": {
-    "plan_path": "/Users/joshuapoirier/conductor/workspaces/claude-skills/roseau/.context/implementation-plan.md",
+    "plan_path": ".context/implementation-plan.md",
     "reviewers_configured": [
       "completeness",
       "risk",
