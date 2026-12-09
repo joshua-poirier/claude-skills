@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from tests._ticket_pickup_text import ticket_pickup_text
@@ -53,13 +52,14 @@ def test_previously_recorded_purposes_still_present() -> None:
     # "Every purpose string previously recorded still appears"
     text = _text()
     for purpose in (
-        "adversarial-review-shim",
-        "acceptance-criteria",
-        "acceptance-tests",
-        "loop-review",
-        "plan-review-improvement-2b",
-        "review-improvement-2a",
+        "adversarial_review",
+        "phase5_reviewer",
+        "phase5_fixer",
+        "acceptance",
+        "acceptance_persistence",
+        "sibling_2a",
+        "sibling_2b",
     ):
-        assert re.search(rf"--purpose\s+{re.escape(purpose)}\b", text), purpose
+        assert f'"{purpose}"' in RUNNER, purpose
     # The context builder is a script step, not a model dispatch.
     assert "--purpose context-builder" not in text

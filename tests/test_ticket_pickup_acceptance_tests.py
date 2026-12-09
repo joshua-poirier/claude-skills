@@ -14,6 +14,7 @@ cannot silently drop them. Mirrors tests/test_ticket_pickup_sibling_2a.py.
 from __future__ import annotations
 
 import functools
+import re
 from pathlib import Path
 
 from tests._ticket_pickup_text import ticket_pickup_text
@@ -111,7 +112,8 @@ def test_commit_via_auto_commit_best_effort():
 
 
 def test_telemetry_purpose_listed():
-    assert "--purpose acceptance-tests --model sonnet" in _full_text()
+    runner = (REPO_ROOT / "ticket-pickup" / "scripts" / "pickup_runner.py").read_text()
+    assert re.search(r'"acceptance_persistence",\s+"phase6",\s+"sonnet"', runner)
 
 
 def test_outcome_tokens_recorded_and_summary_delegated():

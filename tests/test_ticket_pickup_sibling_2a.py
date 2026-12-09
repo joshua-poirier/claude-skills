@@ -6,8 +6,9 @@ check as "sibling 2a". This sub-agent consumes `.context/self-improvement.md`
 gated by two fail-closed guards that keep it from filing spurious public GitHub
 issues off missing/partial/stale state:
 
-  1. orchestrator-level: 2a is dispatched only *after* the builder completes, and
-     is skipped entirely when the builder failed or wrote a skip/failure marker;
+  1. runner-level: pickup_runner.py dispatches 2a only *after* the builder
+     completes, and skips it entirely when the builder failed or wrote a
+     skip/failure marker;
   2. sub-agent-level: 2a re-checks the file state (missing / skip-marker /
      truncated-missing-sections) and stops without filing if it is not usable.
 
@@ -29,6 +30,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 
 AGENT = REPO_ROOT / "ticket-pickup" / "agents" / "review-improvement.md"
+RUNNER = (REPO_ROOT / "ticket-pickup" / "scripts" / "pickup_runner.py").read_text(
+    encoding="utf-8"
+)
 
 _HEADING = "### Sibling 2a"
 
@@ -65,8 +69,9 @@ def test_sibling_2a_heading_present_and_background():
     # (a bare `_HEADING in block` would be tautological: the block starts with it).
     assert _full_text().count(_HEADING) == 1
     block = _sibling_2a_block()
-    # dispatched background, not foreground
-    assert "background sub-agent" in block
+    assert "subagent_type: ticket-pickup:review-improvement" in block
+    assert '"ticket-pickup:review-improvement"' in RUNNER
+    assert "sibling_2a" in RUNNER
     assert "foreground sub-agent using model **opus**" not in _full_text()
 
 
@@ -74,16 +79,14 @@ def test_sibling_2a_heading_present_and_background():
 
 
 def test_sibling_2a_gated_on_builder_completion():
-    block = _sibling_2a_block()
-    assert "after the context builder has finished" in block
-    assert "must not race" in block
+    assert 'steps.get("context_builder") != "written"' in RUNNER
+    assert "return _NO_BUILDER" in RUNNER
 
 
 def test_sibling_2a_skipped_when_builder_failed():
-    block = _sibling_2a_block()
-    lower = block.lower()
-    assert "skip/failure marker" in lower
-    assert "skip this sub-agent entirely" in lower
+    assert '_NO_BUILDER = "skipped: builder failed/skipped"' in RUNNER
+    text = " ".join(_full_text().split())
+    assert "skip both siblings" in text
 
 
 # --- SKILL.md stays a thin dispatcher ----------------------------------------

@@ -85,3 +85,18 @@ def test_runner_quoted_sections_are_phase_file_headings() -> None:
         headings = re.findall(r"^#+ (.*)$", text, flags=re.MULTILINE)
         for section in sections:
             assert any(h.startswith(section) for h in headings), (name, section)
+
+
+def test_phase_files_drop_the_orchestration_the_runner_owns() -> None:
+    for name in ("phase-3.md", "phase-4.md", "phase-5.md", "phase-6.md", "phase-6b.md"):
+        text = (SKILL_DIR / "phases" / name).read_text(encoding="utf-8")
+        assert "update-phase" not in text, name
+        assert "telemetry.py" not in text, name
+        assert "Step 4" not in text, name
+        assert "run_in_background: true" not in text, name
+
+
+def test_phase_6_still_ends_with_its_phase_6b_line() -> None:
+    text = (SKILL_DIR / "phases" / "phase-6.md").read_text(encoding="utf-8")
+    last = text.rstrip("\n").splitlines()[-1]
+    assert last == "Next, Read `phase-6b.md` in this same directory and follow it."

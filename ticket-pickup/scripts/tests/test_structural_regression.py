@@ -91,15 +91,12 @@ def test_context_builder_is_a_foreground_script_step() -> None:
 def test_phase5_prompt_requires_foreground_review() -> None:
     """Ticket #489: the Phase 5 loop sub-agent backgrounded its reviewer and
     ended its turn with an interim "still running" reply, which Phase 5
-    records as a false `aborted`. The prompt must keep demanding foreground
-    dispatch. `index` raises if a marker is renamed, and searching for the end
-    marker from `start` guarantees the slice is the prompt, not an inverted
-    or empty range."""
-    start = SKILL_MD.index("Run the following loop until an exit condition is met.")
-    end = SKILL_MD.index("Report exactly one of:", start)
-    prompt = SKILL_MD[start:end]
-    assert "FOREGROUND" in prompt
-    assert "never with `run_in_background`" in prompt
+    records as a false `aborted`. phase-5.md must keep demanding foreground
+    dispatch, and the runner's review prompt repeats it."""
+    section = _section(SKILL_MD, "## Phase 5")
+    assert "FOREGROUND" in section
+    assert "never with `run_in_background`" in section
+    assert "with every reviewer in the foreground" in RUNNER_PY
 
 
 def test_improve_review_siblings_search_backlog_before_filing() -> None:
@@ -227,26 +224,17 @@ def test_skill_md_documents_tokens_block_and_timestamps() -> None:
 
 
 def test_skill_md_wires_scope_drift_between_pr_and_phase4() -> None:
-    """Ticket #521: Phase 3 must run scope_drift.py after the PR is opened
-    (after the phase3archive run-state block) and before Phase 4, record the
-    count fail-soft, and surface the result in the Phase 6 prompt and the
-    terminal summary."""
-    for needle in (
-        "scope_drift.py",
-        "Scope drift: none",
-        "Scope drift: <N> undeclared file(s): <list>",
-        "Warning: scope drift check failed; continuing.",
-        "Files changed outside the plan:",
-    ):
-        assert needle in SKILL_MD, needle
+    """Ticket #521: the runner runs scope_drift.py once implementation has
+    opened the PR, records the count fail-soft, and the result reaches the
+    Phase 6 prompt and the terminal summary."""
+    assert "Files changed outside the plan:" in SKILL_MD
     assert "Scope drift:    " in SUMMARY_PY
-    archive = SKILL_MD.index("--phase phase3archive")
-    heading = SKILL_MD.index("### Scope drift check")
-    assert archive < heading < SKILL_MD.index("## Phase 4 —")
-    assert (
-        "record-scope-drift --run-dir"
-        in SKILL_MD[heading : SKILL_MD.index("## Phase 4 —")]
-    )
+    phase3 = RUNNER_PY[
+        RUNNER_PY.index("def _phase3") : RUNNER_PY.index("def _review_log_dirs")
+    ]
+    assert phase3.index("_implement(ctx)") < phase3.index("scope_drift.py")
+    assert "record_scope_drift" in phase3
+    assert '"unavailable"' in RUNNER_PY
     assert '"status": "warning"' in SKILL_MD
 
 
@@ -260,8 +248,10 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
     assert SKILL_MD.count("record-note") >= 8
     assert "Working-set (total)" not in SKILL_MD
     keys = set(re.findall(r"--key (\w+)", SKILL_MD))
+    runner_keys = {"context_builder", "sibling_2a", "sibling_2b"}
+    assert all(f'"{k}"' in RUNNER_PY for k in runner_keys)
     assert keys <= run_state.NOTE_KEYS, keys - run_state.NOTE_KEYS
-    assert keys == run_state.NOTE_KEYS, run_state.NOTE_KEYS - keys
+    assert keys | runner_keys == run_state.NOTE_KEYS, run_state.NOTE_KEYS - keys
 
 
 def test_phase2_structure_lint_precedes_ponytail_pass() -> None:
@@ -325,14 +315,14 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
     end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## "))
     assert end - start <= 25
     for purpose in (
-        "adversarial-review-shim",
-        "loop-review",
-        "acceptance-criteria",
-        "acceptance-tests",
-        "review-improvement-2a",
-        "plan-review-improvement-2b",
+        "adversarial_review",
+        "phase5_reviewer",
+        "phase5_fixer",
+        "acceptance",
+        "acceptance_persistence",
+        "web_check",
     ):
-        assert f"--purpose {purpose}" in SKILL_MD, purpose
+        assert f'"{purpose}"' in RUNNER_PY, purpose
     step3 = SKILL_MD[SKILL_MD.index("## Step 3") : SKILL_MD.index("## Phase-file loop")]
     assert '"status": "warning"' in step3 and "exits non-zero" in step3
     assert "since it's wrapped" not in SKILL_MD
@@ -347,31 +337,17 @@ def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:
 
 def test_phase5_is_driven_by_loop_tier_start_and_report() -> None:
     """#566: Phase 5's tier/escalation/recording state machine lives in
-    loop_tier.py start/report (#565); SKILL.md only calls them."""
-    lines = SKILL_MD.splitlines()
-    start = next(i for i, ln in enumerate(lines) if ln.startswith("## Phase 5 —"))
-    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## "))
-    assert end - start <= 150
-    section = "\n".join(lines[start:end])
-    assert 'scripts/loop_tier.py" start --run-dir' in section
-    assert 'scripts/loop_tier.py" report --run-dir' in section
+    loop_tier.py start/report (#565); the runner calls them."""
+    section = _section(SKILL_MD, "## Phase 5 —")
+    assert len(section.splitlines()) <= 150
+    assert "loop_tier" not in section
+    assert "loop_tier.start," in RUNNER_PY
+    assert "loop_tier.report," in RUNNER_PY
     assert "initial-tier" not in SKILL_MD
     assert "record-loop-decision" not in SKILL_MD
-    for signal in (
-        "Loop review complete.",
-        "Loop review aborted — auto_commit.py",
-        "did not return a usable report",
-        "Loop review stopped — round cap reached",
-    ):
-        assert signal in section, signal
-    for literal in (
-        "--full-review",
-        "--profile",
-        "no_report",
-        "FAILSAFE: loop_tier unavailable",
-        "--purpose loop-review",
-    ):
-        assert literal in section, literal
+    assert "Loop review stopped at the round cap" in RUNNER_PY
+    assert '"full-review" in (record.get("flags") or [])' in RUNNER_PY
+    assert '"phase5_reviewer"' in RUNNER_PY
 
 
 _SKILL_DIR = pathlib.Path(__file__).parent.parent.parent / "skills" / "ticket-pickup"
@@ -390,7 +366,10 @@ def test_skill_md_dispatches_phases_1_to_3_to_phase_files() -> None:
     assert "--base <ref>" in skill
     for n in (1, 2, 3):
         assert not re.search(rf"^## Phase {n}\b", skill, re.MULTILINE), n
-    assert "--phase phase4 --status success" in _section(SKILL_MD, "## Phase 4")
+    phase4 = _section(SKILL_MD, "## Phase 4")
+    assert "adversarial-review:adversarial-review" in phase4
+    assert "--base <pr_base>" in phase4
+    assert '"phase4"' in RUNNER_PY
     assert "replace each `{CLAUDE_PLUGIN_ROOT}` placeholder" in _section(
         skill, "## Phase-file loop"
     )

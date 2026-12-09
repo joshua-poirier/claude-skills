@@ -1,22 +1,5 @@
 ## Phase 6 — Final checks
 
-**Progress signal:**
-```
-Phase 6 / 6 — final verification…
-```
-
-Dispatch the following sub-agents. The acceptance criteria check always runs in
-the foreground. When it returns, the probe verification step, the acceptance
-test persistence step, and the web check (below) run, also in the foreground
-and best-effort. If `--improve-review` was passed, the context builder script
-then runs in the foreground — best-effort: its failure never gates other work,
-and its duration is bounded by its Bash timeout — and only after it returns
-`written` are siblings 2a (the adversarial review improvement check) and 2b
-(the plan-review improvement check) dispatched in the background, concurrently
-with each other, to consume `.context/self-improvement.md`. If the builder
-failed or wrote a skip/failure marker, both siblings are skipped (not
-dispatched at all).
-
 ### Acceptance criteria check [Sonnet sub-agent — always]
 
 Dispatch a foreground sub-agent using model **sonnet**:
@@ -71,6 +54,6 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-acceptance --run-dir
   --met <N> --verified-met <M>
 ```
 
-Everything downstream uses the re-rendered table: the persistence step sees only verified `Met` rows, and the web check's `FAIL` downgrade and re-print apply to it, not to the sub-agent's original. The step is an in-session script and records no telemetry.
+Everything downstream uses the re-rendered table: the persistence step sees only verified `Met` rows, and the web check's `FAIL` downgrade and re-print apply to it, not to the sub-agent's original.
 
 Next, Read `phase-6b.md` in this same directory and follow it.
