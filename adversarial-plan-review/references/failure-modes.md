@@ -20,14 +20,15 @@ Ensure the path is correct and the file is readable, then retry:
 
 Do not attempt to continue.
 
-**Empty or structurally degenerate plan content:** Step 2 checks only that the
-path is a regular, readable file (`test -f` / `test -r`) — it does not inspect
-`plan.content` itself. A zero-byte file or one with no headings/no `**Goal:**`
-line passes this check and the run proceeds normally through Steps 3-6 and all
-four phases. There is no separate content-validation branch: whatever happens
-next is determined entirely by how each dispatched agent responds to sparse
-`plan.content` (e.g. `reviewer-completeness` would be expected to flag the
-plan itself as incomplete). This is not a designed failure-handling path —
+**Empty or structurally degenerate plan file:** Step 2 checks only that the
+path is a regular, readable file (`test -f` / `test -r`) — it never reads the
+plan, which is passed to every agent by path. A zero-byte file or one with no
+headings/no `**Goal:**` line passes this check and the run proceeds normally
+through Steps 3-6 and all four phases. There is no separate content-validation
+branch: whatever happens next is determined entirely by how each dispatched
+agent responds to the sparse file it Reads from `plan.path` (e.g.
+`reviewer-completeness` would be expected to flag the plan itself as
+incomplete). This is not a designed failure-handling path —
 just the documented consequence of Step 2's check being existence/readability
 only.
 
@@ -201,3 +202,18 @@ Warning: failed to write run-metrics log; continuing.
 **Condition:** The plan file has no `**Goal:**` header line, so the controller has no text to extract as `plan.goal` for the `reviewer-scope` Phase 2 payload.
 
 **Action:** The controller omits `plan.goal` from the `scope` payload, and `reviewer-scope` infers the goal from the plan's title and overview, saying in each `explanation` that the goal was inferred.
+
+---
+
+## 15. Ledger Build Fails (Unparseable Meta-Critic Output)
+
+**Condition:** `build_ledger.py` exits non-zero, prints stdout that is not a JSON line, omits `total` or `by_severity`, or (when `total` > 0) names a `report` file that cannot be read. This is also how an unparseable meta-critic return surfaces: the controller writes that output verbatim to `meta-critic-output.json`, and `build_ledger.py` rejects it.
+
+**Action:** Fail immediately — do not retry the meta-critic and do not proceed to Phase 4:
+
+```
+Error: could not build the ledger from meta-critic output.
+<script stderr, if any>
+```
+
+No run-metrics record is emitted: the run has no terminal outcome in the `output-schema.md` §6 vocabulary.

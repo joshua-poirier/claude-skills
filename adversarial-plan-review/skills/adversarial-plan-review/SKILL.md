@@ -50,6 +50,8 @@ Ensure the path is correct and the file is readable, then retry:
 
 Do not attempt to continue after this failure.
 
+Every relative path below (`.adversarial-plan-review/`, `.gitignore`, `adversarial-plan-review-log/`) is relative to the repository root. If `git rev-parse --show-prefix` prints anything, the session is in a subdirectory: prefix each Bash command that uses such a path with `cd "$(git rev-parse --show-toplevel)" &&`, including the `emit_metrics.py` call, and resolve `<plan-file>` first (it is relative to the original directory).
+
 If the check passes, resolve the path with `realpath -- "<plan-file>"` and use its output as `plan_path` in `run.json` (Step 4). Do not read the plan. Every agent Reads it itself from `plan_path`.
 
 ---
@@ -411,7 +413,7 @@ Send every configured reviewer this base payload:
 }
 ```
 
-`scope` also gets `plan.goal`: the text after `**Goal:**` on the first plan line containing it, found with the Grep tool (not a shell command). When no line matches, omit `plan.goal`. `completeness` also gets `ticket_context` (key omitted when null) and `triage_findings`. No other reviewer receives ticket or triage text.
+`scope` also gets `plan.goal`: the text after `**Goal:**` on the first plan line containing it, found with the Grep tool (not a shell command) using the regex-escaped pattern `\*\*Goal:\*\*` — unescaped, `*` is a metacharacter. When no line matches, omit `plan.goal`. `completeness` also gets `ticket_context` (key omitted when null) and `triage_findings`. No other reviewer receives ticket or triage text.
 
 Wait for **all** parallel agents to return before proceeding to Phase 3.
 
@@ -481,7 +483,7 @@ Apply the Working-tree integrity guard (see "## Working-tree integrity guard") i
    ```
 
    `--raised` values are the issue counts of the triage output and of each configured specialist's output (`0` for a skipped reviewer, and `triage=0` when `triage_output` is null), as bare integers. Pass `--ticket` only when the run had one.
-3. If the exit is non-zero with `--vocabulary`, print `Warning: slug check skipped: <stderr>` and rerun once without `--vocabulary` (the slug check is advisory and must not block the ledger). Parse stdout as one JSON line. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop. Otherwise hold `total` and `by_severity` for "## Emit run metrics" (`issue_counts`). For each `unknown_slugs` entry (`{id, slug}`; absent after the rerun), print `Warning: <id> has root_cause_category "<slug>", which is not in reviewer-domains.md (issue kept).` and continue; the issue stays in the ledger and the warning is the only signal.
+3. If the exit is non-zero with `--vocabulary`, print `Warning: slug check skipped: <stderr>` and rerun once without `--vocabulary` (the slug check is advisory and must not block the ledger). Parse stdout as one JSON line. If the exit is non-zero, stdout is not a JSON line, `total` or `by_severity` is missing, or `total` > 0 and the `report` file is unreadable (`report` is `null` when `total` is 0), print `Error: could not build the ledger from meta-critic output.` plus the script's stderr (if any), and stop (`references/failure-modes.md` §15). This is also the path an unparseable meta-critic return takes: do not re-dispatch the meta-critic or parse its output by hand. Otherwise continue; "## Emit run metrics" reads `issue_counts` from `ledger.json`. For each `unknown_slugs` entry (`{id, slug}`; absent after the rerun), print `Warning: <id> has root_cause_category "<slug>", which is not in reviewer-domains.md (issue kept).` and continue; the issue stays in the ledger and the warning is the only signal.
 
 ### Empty findings guard
 
@@ -591,7 +593,7 @@ Error: plan-reviser did not return verdicts for the following issue(s):
 Review the plan-reviser output and re-run to complete the revision.
 ```
 
-Otherwise hold `verdict_detail` and `unsupported_rejections` for "## Emit run metrics". The evidence check is warn-only and never blocks the run. If `unsupported_rejections > 0`, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
+Otherwise continue; "## Emit run metrics" reads `verdict_detail` and `unsupported_rejections` from `validation.json`. The evidence check is warn-only and never blocks the run. If `unsupported_rejections > 0`, print (ids = `verdict_detail` entries with `verdict == "rejected"` and `evidence_ok == false`, comma-joined):
 
 ```
 Warning: <N> rejected verdict(s) without supporting evidence: <issue ids>
@@ -599,7 +601,7 @@ Warning: <N> rejected verdict(s) without supporting evidence: <issue ids>
 
 Read the file named by `summary` and print it verbatim, then emit run metrics per "## Emit run metrics" (outcome = revised).
 
-If validation still fails after the re-run, or the snapshot `cp` failed: print `Warning: could not validate verdict evidence; continuing.`, delete `validation.json`, hold `verdict_detail = []` and `unsupported_rejections = null`, check for missing verdicts by hand against `ledger.json` (`references/failure-modes.md` §12), and print `## Plan Revision Summary` followed by one `**<issue_id>** [<verdict>] <title>` line per verdict, then emit run metrics (outcome = revised).
+If validation still fails after the re-run, or the snapshot `cp` failed: print `Warning: could not validate verdict evidence; continuing.`, delete `validation.json` ("## Emit run metrics" then records an empty `verdict_detail` and `unsupported_rejections: null`), check for missing verdicts by hand against `ledger.json` (`references/failure-modes.md` §12), and print `## Plan Revision Summary` followed by one `**<issue_id>** [<verdict>] <title>` line per verdict, then emit run metrics (outcome = revised).
 
 ---
 
