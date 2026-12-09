@@ -308,7 +308,9 @@ def _enrich(
             get_acceptance_criteria,
         )
 
-        number = extract_linked_issue_number(_git(["log", "-n", "20", "--pretty=%B"]))
+        number = extract_linked_issue_number(
+            _git(["log", f"{base_ref}..HEAD", "--pretty=%B"])
+        )
         return None if number is None else get_acceptance_criteria(number)
 
     def shared_symbols() -> Any:
