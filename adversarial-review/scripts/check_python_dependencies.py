@@ -25,6 +25,10 @@ _COMMA_SPLIT_RE = re.compile(r"\s*,\s*")
 # with alphanum
 _PKG_NAME_RE = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
+# Path components marking a test file, whose imports may come from the uv
+# workspace root's dev groups
+_TEST_DIRS = frozenset({"tests", "test"})
+
 # stdlib module names — available since Python 3.10
 _STDLIB_NAMES: frozenset[str] = frozenset(sys.stdlib_module_names)
 
@@ -123,15 +127,49 @@ def parse_declared_dependencies(pyproject_path: str) -> frozenset[str] | None:
                 for dep in group_deps:
                     if isinstance(dep, str):
                         _add_dep_name(dep, names)
-    if isinstance(dep_groups, dict):
-        for group_deps in dep_groups.values():
-            if isinstance(group_deps, list):
-                for dep in group_deps:
-                    if isinstance(dep, str):
-                        _add_dep_name(dep, names)
-                    # dict entries (e.g. {include-group = "..."}) are group
-                    # references, not packages
+    _add_dependency_group_names(dep_groups, names)
     return frozenset(names)
+
+
+def _add_dependency_group_names(dep_groups: object, names: set[str]) -> None:
+    if not isinstance(dep_groups, dict):
+        return
+    for group_deps in dep_groups.values():
+        if isinstance(group_deps, list):
+            for dep in group_deps:
+                if isinstance(dep, str):
+                    _add_dep_name(dep, names)
+                # dict entries (e.g. {include-group = "..."}) are group
+                # references, not packages
+
+
+def find_workspace_group_names(pyproject_path: str) -> frozenset[str]:
+    """
+    Return the [dependency-groups] names of the uv workspace root above pyproject_path.
+
+    Walks up from the member directory's parent to the first pyproject.toml with
+    [tool.uv.workspace], never past the directory holding .git. Unreadable or malformed
+    candidates are skipped. Returns an empty set when no workspace root is found.
+    """
+    member_dir = os.path.dirname(os.path.abspath(pyproject_path))
+    if os.path.exists(os.path.join(member_dir, ".git")):
+        return frozenset()
+    directory = os.path.dirname(member_dir)
+    while True:
+        candidate = os.path.join(directory, "pyproject.toml")
+        try:
+            with open(candidate, "rb") as f:
+                data = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            data = {}
+        if "workspace" in data.get("tool", {}).get("uv", {}):
+            names: set[str] = set()
+            _add_dependency_group_names(data.get("dependency-groups", {}), names)
+            return frozenset(names)
+        parent = os.path.dirname(directory)
+        if os.path.exists(os.path.join(directory, ".git")) or parent == directory:
+            return frozenset()
+        directory = parent
 
 
 def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
@@ -139,7 +177,9 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
     Scan Python files in the diff for imports absent from the nearest pyproject.toml.
 
     Checks [project.dependencies], [project.optional-dependencies], and
-    [dependency-groups].
+    [dependency-groups]. Only imports on added lines are reported (hunks carrying
+    an `added` index list); files under a tests/ or test/ directory also accept the
+    [dependency-groups] of the uv workspace root.
     Import-name to package-name mapping is by normalization only (lowercase, _ -> -);
     packages where the import name differs from the PyPI name (e.g. PIL -> Pillow) will
     not be detected. If no dependency declarations are found in the nearest
@@ -156,6 +196,8 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
     _dir_to_pyproject: dict[str, str | None] = {}  # abs dir  → abs pyproject path
     # abs path → declared names
     _pyproject_to_declared: dict[str, frozenset[str] | None] = {}
+    # abs path → workspace-root group names
+    _pyproject_to_workspace_groups: dict[str, frozenset[str]] = {}
 
     for file_entry in diff_payload.get("files", []):
         path: str = file_entry.get("path") or ""
@@ -178,6 +220,13 @@ def check_python_dependencies(diff_payload: "DiffPayload") -> list[dict]:
             # No supported dependency sections found; likely uses an unsupported
             # format (e.g. Poetry). Skip to avoid false positives.
             continue
+
+        if _TEST_DIRS.intersection(path.split("/")[:-1]):
+            if pyproject_path not in _pyproject_to_workspace_groups:
+                _pyproject_to_workspace_groups[pyproject_path] = (
+                    find_workspace_group_names(pyproject_path)
+                )
+            declared = declared | _pyproject_to_workspace_groups[pyproject_path]
 
         # Use a repo-relative path in emitted fields so gap payloads are
         # environment-independent (consistent with the rest of the diff payload).
