@@ -8,20 +8,18 @@ opened its PR, and renaming the head branch then closes that PR. The guard now
 lives in ``epic_node.prepare``, which recreates the branch under an ASCII slug
 or halts. ``epic_node.confirm`` keeps the allowlist as a late backstop.
 
-The static tests pin that ordering in SKILL.md; the rest drive ``epic_node``
-directly, with a fake ``run_shell`` or a temp git repo and a stubbed ``gh``.
+The static test pins that ordering in ``epic_runner._loop``; the rest drive
+``epic_node`` directly, with a fake ``run_shell`` or a temp git repo and a
+stubbed ``gh``.
 """
 
+import inspect
 import os
-import pathlib
 import subprocess
 
 import epic_node
+import epic_runner
 import pytest
-
-SKILL_MD = (
-    pathlib.Path(__file__).parent.parent.parent / "skills" / "epic-pickup" / "SKILL.md"
-).read_text()
 
 BAD = "455-kill-→-x"
 
@@ -68,12 +66,10 @@ class FakeShell:
 
 
 def test_allowlist_runs_before_ticket_pickup_and_stays_as_late_backstop() -> None:
-    step5 = SKILL_MD.index("## Step 5 — Loop over remaining nodes")
-    prepare_idx = SKILL_MD.index("epic_node.py prepare", step5)
-    invoke_idx = SKILL_MD.index("Skill: ticket-pickup:ticket-pickup", step5)
-    assert prepare_idx < invoke_idx
-    assert "ref-name allowlist" in SKILL_MD[prepare_idx:invoke_idx]
-    assert "unresolved-branch-or-pr" in SKILL_MD[invoke_idx:]
+    loop = inspect.getsource(epic_runner._loop)
+    assert loop.index("epic_node.prepare(") < loop.index("deps.launch(argv, timeout_s")
+    assert '"unresolved-branch-or-pr"' in inspect.getsource(epic_node)
+    assert "confirm:" in loop
 
 
 def test_confirm_rejects_non_allowlisted_branch(tmp_path) -> None:

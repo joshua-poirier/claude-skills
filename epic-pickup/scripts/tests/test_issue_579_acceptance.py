@@ -1,14 +1,14 @@
 """Acceptance tests for #579 (drift check moved into drift_check.py)."""
 
+import inspect
 import pathlib
 
 import drift_check
+import epic_runner
 
 SKILL_MD = (
     pathlib.Path(__file__).parent.parent.parent / "skills" / "epic-pickup" / "SKILL.md"
 ).read_text()
-HEADING = "## Drift check against main"
-SECTION = SKILL_MD[SKILL_MD.index(HEADING) :].split("\n## ")[0]
 
 
 def _runner(fetch_rc=0, known=("a", "b"), merge=None):
@@ -73,11 +73,12 @@ def test_fetch_failure_is_unknown() -> None:
 
 
 def test_skill_md_has_no_merge_tree_and_names_script() -> None:
-    # `grep -c 'merge-tree' SKILL.md` prints 0; `grep -c 'drift_check.py'` >= 1
+    # `grep -c 'merge-tree' SKILL.md` prints 0; epic_runner.py imports drift_check
     assert "merge-tree" not in SKILL_MD
-    assert "drift_check.py" in SKILL_MD
+    assert "import drift_check" in inspect.getsource(epic_runner)
 
 
 def test_drift_section_at_most_15_lines() -> None:
-    # The `## Drift check against main` section is at most 15 lines
-    assert len(SECTION.rstrip("\n").splitlines()) <= 15
+    # The section is gone from SKILL.md; the runner's finish runs the check
+    assert "## Drift check against main" not in SKILL_MD
+    assert "drift_check.check(" in inspect.getsource(epic_runner._finish)
