@@ -299,6 +299,11 @@ def test_meta_fence_with_surrounding_text_is_malformed(
     assert _status(tmp_path)["status"] == "malformed-json"
 
 
+def test_strip_code_fence_is_linear() -> None:
+    for raw in ("```\n" + "\n" * 200_000, "```\n{}\n" + " \n" * 200_000 + "x```"):
+        assert bri.strip_code_fence(raw) == raw
+
+
 def test_meta_invalid_utf8_output(tmp_path: Path) -> None:
     _setup(tmp_path, {"generalist": {}}, {})
     (tmp_path / "outputs" / "round-1" / "generalist.json").write_bytes(b"\xff\xfe")

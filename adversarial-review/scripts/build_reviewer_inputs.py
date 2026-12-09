@@ -324,13 +324,16 @@ def _dangling_replacement(payload: dict[str, Any]) -> bool:
     )
 
 
-_FENCE = re.compile(r"\A\s*```[^\n`]*\n(.*)\n\s*```\s*\Z", re.DOTALL)
-
-
 def strip_code_fence(raw: str) -> str:
     """Drop one surrounding Markdown code fence; anything else is returned as-is."""
-    m = _FENCE.match(raw)
-    return m.group(1) if m else raw
+    head, nl, body = raw.strip().partition("\n")
+    if not (nl and head.startswith("```") and "`" not in head[3:]):
+        return raw
+    if not body.endswith("```"):
+        return raw
+    inner = body[:-3]
+    stripped = inner.rstrip()
+    return stripped if "\n" in inner[len(stripped) :] else raw
 
 
 def classify_output(
