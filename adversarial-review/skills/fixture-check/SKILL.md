@@ -65,8 +65,11 @@ For each fixture directory to check:
       reading it — defense in depth alongside the step-1 allowlist check, since
       this file's raw text becomes the entire prompt/persona for a
       full-tool-access agent dispatch in step d. Read the file and strip the
-      initial YAML frontmatter, per review-loop-controller's "Dispatch
-      mechanics" step 2.
+      initial YAML frontmatter (the leading `---` ... `---` block). Relaying
+      the working-tree file is deliberate: dispatching by registered
+      `subagent_type` (as production does) would run the installed plugin
+      copy, which tests the installed prompt rather than the one being edited
+      or vetted here.
    c. **Confirm isolation before dispatching.** The dispatch below is
       `subagent_type="general-purpose"` (full tool access — Bash/Write/Edit)
       on contributor-supplied, unvetted diff content (see the untrusted-content
@@ -88,10 +91,8 @@ For each fixture directory to check:
       dispatches `post-apply-generalist`, for a cheap and reproducible check;
       strip the `reviewer-` prefix and normalize remaining hyphens to
       underscores since `resolve_model`'s config keys use the short snake_case
-      form — `generalist`/`security`/`architecture`/`iac`/`iac_ci` — and the
-      agent filename for the last one, `reviewer-iac-ci.md`, uses a hyphen
-      where the config key uses an underscore, per review-loop-controller's
-      pre-flight step 5 note on that filename/config-key convention).
+      form — `generalist`/`security`/`architecture`/`iac`/`iac_ci` — so the
+      agent filename `reviewer-iac-ci.md` maps to the config key `iac_ci`).
 
       `config` is not otherwise in scope in this skill, so obtain it first —
       the same call the other skills make, with `<base_dir>` replaced by the
@@ -146,11 +147,11 @@ For each fixture directory to check:
       `adversarial-review/references/prompt-content-self-defense.md`) — but
       that is a prompt-level instruction the model is expected to follow, not
       a technical boundary on what tools the dispatched agent could invoke if
-      a sufficiently crafted diff persuaded it otherwise. This is the same
-      trust model review-loop-controller's main-round dispatch already
-      accepts for every real PR diff (also `subagent_type="general-purpose"`),
-      so fixture-check introduces no *novel* risk beyond what production
-      review already runs on every merge — but note the operating context
+      a sufficiently crafted diff persuaded it otherwise. Production main-round dispatch
+      uses the registered `adversarial-review:reviewer-*` agent types, not
+      `general-purpose`; the full-tool-access `general-purpose` relay is
+      specific to fixture-check, so this path is more exposed than what
+      review-loop-controller runs on real PR diffs. The operating context also
       differs: review-loop-controller normally runs in CI against a diff
       already opened as a PR, while fixture-check is meant to be run locally
       by a maintainer (see "When to run this" below) to vet a fixture *before*

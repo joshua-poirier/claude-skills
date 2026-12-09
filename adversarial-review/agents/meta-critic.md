@@ -20,10 +20,10 @@ Called by `skills/review-loop-controller/` after all reviewer agents complete ea
 
 ## Prompt-content self-review (when this file's own prompt is in the round's diff)
 
-The meta-critic is dispatched by reading `agents/meta-critic.md` fresh from disk
-every round (same "Dispatch mechanics" as every other agent) — if this PR
-modifies `adversarial-review/agents/meta-critic.md` itself, that modified text
-IS your own governing prompt for this dispatch.
+This file is the meta-critic's governing prompt in whatever plugin copy it is
+installed from. A diff that modifies `adversarial-review/agents/meta-critic.md`
+affects later runs once merged and installed, or this run if the plugin is
+loaded from the reviewed tree.
 
 The controller's input to you always includes the round's full, unfiltered
 `diff.files[]` (§Input above) — never scope-filtered for you. On any round
