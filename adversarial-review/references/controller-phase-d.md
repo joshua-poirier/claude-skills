@@ -197,6 +197,6 @@ python3 "<skill_base_dir>/../../scripts/ledger.py" reconcile --run-dir .adversar
   --add-only
 ```
 
-`--add-only` adds curated issues whose `canonical_key` is not already in the ledger and skips tracked ones; ids continue the ledger's monotonic sequence. Any non-zero exit (including FM-8; read `failure_mode` and `error` from the stdout JSON) is a warning: log it and skip D6 (the FM-8 Phase D exception).
+`--add-only` adds curated issues whose `canonical_key` is not already in the ledger, skips ones tracked by a live entry, and reopens a matching `resolved` or `withdrawn` entry (keeping its `id`); ids continue the ledger's monotonic sequence. Any non-zero exit (including FM-8; read `failure_mode` and `error` from the stdout JSON) is a warning: log it and skip D6 (the FM-8 Phase D exception).
 
 On success, load `.adversarial-review/ledger.json` as `ledger`, then recompute convergence from `open_blocking_by_reviewer` in the output (it covers the whole ledger even under `--add-only`): a reviewer is `converged` when its count is 0 or absent. If new open issues were added, the attributable reviewers will no longer be converged and the run will continue to round N+1.
