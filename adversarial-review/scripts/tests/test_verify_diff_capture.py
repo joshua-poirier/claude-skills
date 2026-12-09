@@ -1,4 +1,7 @@
 # adversarial-review/scripts/tests/test_verify_diff_capture.py
+import os
+
+import pytest
 from verify_diff_capture import verify_diff_capture
 
 
@@ -415,3 +418,76 @@ def test_mirror_truncation_missing_start_line_does_not_raise():
     assert isinstance(out, list)
     assert len(out) == 1
     assert out[0]["reason"] == "invalid-start-line"
+
+
+def _file(path, content, new_file=False):
+    return {
+        "path": path,
+        "side": "new",
+        "renamed_from": None,
+        "new_file": new_file,
+        "hunks": [{"start_line": 1, "end_line": len(content), "content": content}],
+    }
+
+
+def _verify(tmp_path, *files):
+    return verify_diff_capture(_payload(list(files)), repo_root=tmp_path)
+
+
+def test_symlink_compared_by_target(tmp_path):
+    (tmp_path / "real.py").write_text("x\n")
+    os.symlink("real.py", tmp_path / "link")
+    assert _verify(tmp_path, _file("link", ["real.py"], new_file=True)) == []
+
+
+def test_retargeted_symlink_compared_by_target(tmp_path):
+    (tmp_path / "other.py").write_text("x\ny\n")
+    os.symlink("other.py", tmp_path / "link")
+    assert _verify(tmp_path, _file("link", ["other.py"])) == []
+
+
+def test_dangling_symlink_does_not_diverge(tmp_path):
+    os.symlink("missing.py", tmp_path / "link")
+    assert _verify(tmp_path, _file("link", ["missing.py"], new_file=True)) == []
+
+
+@pytest.mark.parametrize(
+    "raw,lines",
+    [
+        (b"a\x0cb\nc\n", ["a\x0cb", "c"]),
+        ("a\u2028b\nc\n".encode(), ["a\u2028b", "c"]),
+        (b"a\rb\nc\n", ["a\rb", "c"]),
+        (b"a\r\nb\r\n", ["a\r", "b\r"]),
+        (b"a\nb", ["a", "b"]),
+        (b"\xff\xfe\n", ["\ufffd\ufffd"]),
+    ],
+)
+def test_reader_splits_on_newline_only(tmp_path, raw, lines):
+    (tmp_path / "f.py").write_bytes(raw)
+    assert _verify(tmp_path, _file("f.py", lines, new_file=True)) == []
+
+
+def test_reader_empty_file_has_no_lines(tmp_path):
+    from _capture_utils import _make_default_reader
+
+    (tmp_path / "e.py").write_bytes(b"")
+    assert _make_default_reader(tmp_path)("e.py") == []
+
+
+def test_reader_rejects_paths_resolving_outside_root(tmp_path):
+    from _capture_utils import _make_default_reader
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.py").write_text("s\n")
+    os.symlink(outside, root / "dirlink")
+    os.symlink("../outside/secret.py", root / "escape")
+    read = _make_default_reader(root, symlink_as_target=True)
+    for path in ("../outside/secret.py", "dirlink/secret.py", "dirlink/x"):
+        with pytest.raises(ValueError):
+            read(path)
+    assert read("escape") == ["../outside/secret.py"]
+    with pytest.raises(ValueError):
+        _make_default_reader(root)("escape")

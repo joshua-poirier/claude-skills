@@ -54,7 +54,7 @@ def verify_diff_capture(
     """
     if read_file is None:
         root = Path(repo_root) if repo_root is not None else Path.cwd()
-        reader = _make_default_reader(root)
+        reader = _make_default_reader(root, symlink_as_target=True)
     else:
         reader = read_file
     divergences: list[dict] = []

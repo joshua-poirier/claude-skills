@@ -38,6 +38,33 @@ _CONFIG_ATTR_RE = re.compile(
 )
 
 
+_GIT_ESCAPES = {
+    "a": 7, "b": 8, "f": 12, "n": 10, "r": 13, "t": 9, "v": 11, '"': 34, "\\": 92,
+}  # fmt: skip
+_GIT_ESCAPE_RE = re.compile(r"\\([0-7]{3}|.)", re.DOTALL)
+
+
+def _git_path(raw: str, prefix: str) -> str:
+    """Decode a ---/+++ header path: drop git's trailing tab, unquote, strip a/ b/."""
+    raw = raw.removesuffix("\t")
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        out = bytearray()
+        pos = 0
+        for m in _GIT_ESCAPE_RE.finditer(raw[1:-1]):
+            out += raw[1:-1][pos : m.start()].encode()
+            code = m.group(1)
+            if len(code) == 3:
+                out.append(int(code, 8) & 0xFF)
+            elif code in _GIT_ESCAPES:
+                out.append(_GIT_ESCAPES[code])
+            else:
+                out += m.group(0).encode()
+            pos = m.end()
+        out += raw[1:-1][pos:].encode()
+        raw = out.decode("utf-8", errors="replace")
+    return raw.removeprefix(prefix)
+
+
 def parse_acceptance_criteria(issue_body: str) -> list[str]:
     """Extract acceptance criteria checklist items from issue body markdown.
 
@@ -91,6 +118,14 @@ def parse_acceptance_criteria(issue_body: str) -> list[str]:
     return criteria
 
 
+def _diff_lines(diff_text: str) -> list[str]:
+    """Split on \\n only: str.splitlines() also breaks on \\f, \\v, U+2028 and more."""
+    lines = diff_text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
     """Parse git diff output into a structured payload for reviewer agents."""
     files: list[FileEntry] = []
@@ -99,7 +134,7 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
     old_path: str | None = None
     new_path: str | None = None
 
-    for line in diff_text.splitlines():
+    for line in _diff_lines(diff_text):
         if line.startswith("diff --git "):
             if current_hunk is not None and current_file is not None:
                 current_file["hunks"].append(current_hunk)
@@ -111,12 +146,10 @@ def parse_diff(diff_text: str, base_ref: str, round: int) -> DiffPayload:
             new_path = None
 
         elif line.startswith("--- "):
-            raw_path = line[4:]
-            old_path = raw_path[2:] if raw_path.startswith("a/") else raw_path
+            old_path = _git_path(line[4:], "a/")
 
         elif line.startswith("+++ "):
-            raw_path = line[4:]
-            new_path = raw_path[2:] if raw_path.startswith("b/") else raw_path
+            new_path = _git_path(line[4:], "b/")
             if new_path == "/dev/null" and old_path:
                 current_file = {
                     "path": old_path,
@@ -235,7 +268,7 @@ def count_added_lines(diff_text: str) -> int:
     """
     count = 0
     in_hunk = False
-    for line in diff_text.splitlines():
+    for line in _diff_lines(diff_text):
         if line.startswith("diff --git "):
             in_hunk = False
         elif line.startswith("@@ "):

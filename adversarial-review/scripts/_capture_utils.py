@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,7 +26,9 @@ def _normalize(line: str) -> str:
     return line.rstrip()
 
 
-def _make_default_reader(repo_root: str | Path) -> Callable[[str], list[str]]:
+def _make_default_reader(
+    repo_root: str | Path, symlink_as_target: bool = False
+) -> Callable[[str], list[str]]:
     """Return a reader that resolves repo-relative paths against repo_root.
 
     This avoids CWD-sensitivity: open(path) would silently open the wrong file
@@ -37,14 +40,23 @@ def _make_default_reader(repo_root: str | Path) -> Callable[[str], list[str]]:
     def _read(path: str) -> list[str]:
         """Read a working-tree file into a list of lines (newline-stripped).
 
-        Raises FileNotFoundError when the file is absent and UnicodeDecodeError /
-        OSError when it cannot be read as text; callers turn those into
-        skip-or-divergence records rather than letting them propagate.
+        With symlink_as_target, a symlink reads as its target text (git's blob
+        for the link) instead of being followed.
+        Raises FileNotFoundError when the file is absent and OSError when it
+        cannot be read; callers turn those into skip-or-divergence records
+        rather than letting them propagate.
         """
-        resolved = (root / path).resolve()
-        if not resolved.is_relative_to(root.resolve()):
+        candidate = root / path
+        if not candidate.parent.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"path {path!r} resolves outside repo root")
-        with open(resolved, encoding="utf-8") as fh:
-            return fh.read().splitlines()
+        if symlink_as_target and candidate.is_symlink():
+            return [os.readlink(candidate)]
+        if not candidate.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"path {path!r} resolves outside repo root")
+        with open(candidate, encoding="utf-8", errors="replace", newline="") as fh:
+            lines = fh.read().split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        return lines
 
     return _read

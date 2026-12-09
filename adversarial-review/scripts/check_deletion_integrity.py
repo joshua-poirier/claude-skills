@@ -30,12 +30,12 @@ def check_deletion_integrity(
     if run_shell is None:
         run_shell = _default_runner
 
-    raw = run_shell(["git", "diff", base_ref, "--diff-filter=D", "--name-only"])
-    deleted_paths = [p for p in raw.splitlines() if p.strip()]
+    raw = run_shell(["git", "diff", "-z", base_ref, "--diff-filter=D", "--name-only"])
+    deleted_paths = [p for p in raw.split("\0") if p.strip()]
 
     offenders: list[str] = []
     for path in deleted_paths:
-        in_index = run_shell(["git", "ls-files", "--", path])
+        in_index = run_shell(["git", "ls-files", "-z", "--", path])
         if in_index:
             offenders.append(path)
 
