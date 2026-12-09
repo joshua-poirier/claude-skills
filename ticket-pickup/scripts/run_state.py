@@ -77,6 +77,20 @@ def init_run(
     return record
 
 
+def _runner_alive(record: dict[str, Any]) -> bool:
+    runner: dict[str, Any] = record.get("runner") or {}
+    pid = runner.get("pid")
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 def resume_run(
     run_dir: str, pr_base: str | None, flags: list[str] | None
 ) -> dict[str, Any]:
@@ -85,6 +99,8 @@ def resume_run(
     `report` line naming what changed (None when nothing did). A run.json
     written before `attempt` existed counts as attempt 1."""
     record = _read_run(run_dir)
+    if _runner_alive(record):
+        raise RuntimeError("runner-active")
     record["attempt"] = _attempt(record) + 1
     new_flags = flags or []
     changes: list[str] = []

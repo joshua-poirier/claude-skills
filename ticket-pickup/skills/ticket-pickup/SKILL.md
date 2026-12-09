@@ -99,7 +99,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-di
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" resume --run-dir ".context/runs/$RUN_ID" --pr-base "<pr_base>"
   ```
-  It starts a new attempt (warnings recorded earlier print as `(earlier attempt)` in the summary) and overwrites the stored `pr_base` and flags with this invocation's. If the JSON's `report` is non-null, print it verbatim; the new values are the ones to use from here on.
+  It starts a new attempt (warnings recorded earlier print as `(earlier attempt)` in the summary) and overwrites the stored `pr_base` and flags with this invocation's. If the JSON's `report` is non-null, print it verbatim; the new values are the ones to use from here on. If its `error` contains `runner-active`, that run's runner is still working and nothing was changed: print that, then `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/pickup_runner.py" status --run-id <RUN_ID>` with the literal `RUN_ID`, and stop.
   Then go to **Launch the runner**; the runner resumes Phase 5 from `run.json`.
 - If `"resumable": false` (no prior aborted run, or `find-resumable` itself
   exited non-zero or printed unparseable output): proceed as a fresh run —

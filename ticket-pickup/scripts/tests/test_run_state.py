@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -971,6 +972,18 @@ def test_resume_run_after_clean_phase5_abort_reruns_phase5(
     runner = json.loads(path.read_text())["runner"]
     assert "loop" not in runner
     assert runner["steps"] == {"archive": "success", "scope_drift": "none"}
+
+
+def test_resume_run_refuses_while_runner_alive(tmp_path: pathlib.Path) -> None:
+    d = _init(tmp_path)
+    update_phase(d, "phase5", "failure")
+    path = pathlib.Path(d) / "run.json"
+    record = json.loads(path.read_text())
+    record["runner"] = {"pid": os.getpid(), "steps": {"acceptance": "started"}}
+    path.write_text(json.dumps(record))
+    with pytest.raises(RuntimeError, match="runner-active"):
+        resume_run(d, None, None)
+    assert json.loads(path.read_text()) == record
 
 
 def test_cli_resume_prints_report(
