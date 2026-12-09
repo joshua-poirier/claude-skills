@@ -277,3 +277,88 @@ def test_real_vocabulary_parses() -> None:
         "risk-data-loss",
         "risk-dependency-blocker",
     } <= slugs
+
+
+def _run_json(tmp_path: Path, reviewers: object) -> Path:
+    run = tmp_path / "run.json"
+    run.write_text(
+        json.dumps(
+            {
+                "run_id": "R1",
+                "plan_path": "p.md",
+                "mode": "apply",
+                "reviewers": reviewers,
+            }
+        )
+    )
+    return run
+
+
+def _meta(tmp_path: Path, issues: list[dict[str, Any]], fence: bool = False) -> Path:
+    text = json.dumps({"curated_issues": issues, "round_summary": "sum"})
+    meta = tmp_path / "meta.json"
+    meta.write_text(f"```json\n{text}\n```\n" if fence else text)
+    return meta
+
+
+def _main(meta: Path, run: Path, tmp_path: Path, *extra: str) -> int:
+    argv = ["--meta-critic", str(meta), "--run-json", str(run)]
+    return build_ledger.main([*argv, "--out-dir", str(tmp_path / "out"), *extra])
+
+
+def test_string_reviewers_is_one_element_list(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, [issue("A", "low", reviewer="scope")])
+    assert _main(meta, _run_json(tmp_path, "scope"), tmp_path) == 0
+    text = (tmp_path / "out" / "findings-report.md").read_text()
+    assert "- scope: 0 issues raised → 1 curated\n" in text
+    assert text.count("raised →") == 1
+    assert text.splitlines()[-1].endswith("--reviewers scope")
+
+
+@pytest.mark.parametrize("bad", [None, 3, {"a": 1}, ["ok", 1]])
+def test_non_list_reviewers_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bad: object
+) -> None:
+    meta = _meta(tmp_path, [issue("A", "low")])
+    assert _main(meta, _run_json(tmp_path, bad), tmp_path) == 2
+    assert "reviewers" in capsys.readouterr().err
+
+
+def test_raised_is_trimmed(tmp_path: Path) -> None:
+    assert go(tmp_path, [issue("A", "low")], "--raised", " risk = 3 ") == 0
+    text = (tmp_path / "out" / "findings-report.md").read_text()
+    assert "- risk: 3 issues raised → 1 curated\n" in text
+
+
+@pytest.mark.parametrize("missing", [None, "absent", 7])
+def test_non_string_section_never_renders_none(tmp_path: Path, missing: Any) -> None:
+    item = issue("A", "low")
+    if missing == "absent":
+        del item["location"]["section"]
+    else:
+        item["location"]["section"] = missing
+    assert go(tmp_path, [item]) == 0
+    text = (tmp_path / "out" / "findings-report.md").read_text()
+    assert "None" not in text
+    assert "| cat | (none)\n" in text
+    assert load(tmp_path, "ledger.json")[0]["location"]["section"] == ""
+
+
+def test_fenced_meta_critic_is_stripped(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, [issue("A", "low")], fence=True)
+    assert _main(meta, _run_json(tmp_path, FIVE), tmp_path) == 0
+    assert len(load(tmp_path, "ledger.json")) == 1
+
+
+def test_fenced_payload_null_section_and_string_reviewers(tmp_path: Path) -> None:
+    item = issue("A", "low", reviewer="scope")
+    item["location"]["section"] = None
+    meta = _meta(tmp_path, [item], fence=True)
+    assert _main(meta, _run_json(tmp_path, "scope"), tmp_path) == 0
+    text = (tmp_path / "out" / "findings-report.md").read_text()
+    assert "None" not in text and "| cat | (none)\n" in text
+
+
+def test_plan_reviser_reads_findings_path() -> None:
+    agent = Path(__file__).resolve().parents[2] / "agents" / "plan-reviser.md"
+    assert "findings_path" in agent.read_text(encoding="utf-8")
