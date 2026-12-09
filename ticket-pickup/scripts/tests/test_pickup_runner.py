@@ -17,8 +17,10 @@ from pickup_runner import (
     LONGEST_PATH,
     MAX_RUN_MINUTES,
     STEP_CAPS,
+    Halt,
     default_run_shell,
     max_run_minutes,
+    new_run,
     run,
     update_runner,
 )
@@ -45,6 +47,12 @@ GUARD = ("python3", "acceptance_test_guard.py")
 GATE = ("python3", "web_check.py", "gate")
 RECORD = ("python3", "web_check.py", "record")
 BUILDER = ("python3", "build_self_improvement.py")
+PLAN_OUT = {
+    "profile": "standard",
+    "reviewers": ["feasibility"],
+    "rationale": "r",
+    "plan_review_skipped": False,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -115,6 +123,15 @@ class FakeShell:
             ("git", "log"): (0, "feat(ticket-pickup): x\n"),
             ("git", "diff", "--cached"): (0, ""),
             ("git", "--literal-pathspecs", "rm"): (0, ""),
+            ("gh", "repo", "view"): (0, "o/r\n"),
+            ("python3", "ticket_read.py"): (
+                0,
+                '{"status":"success","path":".context/ticket.md"}',
+            ),
+            ("python3", "ticket_claim.py"): (
+                0,
+                '{"status":"success","assigned":true,"moved":[],"errors":[]}',
+            ),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -221,7 +238,25 @@ class FakeLaunch:
         )
         log.write_text("".join(json.dumps(e) + "\n" for e in events))
         if b.get("write_output", True):
-            if step == "implement":
+            if step == "plan":
+                if b.get("plan", True):
+                    (Path(cwd) / ".context/implementation-plan.md").write_text("P\n")
+                m = re.search(r"as JSON to (\S+\.json)", self.calls[-1][1])
+                assert m
+                Path(m[1]).write_text(json.dumps(b.get("output", PLAN_OUT)))
+                outcome = b.get("review", "revised")
+                if outcome is not None:
+                    rid = b.get("plan_run_id", "pr1")
+                    apr = Path(cwd) / ".adversarial-plan-review"
+                    apr.mkdir(exist_ok=True)
+                    (apr / "run.json").write_text(json.dumps({"run_id": rid}))
+                    logs = Path(cwd) / "adversarial-plan-review-log"
+                    logs.mkdir(exist_ok=True)
+                    if isinstance(rid, str):
+                        target = logs / f"{rid}.json"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(json.dumps({"outcome": outcome}))
+            elif step == "implement":
                 out = b.get("output", IMPLEMENT_OUT)
                 (log.parent / "implement.json").write_text(json.dumps(out))
                 self.shell.pr_exists = True
@@ -274,6 +309,18 @@ def rec(run_dir: Path) -> dict[str, Any]:
     return json.loads((run_dir / "run.json").read_text())
 
 
+def go_new(
+    tmp_path: Path, shell: Any, launch: Any, **new_kw: Any
+) -> tuple[dict[str, Any], int, Path]:
+    (tmp_path / ".context").mkdir(exist_ok=True)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    run_id = new_run(625, run_shell=shell, cwd=tmp_path, **new_kw)
+    result, code = run(
+        run_id, cwd=tmp_path, launch=launch, run_shell=shell, binary="claude"
+    )
+    return result, code, tmp_path / ".context" / "runs" / run_id
+
+
 P2 = {"phase1": "success", "phase2": "success"}
 P3 = {**P2, "phase3": "success", "phase3archive": "success"}
 
@@ -282,7 +329,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 340 + 180 * ROUND_CAP
+        == 430 + 180 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -313,6 +360,8 @@ def test_fresh_after_phase2_starts_phase3(tmp_path: Path) -> None:
     }
     assert r["runner"]["state"] == "done"
     assert result["next"] == "summary"
+    assert shell.ran("ticket_read.py") == 0
+    assert "plan" not in launch.steps
 
 
 def test_success_phase_skipped(tmp_path: Path) -> None:
@@ -414,23 +463,349 @@ def test_failure_phase_reattempted(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("state", "nxt"),
+    "state",
     [
-        ({"phase1": "success", "phase2": "failure"}, "phase2"),
-        ({"phase1": "success", "phase2": "started"}, "phase2"),
-        ({"phase1": "started"}, "phase1"),
+        {"phase1": "success", "phase2": "failure"},
+        {"phase1": "success", "phase2": "started"},
+        {"phase1": "started"},
     ],
 )
-def test_before_phase3_halts_not_ready(
-    tmp_path: Path, state: dict[str, str], nxt: str
+def test_resume_before_phase3_reruns_phase(
+    tmp_path: Path, state: dict[str, str]
 ) -> None:
     run_dir = make_run(tmp_path, state)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert launch.steps[0] == "plan"
+    assert shell.ran("ticket_read.py") == (state["phase1"] == "started")
+    assert rec(run_dir)["phase_state"]["phase2"] == "success"
+
+
+def test_resume_after_partial_decompose_halts_reconcile(tmp_path: Path) -> None:
+    make_run(
+        tmp_path,
+        {"phase1": "success", "phase2": "failure"},
+        notes={"sub_issue_count": "3"},
+    )
     shell = FakeShell()
     launch = FakeLaunch(shell)
     result, code = go(tmp_path, shell, launch)
-    assert (code, result["halt_reason"]) == (1, f"not-ready:{nxt}")
+    assert (code, result["halt_reason"]) == (1, "phase2-reconcile")
     assert launch.steps == []
-    assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+@pytest.mark.parametrize("base", ["-x", "$(whoami)", ".hidden", "a b"])
+def test_new_run_rejects_invalid_base_before_git(tmp_path: Path, base: str) -> None:
+    shell = FakeShell()
+    with pytest.raises(Halt) as exc:
+        new_run(625, base=base, run_shell=shell, cwd=tmp_path)
+    assert exc.value.reason == "invalid-inputs:pr_base"
+    assert shell.calls == []
+    assert not (tmp_path / ".context" / "runs").exists()
+
+    shell.answers[("git", "rev-parse", "--verify")] = (1, "", "bad")
+    with pytest.raises(Halt) as exc:
+        new_run(625, run_shell=shell, cwd=tmp_path)
+    assert exc.value.reason == "invalid-inputs:pr_base"
+    assert not [a for a in shell.calls if a[:1] == ["gh"]]
+
+
+def test_new_run_rejects_invalid_ticket_and_epic(tmp_path: Path) -> None:
+    shell = FakeShell()
+    for ticket, epic, reason in ((0, None, "ticket"), (625, -1, "epic")):
+        with pytest.raises(Halt) as exc:
+            new_run(ticket, epic=epic, run_shell=shell, cwd=tmp_path)
+        assert exc.value.reason == f"invalid-inputs:{reason}"
+        assert shell.calls == []
+
+
+def test_new_run_records_inputs(tmp_path: Path) -> None:
+    gitignore = tmp_path / ".gitignore"
+    gitignore.write_text("node_modules")
+    shell = FakeShell()
+    flags = ["allow-large", "skip-web-check"]
+    run_id = new_run(625, flags=flags, run_shell=shell, cwd=tmp_path)
+    assert re.fullmatch(r"\d{8}T\d{6}Z-ticket-625-\d+", run_id)
+    run_dir = tmp_path / ".context" / "runs" / run_id
+    r = rec(run_dir)
+    assert r["epic"] is None
+    assert r["flags"] == flags
+    assert r["pr_base"] == "origin/main"
+    assert r["github_repo"] == "o/r"
+    assert r["source"] == "ticket-pickup"
+    assert r["base_sha"] == "0" * 40
+    assert r["phase_state"] == {}
+    assert gitignore.read_text() == "node_modules\n.context/\n"
+    new_run(626, run_shell=shell, cwd=tmp_path)
+    assert gitignore.read_text() == "node_modules\n.context/\n"
+    log = (run_dir / "runner" / "runner.log").read_text().splitlines()
+    assert json.dumps({"run_id": run_id}) in log
+
+    other = tmp_path / "b"
+    other.mkdir()
+    (other / ".gitignore").write_text("foo.context/\n")
+    new_run(625, run_shell=shell, cwd=other)
+    assert (other / ".gitignore").read_text() == "foo.context/\n.context/\n"
+
+
+def test_new_run_head_failure_halts(tmp_path: Path) -> None:
+    shell = FakeShell()
+    shell.head_rc = 1
+    with pytest.raises(Halt) as exc:
+        new_run(625, run_shell=shell, cwd=tmp_path)
+    assert exc.value.reason == "git-rev-parse-failed"
+    assert not (tmp_path / ".context" / "runs").exists()
+
+
+def test_main_run_new_prints_run_id_first_and_passes_flags(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_new_run(ticket: int, **kw: Any) -> str:
+        seen.update(kw, ticket=ticket)
+        return "rid"
+
+    def fake_run(run_id: str, **_: Any) -> tuple[dict[str, Any], int]:
+        seen["run_id"] = run_id
+        return {"status": "done"}, 0
+
+    monkeypatch.setattr(pickup_runner, "new_run", fake_new_run)
+    monkeypatch.setattr(pickup_runner, "_exit_on_signals", lambda: None)
+    monkeypatch.setattr(pickup_runner, "run", fake_run)
+    argv = ["run", "--new", "--ticket", "625", "--allow-large", "--full-review"]
+    assert pickup_runner.main([*argv, "--base", "origin/dev"]) == 0
+    assert seen["flags"] == ["full-review", "allow-large"]
+    assert seen["epic"] is None
+    assert seen["base"] == "origin/dev"
+    assert seen["ticket"] == 625
+    assert seen["run_id"] == "rid"
+    first = capsys.readouterr().err.splitlines()[0]
+    assert json.loads(first) == {"run_id": "rid"}
+    assert pickup_runner.main(["run", "--new"]) == 2
+    assert pickup_runner.main(["run"]) == 2
+
+
+def test_new_run_end_to_end_phases_1_to_6(tmp_path: Path) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    _, code, run_dir = go_new(tmp_path, shell, launch, flags=["allow-large"])
+    assert code == 0
+    assert launch.steps == [
+        "plan",
+        "implement",
+        "adversarial_review",
+        "phase5_reviewer",
+        "acceptance",
+    ]
+    r = rec(run_dir)
+    assert r["phase_state"]["phase1"] == r["phase_state"]["phase2"] == "success"
+    assert (r["notes"]["profile"], r["notes"]["rationale"]) == ("standard", "r")
+    assert r["artifact_hashes"].keys() >= {"ticket.md", "implementation-plan.md"}
+    assert shell.ran("ticket_read.py") == shell.ran("ticket_claim.py") == 1
+    plan = launch.calls[0][1]
+    for text in (
+        "phases/phase-2.md",
+        "never invoke /epic-pickup",
+        "base 'origin/main'",
+        "--allow-large",
+        "o/r",
+        str(run_dir),
+    ):
+        assert text in plan
+
+
+def test_phase2_deletes_stale_plan_before_launch(tmp_path: Path) -> None:
+    plan = tmp_path / ".context" / "implementation-plan.md"
+    plan.parent.mkdir()
+    plan.write_text("STALE")
+
+    def check() -> None:
+        assert not plan.exists()
+
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"plan": False, "check": check}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert rec(run_dir)["phase_state"]["phase2"] == "failure"
+
+
+def test_phase2_deletes_stale_plan_review_record(tmp_path: Path) -> None:
+    apr = tmp_path / ".adversarial-plan-review"
+    apr.mkdir()
+    (apr / "run.json").write_text('{"run_id": "old"}')
+    logs = tmp_path / "adversarial-plan-review-log"
+    logs.mkdir()
+    (logs / "old.json").write_text('{"outcome": "revised"}')
+
+    def check() -> None:
+        assert not (apr / "run.json").exists()
+
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"review": None, "check": check}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert rec(run_dir)["phase_state"]["phase2"] == "failure"
+
+
+def test_skipped_plan_review_without_record_is_valid(tmp_path: Path) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": True}
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": None}})
+    _, code, _ = go_new(tmp_path, shell, launch)
+    assert code == 0
+
+
+def test_skipped_plan_review_needs_skip_allowed(tmp_path: Path) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": True}
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": "skipped-small"}})
+    result, code, _ = go_new(tmp_path, shell, launch, flags=["full-review"])
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+
+
+@pytest.mark.parametrize("skipped", [True, False])
+def test_skipped_small_plan_review_is_valid(tmp_path: Path, skipped: bool) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": skipped}
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": "skipped-small"}})
+    _, code, run_dir = go_new(tmp_path, shell, launch)
+    assert code == 0
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "success"
+    assert r["notes"]["plan_review_skipped"] == "true"
+
+
+@pytest.mark.parametrize(
+    ("ans", "text"),
+    [
+        ((1, '{"status":"failed","error":"gh: not found"}'), "gh: not found"),
+        ((1, '{"status":"failed","errors":["boom","bang"]}'), "boom; bang"),
+        ((0, "nope"), "exit 0"),
+    ],
+)
+def test_phase1_failure_halts(tmp_path: Path, ans: tuple[int, str], text: str) -> None:
+    shell = FakeShell()
+    shell.answers[("python3", "ticket_read.py")] = ans
+    launch = FakeLaunch(shell)
+    run_id = new_run(625, run_shell=shell, cwd=tmp_path)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    result, code = run(
+        run_id, cwd=tmp_path, launch=launch, run_shell=shell, binary="claude"
+    )
+    assert (code, result["halt_reason"]) == (1, "phase1-failed")
+    run_dir = tmp_path / ".context" / "runs" / run_id
+    assert rec(run_dir)["phase_state"]["phase1"] == "failure"
+    assert launch.steps == []
+    assert shell.ran("ticket_claim.py") == 0
+    assert rec(run_dir)["notes"]["warning"][0] == f"could not read #625: {text}"
+
+
+def test_phase1_claim_failure_is_warning(tmp_path: Path) -> None:
+    shell = FakeShell()
+    shell.answer(
+        ("python3", "ticket_claim.py"), {"status": "partial", "errors": ["no project"]}
+    )
+    _, code, run_dir = go_new(tmp_path, shell, FakeLaunch(shell))
+    assert code == 0
+    assert rec(run_dir)["notes"]["warning"][0].startswith("could not fully claim #625")
+
+
+@pytest.mark.parametrize(
+    "behaviour",
+    [
+        {"output": {**PLAN_OUT, "profile": "bogus"}},
+        {"output": {k: v for k, v in PLAN_OUT.items() if k != "rationale"}},
+        {"output": {**PLAN_OUT, "variant": "handed-off", "sub_issue_count": 3}},
+        {"output": {**PLAN_OUT, "variant": "decomposed"}},
+        {"output": {**PLAN_OUT, "variant": "decomposed", "sub_issue_count": 3}},
+        {"write_output": False},
+        {"review": "integrity-violation"},
+        {"review": "decompose-required"},
+        {"review": None},
+        {
+            "output": {**PLAN_OUT, "plan_review_skipped": True},
+            "review": "integrity-violation",
+        },
+        {
+            "output": {
+                **PLAN_OUT,
+                "plan_review_skipped": True,
+                "profile": "architecture",
+            }
+        },
+        {"output": {**PLAN_OUT, "profile": "architecture"}, "review": "skipped-small"},
+        {
+            "output": {
+                **PLAN_OUT,
+                "plan_review_skipped": True,
+                "variant": "decomposed",
+                "sub_issue_count": 2,
+            },
+            "review": None,
+        },
+    ],
+)
+def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": behaviour})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "failure"
+    assert launch.steps == ["plan"]
+    assert "variant" not in r.get("notes", {})
+    assert r["notes"]["warning"][-1].startswith("phase 2 output rejected: ")
+
+
+def test_phase2_stop_records_reason(tmp_path: Path) -> None:
+    shell = FakeShell()
+    stop = "step 7f breakdown.py partial-failure: created #901"
+    launch = FakeLaunch(shell, {"plan": {"output": {"stop": stop}}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "phase2-stopped")
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "failure"
+    assert r["notes"]["warning"][-1] == f"phase 2 stopped: {stop}"
+
+
+@pytest.mark.parametrize("run_id", ["../x", "a/b", "a.b", "", 123])
+def test_phase2_rejects_bad_plan_review_run_id(tmp_path: Path, run_id: Any) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"plan_run_id": run_id}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert rec(run_dir)["phase_state"]["phase2"] == "failure"
+
+
+@pytest.mark.parametrize(
+    ("epic", "variant", "code", "halt"),
+    [
+        (None, "handed-off", 1, "decomposed: run /epic-pickup --epic 625"),
+        (7, "decomposed-no-handoff", 0, None),
+    ],
+)
+def test_decompose_stops_after_phase2(
+    tmp_path: Path, epic: int | None, variant: str, code: int, halt: str | None
+) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "variant": "decomposed", "sub_issue_count": 3}
+    launch = FakeLaunch(
+        shell, {"plan": {"output": out, "review": "decompose-required"}}
+    )
+    result, got, run_dir = go_new(tmp_path, shell, launch, epic=epic)
+    assert got == code
+    assert launch.steps == ["plan"]
+    r = rec(run_dir)
+    assert "phase3" not in r["phase_state"]
+    assert "phase6" not in r["phase_state"]
+    assert r["phase_state"]["phase2"] == "success"
+    assert (r["notes"]["variant"], r["notes"]["sub_issue_count"]) == (variant, "3")
+    assert shell.ran("summary.py") == 1
+    assert "never invoke /epic-pickup" in launch.calls[0][1]
+    assert result.get("halt_reason") == halt
 
 
 def test_live_runner_pid_refused(tmp_path: Path) -> None:
