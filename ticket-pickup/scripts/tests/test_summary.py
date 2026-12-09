@@ -351,3 +351,23 @@ def test_bad_args_exit_zero(
 def test_bool_count_is_unavailable() -> None:
     out = render(_record(), {**_SUMMARY, "call_count": True}, 7, 3, False)
     assert "  Model calls         — unavailable (" in out
+
+
+def test_warnings_from_earlier_attempts_are_labelled() -> None:
+    notes = {**_NOTES, "warning": ["old", "new"], "warning_attempt": [1, 2]}
+    record = {**_record(notes=notes), "attempt": 2}
+    out = render(record, _SUMMARY, 7, 3, False)
+    assert "  - old (earlier attempt)\n  - new\n" in out
+
+
+def test_warnings_without_attempt_data_are_current() -> None:
+    notes = {**_NOTES, "warning": ["a"]}
+    out = render(_record(notes=notes), _SUMMARY, 7, 3, False)
+    assert "(earlier attempt)" not in out
+    assert out.endswith("Warnings:\n  - a\n")
+
+
+def test_legacy_warnings_are_earlier_once_run_has_resumed() -> None:
+    notes = {**_NOTES, "warning": ["a"]}
+    out = render({**_record(notes=notes), "attempt": 2}, _SUMMARY, 7, 3, False)
+    assert out.endswith("Warnings:\n  - a (earlier attempt)\n")

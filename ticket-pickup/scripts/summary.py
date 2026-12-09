@@ -82,16 +82,28 @@ def _telemetry_block(summary: dict[str, Any] | None) -> list[str]:
     return lines
 
 
-def _warnings_block(notes: dict[str, Any]) -> list[str]:
+def _warnings_block(notes: dict[str, Any], attempt: Any) -> list[str]:
     warnings = notes.get("warning")
     if not isinstance(warnings, list) or not warnings:
         return []
-    items = cast(list[Any], warnings)
-    return ["", "Warnings:", *(f"  - {_text(w)}" for w in items)]
+    current = attempt if isinstance(attempt, int) and attempt >= 1 else 1
+    attempts = notes.get("warning_attempt")
+    recorded = cast(list[Any], attempts) if isinstance(attempts, list) else []
+    lines: list[str] = []
+    for i, w in enumerate(cast(list[Any], warnings)):
+        at = recorded[i] if i < len(recorded) else 1
+        earlier = isinstance(at, int) and at < current
+        lines.append(f"  - {_text(w)}{' (earlier attempt)' if earlier else ''}")
+    return ["", "Warnings:", *lines]
 
 
 def _stopped_variant(
-    heading: str, ticket: int, phase2: str, phases36: str, notes: dict[str, Any]
+    heading: str,
+    ticket: int,
+    phase2: str,
+    phases36: str,
+    notes: dict[str, Any],
+    attempt: Any,
 ) -> list[str]:
     count = _text(notes.get("sub_issue_count"))
     return [
@@ -102,7 +114,7 @@ def _stopped_variant(
         "  Phase 1 — tickets read",
         phase2,
         phases36,
-        *_warnings_block(notes),
+        *_warnings_block(notes, attempt),
     ]
 
 
@@ -132,6 +144,7 @@ def render(
             "  Phases 3-6 — not run by this invocation; see /epic-pickup's own "
             "terminal summary",
             notes,
+            record.get("attempt"),
         )
         return "\n".join(lines) + "\n"
     if variant == "decomposed-no-handoff":
@@ -143,6 +156,7 @@ def render(
             "  Phases 3-6 — not run by this invocation; re-plan epic "
             f"{epic_ref} to pick up the new sub-issues",
             notes,
+            record.get("attempt"),
         )
         return "\n".join(lines) + "\n"
 
@@ -221,7 +235,7 @@ def render(
             f"  Sibling 2a (review)      — {_text(notes.get('sibling_2a'))}",
             f"  Sibling 2b (plan-review) — {_text(notes.get('sibling_2b'))}",
         ]
-    lines += _warnings_block(notes)
+    lines += _warnings_block(notes, record.get("attempt"))
     return "\n".join(lines) + "\n"
 
 
