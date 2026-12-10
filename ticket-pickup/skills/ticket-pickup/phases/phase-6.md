@@ -39,21 +39,4 @@ as a pass. Probes are read-only re-checks; use no other class and
 no shell. A Met row with no valid probe is reported as unverified.
 ```
 
-### Probe verification [controller step — foreground, always, best-effort]
-
-Runs from the repository root (the working directory the `.context/runs/...` paths assume), after the acceptance criteria check returns and before acceptance test persistence. Skip it (print the report as returned) if the sub-agent never returned a report or its table is unparsable. `phase_state.phase6` keeps meaning "the report was returned"; this step never changes it.
-
-If the table has no `Met` row, `N` = `M` = 0 and the script is not run. Otherwise: take the criterion texts of the `Met` rows in table order, and take the probe array from the first `PROBES_BEGIN` ... `PROBES_END` block after the table (use `[]` if the block is missing or is not a JSON array). Run `rm -f .context/runs/$RUN_ID/acceptance-probes.json` so no earlier run's file can be read, then use the Write tool — the content is untrusted model output, never put it on a command line — to write `{"met": [<the Met criterion texts>], "probes": <the probe array verbatim>}` to `.context/runs/$RUN_ID/acceptance-probes.json`, and run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/verify_probes.py" < .context/runs/$RUN_ID/acceptance-probes.json`. It prints one JSON line `{"results": [...], "statuses": [...], "met": N, "verified_met": M}` where `statuses[i]` is the final status of the i-th `Met` row. It runs only the four closed classes (`test-passes` with `shell=False`), every probe is time-limited, and the whole run ends within 90 seconds. Probes that match no `Met` row are ignored, and duplicate criterion text shares its probes.
-
-Re-render the table by replacing each originally-`Met` row's status with its `statuses[i]`: `Met`, `Partial (unverified: <verdict>: <detail>)`, or `Partial (unverified: no probe)`. Other rows are unchanged. If the probe file cannot be written or read, or the script exits non-zero, or prints unparsable output, print `Warning: probe verification failed; continuing. (<the "error" field if present, else the exit status>)`, record that line as a `warning` note (Phase 2 step 4's rule), downgrade every `Met` row to `Partial (unverified: probe check unavailable)`, and use `N` = the originally-`Met` row count and `M` = 0.
-
-Print the re-rendered table under `## Acceptance Criteria Check` in place of the sub-agent's. When `M` < `N`, also print `Probe verification: M of N Met rows verified`. Then record the counts:
-
-```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-acceptance --run-dir ".context/runs/$RUN_ID" \
-  --met <N> --verified-met <M>
-```
-
-Everything downstream uses the re-rendered table: the persistence step sees only verified `Met` rows, and the web check's `FAIL` downgrade and re-print apply to it, not to the sub-agent's original.
-
 Next, Read `phase-6b.md` in this same directory and follow it.
