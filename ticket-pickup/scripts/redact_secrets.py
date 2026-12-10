@@ -5,7 +5,8 @@ comments and reviews (untrusted, externally-authored) before they are
 transcribed into .context/self-improvement.md. Redacts well-known
 self-identifying credential formats (AWS keys, GitHub PATs, PEM/PGP key
 blocks, Slack/Stripe/npm/Google tokens, Bearer headers) and labeled
-key/value secrets (e.g. `token: abc123`, `"api_key": "sk-..."`)."""
+key/value secrets (e.g. `token: abc123`, `"api_key": "sk-..."`), and URL
+`user:password` userinfo (e.g. `https://user:pw@host`)."""
 
 import argparse
 import pathlib
@@ -48,6 +49,9 @@ WHOLE_MATCH_PATTERNS = [
     # slash-joined English phrases like "Bearer auth/authz" or "Bearer
     # scheme/handshake" are not over-redacted
     r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",
+    # URL userinfo `user:password@`; both classes admit `@` so an email-address
+    # username matches up to the last `@` of the authority
+    r'(?<=://)[^/\s:?#"`\\<>]*:[^/\s?#"`\\<>]+(?=@)',
 ]
 
 # Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside

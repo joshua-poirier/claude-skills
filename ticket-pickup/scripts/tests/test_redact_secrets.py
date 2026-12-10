@@ -197,3 +197,47 @@ def test_cli_refuses_to_follow_symlink(tmp_path: pathlib.Path) -> None:
     assert result.returncode != 0
     assert "symlink" in result.stderr
     assert "abc12345XYZ" in target.read_text()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("curl https://user:pw@example.com/x", "curl https://[REDACTED]@example.com/x"),
+        ("redis://:pw@host:6379", "redis://[REDACTED]@host:6379"),
+        ("https://u:p@ss@host/x", "https://[REDACTED]@host/x"),
+        ("smtp://user@example.com:pw@host", "smtp://[REDACTED]@host"),
+    ],
+)
+def test_redacts_url_userinfo(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ssh://git@github.com/org/repo.git",
+        "http://localhost:8080/p@x",
+        "https://example.com:8080?email=a@b.com",
+        '["https://example.com:8080","a@b.com"]',
+        r"http://localhost:8080\n@reviewer",
+        "`http://localhost:8080`@reviewer",
+        "<http://localhost:8080>@reviewer",
+    ],
+)
+def test_leaves_url_without_password(text: str) -> None:
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "probe", ["https://" + "a:" * 100_000, "://a:b" * 50_000, "://u:" + "@" * 100_000]
+)
+def test_url_userinfo_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
+    f = tmp_path / "probe.txt"
+    f.write_text(probe)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(f)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
