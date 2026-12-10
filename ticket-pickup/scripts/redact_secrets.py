@@ -4,7 +4,7 @@ Used by /ticket-pickup's Phase 6 self-improvement collation to scrub PR
 comments and reviews (untrusted, externally-authored) before they are
 transcribed into .context/self-improvement.md. Redacts well-known
 self-identifying credential formats (AWS keys, GitHub PATs, PEM/PGP key
-blocks, Slack/Stripe/npm/Google tokens, Bearer headers) and labeled
+blocks, Slack/Stripe/npm/Google tokens, Bearer headers), labeled
 key/value secrets (e.g. `token: abc123`, `"api_key": "sk-..."`), and URL
 `user:password` userinfo (e.g. `https://user:pw@host`)."""
 
@@ -85,8 +85,9 @@ WHOLE_MATCH_PATTERNS = [
 # delimiter), and any optional surrounding quote/backslash around the value
 # in groups so only the secret value itself is replaced -- this keeps the
 # file valid JSON.
+# Bare literals (`token: none.`, `def f(token=None):`) are code, not secrets.
 LABELED_VALUE_PATTERN = re.compile(
-    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)([^\'",\s\\]{8,})(\\?[\'"]?)'
+    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)(?!(?:none|null|true|false|str)?[{}\[\]()=.;:`]*(?![^\'",\s\\]))([^\'",\s\\]+)(\\?[\'"]?)'
 )
 
 

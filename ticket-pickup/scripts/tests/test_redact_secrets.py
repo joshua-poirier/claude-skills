@@ -202,6 +202,61 @@ def test_cli_refuses_to_follow_symlink(tmp_path: pathlib.Path) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("TOKEN=abc", "TOKEN=[REDACTED]"),
+        ("password: hunter2", "password: [REDACTED]"),
+        ("secret=x", "secret=[REDACTED]"),
+        ("password=nonesuch", "password=[REDACTED]"),
+        ("password=null!x", "password=[REDACTED]"),
+        ("password={Abc123", "password=[REDACTED]"),
+    ],
+)
+def test_redacts_short_labeled_value(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token: none.",
+        "token=None",
+        "def f(token: str) -> None",
+        '{"token": null, "secret": false}',
+        "def f(token=None):",
+        "def f(token: str):",
+        "`token: none`",
+        '{"token": {"a": 1}}',
+        '{"token": []}',
+        "token == x",
+    ],
+)
+def test_leaves_non_secret_literals(text: str) -> None:
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "token=none" + ")" * 100_000,
+        "token=none) " * 50_000,
+        "token=" * 50_000,
+        "token=" + ")" * 100_000 + "x",
+    ],
+)
+def test_labeled_value_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
+    f = tmp_path / "probe.txt"
+    f.write_text(probe)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(f)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
         ("curl https://user:pw@example.com/x", "curl https://[REDACTED]@example.com/x"),
         ("redis://:pw@host:6379", "redis://[REDACTED]@host:6379"),
         ("https://u:p@ss@host/x", "https://[REDACTED]@host/x"),
