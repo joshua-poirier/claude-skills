@@ -148,9 +148,18 @@ def test_malformed_shapes_fail_closed_per_verdict(tmp_path: Path) -> None:
     assert out["unsupported_rejections"] == 4
 
 
-def test_justification_truncated(tmp_path: Path) -> None:
-    out = _run([_v("rejected", _pq("alpha"), justification="x" * 500)], tmp_path)
-    assert len(out["verdict_detail"][0]["justification"]) == 300
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("alphabet " * 60, " ".join(["alphabet"] * 33) + "…"),
+        ("alphabet\n" * 60, "\n".join(["alphabet"] * 33) + "…"),
+        ("x" * 500, "x" * 299 + "…"),
+        ("x" * 300, "x" * 300),
+    ],
+)
+def test_justification_cap(tmp_path: Path, text: str, expected: str) -> None:
+    out = _run([_v("rejected", _pq("alpha"), justification=text)], tmp_path)
+    assert out["verdict_detail"][0]["justification"] == expected
 
 
 def test_non_list_verdicts_raises(tmp_path: Path) -> None:
