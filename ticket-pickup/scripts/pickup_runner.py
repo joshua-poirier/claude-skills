@@ -351,7 +351,9 @@ def _denied(denials: list[Any]) -> str:
         # Only a Bash command is shown: other tools' inputs can be file content.
         if name == "Bash" and isinstance(command, str):
             name = f"Bash: {command}"
-        text = redact_secrets.redact(" ".join(name.split()))[: headless.ACTIVITY_LIMIT]
+        # Drop control characters so a child's command cannot inject terminal escapes.
+        name = "".join(c for c in " ".join(name.split()) if c.isprintable())
+        text = redact_secrets.redact(name)[: headless.ACTIVITY_LIMIT]
         if text not in seen:
             seen.append(text)
     if not seen:

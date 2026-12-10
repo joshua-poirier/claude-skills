@@ -15,6 +15,7 @@ import loop_tier
 import pickup_runner
 import pytest
 import run_state
+import summary
 from loop_tier import ROUND_CAP
 from pickup_runner import (
     LONGEST_PATH,
@@ -2830,6 +2831,8 @@ def test_denial_with_valid_output_continues(tmp_path: Path) -> None:
     r = rec(run_dir)
     assert r["phase_state"]["phase3"] == "success"
     note = next(w for w in r["notes"]["warning"] if "implement" in w and "curl" in w)
+    shown = summary.render(r, None, 625, None, False)
+    assert "continued past denied commands: Bash: curl" in shown
     assert "ghp_" not in note
     assert "top-secret-body" not in note
     assert "Write" in note
@@ -2854,7 +2857,8 @@ def test_denial_on_halt_step_halts_before_validation(
     launch = FakeLaunch(shell, {"adversarial_review": {"denials": [denial]}})
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "permission-denied:adversarial_review")
-    assert result["hint"]
+    want = "<unrenderable denial>" if denial == "not-a-dict" else "Bash: curl -H"
+    assert result["hint"].startswith(want)
 
 
 def test_timeout_wins_over_tolerated_denial(tmp_path: Path) -> None:
@@ -2863,6 +2867,13 @@ def test_timeout_wins_over_tolerated_denial(tmp_path: Path) -> None:
     behaviour = {"denials": [SECRET_DENIAL], "timed_out": True}
     result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
     assert (code, result["halt_reason"]) == (1, "timeout:implement")
+
+
+def test_denied_renders_bare_tools_and_drops_control_chars() -> None:
+    render = pickup_runner._denied  # pyright: ignore[reportPrivateUsage]
+    assert render([{"tool_name": "Bash"}]) == "Bash"
+    bash = {"tool_name": "Bash", "tool_input": {"command": "echo \x1b[2Khi"}}
+    assert render([bash]) == "Bash: echo [2Khi"
 
 
 def test_denied_list_is_capped() -> None:
