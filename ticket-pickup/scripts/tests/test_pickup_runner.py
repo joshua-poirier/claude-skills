@@ -1856,13 +1856,13 @@ def test_phase5_resume_at_fix_after_fixer_committed_halts_without_launching(
     assert shell.ran("auto_commit.py") == 0
 
 
-def test_fixer_prompt_ignores_commit_steps(tmp_path: Path) -> None:
+def test_phase5_prompts_name_only_existing_instructions(tmp_path: Path) -> None:
     make5(tmp_path)
     _, _, _, launch = go5(tmp_path, [[MED], []])
-    [prompt] = [p for s, p, _ in launch.calls if s == "phase5_fixer"]
-    assert (
-        "Ignore the commit and push steps in phase-5.md; the runner commits." in prompt
-    )
+    prompts = {s: p for s, p, _ in launch.calls}
+    assert "Do not commit or push." in prompts["phase5_fixer"]
+    assert "commit and push steps" not in prompts["phase5_fixer"]
+    assert "loop steps" not in prompts["phase5_reviewer"]
 
 
 def test_phase5_comment_redacts_secrets(tmp_path: Path) -> None:
@@ -2395,6 +2395,11 @@ def test_resume_after_acceptance_resumes_at_persistence(tmp_path: Path) -> None:
     _, code, _, launch = go6(tmp_path)
     assert code == 0
     assert launch.steps == ["acceptance_persistence"]
+    [(_, prompt, _)] = launch.calls
+    assert (
+        '"Acceptance test persistence" sub-agent task in phase-6b.md yourself,'
+        in prompt
+    )
     r = rec(run_dir)
     assert r["runner"]["steps"]["persistence"] == "success"
     assert r["phase_state"]["phase6"] == "success"
