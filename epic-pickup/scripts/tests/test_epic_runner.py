@@ -1,9 +1,11 @@
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import epic_runner
 import epic_state
@@ -255,6 +257,33 @@ def test_stale_lock_reclaimed(env, capsys):
     assert not LOCK.exists()
 
 
+def test_reclaim_skipped_while_gate_held(env):
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    LOCK.mkdir(parents=True)
+    (LOCK / "info").write_text(f"pid={child.pid}\nstarted=x\n")
+    gate = os.open(f"{LOCK}.reclaim", os.O_CREAT | os.O_RDWR)
+    fcntl.flock(gate, fcntl.LOCK_EX)
+    try:
+        got = epic_runner._take_lock(CTX, 621)
+    finally:
+        os.close(gate)
+    assert got["reason"] == "held"
+    assert LOCK.exists()
+
+
+def test_reclaim_skipped_when_owner_changed(env, monkeypatch):
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    LOCK.mkdir(parents=True)
+    (LOCK / "info").write_text(f"pid={child.pid}\nstarted=x\n")
+    pids = iter([child.pid, os.getpid()])
+    monkeypatch.setattr(epic_runner, "_lock_pid", lambda cd, epic: next(pids))
+    got = epic_runner._take_lock(CTX, 621)
+    assert got["reason"] == "held"
+    assert LOCK.exists()
+
+
 def test_live_lock_refused(env):
     LOCK.mkdir(parents=True)
     (LOCK / "info").write_text(f"pid={os.getpid()}\nstarted=x\n")
@@ -503,6 +532,60 @@ def test_start_invalid_plan_fails_in_foreground(env, monkeypatch, capsys):
     assert epic_runner.main(["start", "--plan-file", "plan.json"]) == 1
     (line,) = capsys.readouterr().out.splitlines()
     assert json.loads(line)["reason"] == "invalid-plan"
+
+
+def start_cli(monkeypatch, capsys) -> tuple[dict, int, Mock]:
+    popen = Mock(return_value=Mock(pid=4242))
+    monkeypatch.setattr(epic_runner.subprocess, "Popen", popen)
+    code = epic_runner.main(["start", "--plan-file", "plan.json"])
+    out, err = capsys.readouterr()
+    assert err == ""
+    return json.loads(out), code, popen
+
+
+@pytest.mark.parametrize("info", [f"pid={os.getpid()}\nstarted=x\n", "garbage\n", None])
+def test_start_refuses_held_lock(env, monkeypatch, capsys, info):
+    LOCK.mkdir(parents=True)
+    if info:
+        (LOCK / "info").write_text(info)
+    result, code, popen = start_cli(monkeypatch, capsys)
+    assert (result["status"], result["reason"], code) == ("halted", "lock-held", 1)
+    assert result["message"].startswith("Halt: epic #621 is locked")
+    popen.assert_not_called()
+    assert LOCK.exists()
+
+
+def test_start_halts_when_lock_cannot_be_created(env, monkeypatch, capsys):
+    monkeypatch.setattr(
+        epic_runner.epic_node,
+        "lock",
+        lambda *a, **k: {"status": "halt", "reason": "mkdir-failed"},
+    )
+    result, code, popen = start_cli(monkeypatch, capsys)
+    assert (result["status"], result["reason"], code) == ("halted", "lock-failed", 1)
+    popen.assert_not_called()
+
+
+def test_start_refuses_changed_order(env, monkeypatch, capsys):
+    init_state(order=(632, 631))
+    result, code, popen = start_cli(monkeypatch, capsys)
+    assert (result["status"], result["reason"], code) == ("halted", "order-changed", 1)
+    popen.assert_not_called()
+    assert not LOCK.exists()
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_start_launches_and_leaves_no_lock(env, monkeypatch, capsys, stale):
+    if stale:
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        LOCK.mkdir(parents=True)
+        (LOCK / "info").write_text(f"pid={child.pid}\nstarted=x\n")
+    result, code, popen = start_cli(monkeypatch, capsys)
+    assert (result["status"], result["pid"], code) == ("started", 4242, 0)
+    popen.assert_called_once()
+    assert not LOCK.exists()
+    assert epic_state.load(CTX, 621) is None
 
 
 def test_failed_result_halts_node_output(env):
