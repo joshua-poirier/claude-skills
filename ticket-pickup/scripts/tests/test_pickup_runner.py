@@ -1,3 +1,4 @@
+import datetime
 import inspect
 import json
 import os
@@ -2630,3 +2631,174 @@ def test_commit_test_timeout_skips_cleanup(tmp_path: Path) -> None:
         for w in notes["warning"]
     )
     assert rm_calls(shell) == []
+
+
+def test_step_lines_bracket_each_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    go(tmp_path, shell, launch)
+    err = capsys.readouterr().err
+    for step, n in Counter(launch.steps).items():
+        assert err.count(f" step {step} started\n") == n
+        assert err.count(f" step {step} ended outcome=success duration=") == n
+    assert rec(run_dir)["runner"]["step_started_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("behaviour", "outcome"),
+    [
+        ({"timed_out": True}, "timeout:implement"),
+        ({"denials": [{"tool_name": "Bash"}]}, "permission-denied:implement"),
+        ({"exhausted": True}, "usage-exhausted"),
+        ({"output": {}}, "invalid-output:implement"),
+        ({"raises": OSError("boom")}, "launch-failed:implement"),
+    ],
+)
+def test_end_line_names_halt_reason(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    behaviour: dict[str, Any],
+    outcome: str,
+) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == outcome
+    assert f"step implement ended outcome={outcome} duration=" in (
+        capsys.readouterr().err
+    )
+    assert rec(run_dir)["runner"]["step_started_at"] is None
+
+
+def test_low_usage_halt_skips_following_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"implement": {"utilization": 0.99}})
+    result, _ = go(tmp_path, shell, launch, session_limit=25.0)
+    assert result["halt_reason"] == "low-usage"
+    err = capsys.readouterr().err
+    assert "step implement ended outcome=success" in err
+    assert "step adversarial_review started" not in err
+    assert rec(run_dir)["runner"]["step_started_at"] is None
+
+
+def test_end_line_survives_cleanup_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_run(tmp_path, P2)
+
+    def flaky(run_dir: Path, **fields: Any) -> None:
+        if fields == {"step_started_at": None}:
+            raise OSError("disk full")
+        update_runner(run_dir, **fields)
+
+    monkeypatch.setattr(pickup_runner, "update_runner", flaky)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"implement": {"timed_out": True}})
+    result, _ = go(tmp_path, shell, launch)
+    assert result["halt_reason"] == "timeout:implement"
+    assert "step implement ended outcome=timeout:implement" in (capsys.readouterr().err)
+
+
+def test_run_clears_stale_step_started_at(tmp_path: Path) -> None:
+    stale = {"branch": "other", "step_started_at": "2026-01-01T00:00:00.000+00:00"}
+    run_dir = make_run(tmp_path, P2, runner=stale)
+    shell = FakeShell()
+    result, _ = go(tmp_path, shell, FakeLaunch(shell))
+    assert result["halt_reason"] == "branch-mismatch"
+    assert rec(run_dir)["runner"]["step_started_at"] is None
+
+
+def _ago(seconds: float) -> str:
+    then = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=seconds)
+    return then.isoformat(timespec="milliseconds")
+
+
+def _status(tmp_path: Path) -> dict[str, Any]:
+    return pickup_runner.status("r1", context_dir=str(tmp_path / ".context"))
+
+
+BASH_EVENT = json.dumps(
+    {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": "git status"}}
+            ]
+        },
+    }
+)
+
+
+def test_status_reports_elapsed_and_activity(tmp_path: Path) -> None:
+    runner = {"pid": os.getpid(), "step": "implement", "step_started_at": _ago(90)}
+    run_dir = make_run(tmp_path, P2, runner=runner)
+    (run_dir / "runner").mkdir()
+    (run_dir / "runner" / "implement.log").write_text(BASH_EVENT + '\n{"type": "as')
+    out = _status(tmp_path)
+    assert 89 <= out["elapsed_seconds"] < 120
+    assert out["last_activity"] == "Bash: git status"
+    assert out["step_started_at"] == runner["step_started_at"]
+
+
+LIVE = {"pid": os.getpid(), "step": "implement"}
+
+
+@pytest.mark.parametrize(
+    ("runner", "log", "elapsed_none", "activity_none"),
+    [
+        ({**LIVE, "step_started_at": _ago(5)}, None, False, True),
+        ({**LIVE, "step_started_at": _ago(5)}, '{"type": "assist', False, True),
+        (LIVE, BASH_EVENT, True, True),
+        ({**LIVE, "step_started_at": "2026-01-01T00:00:00"}, BASH_EVENT, True, False),
+        ({**LIVE, "step_started_at": "garbage"}, BASH_EVENT, True, False),
+        ({"step": "implement", "step_started_at": _ago(5)}, BASH_EVENT, True, True),
+        ({**LIVE, "step": "../x", "step_started_at": _ago(5)}, None, False, True),
+    ],
+    ids=["no-log", "half-written", "no-key", "naive", "garbage", "dead", "bad-step"],
+)
+def test_status_tolerates_bad_state(
+    tmp_path: Path,
+    runner: dict[str, Any],
+    log: str | None,
+    elapsed_none: bool,
+    activity_none: bool,
+) -> None:
+    run_dir = make_run(tmp_path, P2, runner=runner)
+    if log is not None:
+        (run_dir / "runner").mkdir()
+        (run_dir / "runner" / "implement.log").write_text(log)
+    out = _status(tmp_path)
+    assert (out["elapsed_seconds"] is None) is elapsed_none
+    assert (out["last_activity"] is None) is activity_none
+
+
+def test_start_sends_child_stderr_to_runner_log(tmp_path: Path) -> None:
+    import sys
+    import time
+
+    run_dir = make_run(tmp_path, {})
+    argv = [
+        sys.executable,
+        "-c",
+        "import sys; print('step x started', file=sys.stderr)",
+    ]
+    out = pickup_runner.start(
+        "r1",
+        context_dir=str(tmp_path / ".context"),
+        extra_args=[],
+        argv=argv,
+        binary=str(_fake_claude(tmp_path)),
+    )
+    assert out["status"] == "started"
+    log = run_dir / "runner" / "runner.log"
+    for _ in range(50):
+        if "step x started" in log.read_text():
+            break
+        time.sleep(0.1)
+    assert "step x started" in log.read_text()

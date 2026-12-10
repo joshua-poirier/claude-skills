@@ -11,6 +11,7 @@ import re
 import signal
 import subprocess  # nosec B404
 import sys
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -317,6 +318,10 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
 
 
+def _step_log(run_dir: Path, step: str) -> Path:
+    return run_dir / "runner" / f"{step}.log"
+
+
 def run_child(
     ctx: Ctx,
     step: str,
@@ -350,66 +355,85 @@ def run_child(
         mark("failure")
         return Halt(f"{reason}:{step}")
 
-    mark("started")
-    if output is not None:
-        output.unlink(missing_ok=True)
-    runner_dir = ctx.run_dir / "runner"
-    runner_dir.mkdir(exist_ok=True)
-    prompt_file = runner_dir / f"{step}-prompt.md"
-    with _private_log(prompt_file) as fh:
-        fh.write(prompt.encode())
-    update_runner(ctx.run_dir, step=step)
-    log = runner_dir / f"{step}.log"
-    started_at = _now()
+    t0 = time.monotonic()
+    outcome = "success"
+    print(f"{_now()} step {step} started", file=sys.stderr, flush=True)
     try:
-        launched = ctx.launch(
-            prompt_file,
-            ctx.cwd,
-            log,
-            ctx.caps[cap or step] * 60,
-            model,
-            binary=ctx.binary,
-            on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
-        )
-    except Exception as exc:
-        raise fail("launch-failed") from exc
-    ended_at = _now()
-    try:
-        telemetry.record_child(
-            str(ctx.run_dir),
-            phase,
-            step,
-            model or "default",
-            str(log),
-            started_at,
-            ended_at,
-            launched["session_id"],
-        )
-    except Exception as exc:  # noqa: BLE001 — telemetry never halts a run
-        print(f"pickup_runner: record_child failed: {exc}", file=sys.stderr)
-    parsed = headless.parse_stream(log)
-    fields: dict[str, Any] = {
-        "last_session_id": launched["session_id"],
-        "child_pgid": None,
-    }
-    if parsed["remaining"]:
-        fields["remaining"] = parsed["remaining"]
-    update_runner(ctx.run_dir, **fields)
-    if parsed["permission_denials"]:
-        raise fail("permission-denied")
-    if launched["timed_out"]:
-        raise fail("timeout")
-    if parsed["usage_exhausted"]:
         mark("started")
-        raise Halt("usage-exhausted", 3)
-    try:
-        valid = validate()
-    except Halt:
-        mark("failure")
+        if output is not None:
+            output.unlink(missing_ok=True)
+        runner_dir = ctx.run_dir / "runner"
+        runner_dir.mkdir(exist_ok=True)
+        prompt_file = runner_dir / f"{step}-prompt.md"
+        with _private_log(prompt_file) as fh:
+            fh.write(prompt.encode())
+        update_runner(ctx.run_dir, step=step, step_started_at=_now())
+        log = _step_log(ctx.run_dir, step)
+        started_at = _now()
+        try:
+            launched = ctx.launch(
+                prompt_file,
+                ctx.cwd,
+                log,
+                ctx.caps[cap or step] * 60,
+                model,
+                binary=ctx.binary,
+                on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
+            )
+        except Exception as exc:
+            raise fail("launch-failed") from exc
+        ended_at = _now()
+        try:
+            telemetry.record_child(
+                str(ctx.run_dir),
+                phase,
+                step,
+                model or "default",
+                str(log),
+                started_at,
+                ended_at,
+                launched["session_id"],
+            )
+        except Exception as exc:  # noqa: BLE001 — telemetry never halts a run
+            print(f"pickup_runner: record_child failed: {exc}", file=sys.stderr)
+        parsed = headless.parse_stream(log)
+        fields: dict[str, Any] = {
+            "last_session_id": launched["session_id"],
+            "child_pgid": None,
+        }
+        if parsed["remaining"]:
+            fields["remaining"] = parsed["remaining"]
+        update_runner(ctx.run_dir, **fields)
+        if parsed["permission_denials"]:
+            raise fail("permission-denied")
+        if launched["timed_out"]:
+            raise fail("timeout")
+        if parsed["usage_exhausted"]:
+            mark("started")
+            raise Halt("usage-exhausted", 3)
+        try:
+            valid = validate()
+        except Halt:
+            mark("failure")
+            raise
+        if not valid:
+            raise fail("invalid-output")
+        mark("success")
+    except Halt as halt:
+        outcome = halt.reason
         raise
-    if not valid:
-        raise fail("invalid-output")
-    mark("success")
+    except BaseException as exc:
+        outcome = type(exc).__name__
+        raise
+    finally:
+        secs = time.monotonic() - t0
+        print(
+            f"{_now()} step {step} ended outcome={outcome} duration={secs:.0f}s",
+            file=sys.stderr,
+            flush=True,
+        )
+        with contextlib.suppress(OSError):
+            update_runner(ctx.run_dir, step_started_at=None)
 
 
 def _prompt(ctx: Ctx, phase_file: str, step_text: str, output_line: str) -> str:
@@ -1624,7 +1648,13 @@ def run(
         try:
             # A reading left by the previous invocation would re-halt a low-usage
             # resume before any child could refresh it.
-            update_runner(run_dir, state="running", halt_reason=None, remaining=None)
+            update_runner(
+                run_dir,
+                state="running",
+                halt_reason=None,
+                remaining=None,
+                step_started_at=None,
+            )
             ctx = Ctx(
                 run_dir,
                 root,
@@ -1752,16 +1782,33 @@ def status(
     session_limit: float | None = None,
     weekly_limit: float | None = None,
 ) -> dict[str, Any]:
-    record = _read(run_dir_for(run_id, context_dir))
+    run_dir = run_dir_for(run_id, context_dir)
+    record = _read(run_dir)
     runner = record.get("runner", {})
     pid = runner.get("pid")
     remaining: dict[str, Any] = runner.get("remaining") or {}
+    alive = isinstance(pid, int) and pid > 0 and _alive(pid)
+    step = runner.get("step")
+    started = runner.get("step_started_at")
+    elapsed = activity = None
+    if not (alive and isinstance(step, str) and step and started):
+        started = None
+    else:
+        with contextlib.suppress(ValueError, TypeError):
+            then = datetime.datetime.fromisoformat(started)
+            now = datetime.datetime.now(datetime.UTC)
+            elapsed = round((now - then).total_seconds(), 1)
+        if Path(step).name == step:
+            activity = headless.last_activity(_step_log(run_dir, step))
     return {
         "phase_state": record.get("phase_state"),
         "state": runner.get("state"),
         "pid": pid,
-        "alive": isinstance(pid, int) and pid > 0 and _alive(pid),
-        "step": runner.get("step"),
+        "alive": alive,
+        "step": step,
+        "step_started_at": started,
+        "elapsed_seconds": elapsed,
+        "last_activity": activity,
         "last_session_id": runner.get("last_session_id"),
         "halt_reason": runner.get("halt_reason"),
         "remaining": remaining,
