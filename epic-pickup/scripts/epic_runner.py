@@ -651,11 +651,11 @@ def _stack_tip_check(plan: dict[str, Any], state: dict[str, Any], deps: Deps) ->
         except RuntimeError:
             _err(f"Warning: could not check out {start} again; continuing.")
     if token not in ("PASS", "FAIL", "UNSURE"):
-        token = "UNSURE"
+        token = "UNSURE"  # nosec B105
     text = table.read_text(errors="replace") if table.exists() else ""
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
     _err(f"Stack-tip web check (#{task}): {token}", text)
-    if token == "PASS":
+    if token == "PASS":  # nosec B105
         try:
             marker.write_text(token)
         except OSError as exc:

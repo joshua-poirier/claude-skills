@@ -138,11 +138,11 @@ def _table_section(table: list[str] | None) -> tuple[str, str, list[str]]:
         if value == "FAIL":
             failed.append(_sanitise(row))
     if "FAIL" in values:
-        token = "FAIL"
+        token = "FAIL"  # nosec B105
     elif "PASS" in values and all(v in _RESULTS for v in values):
         token = "PASS" if "UNSURE" not in values else "UNSURE"
     else:
-        token = "UNSURE"
+        token = "UNSURE"  # nosec B105
     return token, "\n".join(_neutralise(_sanitise(r)) for r in table) + "\n\n", failed
 
 

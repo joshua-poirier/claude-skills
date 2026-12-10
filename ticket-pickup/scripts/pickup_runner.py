@@ -1485,7 +1485,7 @@ def _web_check(ctx: Ctx) -> str:
     if rec.get("pr_body_updated") is False:
         _note(ctx, "warning", "web check: PR body not updated")
     final = _final(ctx)
-    if token == "FAIL" and final is not None:
+    if token == "FAIL" and final is not None:  # nosec B105
         failed: list[Any] = rec.get("failed_rows") or []
         failed_cells = {
             _norm(re.split(r"(?<!\\)\|", f.strip().lstrip("|"))[0].replace("\\|", "|"))
@@ -1622,7 +1622,7 @@ def _phase6(ctx: Ctx) -> None:
                 value = token
             elif token == _NO_BUILDER:
                 value = "skipped"
-            elif token.startswith("warning:") or token == "wait failed":
+            elif token.startswith("warning:") or token == "wait failed":  # nosec B105
                 value = "failure"
             update_runner(d, steps={name: value})
     except BaseException as exc:

@@ -96,6 +96,7 @@ exclude_lines = [
 
 [tool.bandit]
 targets = ["cognition", "adversarial-review/scripts", "adversarial-plan-review/scripts", "ticket-pickup/scripts", "epic-pickup/scripts", "backlog/scripts"]
+exclude_dirs = ["/tests/"]
 skips = ["B101"]
 
 [tool.semantic_release]

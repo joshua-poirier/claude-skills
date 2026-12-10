@@ -16,7 +16,7 @@ that class of violation even though it can't prevent it.
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 from typing import TypedDict
 
@@ -48,7 +48,7 @@ def capture_git_state() -> GitState:
         # whole output eats the first line's leading space, corrupting its
         # XY field and shifting the path extraction in _status_paths).
         # Callers that want a scalar strip at the call site.
-        return subprocess.run(
+        return subprocess.run(  # nosec B603 B607
             ["git", *args], capture_output=True, text=True, check=True
         ).stdout
 

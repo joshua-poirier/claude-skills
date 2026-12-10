@@ -224,7 +224,7 @@ def plan_review_section() -> str:
                     head + "Plan-review record: skipped-small — no ledger/verdicts"
                     " (plan review skipped)\n"
                 )
-        except Exception:  # noqa: BLE001 — any log read failure falls through, as jq would
+        except Exception:  # noqa: BLE001 — any log read failure falls through, as jq would  # nosec B110
             pass
 
     path = _RUN_JSON
