@@ -47,7 +47,7 @@ indent-style = "space"
 [tool.pyright]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
-exclude = ["**/tests"]
+exclude = ["**/tests", "**/node_modules", "**/__pycache__", "**/.*"]
 reportUnusedImport = "warning"
 reportUnusedVariable = "warning"
 
