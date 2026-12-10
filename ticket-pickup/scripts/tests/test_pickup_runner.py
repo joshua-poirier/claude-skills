@@ -3010,3 +3010,18 @@ def test_resume_command_works_as_written(tmp_path: Path) -> None:
     args = parser.parse_args(argv[2:])
     assert (args.command, args.run_id) == ("start", "r1")
     assert Path(args.context_dir) == root.resolve() / ".context"
+
+
+def test_branch_mismatch_names_the_branch(tmp_path: Path) -> None:
+    make_run(tmp_path, P2, runner={"branch": "other"})
+    shell = FakeShell()
+    result, _ = go(tmp_path, shell, FakeLaunch(shell))
+    assert result["halt_reason"] == "branch-mismatch"
+    assert result["hint"].startswith("check out other Resume: ")
+
+
+def test_unknown_run_id_gets_no_resume_line(tmp_path: Path) -> None:
+    shell = FakeShell()
+    result, _ = run("../x", cwd=tmp_path, launch=FakeLaunch(shell), run_shell=shell)
+    assert result["halt_reason"] == "invalid-run-id"
+    assert "hint" not in result

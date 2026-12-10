@@ -312,7 +312,7 @@ def _check_branch(ctx: Ctx) -> None:
     if want is None:
         update_runner(ctx.run_dir, branch=_current_branch(ctx))
     elif _current_branch(ctx) != want:
-        raise Halt("branch-mismatch")
+        raise Halt("branch-mismatch", hint=f"check out {_q(want)}")
 
 
 def _now() -> str:
@@ -1771,7 +1771,11 @@ def run(
                     halt_hint=halt.hint,
                 )
         result = {"status": "halted", "halt_reason": halt.reason}
-        hint = _hint(halt.hint, halt.reason, run_id, root, root / context_dir)
+        hint = (
+            _hint(halt.hint, halt.reason, run_id, root, root / context_dir)
+            if run_dir is not None
+            else halt.hint
+        )
         if hint:
             result["hint"] = hint
         return result, halt.code
