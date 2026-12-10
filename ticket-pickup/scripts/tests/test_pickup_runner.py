@@ -1181,7 +1181,8 @@ def test_stale_adversarial_review_record_rejected(tmp_path: Path) -> None:
 def test_denials_halt(tmp_path: Path) -> None:
     make_run(tmp_path, P2)
     shell = FakeShell()
-    launch = FakeLaunch(shell, {"implement": {"denials": [{"tool_name": "Bash"}]}})
+    behaviour: dict[str, Any] = {"denials": [{"tool_name": "Bash"}], "output": {}}
+    launch = FakeLaunch(shell, {"implement": behaviour})
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "permission-denied:implement")
 
@@ -1196,7 +1197,11 @@ def test_child_written_phase3archive_overwritten_on_implement_halt(
         run_state.update_phase(str(run_dir), "phase3archive", left)
 
     shell = FakeShell()
-    behaviour = {"check": child_writes_state, "denials": [{"tool_name": "Bash"}]}
+    behaviour: dict[str, Any] = {
+        "check": child_writes_state,
+        "denials": [{"tool_name": "Bash"}],
+        "output": {},
+    }
     result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
     assert (code, result["halt_reason"]) == (1, "permission-denied:implement")
     assert rec(run_dir)["phase_state"]["phase3archive"] == "started"
@@ -1242,7 +1247,8 @@ def test_archive_failure_is_warning(tmp_path: Path) -> None:
 def test_archive_started_until_implement_recorded(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P2)
     shell = FakeShell()
-    launch = FakeLaunch(shell, {"implement": {"denials": [{"tool_name": "Bash"}]}})
+    behaviour: dict[str, Any] = {"denials": [{"tool_name": "Bash"}], "output": {}}
+    launch = FakeLaunch(shell, {"implement": behaviour})
     assert go(tmp_path, shell, launch)[1] == 1
     r = rec(run_dir)
     assert r["phase_state"]["phase3archive"] == "started"
@@ -2651,7 +2657,10 @@ def test_step_lines_bracket_each_step(
     ("behaviour", "outcome"),
     [
         ({"timed_out": True}, "timeout:implement"),
-        ({"denials": [{"tool_name": "Bash"}]}, "permission-denied:implement"),
+        (
+            {"denials": [{"tool_name": "Bash"}], "output": {}},
+            "permission-denied:implement",
+        ),
         ({"exhausted": True}, "usage-exhausted"),
         ({"output": {}}, "invalid-output:implement"),
         ({"raises": OSError("boom")}, "launch-failed:implement"),
@@ -2802,3 +2811,63 @@ def test_start_sends_child_stderr_to_runner_log(tmp_path: Path) -> None:
             break
         time.sleep(0.1)
     assert "step x started" in log.read_text()
+
+
+SECRET_DENIAL = {
+    "tool_name": "Bash",
+    "tool_input": {"command": "curl -H ghp_" + "a" * 36},
+}
+WRITE_DENIAL = {"tool_name": "Write", "tool_input": {"content": "top-secret-body"}}
+
+
+def test_denial_with_valid_output_continues(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    denials = [SECRET_DENIAL, WRITE_DENIAL]
+    launch = FakeLaunch(shell, {"implement": {"denials": denials}})
+    _, code = go(tmp_path, shell, launch)
+    assert code == 0
+    r = rec(run_dir)
+    assert r["phase_state"]["phase3"] == "success"
+    note = next(w for w in r["notes"]["warning"] if "implement" in w and "curl" in w)
+    assert "ghp_" not in note
+    assert "top-secret-body" not in note
+    assert "Write" in note
+
+
+def test_denial_with_invalid_output_halts_with_hint(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour: dict[str, Any] = {"denials": [SECRET_DENIAL], "output": {}}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert (code, result["halt_reason"]) == (1, "permission-denied:implement")
+    assert "curl" in result["hint"]
+    assert "ghp_" not in result["hint"]
+
+
+@pytest.mark.parametrize("denial", [SECRET_DENIAL, "not-a-dict"])
+def test_denial_on_halt_step_halts_before_validation(
+    tmp_path: Path, denial: Any
+) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"denials": [denial]}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "permission-denied:adversarial_review")
+    assert result["hint"]
+
+
+def test_timeout_wins_over_tolerated_denial(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"denials": [SECRET_DENIAL], "timed_out": True}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert (code, result["halt_reason"]) == (1, "timeout:implement")
+
+
+def test_denied_list_is_capped() -> None:
+    denials: list[Any] = [{"tool_name": f"Tool{i}"} for i in range(8)]
+    text = pickup_runner._denied(denials)  # pyright: ignore[reportPrivateUsage]
+    assert "Tool4" in text
+    assert "Tool5" not in text
+    assert "(+3 more)" in text
