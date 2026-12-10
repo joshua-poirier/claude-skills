@@ -1,0 +1,75 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T220000",
+  "ts": "2026-12-09T22:04:49Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 3,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 4,
+      "modified": 1,
+      "rejected": 2,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261209T220000-004",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "`start()` already exists and is annotated `-> dict[str, Any]`, and the plan says it keeps its signature. Restating it under 'Produces' would list an unchanged function as new work.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T220000-005",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-dependency",
+        "justification": "`env`, `LOCK`, `CTX`, `init_state(order=...)` and the `os`, `sys`, `subprocess`, `pytest` and `epic_state` imports are already in the test module the plan modifies. `Mock` is the only new import and the plan names it.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 80,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
