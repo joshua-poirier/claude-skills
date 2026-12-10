@@ -1,0 +1,69 @@
+{
+  "schema_version": "1",
+  "run_id": "20261210T193618",
+  "ts": "2026-12-10T19:42:52Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 7,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 12,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 6,
+        "low": 6,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 8,
+      "modified": 3,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261210T193618-010",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The denied-command part is already bounded by _denied (DENIALS_SHOWN entries of at most ACTIVITY_LIMIT characters each), and the problem texts are fixed templates, so the hint has a natural bound. The resume command is built from pure Path and shlex calls on strings already in hand, so there is no f",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 84,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

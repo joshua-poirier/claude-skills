@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess  # nosec B404
 import sys
@@ -311,7 +312,7 @@ def _check_branch(ctx: Ctx) -> None:
     if want is None:
         update_runner(ctx.run_dir, branch=_current_branch(ctx))
     elif _current_branch(ctx) != want:
-        raise Halt("branch-mismatch")
+        raise Halt("branch-mismatch", hint=f"check out {_q(want)}")
 
 
 def _now() -> str:
@@ -322,7 +323,7 @@ def _now() -> str:
 # valid output plus a denial records a warning instead of halting. Every other
 # step halts on any denial:
 #   plan: _plan_valid checks shape, not that the child could read what it needed.
-#   implement: continues. _implement_ok needs a matching open PR on an ancestor
+#   implement: continues. _implement_problem needs a matching open PR on an ancestor
 #     base, and Phases 4-6 review the code (the #754 case).
 #   adversarial_review: _review_ok only checks that a run-metrics record exists.
 #   phase5_reviewer: an empty issue list is also what a reviewer denied the diff
@@ -374,7 +375,7 @@ def run_child(
     model: str | None,
     prompt: str,
     output: Path | None,
-    validate: Callable[[], bool],
+    validate: Callable[[], bool | str],
     state: str | None = "",
     cap: str | None = None,
 ) -> None:
@@ -463,8 +464,10 @@ def run_child(
         except Halt:
             mark("failure")
             raise
-        if not valid:
-            raise fail("permission-denied" if denied else "invalid-output", denied)
+        problem = valid if isinstance(valid, str) else None
+        if problem or not valid:
+            hint = "; ".join(x for x in (problem, denied) if x) or None
+            raise fail("permission-denied" if denied else "invalid-output", hint)
         if denied:
             _note(ctx, "warning", f"{step}: continued past denied commands: {denied}")
         mark("success")
@@ -695,24 +698,36 @@ def _implement_output(ctx: Ctx) -> Path:
     return ctx.run_dir / "runner" / "implement.json"
 
 
-def _implement_ok(ctx: Ctx) -> bool:
+def _q(value: Any) -> str:
+    # Child-written values go into hints a user may paste, so quote them and
+    # drop control characters.
+    text = " ".join(str(value).split())
+    return shlex.quote("".join(c for c in text if c.isprintable()))
+
+
+def _implement_problem(ctx: Ctx) -> str | None:
     out = _load(_implement_output(ctx))
     branch, url = out.get("branch"), out.get("pr_url")
     if not (isinstance(branch, str) and isinstance(url, str)):
-        return False
-    if branch != _current_branch(ctx):
-        return False
+        return "implement.json lacks a string branch or pr_url"
+    current = _current_branch(ctx)
+    if branch != current:
+        return (
+            f"implement.json names branch {_q(branch)}, but HEAD is on"
+            f" {_q(current)}; check out {_q(branch)}"
+        )
     pr = _pr(ctx, branch)
+    if pr is None or pr.get("headRefName") != branch:
+        return f"no open PR for {_q(branch)}"
+    if pr.get("url") != url:
+        return f"PR URL {_q(pr.get('url'))} does not match implement.json's {_q(url)}"
     base = ctx.inputs["pr_base"]
-    return (
-        pr is not None
-        and pr.get("headRefName") == branch
-        and pr.get("url") == url
-        and ctx.run_shell(
-            ["git", "merge-base", "--is-ancestor", base, "HEAD"]
-        ).returncode
-        == 0
-    )
+    if ctx.run_shell(["git", "merge-base", "--is-ancestor", base, "HEAD"]).returncode:
+        return (
+            f"{_q(base)} is not an ancestor of HEAD;"
+            f" run git merge {_q(base)} && git push"
+        )
+    return None
 
 
 def _implement(ctx: Ctx) -> None:
@@ -720,8 +735,8 @@ def _implement(ctx: Ctx) -> None:
     if status == "success":
         return
     if status == "started":
-        if not _implement_ok(ctx):
-            raise Halt("phase3-interrupted")
+        if problem := _implement_problem(ctx):
+            raise Halt("phase3-interrupted", hint=problem)
         _locked(ctx.run_dir, run_state.update_phase, "phase3", "success")
         return
     if _pr(ctx, _current_branch(ctx)) is not None:
@@ -742,7 +757,13 @@ def _implement(ctx: Ctx) -> None:
     )
     prompt = _prompt(ctx, "phase-3.md", step_text, output_line)
     run_child(
-        ctx, "implement", "phase3", "sonnet", prompt, output, lambda: _implement_ok(ctx)
+        ctx,
+        "implement",
+        "phase3",
+        "sonnet",
+        prompt,
+        output,
+        lambda: _implement_problem(ctx) or True,
     )
 
 
@@ -1701,6 +1722,8 @@ def run(
                 run_dir,
                 state="running",
                 halt_reason=None,
+                halt_hint=None,
+                root=str(root),
                 remaining=None,
                 step_started_at=None,
             )
@@ -1741,11 +1764,38 @@ def run(
             "invalid-run-json",
         ):
             with contextlib.suppress(OSError, ValueError):
-                update_runner(run_dir, state="halted", halt_reason=halt.reason)
+                update_runner(
+                    run_dir,
+                    state="halted",
+                    halt_reason=halt.reason,
+                    halt_hint=halt.hint,
+                )
         result = {"status": "halted", "halt_reason": halt.reason}
-        if halt.hint:
-            result["hint"] = halt.hint
+        hint = (
+            _hint(halt.hint, halt.reason, run_id, root, root / context_dir)
+            if run_dir is not None
+            else halt.hint
+        )
+        if hint:
+            result["hint"] = hint
         return result, halt.code
+
+
+def _hint(
+    text: str | None, reason: str, run_id: str, root: Path, context_dir: Path
+) -> str | None:
+    if reason in ("runner-active", "invalid-run-json") or reason.startswith(
+        "decomposed:"
+    ):
+        return text
+    # Built at read time from this file, so a plugin upgrade cannot stale it.
+    command = (
+        f"cd {shlex.quote(str(root))} && python3"
+        f" {shlex.quote(str(Path(__file__).resolve()))} start"
+        f" --run-id {shlex.quote(run_id)}"
+        f" --context-dir {shlex.quote(str(context_dir))}"
+    )
+    return " ".join(x for x in (text, f"Resume: {command}") if x)
 
 
 def parse_timeouts(values: list[str]) -> dict[str, int]:
@@ -1804,6 +1854,7 @@ def start(
             pgid=child.pid,
             state="running",
             halt_reason=None,
+            halt_hint=None,
             log=str(log),
             started_at=_now(),
             branch=runner.get("branch") or _run_branch(),
@@ -1860,6 +1911,15 @@ def status(
         "last_activity": activity,
         "last_session_id": runner.get("last_session_id"),
         "halt_reason": runner.get("halt_reason"),
+        "hint": _hint(
+            runner.get("halt_hint"),
+            runner.get("halt_reason") or "",
+            run_id,
+            Path(runner.get("root") or Path.cwd()).resolve(),
+            Path(context_dir).resolve(),
+        )
+        if runner.get("state") == "halted"
+        else None,
         "remaining": remaining,
         "usage_verdict": headless.usage_verdict(
             remaining,
