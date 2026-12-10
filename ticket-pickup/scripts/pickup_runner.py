@@ -1723,6 +1723,7 @@ def run(
                 state="running",
                 halt_reason=None,
                 halt_hint=None,
+                root=str(root),
                 remaining=None,
                 step_started_at=None,
             )
@@ -1910,7 +1911,7 @@ def status(
             runner.get("halt_hint"),
             runner.get("halt_reason") or "",
             run_id,
-            Path.cwd().resolve(),
+            Path(runner.get("root") or Path.cwd()).resolve(),
             Path(context_dir).resolve(),
         )
         if runner.get("state") == "halted"

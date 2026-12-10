@@ -2966,6 +2966,8 @@ def test_run_start_clears_halt_hint(tmp_path: Path) -> None:
         ({"state": "halted", "halt_reason": "low-usage"}, "Resume: cd "),
         ({"state": "running"}, None),
         ({"state": "halted", "halt_reason": "decomposed:run /epic-pickup"}, None),
+        ({"state": "halted", "halt_reason": "runner-active"}, None),
+        ({"state": "halted", "halt_reason": "invalid-run-json"}, None),
     ],
 )
 def test_status_hint_for_runs_without_halt_hint(
@@ -2978,6 +2980,19 @@ def test_status_hint_for_runs_without_halt_hint(
     make_run(tmp_path, P2, runner=runner)
     hint = pickup_runner.status("r1", context_dir=str(tmp_path / ".context"))["hint"]
     assert (hint is None) if want is None else hint.startswith(want)
+
+
+def test_status_resume_root_is_the_run_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    go(tmp_path, shell, FakeLaunch(shell, {"implement": {"output": {}}}))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    hint = pickup_runner.status("r1", context_dir=str(tmp_path / ".context"))["hint"]
+    assert f"Resume: cd {shlex.quote(str(tmp_path.resolve()))} && " in hint
 
 
 def test_resume_command_works_as_written(tmp_path: Path) -> None:
