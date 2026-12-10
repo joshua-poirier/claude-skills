@@ -1,8 +1,19 @@
-"""Acceptance tests for #559: SKILL.md delegates to build_self_improvement.py."""
+"""Acceptance tests for #559: Phase 6 delegates to build_self_improvement.py."""
 
 from __future__ import annotations
 
+import inspect
+import sys
+from pathlib import Path
+
 from tests._ticket_pickup_text import ticket_pickup_text
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
 
 
 def _text():
@@ -15,21 +26,12 @@ def test_no_tmp_si_paths():
 
 
 def test_references_build_script():
-    # "`grep -c 'build_self_improvement.py' ...SKILL.md` is at least `1`"
-    assert "build_self_improvement.py" in _text()
+    assert "build_self_improvement.py" in RUNNER
 
 
-def test_context_builder_section_at_most_25_lines():
-    # "The `### Context builder` section is at most 25 lines"
-    lines = _text().splitlines()
-    start = next(
-        i for i, ln in enumerate(lines) if ln.startswith("### Context builder")
-    )
-    end = next(
-        (i for i in range(start + 1, len(lines)) if lines[i].startswith("#")),
-        len(lines),
-    )
-    assert end - start <= 25
+def test_context_builder_function_at_most_40_lines():
+    source = inspect.getsource(pickup_runner._context_builder)
+    assert len(source.splitlines()) <= 40
 
 
 def test_no_context_builder_purpose_dispatch():

@@ -1,8 +1,19 @@
 """Acceptance checks for ticket #569: ticket-pickup Phase 6 uses the helper scripts."""
 
+import inspect
+import sys
+from pathlib import Path
+
 from tests._ticket_pickup_text import ticket_pickup_text
 
 TEXT = ticket_pickup_text()
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
 
 OUTCOME_TOKENS = (
     "skipped: no criteria marked Met",
@@ -15,13 +26,17 @@ OUTCOME_TOKENS = (
 
 
 def test_skill_references_acceptance_test_guard_script():
-    # criterion: grep -c 'acceptance_test_guard.py' >= 2 in SKILL.md
-    assert TEXT.count("acceptance_test_guard.py") >= 2
+    source = inspect.getsource(pickup_runner._persistence)
+    assert '"acceptance_test_guard.py"' in source
+    assert '[*guard, "baseline",' in source
+    assert '[*guard, "finalize",' in source
 
 
 def test_skill_references_web_check_script():
-    # criterion: grep -c 'web_check.py' >= 2 in SKILL.md
-    assert TEXT.count("web_check.py") >= 2
+    source = inspect.getsource(pickup_runner._web_check)
+    assert '"web_check.py"' in source
+    assert '[*script, "gate",' in source
+    assert '[*script, "record",' in source
 
 
 def test_skill_has_no_inline_needs_desktop_check_grep():
@@ -35,7 +50,5 @@ def test_skill_has_no_inline_frontend_web_path():
 
 
 def test_outcome_token_table_unchanged():
-    # criterion: outcome-token table (skipped: no criteria marked Met ... warning:
-    # failed) unchanged
     for token in OUTCOME_TOKENS:
-        assert f"`{token}`" in TEXT, token
+        assert token.replace("<path>", "{path}") in RUNNER, token

@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import re
@@ -2217,6 +2218,36 @@ def test_phase6_improve_review_runs_siblings_sequentially(tmp_path: Path) -> Non
     assert r["notes"]["sibling_2b"] == "wait failed"
     assert "self-improvement.md" in r["artifact_hashes"]
     assert r["phase_state"]["phase6"] == "success"
+
+
+def test_runner_prompts_name_existing_phase_sections(tmp_path: Path) -> None:
+    make_run(tmp_path, P2, flags=["improve-review"])
+    (tmp_path / ".context" / "self-improvement.md").write_text("ctx\n")
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    launch = FakeLaunch(shell, {"acceptance": {"output": met(tmp_path, "crit A")}})
+    _, code = go(tmp_path, shell, launch)
+    assert code == 0
+    named = set()
+    for _, prompt, _ in launch.calls:
+        assert "Skip the archive and run-state lines" not in prompt
+        assert "every controller step" not in prompt
+        m = re.search(r'Read (\S+\.md) and do only this step: the "([^"]+)"', prompt)
+        if m:
+            named.add((Path(m[1]).name, m[2]))
+    assert named >= {
+        ("phase-3.md", "Implementation"),
+        ("phase-6.md", "Acceptance criteria check"),
+        ("phase-6b.md", "Acceptance test persistence"),
+        ("phase-6b.md", "Sibling 2a"),
+        ("phase-6b.md", "Sibling 2b"),
+    }
+    # the web_check prompt names no section, so its heading is checked directly
+    assert "web-check-table.md" in inspect.getsource(pickup_runner._web_check)
+    for name, section in named | {("phase-6b.md", "Web check")}:
+        text = (pickup_runner.PHASE_DIR / name).read_text()
+        headings = re.findall(r"^#+ (.*)$", text, re.MULTILINE)
+        assert any(h.startswith(section) for h in headings), (name, section)
 
 
 def test_skip_web_check_launches_no_web_check_child(tmp_path: Path) -> None:

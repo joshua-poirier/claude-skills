@@ -3,6 +3,7 @@ under a timeout and usage checks, resumable from the epic state on disk."""
 
 import argparse
 import contextlib
+import fcntl
 import importlib
 import json
 import os
@@ -312,14 +313,31 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _take_lock(context_dir: str, epic: int) -> dict[str, Any]:
+def _take_lock(context_dir: str, epic: int, notice: bool = True) -> dict[str, Any]:
     got = epic_node.lock(context_dir, epic)
-    if got.get("reason") == "held":
-        pid = _lock_pid(context_dir, epic)
-        if pid is not None and not _alive(pid):
+    if got.get("reason") != "held":
+        return got
+    pid = _lock_pid(context_dir, epic)
+    if pid is None or _alive(pid):
+        return got
+    try:
+        gate = os.open(
+            epic_node._lock_dir(context_dir, epic) + ".reclaim", os.O_CREAT | os.O_RDWR
+        )
+    except OSError:
+        return got
+    try:
+        try:
+            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return got
+        if _lock_pid(context_dir, epic) == pid:
             epic_node.unlock(context_dir, epic)
             got = epic_node.lock(context_dir, epic)
-            print(f"epic_runner: reclaimed stale lock (pid {pid})", file=sys.stderr)
+            if notice and got.get("status") == "locked":
+                _err(f"epic_runner: reclaimed stale lock (pid {pid})")
+    finally:
+        os.close(gate)
     return got
 
 
@@ -352,6 +370,46 @@ def _pickup_runner(skill_glob: str) -> Path | None:
         return None
 
 
+def _lock_halt(
+    got: dict[str, Any], context_dir: str, plan: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    epic, order = plan["epic"], plan["order"]
+    if got.get("reason") == "held":
+        since = got.get("since") or "an unknown time"
+        text = f"epic #{epic} is locked by another run (since {since})"
+        return _halt("lock-held", text, order, {})
+    text = f"could not create the lock in {context_dir}"
+    return _halt("lock-failed", text, order, {})
+
+
+def _order_halt(
+    context_dir: str, plan: dict[str, Any], state: dict[str, Any]
+) -> tuple[dict[str, Any], int] | None:
+    epic, order = plan["epic"], plan["order"]
+    if state["order"] == order:
+        return None
+    text = (
+        f"the plan's order {order} differs from the recorded order "
+        f"{state['order']} in {epic_state.state_path(context_dir, epic)}"
+    )
+    return _halt("order-changed", text, order, {})
+
+
+def _precheck(
+    context_dir: str, plan: dict[str, Any]
+) -> tuple[dict[str, Any], int] | None:
+    epic = plan["epic"]
+    # SKILL.md reads start's output as a single JSON line.
+    got = _take_lock(context_dir, epic, notice=False)
+    if got["status"] != "locked":
+        return _lock_halt(got, context_dir, plan)
+    try:
+        state = epic_state.load(context_dir, epic)
+        return None if state is None else _order_halt(context_dir, plan, state)
+    finally:
+        epic_node.unlock(context_dir, epic)
+
+
 def run(
     plan_file: str,
     *,
@@ -364,15 +422,10 @@ def run(
         plan = load_plan(plan_file)
     except PlanError as exc:
         return _invalid_plan(plan_file, exc)
-    epic, order = plan["epic"], plan["order"]
-    cd = deps.context_dir
+    epic, cd = plan["epic"], deps.context_dir
     got = _take_lock(cd, epic)
     if got["status"] != "locked":
-        if got["reason"] == "held":
-            since = got.get("since") or "an unknown time"
-            text = f"epic #{epic} is locked by another run (since {since})"
-            return _halt("lock-held", text, order, {})
-        return _halt("lock-failed", f"could not create the lock in {cd}", order, {})
+        return _lock_halt(got, cd, plan)
     try:
         return _loop(plan, node_timeout, session_limit, weekly_limit, deps)
     finally:
@@ -393,12 +446,8 @@ def _loop(
         for t in order:
             (Path(cd) / f"baseline-{t}").unlink(missing_ok=True)
         state = epic_state.init(cd, epic, order)
-    if state["order"] != order:
-        text = (
-            f"the plan's order {order} differs from the recorded order "
-            f"{state['order']} in {epic_state.state_path(cd, epic)}"
-        )
-        return _halt("order-changed", text, order, {})
+    if order_halt := _order_halt(cd, plan, state):
+        return order_halt
 
     def halt(reason: str, text: str) -> tuple[dict[str, Any], int]:
         return _halt(reason, text, order, state["completed"])
@@ -504,7 +553,8 @@ def _loop(
             f"[{m}/{len(order)}] #{node} -> {c['branch']} ({c['pr_url']})",
             file=sys.stderr,
         )
-        prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
+        if argv is not None:
+            prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
         state = epic_state.load(cd, epic)
     return _finish(plan, state, deps), 0
 
@@ -741,11 +791,15 @@ def main(argv: list[str] | None = None) -> int:
             result = status(args.epic, deps=Deps())
         elif args.command == "start":
             try:
-                epic = load_plan(args.plan_file)["epic"]
+                plan = load_plan(args.plan_file)
             except PlanError as exc:
                 result, code = _invalid_plan(args.plan_file, exc)
             else:
-                result = start(argv[1:], context_dir=Deps().context_dir, epic=epic)
+                cd = Deps().context_dir
+                result, code = _precheck(cd, plan) or (
+                    start(argv[1:], context_dir=cd, epic=plan["epic"]),
+                    0,
+                )
         else:
             _exit_on_signals()
             result, code = run(
