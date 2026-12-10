@@ -43,7 +43,7 @@ import re
 import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, TypeGuard
 
 
 class TaskEstimate(TypedDict):
@@ -379,7 +379,7 @@ def decompose(
 _TASK_NUM_RE = re.compile(r"^Task (\d+):")
 
 
-def _is_int(v: Any) -> bool:
+def _is_int(v: Any) -> TypeGuard[int]:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
@@ -408,7 +408,7 @@ def load_gate(path: str) -> tuple[list[TaskEstimate], int, int]:
             raise ValueError(f"gate task entry is not an object: {entry!r}")
         name = entry.get("task")
         m = _TASK_NUM_RE.match(name) if isinstance(name, str) else None
-        if not m:
+        if not m or not isinstance(name, str):
             raise ValueError(f"gate task name must start 'Task N:': {name!r}")
         loc = entry.get("estimated_loc")
         if not _is_int(loc) or loc < 0:
@@ -419,7 +419,7 @@ def load_gate(path: str) -> tuple[list[TaskEstimate], int, int]:
         numbered.append(
             (
                 int(m.group(1)),
-                {"task": name, "estimated_loc": entry["estimated_loc"], "files": files},
+                {"task": name, "estimated_loc": loc, "files": files},
             )
         )
     numbered.sort(key=lambda pair: pair[0])

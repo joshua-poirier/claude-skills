@@ -10,6 +10,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import TypeGuard
 
 THRESHOLD = 300
 
@@ -60,7 +61,7 @@ def evaluate_skip(
     return estimated_loc < skip_below
 
 
-def _is_int(v: object) -> bool:
+def _is_int(v: object) -> TypeGuard[int]:
     return isinstance(v, int) and not isinstance(v, bool)
 
 

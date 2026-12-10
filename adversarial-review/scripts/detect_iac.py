@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from detect_prompt_modified import AGENT_PROMPT_PATHS, detect_prompt_modified
 
 if TYPE_CHECKING:
-    from normalize_diff import DiffPayload
+    from normalize_diff import DiffPayload, FileEntry
 
 _CF_MARKERS = re.compile(r'AWSTemplateFormatVersion|Type: AWS::|"Type":\s*"AWS::')
 
@@ -40,7 +40,7 @@ def _is_pulumi(path: str) -> bool:
     return False
 
 
-def _is_cloudformation(path: str, file_entry: dict) -> bool:
+def _is_cloudformation(path: str, file_entry: "FileEntry") -> bool:
     if not (path.endswith(".yaml") or path.endswith(".yml") or path.endswith(".json")):
         return False
     for hunk in file_entry.get("hunks", []):

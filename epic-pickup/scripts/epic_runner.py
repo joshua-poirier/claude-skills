@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import drift_check
 import epic_node
@@ -295,7 +295,8 @@ def _lock_info(context_dir: str, epic: int) -> dict[str, str]:
         text = (Path(context_dir) / f"epic-{epic}.lock" / "info").read_text()
     except OSError:
         return {}
-    return dict(line.partition("=")[::2] for line in text.splitlines())
+    parts = (line.partition("=") for line in text.splitlines())
+    return {key: value for key, _, value in parts}
 
 
 def _lock_pid(context_dir: str, epic: int) -> int | None:
@@ -441,11 +442,12 @@ def _loop(
 ) -> tuple[dict[str, Any], int]:
     epic, repo, order = plan["epic"], plan["repo"], plan["order"]
     cd, runs = deps.context_dir, deps.runs_dir
-    state = epic_state.load(cd, epic)
-    if state is None:
+    loaded = epic_state.load(cd, epic)
+    if loaded is None:
         for t in order:
             (Path(cd) / f"baseline-{t}").unlink(missing_ok=True)
-        state = epic_state.init(cd, epic, order)
+        loaded = epic_state.init(cd, epic, order)
+    state = loaded
     if order_halt := _order_halt(cd, plan, state):
         return order_halt
 
@@ -555,7 +557,7 @@ def _loop(
         )
         if argv is not None:
             prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
-        state = epic_state.load(cd, epic)
+        state = cast(dict[str, Any], epic_state.load(cd, epic))
     return _finish(plan, state, deps), 0
 
 

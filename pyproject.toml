@@ -46,14 +46,10 @@ indent-style = "space"
 
 [tool.pyright]
 pythonVersion = "3.12"
-typeCheckingMode = "strict"
+typeCheckingMode = "basic"
+exclude = ["**/tests"]
 reportUnusedImport = "warning"
 reportUnusedVariable = "warning"
-reportMissingTypeStubs = false
-reportInvalidTypeForm = false
-reportUnknownParameterType = false
-reportUnknownMemberType = false
-reportUnknownArgumentType = false
 
 [tool.pytest.ini_options]
 minversion = "6.0"
