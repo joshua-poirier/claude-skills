@@ -28,7 +28,9 @@ tests/test_ticket_pickup_sibling_2a.py.
 from __future__ import annotations
 
 import functools
+import inspect
 import re
+import sys
 from pathlib import Path
 
 from tests._ticket_pickup_text import ticket_pickup_text
@@ -36,9 +38,11 @@ from tests._ticket_pickup_text import ticket_pickup_text
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 AGENT = REPO_ROOT / "ticket-pickup" / "agents" / "plan-review-improvement.md"
-RUNNER = (REPO_ROOT / "ticket-pickup" / "scripts" / "pickup_runner.py").read_text(
-    encoding="utf-8"
-)
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
 
 _HEADING = "### Sibling 2b"
 
@@ -124,8 +128,9 @@ def test_sibling_2b_gated_on_builder_completion():
 
 def test_sibling_2b_skipped_when_builder_failed():
     assert '_NO_BUILDER = "skipped: builder failed/skipped"' in RUNNER
-    text = " ".join(_full_text().split())
-    assert "skip both siblings" in text
+    source = inspect.getsource(pickup_runner._sibling)
+    gate = source.index('steps.get("context_builder") != "written"')
+    assert gate < source.index("return _NO_BUILDER")
 
 
 def test_sibling_2b_dispatched_alongside_sibling_2a():
