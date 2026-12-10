@@ -1,6 +1,8 @@
+import contextlib
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -319,6 +321,7 @@ def test_node_timeout_halts_and_unlocks(env):
 
 
 def test_launch_child_kills_group_on_timeout(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(epic_runner, "_GRACE_S", 1)
     procs = []
     real = subprocess.Popen
@@ -339,6 +342,7 @@ def test_launch_child_kills_group_on_timeout(tmp_path, monkeypatch):
 
 
 def test_launch_child_sends_sigterm_when_interrupted(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(epic_runner, "_GRACE_S", 5)
     ready, marker = tmp_path / "ready", tmp_path / "marker"
     code = (
@@ -376,6 +380,113 @@ def test_launch_child_sends_sigterm_when_interrupted(tmp_path, monkeypatch):
     assert procs[0].returncode == 0
     with pytest.raises(ProcessLookupError):
         os.killpg(procs[0].pid, 0)
+
+
+def test_launch_child_kills_recorded_grandchild_after_sigkill(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(epic_runner, "_GRACE_S", 1)
+    code = (
+        "import json,os,signal,subprocess,sys,time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "child = subprocess.Popen(\n"
+        "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "    start_new_session=True,\n"
+        ")\n"
+        "os.makedirs('.context/runs/r1')\n"
+        "with open('.context/runs/r1/run.json', 'w') as f:\n"
+        "    json.dump({'runner': {'pid': os.getpid(), 'child_pgid': child.pid}}, f)\n"
+        "time.sleep(60)\n"
+    )
+    record = RUNS / "r1" / "run.json"
+    try:
+        epic_runner.launch_child([sys.executable, "-c", code], 3, tmp_path / "n")
+        assert record.exists(), "node never recorded its child"
+        grandchild = json.loads(record.read_text())["runner"]["child_pgid"]
+        deadline = time.monotonic() + 5
+        with pytest.raises(ProcessLookupError):
+            while time.monotonic() < deadline:
+                os.kill(grandchild, 0)
+                time.sleep(0.05)
+    finally:
+        if record.exists():
+            grandchild = json.loads(record.read_text())["runner"]["child_pgid"]
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(grandchild, signal.SIGKILL)
+
+
+def test_kill_recorded_child_only_kills_this_runners_valid_group(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(epic_runner, "_killpg", lambda *a: calls.append(a))
+    records = [{"runner": {"pid": 99, "child_pgid": 555}}]
+    records += [
+        {"runner": {"pid": 42, "child_pgid": bad}}
+        for bad in (0, 1, -5, "7", None, os.getpgrp())
+    ]
+    records += [{}, [], {"runner": []}, {"runner": {"pid": 42, "child_pgid": 777}}]
+    for i, text in enumerate(["not json", *map(json.dumps, records)]):
+        (tmp_path / f"r{i:02}").mkdir()
+        (tmp_path / f"r{i:02}" / "run.json").write_text(text)
+    epic_runner._kill_recorded_child(42, 0, str(tmp_path))
+    assert calls == [(777, signal.SIGKILL)]
+
+
+def test_kill_recorded_child_ignores_record_older_than_node(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(epic_runner, "_killpg", lambda *a: calls.append(a))
+    since = time.time()
+    for name, pgid, age in (("old", 555, 60), ("coarse", 777, 0.5)):
+        record = tmp_path / name / "run.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"runner": {"pid": 42, "child_pgid": pgid}}))
+        os.utime(record, (since - age, since - age))
+    epic_runner._kill_recorded_child(42, since, str(tmp_path))
+    assert calls == [(777, signal.SIGKILL)]
+
+
+def test_kill_recorded_child_warns_and_continues_on_permission_error(
+    tmp_path, monkeypatch, capsys
+):
+    calls = []
+
+    def killpg(pgid, sig):
+        calls.append(pgid)
+        if pgid == 555:
+            raise PermissionError
+
+    monkeypatch.setattr(epic_runner, "_killpg", killpg)
+    for name, pgid in (("a", 555), ("b", 777)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "run.json").write_text(
+            json.dumps({"runner": {"pid": 42, "child_pgid": pgid}})
+        )
+    epic_runner._kill_recorded_child(42, 0, str(tmp_path))
+    assert sorted(calls) == [555, 777]
+    assert "Warning: cannot signal process group 555" in capsys.readouterr().err
+
+
+def test_stop_sweeps_when_grace_wait_is_interrupted(monkeypatch):
+    kills, sweeps = [], []
+    monkeypatch.setattr(epic_runner, "_killpg", lambda *a: kills.append(a))
+    monkeypatch.setattr(
+        epic_runner, "_kill_recorded_child", lambda *a: sweeps.append(a)
+    )
+
+    class Proc:
+        pid = 4242
+        waits = 0
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise KeyboardInterrupt
+
+        def poll(self):
+            return None
+
+    with pytest.raises(KeyboardInterrupt):
+        epic_runner._stop(Proc(), 123.0)
+    assert (4242, signal.SIGKILL) in kills
+    assert sweeps == [(4242, 123.0)]
 
 
 @pytest.mark.parametrize("remaining", [{"five_hour": 10}, {"seven_day": 2}])

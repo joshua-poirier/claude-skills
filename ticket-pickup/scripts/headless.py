@@ -9,7 +9,7 @@ import shutil
 import signal
 import subprocess  # nosec B404
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
 
@@ -154,6 +154,7 @@ def launch(
     *,
     binary: str | None = None,
     grace_s: float = 10.0,
+    on_start: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
     if binary is None:
         found = resolve_binary()
@@ -188,6 +189,8 @@ def launch(
             start_new_session=True,
         )
         try:
+            if on_start:
+                on_start(proc.pid)
             try:
                 proc.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired:

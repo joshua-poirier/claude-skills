@@ -6,6 +6,7 @@ import signal
 import subprocess  # nosec B404
 import threading
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -196,6 +197,7 @@ class FakeLaunch:
         self.shell = shell
         self.behaviours = behaviours or {}
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.child_pgids: list[int | None] = []
 
     @property
     def steps(self) -> list[str]:
@@ -211,10 +213,14 @@ class FakeLaunch:
         session_id: str | None = None,
         *,
         binary: str | None = None,
+        on_start: Callable[[int], None] | None = None,
     ) -> dict[str, Any]:
         log = Path(log_path)
         step = log.stem
         b = self.behaviours.get(step, {})
+        if on_start:
+            on_start(4242)
+            self.child_pgids.append(rec(log.parent.parent)["runner"].get("child_pgid"))
         if "check" in b:
             b["check"]()
         if "raises" in b:
@@ -1065,6 +1071,32 @@ def test_interrupt_records_halt_and_reraises(tmp_path: Path) -> None:
         "halted",
         "runner-interrupted",
     )
+
+
+def test_child_pgid_recorded_during_launch_and_cleared_after(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    go(tmp_path, shell, launch)
+    assert launch.child_pgids
+    assert set(launch.child_pgids) == {4242}
+    assert rec(run_dir)["runner"]["child_pgid"] is None
+
+
+def test_child_pgid_kept_when_launch_is_interrupted(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"raises": SystemExit(143)}})
+    with pytest.raises(SystemExit):
+        go(tmp_path, shell, launch)
+    assert rec(run_dir)["runner"]["child_pgid"] == 4242
+
+
+def test_claim_drops_stale_child_pgid(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    update_runner(run_dir, pid=None, child_pgid=999)
+    pickup_runner._claim(run_dir)  # pyright: ignore[reportPrivateUsage]
+    assert rec(run_dir)["runner"]["child_pgid"] is None
 
 
 def test_run_signal_handlers_raise_system_exit() -> None:

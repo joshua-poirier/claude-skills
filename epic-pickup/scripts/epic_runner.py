@@ -11,6 +11,7 @@ import re
 import signal
 import subprocess  # nosec B404
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ import epic_node
 import epic_state
 
 _CONTEXT_DIR = ".context/epic-pickup"
+_RUNS_DIR = ".context/runs"
 _SKILL_GLOB = str(
     Path(__file__).resolve().parents[3]
     / "ticket-pickup/*/skills/ticket-pickup/SKILL.md"
@@ -95,15 +97,44 @@ def _killpg(pid: int, sig: int) -> None:
         os.killpg(pid, sig)
 
 
-def _stop(proc: subprocess.Popen[bytes]) -> None:
-    # SIGTERM first: pickup_runner's SystemExit unwind is what kills its own
-    # claude grandchild, which runs in a separate process group.
+def _kill_recorded_child(
+    runner_pid: int, since: float, runs_dir: str = _RUNS_DIR
+) -> None:
+    for path in Path(runs_dir).glob("*/run.json"):
+        try:
+            # An older record belongs to a past process with a reused pid.
+            # 1s slack covers coarse filesystem timestamps.
+            if path.stat().st_mtime < since - 1:
+                continue
+            runner = json.loads(path.read_text())["runner"]
+            if runner["pid"] != runner_pid:
+                continue
+            pgid = runner["child_pgid"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        # killpg(0) would signal our own group.
+        if type(pgid) is not int or pgid <= 1 or pgid == os.getpgrp():
+            continue
+        _err(f"epic_runner: sending SIGKILL to process group {pgid} ({path.parent})")
+        try:
+            _killpg(pgid, signal.SIGKILL)
+        except PermissionError:
+            _err(f"Warning: cannot signal process group {pgid} ({path.parent})")
+
+
+def _stop(proc: subprocess.Popen[bytes], since: float) -> None:
+    # SIGTERM first so pickup_runner can unwind and kill its own claude child.
+    # That child has its own process group, so sweep it in case the unwind
+    # never ran or was cut short.
     _killpg(proc.pid, signal.SIGTERM)
     try:
-        proc.wait(_GRACE_S)
-    except subprocess.TimeoutExpired:
-        _killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(_GRACE_S)
+    finally:
+        if proc.poll() is None:
+            _killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        _kill_recorded_child(proc.pid, since)
 
 
 def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, Any]:
@@ -111,6 +142,7 @@ def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, 
     stdout = log_dir / "stdout"
     timed_out = False
     with open(log_dir / "node.log", "a") as log, open(stdout, "w") as out:
+        since = time.time()
         proc = subprocess.Popen(  # nosec B603
             argv,
             start_new_session=True,
@@ -122,9 +154,9 @@ def launch_child(argv: list[str], timeout_s: float, log_dir: Path) -> dict[str, 
             proc.wait(timeout_s)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _stop(proc)
+            _stop(proc, since)
         except BaseException:
-            _stop(proc)
+            _stop(proc, since)
             raise
     text = stdout.read_text(errors="replace")
     return {"code": proc.returncode, "stdout": text, "timed_out": timed_out}
@@ -185,7 +217,7 @@ class Deps:
     skill_glob: str = _SKILL_GLOB
     web_check: Callable[[int, Path, Path], str] = web_check_child
     context_dir: str = _CONTEXT_DIR
-    runs_dir: str = ".context/runs"
+    runs_dir: str = _RUNS_DIR
 
 
 def _positive_int(value: Any) -> bool:

@@ -436,6 +436,23 @@ def test_launch_without_binary_raises(
         launch(prompt, tmp_path, tmp_path / "out.jsonl", 30)
 
 
+def test_launch_kills_child_when_on_start_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, grandchild: Path
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    pids: list[int] = []
+
+    def on_start(pid: int) -> None:
+        pids.append(pid)
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        _run(tmp_path, fake, timeout_s=30, on_start=on_start)
+    assert len(pids) == 1
+    with pytest.raises(ProcessLookupError):
+        os.killpg(pids[0], 0)
+
+
 def test_launch_uses_given_session_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,0 +1,75 @@
+{
+  "schema_version": "1",
+  "run_id": "20261209T220117",
+  "ts": "2026-12-09T22:10:33Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 9,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 6,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 2,
+      "modified": 5,
+      "rejected": 2,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261209T220117-006",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "run.json writes are already atomic: run_state._write_run writes run.json.tmp and then os.replace()s it, and both update_runner and _claim write through it. A SIGKILL mid-write cannot leave a torn run.json, and the temp file does not match the */run.json glob.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261209T220117-008",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "Killing an unrelated group needs two independent reuses, of the runner pid and of the pgid; if the pgid was not reused, _killpg suppresses ProcessLookupError and nothing happens. An mtime filter would add launch-time plumbing through _stop and a timestamp-granularity dependency to guard against that",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 140,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
