@@ -3,6 +3,7 @@ import inspect
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess  # nosec B404
 import threading
@@ -2882,3 +2883,115 @@ def test_denied_list_is_capped() -> None:
     assert "Tool4" in text
     assert "Tool5" not in text
     assert "(+3 more)" in text
+
+
+@pytest.mark.parametrize(
+    ("out_update", "shell_update", "needle"),
+    [
+        ({"branch": None}, {}, "branch or pr_url"),
+        ({"branch": "other"}, {}, "HEAD is on 625-x"),
+        ({"branch": "x; rm\n-rf"}, {}, "check out 'x; rm -rf'"),
+        ({}, {"pr_state": "CLOSED"}, "no open PR"),
+        ({"pr_url": "https://github.com/o/r/pull/1"}, {}, "PR URL"),
+        ({}, {"stale_base": True}, "git merge origin/main && git push"),
+    ],
+)
+@pytest.mark.parametrize("child", [False, True])
+def test_names_failed_implement_check(
+    tmp_path: Path,
+    out_update: dict[str, Any],
+    shell_update: dict[str, Any],
+    needle: str,
+    child: bool,
+) -> None:
+    out: dict[str, Any] = {**IMPLEMENT_OUT, **out_update}
+    shell = FakeShell(pr_exists=not child)
+    if "pr_state" in shell_update:
+        shell.pr["state"] = shell_update["pr_state"]
+    if shell_update.get("stale_base"):
+        shell.answers[("git", "merge-base", "--is-ancestor")] = (1, "")
+    if child:
+        run_dir = make_run(tmp_path, P2)
+        launch = FakeLaunch(shell, {"implement": {"output": out}})
+        reason = "invalid-output:implement"
+    else:
+        run_dir = make_run(tmp_path, {**P2, "phase3": "started"})
+        (run_dir / "runner").mkdir()
+        (run_dir / "runner" / "implement.json").write_text(json.dumps(out))
+        launch = FakeLaunch(shell)
+        reason = "phase3-interrupted"
+    result, _ = go(tmp_path, shell, launch)
+    assert result["halt_reason"] == reason
+    assert needle in result["hint"]
+    assert "start --run-id r1" in result["hint"]
+    stored = rec(run_dir)["runner"]["halt_hint"]
+    assert stored in result["hint"]
+    assert "Resume" not in stored
+
+
+def test_denial_and_problem_reach_status_redacted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    cmd = "TOKEN=abcdef123456 curl -H ghp_" + "a" * 36
+    denial = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+    behaviour: dict[str, Any] = {"output": {}, "denials": [denial]}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == "permission-denied:implement"
+    out = pickup_runner.status("r1", context_dir=str(tmp_path / ".context"))
+    assert out["hint"] == result["hint"]
+    assert result["hint"].index("branch or pr_url") < result["hint"].index("curl")
+    for text in (out["hint"], (run_dir / "run.json").read_text()):
+        assert "abcdef123456" not in text
+        assert "ghp_" not in text
+
+
+def test_run_start_clears_halt_hint(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2, runner={"halt_hint": "stale"})
+    shell = FakeShell()
+    seen: list[Any] = []
+    behaviour: dict[str, Any] = {
+        "output": {},
+        "check": lambda: seen.append(rec(run_dir)["runner"].get("halt_hint")),
+    }
+    go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert seen == [None]
+
+
+@pytest.mark.parametrize(
+    ("runner", "want"),
+    [
+        ({"state": "halted", "halt_reason": "low-usage"}, "Resume: cd "),
+        ({"state": "running"}, None),
+        ({"state": "halted", "halt_reason": "decomposed:run /epic-pickup"}, None),
+    ],
+)
+def test_status_hint_for_runs_without_halt_hint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: dict[str, Any],
+    want: str | None,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    make_run(tmp_path, P2, runner=runner)
+    hint = pickup_runner.status("r1", context_dir=str(tmp_path / ".context"))["hint"]
+    assert (hint is None) if want is None else hint.startswith(want)
+
+
+def test_resume_command_works_as_written(tmp_path: Path) -> None:
+    root = tmp_path / "with space"
+    root.mkdir()
+    make_run(root, {**P2, "phase3": "started"})
+    shell = FakeShell()
+    result, _ = go(root, shell, FakeLaunch(shell))
+    cd, py = result["hint"].split("Resume: ")[1].split(" && ", 1)
+    assert shlex.split(cd) == ["cd", str(root.resolve())]
+    argv = shlex.split(py)
+    assert argv[0] == "python3"
+    assert Path(argv[1]).is_file()
+    parser = pickup_runner._build_parser()  # pyright: ignore[reportPrivateUsage]
+    args = parser.parse_args(argv[2:])
+    assert (args.command, args.run_id) == ("start", "r1")
+    assert Path(args.context_dir) == root.resolve() / ".context"
