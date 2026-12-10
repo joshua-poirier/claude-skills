@@ -4,7 +4,7 @@ Phase 6 of the ticket-pickup skill assesses acceptance criteria once with an LLM
 The "Acceptance test persistence" step additionally encodes every `Met` criterion
 that is mechanically checkable into a committed `test_issue_<N>_acceptance.*` file,
 so it is re-checked on every future test run. The step is best-effort, hermetic,
-and guarded by runner-side invariants (baseline delta, denylist, staged-set
+and guarded by controller-side invariants (baseline delta, denylist, staged-set
 check) rather than trusting the sub-agent.
 
 These string assertions pin those guards and the outcome tokens so a later edit
@@ -14,19 +14,23 @@ cannot silently drop them. Mirrors tests/test_ticket_pickup_sibling_2a.py.
 from __future__ import annotations
 
 import functools
+import inspect
 import re
+import sys
 from pathlib import Path
 
-from tests._ticket_pickup_text import RUNNER, runner_def, ticket_pickup_text
+from tests._ticket_pickup_text import ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 GUARD = REPO_ROOT / "ticket-pickup" / "scripts" / "acceptance_test_guard.py"
 
 _HEADING = "### Acceptance test persistence"
-_PERSISTENCE = (
-    runner_def("_persisted") + runner_def("_commit_test") + runner_def("_persistence")
-)
 
 
 @functools.cache  # safe: no test mutates SKILL.md
@@ -51,8 +55,11 @@ def test_heading_between_criteria_check_and_context_builder():
     text = _full_text()
     assert text.count(_HEADING) == 1
     assert text.index("### Acceptance criteria check") < text.index(_HEADING)
-    assert RUNNER.index('("persistence", _persistence') < RUNNER.index(
-        '("context_builder", _context_builder'
+    assert (
+        RUNNER.index('("acceptance", _acceptance')
+        < RUNNER.index('("persistence", _persistence')
+        < RUNNER.index('("web_check", _web_check')
+        < RUNNER.index('("context_builder", _context_builder')
     )
 
 
@@ -74,12 +81,14 @@ def test_green_twice_under_timeout_or_not_committed():
 def test_controller_invariants():
     block = _block()
     assert "os.environ" in block
-    assert "env -i" in block
+    assert "scrubbed environment: env -i" in block
     assert "git ls-files" in block
     assert "--collect-only" in block
-    assert '[*guard, "baseline"' in _PERSISTENCE
-    assert '[*guard, "finalize"' in _PERSISTENCE
-    assert '"--reported-path-file"' in _PERSISTENCE
+    runner = inspect.getsource(pickup_runner._persistence)
+    assert '"acceptance_test_guard.py"' in runner
+    assert '[*guard, "baseline",' in runner
+    assert '[*guard, "finalize",' in runner
+    assert '"--reported-path-file"' in runner
     source = GUARD.read_text(encoding="utf-8")
     assert "--porcelain" in source
     assert '"--cached"' in source
@@ -88,26 +97,25 @@ def test_controller_invariants():
 def test_outcome_table_unchanged():
     for token in (
         '"skipped: no criteria marked Met"',
-        'report.startswith("skipped: ")',
-        '"already present"',
-        '"not committed"',
+        'return "warning: failed"',
+        "skipped: <reason>",
+        "already present",
+        'return "not committed"',
         'f"committed: {path}"',
         '"warning: failed (committed locally, push failed)"',
-        '"warning: failed"',
     ):
-        assert token in _PERSISTENCE, token
+        assert token in RUNNER, token
 
 
 def test_commit_via_auto_commit_best_effort():
-    assert '"auto_commit.py"' in RUNNER
-    assert '"-F"' in runner_def("_auto_commit")
-    for guard in (
-        '"committed"',
-        "committed locally, push failed",
-        "_best_effort(halt)",
-        '"phase6"',
-    ):
-        assert guard in _PERSISTENCE, guard
+    auto = inspect.getsource(pickup_runner._auto_commit)
+    assert '"auto_commit.py"), "-F"' in auto
+    commit = inspect.getsource(pickup_runner._commit_test)
+    assert '== "committed"' in commit
+    assert "committed locally, push failed" in commit
+    persistence = inspect.getsource(pickup_runner._persistence)
+    assert "_best_effort(halt)" in persistence
+    assert '"phase6"' in persistence
 
 
 def test_telemetry_purpose_listed():
@@ -117,14 +125,16 @@ def test_telemetry_purpose_listed():
 
 def test_outcome_tokens_recorded_and_summary_delegated():
     """The rendered Phase 6 line is covered by scripts/tests/test_summary.py."""
+    source = inspect.getsource(pickup_runner._persistence)
+    source += inspect.getsource(pickup_runner._commit_test)
     for token in (
-        "committed",
+        'f"committed: ',
         "already present",
-        "skipped",
-        "not committed",
-        "warning: failed",
+        '"skipped: ',
+        '"not committed"',
+        '"warning: failed"',
     ):
-        assert token in _PERSISTENCE, token
-    assert '("persistence", _persistence, "acceptance_test")' in RUNNER
+        assert token in source, token
+    assert '_persistence, "acceptance_test")' in RUNNER
     text = _full_text()
     assert "summary.py" in text[text.index("## Terminal summary") :]

@@ -704,7 +704,7 @@ def _phase3(ctx: Ctx) -> None:
         try:
             _implement(ctx)
         except BaseException:
-            # Only the prompt stops a child running run_state.py; a leftover
+            # A child can still run run_state.py despite the prompt; a leftover
             # success/failure would let resume skip Phase 3.
             _locked(d, run_state.update_phase, "phase3archive", "started")
             raise
@@ -1010,7 +1010,7 @@ def _phase5(ctx: Ctx) -> None:
                 update_runner(d, loop=loop)
                 continue
         except BaseException:
-            # Only the prompt stops a child running run_state.py; a leftover
+            # A child can still run run_state.py despite the prompt; a leftover
             # success/failure would let resume skip Phase 5.
             _locked(d, run_state.update_phase, "phase5", "started")
             raise

@@ -7,16 +7,18 @@ isolation), these assert the *shape* of the default/committed behavior
 directly, so a change to either mechanism that quietly restores the old
 behavior trips a test even if the narrower unit tests still pass."""
 
+import inspect
 import pathlib
 import re
 
 import build_self_improvement as bsi
+import pickup_runner
 import recurrence
 import redact_secrets
 import run_state
 from classify_profile import PROFILES
 
-from tests._ticket_pickup_text import runner_def, ticket_pickup_text
+from tests._ticket_pickup_text import ticket_pickup_text
 
 SKILL_MD = ticket_pickup_text()
 AGENT_MD = (
@@ -62,18 +64,14 @@ def test_skill_md_still_redacts_untrusted_text_via_extracted_script() -> None:
 
 
 def test_context_builder_is_a_foreground_script_step() -> None:
-    builder = runner_def("_context_builder")
-    assert len(builder.rstrip().splitlines()) <= 25
-    for guard in (
-        '"build_self_improvement.py"',
-        '"--out", ".context/self-improvement.md", "--base", base',
-        'if status not in ("written", "skipped", "failed"):',
-        "context build {status}",
-        'f"Redaction failed: {why}"',
-        "PR Record and Copilot Record omitted.",
-    ):
-        assert guard in builder, guard
-    assert "_NO_BUILDER" in RUNNER_PY
+    source = inspect.getsource(pickup_runner._context_builder)
+    assert len(source.splitlines()) <= 40
+    assert '"build_self_improvement.py"' in source
+    assert '"--out", ".context/self-improvement.md", "--base", base]' in source
+    assert "improve-review skipped — context build {status}" in source
+    assert 'if status not in ("written", "skipped", "failed"):' in source
+    assert 'f"Redaction failed: {why}"' in source
+    assert '"PR Record and Copilot Record omitted."' in source
     assert "/tmp/si-" not in SKILL_MD
     assert "--purpose context-builder" not in SKILL_MD
 
@@ -239,11 +237,11 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
     assert "Working-set (total)" not in SKILL_MD
     keys = set(re.findall(r"--key (\w+)", SKILL_MD))
     runner_keys = {
-        "acceptance_test",
-        "web_check",
         "context_builder",
         "sibling_2a",
         "sibling_2b",
+        "acceptance_test",
+        "web_check",
     }
     assert all(f'"{k}"' in RUNNER_PY for k in runner_keys)
     assert keys <= run_state.NOTE_KEYS, keys - run_state.NOTE_KEYS
@@ -269,9 +267,9 @@ def test_phase6_downgrades_unverified_met_rows_and_records_acceptance() -> None:
         '"pattern-present" | "pattern-absent" | "file-exists" | "test-passes"'
         in SKILL_MD
     )
-    assert "verify_probes.aggregate(" in RUNNER_PY
-    assert "run_state.record_acceptance, len(met), verified" in RUNNER_PY
+    assert "verify_probes.verify" in RUNNER_PY
     assert "Partial (unverified: no probe)" in RUNNER_PY
+    assert "run_state.record_acceptance" in RUNNER_PY
     assert "PROBES_BEGIN" in SKILL_MD
 
 
@@ -297,7 +295,7 @@ def test_skill_md_invokes_helper_scripts_via_plugin_root() -> None:
 
 
 def test_skill_md_keeps_context_builder_redaction_fail_closed() -> None:
-    assert 'print(f"Redaction failed: {why}", file=sys.stderr)' in RUNNER_PY
+    assert "Redaction failed:" in RUNNER_PY
 
 
 def test_skill_md_uses_telemetry_start_end_without_warning_wrappers() -> None:

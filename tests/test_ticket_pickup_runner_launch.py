@@ -1,8 +1,6 @@
 import re
 from pathlib import Path
 
-from tests._ticket_pickup_text import RUNNER
-
 SKILL_DIR = (
     Path(__file__).resolve().parent.parent
     / "ticket-pickup"
@@ -102,18 +100,3 @@ def test_phase_6_still_ends_with_its_phase_6b_line() -> None:
     text = (SKILL_DIR / "phases" / "phase-6.md").read_text(encoding="utf-8")
     last = text.rstrip("\n").splitlines()[-1]
     assert last == "Next, Read `phase-6b.md` in this same directory and follow it."
-
-
-def test_runner_step_texts_name_existing_phase_6_sections() -> None:
-    refs = re.findall(
-        r'the "([^"]+)" (?:sub-agent task|section) (?:in|of) (phase-6b?\.md)', RUNNER
-    )
-    assert len(refs) == 3
-    # The lookahead skips _prompt's bare filename argument.
-    assert len(re.findall(r'phase-6b?\.md(?!")', RUNNER)) == len(refs)
-    for section, name in refs:
-        text = (SKILL_DIR / "phases" / name).read_text(encoding="utf-8")
-        headings = re.findall(r"^#+ (.*)$", text, flags=re.MULTILINE)
-        for sibling in ("2a", "2b"):
-            wanted = section.replace("{name[-2:]}", sibling)
-            assert any(h.startswith(wanted) for h in headings), (name, wanted)

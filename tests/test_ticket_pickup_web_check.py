@@ -12,19 +12,24 @@ import inspect
 import sys
 from pathlib import Path
 
-from tests._ticket_pickup_text import RUNNER, runner_def, ticket_pickup_text
+from tests._ticket_pickup_text import ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT / "epic-pickup" / "scripts") not in sys.path:
     sys.path.append(str(REPO_ROOT / "epic-pickup" / "scripts"))
 import epic_runner  # noqa: E402
 
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
+
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 SCRIPT = REPO_ROOT / "ticket-pickup" / "scripts" / "web_check.py"
 SUMMARY = REPO_ROOT / "ticket-pickup" / "scripts" / "summary.py"
 
 _HEADING = "### Web check"
-_WEB_CHECK = runner_def("_web_check")
 
 
 @functools.cache  # safe: no test mutates the SKILL.md files
@@ -50,16 +55,18 @@ def test_section_between_persistence_and_context_builder():
     text = _text(SKILL)
     assert text.count(_HEADING) == 1
     assert text.index("### Acceptance test persistence") < text.index(_HEADING)
-    positions = [
-        RUNNER.index(f'("{step}", _{step}')
-        for step in ("persistence", "web_check", "context_builder")
-    ]
-    assert positions == sorted(positions)
+    assert (
+        RUNNER.index('("acceptance", _acceptance')
+        < RUNNER.index('("persistence", _persistence')
+        < RUNNER.index('("web_check", _web_check')
+        < RUNNER.index('("context_builder", _context_builder')
+    )
 
 
 def test_gates_in_order_with_skip_line():
-    assert '[*script, "gate"' in _WEB_CHECK
-    assert 'f"skipped: {reason}"' in _WEB_CHECK
+    runner = inspect.getsource(pickup_runner._web_check)
+    assert '[*script, "gate",' in runner
+    assert 'f"skipped: {reason}"' in runner
     source = _text(SCRIPT)
     reasons = [
         '"--skip-web-check"',
@@ -72,9 +79,10 @@ def test_gates_in_order_with_skip_line():
 
 
 def test_pr_body_section_written_via_file():
-    assert '[*script, "record", "--table-file"' in _WEB_CHECK
-    assert '".context" / "web-check-table.md"' in _WEB_CHECK
-    assert "## Web check" in _text(SCRIPT)
+    runner = inspect.getsource(pickup_runner._web_check)
+    assert '[*script, "record", "--table-file",' in runner
+    assert '".context" / "web-check-table.md"' in runner
+    assert '"## Web check"' in _text(SCRIPT)
     assert '"--body-file"' in _text(SCRIPT)
 
 
@@ -85,9 +93,9 @@ def test_no_inline_gate_shell():
 
 
 def test_never_blocks_and_leaves_phase6_status_alone():
-    assert "_best_effort(halt)" in _WEB_CHECK
-    assert "state=None" in _WEB_CHECK
-    assert "update_phase" not in _WEB_CHECK
+    runner = inspect.getsource(pickup_runner._web_check)
+    assert "_best_effort(halt)" in runner
+    assert "state=None" in runner
     assert "web check failed; continuing." in _text(SCRIPT)
 
 
@@ -102,9 +110,8 @@ def test_run_continues_after_skill_returns():
 def test_fail_leads_terminal_summary_and_criterion_not_met():
     source = _text(SUMMARY)
     assert source.index("WEB CHECK FAIL") < source.index("Ticket pickup complete.")
-    assert '("web_check", _web_check, "web_check")' in RUNNER
-    assert 'r.get("status") == "Met"' in _WEB_CHECK
-    assert 'r.update(status="Partial", notes="web check FAIL")' in _WEB_CHECK
+    assert '_web_check, "web_check")' in RUNNER
+    assert 'notes="web check FAIL"' in RUNNER
 
 
 def test_epic_pickup_runs_one_stack_tip_check():

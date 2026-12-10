@@ -8,13 +8,6 @@ _SKILL_DIR = (
     / "skills"
     / "ticket-pickup"
 )
-RUNNER = (_SKILL_DIR.parents[1] / "scripts" / "pickup_runner.py").read_text(
-    encoding="utf-8"
-)
-
-
-def runner_def(name: str) -> str:
-    return RUNNER.split(f"\ndef {name}(")[1].split("\ndef ")[0]
 
 
 def ticket_pickup_text() -> str:

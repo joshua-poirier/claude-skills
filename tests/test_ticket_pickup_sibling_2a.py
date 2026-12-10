@@ -21,18 +21,22 @@ convention in tests/test_pr_context_in_review.py.
 from __future__ import annotations
 
 import functools
+import inspect
 import re
+import sys
 from pathlib import Path
 
-from tests._ticket_pickup_text import runner_def, ticket_pickup_text
+from tests._ticket_pickup_text import ticket_pickup_text
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
 
 AGENT = REPO_ROOT / "ticket-pickup" / "agents" / "review-improvement.md"
-RUNNER = (REPO_ROOT / "ticket-pickup" / "scripts" / "pickup_runner.py").read_text(
-    encoding="utf-8"
-)
+if str(REPO_ROOT / "ticket-pickup" / "scripts") not in sys.path:
+    sys.path.append(str(REPO_ROOT / "ticket-pickup" / "scripts"))
+import pickup_runner  # noqa: E402
+
+RUNNER = Path(pickup_runner.__file__).read_text(encoding="utf-8")
 
 _HEADING = "### Sibling 2a"
 
@@ -85,10 +89,9 @@ def test_sibling_2a_gated_on_builder_completion():
 
 def test_sibling_2a_skipped_when_builder_failed():
     assert '_NO_BUILDER = "skipped: builder failed/skipped"' in RUNNER
-    assert (
-        'if steps.get("context_builder") != "written":\n        return _NO_BUILDER'
-        in runner_def("_sibling")
-    )
+    source = inspect.getsource(pickup_runner._sibling)
+    gate = source.index('steps.get("context_builder") != "written"')
+    assert gate < source.index("return _NO_BUILDER")
 
 
 # --- SKILL.md stays a thin dispatcher ----------------------------------------
