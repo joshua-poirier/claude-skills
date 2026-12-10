@@ -288,9 +288,12 @@ def _take_lock(context_dir: str, epic: int, notice: bool = True) -> dict[str, An
     pid = _lock_pid(context_dir, epic)
     if pid is None or _alive(pid):
         return got
-    gate = os.open(
-        epic_node._lock_dir(context_dir, epic) + ".reclaim", os.O_CREAT | os.O_RDWR
-    )
+    try:
+        gate = os.open(
+            epic_node._lock_dir(context_dir, epic) + ".reclaim", os.O_CREAT | os.O_RDWR
+        )
+    except OSError:
+        return got
     try:
         try:
             fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -299,7 +302,7 @@ def _take_lock(context_dir: str, epic: int, notice: bool = True) -> dict[str, An
         if _lock_pid(context_dir, epic) == pid:
             epic_node.unlock(context_dir, epic)
             got = epic_node.lock(context_dir, epic)
-            if notice:
+            if notice and got.get("status") == "locked":
                 _err(f"epic_runner: reclaimed stale lock (pid {pid})")
     finally:
         os.close(gate)
