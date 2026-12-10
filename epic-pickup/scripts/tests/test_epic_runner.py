@@ -414,10 +414,33 @@ def test_kill_recorded_child_ignores_record_older_than_node(tmp_path, monkeypatc
     assert calls == [(777, signal.SIGKILL)]
 
 
+def test_kill_recorded_child_warns_and_continues_on_permission_error(
+    tmp_path, monkeypatch, capsys
+):
+    calls = []
+
+    def killpg(pgid, sig):
+        calls.append(pgid)
+        if pgid == 555:
+            raise PermissionError
+
+    monkeypatch.setattr(epic_runner, "_killpg", killpg)
+    for name, pgid in (("a", 555), ("b", 777)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "run.json").write_text(
+            json.dumps({"runner": {"pid": 42, "child_pgid": pgid}})
+        )
+    epic_runner._kill_recorded_child(42, 0, str(tmp_path))
+    assert sorted(calls) == [555, 777]
+    assert "Warning: cannot signal process group 555" in capsys.readouterr().err
+
+
 def test_stop_sweeps_when_grace_wait_is_interrupted(monkeypatch):
     kills, sweeps = [], []
     monkeypatch.setattr(epic_runner, "_killpg", lambda *a: kills.append(a))
-    monkeypatch.setattr(epic_runner, "_kill_recorded_child", lambda *a: sweeps.append(a))
+    monkeypatch.setattr(
+        epic_runner, "_kill_recorded_child", lambda *a: sweeps.append(a)
+    )
 
     class Proc:
         pid = 4242
