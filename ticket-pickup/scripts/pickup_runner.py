@@ -1791,14 +1791,15 @@ def status(
     step = runner.get("step")
     started = runner.get("step_started_at")
     elapsed = activity = None
-    if not (alive and step and started):
+    if not (alive and isinstance(step, str) and step and started):
         started = None
     else:
         with contextlib.suppress(ValueError, TypeError):
             then = datetime.datetime.fromisoformat(started)
             now = datetime.datetime.now(datetime.UTC)
             elapsed = round((now - then).total_seconds(), 1)
-        activity = headless.last_activity(_step_log(run_dir, step))
+        if Path(step).name == step:
+            activity = headless.last_activity(_step_log(run_dir, step))
     return {
         "phase_state": record.get("phase_state"),
         "state": runner.get("state"),

@@ -2673,7 +2673,7 @@ def test_end_line_names_halt_reason(
     assert rec(run_dir)["runner"]["step_started_at"] is None
 
 
-def test_low_usage_halt_prints_no_step_lines(
+def test_low_usage_halt_skips_following_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     run_dir = make_run(tmp_path, P2)
@@ -2758,8 +2758,9 @@ LIVE = {"pid": os.getpid(), "step": "implement"}
         ({**LIVE, "step_started_at": "2026-01-01T00:00:00"}, BASH_EVENT, True, False),
         ({**LIVE, "step_started_at": "garbage"}, BASH_EVENT, True, False),
         ({"step": "implement", "step_started_at": _ago(5)}, BASH_EVENT, True, True),
+        ({**LIVE, "step": "../x", "step_started_at": _ago(5)}, None, False, True),
     ],
-    ids=["no-log", "half-written", "no-key", "naive", "garbage", "dead"],
+    ids=["no-log", "half-written", "no-key", "naive", "garbage", "dead", "bad-step"],
 )
 def test_status_tolerates_bad_state(
     tmp_path: Path,

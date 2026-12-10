@@ -924,6 +924,14 @@ def test_last_activity_takes_last_block_in_file_order(tmp_path: Path) -> None:
     assert last_activity(log) == "done reading"
 
 
+def test_last_activity_skips_blank_text(tmp_path: Path) -> None:
+    log = tmp_path / "step.log"
+    log.write_text(
+        _assistant({"type": "text", "text": "real"}, {"type": "text", "text": " \n"})
+    )
+    assert last_activity(log) == "real"
+
+
 def test_last_activity_tool_use_without_string_input(tmp_path: Path) -> None:
     log = tmp_path / "step.log"
     todo = {"type": "tool_use", "name": "TodoWrite", "input": {"todos": [1]}}

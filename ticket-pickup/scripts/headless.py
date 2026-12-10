@@ -86,7 +86,7 @@ def parse_stream(log: str | os.PathLike[str]) -> dict[str, Any]:
 
 def _render(block: dict[str, Any]) -> str | None:
     if block.get("type") == "text" and isinstance(block.get("text"), str):
-        return block["text"]
+        return block["text"] if block["text"].strip() else None
     if block.get("type") != "tool_use":
         return None
     name = str(block.get("name") or "tool")
