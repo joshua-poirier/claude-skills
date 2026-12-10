@@ -22,7 +22,7 @@ def _section() -> str:
 
 
 def test_failed_snapshot_cp_has_exactly_one_described_behaviour() -> None:
-    """The `### Validate verdicts` section describes exactly one behaviour for a failed snapshot `cp`."""
+    """A failed snapshot `cp` has exactly one described behaviour."""
     cp_lines = [ln for ln in _section().splitlines() if "snapshot `cp` failed" in ln]
     assert len(cp_lines) == 1
     assert "--skip-evidence" in cp_lines[0]
