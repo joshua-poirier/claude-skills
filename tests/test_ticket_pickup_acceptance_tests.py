@@ -81,7 +81,7 @@ def test_green_twice_under_timeout_or_not_committed():
 def test_controller_invariants():
     block = _block()
     assert "os.environ" in block
-    assert "env -i" in block
+    assert "scrubbed environment: env -i" in block
     assert "git ls-files" in block
     assert "--collect-only" in block
     runner = inspect.getsource(pickup_runner._persistence)
