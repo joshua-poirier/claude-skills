@@ -186,6 +186,7 @@ def test_link_success_and_summary_file(capsys):
     assert f"merge the top PR ({URL.format(632)})" in text
     assert f"for pr in {URL.format(631)} {URL.format(632)}; do" in text
     assert "Drift: none — all 2 node branch(es)" in text
+    assert f"\ndone\n\n{epic_runner._RECONCILE_NOTE}" in SUMMARY.read_text()
     err = capsys.readouterr().err
     assert "Stack link: linked" in err and "## Epic #621 stack complete" in err
     assert err.count("Drift: ") == 1
@@ -196,6 +197,7 @@ def test_summary_text_is_verbatim_step6():
     assert epic_runner._LINKED.format(**f) in SKILL_MD
     assert epic_runner._NOT_LINKED.format(**f) in SKILL_MD
     assert epic_runner._RECONCILE_INTRO in SKILL_MD
+    assert epic_runner._RECONCILE_NOTE in SKILL_MD
     snippet = epic_runner._RECONCILE.format(prs="<pr_url_or_number1> ...")
     assert snippet.replace("<pr_url_or_number1> ...", "") in SKILL_MD.replace(
         "<pr_url_or_number1> <pr_url_or_number2> ...", ""
@@ -414,7 +416,9 @@ def _headless():
         "timeout",
         "exit",
         "usage",
+        "exit-usage",
         "denial",
+        "exit-denial",
         "no-binary",
         "missing-table",
         "empty-table",
@@ -423,6 +427,17 @@ def _headless():
     ],
 )
 def test_web_check_child_outcomes(case, monkeypatch, capsys):
+    exhausted = "web check stopped: usage allowance exhausted"
+    denied = "web check permission denied: WebFetch"
+    errors = {
+        "timeout": "web check timed out after 30m",
+        "exit": "web check exited 1",
+        "usage": exhausted,
+        "exit-usage": exhausted,
+        "denial": denied,
+        "exit-denial": denied,
+        "no-binary": "no claude binary found",
+    }
     headless = _headless()
     table = Path(CTX) / "web-check-table.md"
     table.parent.mkdir(parents=True, exist_ok=True)
@@ -438,11 +453,15 @@ def test_web_check_child_outcomes(case, monkeypatch, capsys):
             table.write_text(TABLE.format("PASS"))
         if case == "empty-table":
             table.write_text("")
-        return {"exit_code": 1 if case == "exit" else 0, "timed_out": case == "timeout"}
+        return {
+            "exit_code": 1 if case.startswith("exit") else 0,
+            "timed_out": case == "timeout",
+        }
 
     def parse_stream(log):
-        denials = [{"tool_name": "WebFetch"}] if case == "denial" else []
-        return {"permission_denials": denials, "usage_exhausted": case == "usage"}
+        denials = [{"tool_name": "WebFetch"}] if errors.get(case) == denied else []
+        usage = errors.get(case) == exhausted
+        return {"permission_denials": denials, "usage_exhausted": usage}
 
     monkeypatch.setattr(headless, "launch", launch)
     monkeypatch.setattr(headless, "parse_stream", parse_stream)
@@ -453,11 +472,11 @@ def test_web_check_child_outcomes(case, monkeypatch, capsys):
 
     monkeypatch.setattr(web_check, "record", no_record)
     before = list(sys.path)
-    if case in ("timeout", "exit", "usage", "denial", "no-binary"):
-        with pytest.raises((RuntimeError, FileNotFoundError)) as info:
+    if case in errors:
+        kind = FileNotFoundError if case == "no-binary" else RuntimeError
+        with pytest.raises(kind) as info:
             epic_runner.web_check_child(700, table, TP)
-        if case == "denial":
-            assert "WebFetch" in str(info.value)
+        assert str(info.value) == errors[case]
     else:
         token = epic_runner.web_check_child(700, table, TP)
         assert token == ("PASS" if case == "pass" else "UNSURE")

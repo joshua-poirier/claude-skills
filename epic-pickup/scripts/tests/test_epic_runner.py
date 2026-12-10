@@ -513,3 +513,16 @@ def test_failed_result_halts_node_output(env):
     assert "invalid arguments" in result["message"]
     assert not fake.pr_viewed()
     assert not LOCK.exists()
+
+
+def test_confirm_only_node_does_not_reread_usage_status(env):
+    init_state()
+    write_baseline(631)
+    write_run(RUNS / "20261208T000000Z-ticket-631-9", "done")
+    fake = Fake(current="631-slug")
+    fake.status = {"state": "done", "usage_verdict": "low"}
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert fake.subcommands() == ["preflight", "run"]
+    (argv,) = fake.runs()
+    assert "--new" in argv and argv[argv.index("--ticket") + 1] == "632"

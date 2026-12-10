@@ -1,7 +1,7 @@
 {
   "name": "adversarial-plan-review",
   "description": "Multi-agent review of implementation plans with parallel reviewers, adversarial loop, and structured plan revision",
-  "version": "1.95.0",
+  "version": "1.95.1",
   "author": {
     "name": "Lubricate-AI"
   },
