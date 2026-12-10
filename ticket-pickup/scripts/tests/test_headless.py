@@ -15,11 +15,13 @@ from typing import Any
 import headless
 import pytest
 from headless import (
+    ACTIVITY_LIMIT,
     MANAGED_SETTINGS_PATHS,
     PLUGIN_ROOT,
     REQUIRED_ALLOW_RULES,
     allowed_rules,
     covers,
+    last_activity,
     launch,
     main,
     parse_stream,
@@ -882,3 +884,48 @@ def test_skill_bash_commands_covered() -> None:
     assert "python3" in words
     for word in sorted(words - AUTO_ALLOWED):
         assert covers(REQUIRED_ALLOW_RULES, f"Bash({word}:*)"), word
+
+
+def _assistant(*blocks: dict[str, Any]) -> str:
+    return json.dumps({"type": "assistant", "message": {"content": list(blocks)}})
+
+
+def test_last_activity_reports_latest_tool_use(tmp_path: Path) -> None:
+    log = tmp_path / "implement.log"
+    bash = {"type": "tool_use", "name": "Bash", "input": {"command": "git status"}}
+    log.write_text(
+        _assistant({"type": "text", "text": "old"})
+        + "\n"
+        + _assistant(bash)
+        + '\n{"type": "assist'
+    )
+    assert last_activity(log) == "Bash: git status"
+
+
+def test_last_activity_missing_log_is_none(tmp_path: Path) -> None:
+    assert last_activity(tmp_path / "absent.log") is None
+
+
+def test_last_activity_redacts_before_truncating(tmp_path: Path) -> None:
+    secret = "ghp_" + "a" * 36
+    text = "x" * (ACTIVITY_LIMIT - 10) + " " + secret + " tail"
+    log = tmp_path / "step.log"
+    log.write_text(_assistant({"type": "text", "text": text}) + "\n")
+    out = last_activity(log)
+    assert out is not None
+    assert "ghp_" not in out
+    assert len(out) <= ACTIVITY_LIMIT
+
+
+def test_last_activity_takes_last_block_in_file_order(tmp_path: Path) -> None:
+    log = tmp_path / "step.log"
+    read = {"type": "tool_use", "name": "Read", "input": {"file_path": "a.py"}}
+    log.write_text(_assistant(read, {"type": "text", "text": "done\n  reading"}))
+    assert last_activity(log) == "done reading"
+
+
+def test_last_activity_tool_use_without_string_input(tmp_path: Path) -> None:
+    log = tmp_path / "step.log"
+    todo = {"type": "tool_use", "name": "TodoWrite", "input": {"todos": [1]}}
+    log.write_text(_assistant(todo) + "\n")
+    assert last_activity(log) == "TodoWrite"

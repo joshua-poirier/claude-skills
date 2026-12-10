@@ -13,10 +13,13 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
 
+import redact_secrets
+
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 
 DEFAULT_SESSION_LIMIT = 25.0
 DEFAULT_WEEKLY_LIMIT = 5.0
+ACTIVITY_LIMIT = 160
 
 
 def _obj(value: object) -> dict[str, Any]:
@@ -79,6 +82,34 @@ def parse_stream(log: str | os.PathLike[str]) -> dict[str, Any]:
         "remaining": _remaining(rate),
         "usage_exhausted": rejected or res.get("api_error_status") == 429,
     }
+
+
+def _render(block: dict[str, Any]) -> str | None:
+    if block.get("type") == "text" and isinstance(block.get("text"), str):
+        return block["text"]
+    if block.get("type") != "tool_use":
+        return None
+    name = str(block.get("name") or "tool")
+    arg = next(
+        (v for v in _obj(block.get("input")).values() if isinstance(v, str)), None
+    )
+    return name if arg is None else f"{name}: {arg}"
+
+
+def last_activity(log: str | os.PathLike[str]) -> str | None:
+    """Latest assistant tool call or message in a stream-json log, redacted."""
+    latest = None
+    for event in _events(log):
+        if event.get("type") != "assistant":
+            continue
+        content = _obj(event.get("message")).get("content")
+        blocks = cast("list[object]", content) if isinstance(content, list) else []
+        for block in blocks:
+            latest = _render(_obj(block)) or latest
+    if latest is None:
+        return None
+    # Redact before cutting, so a secret straddling the cut cannot leak a prefix.
+    return redact_secrets.redact(" ".join(latest.split()))[:ACTIVITY_LIMIT]
 
 
 def usage_verdict(
