@@ -472,7 +472,8 @@ def _loop(
             f"[{m}/{len(order)}] #{node} -> {c['branch']} ({c['pr_url']})",
             file=sys.stderr,
         )
-        prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
+        if argv is not None:
+            prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
         state = epic_state.load(cd, epic)
     return _finish(plan, state, deps), 0
 
