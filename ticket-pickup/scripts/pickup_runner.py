@@ -318,6 +318,51 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
 
 
+# Steps whose validator can tell finished work from work a denial cut short, so
+# valid output plus a denial records a warning instead of halting. Every other
+# step halts on any denial:
+#   plan: _plan_valid checks shape, not that the child could read what it needed.
+#   implement: continues. _implement_ok needs a matching open PR on an ancestor
+#     base, and Phases 4-6 review the code (the #754 case).
+#   adversarial_review: _review_ok only checks that a run-metrics record exists.
+#   phase5_reviewer: an empty issue list is also what a reviewer denied the diff
+#     writes, and it ends the loop.
+#   phase5_fixer: at ROUND_CAP its fixes are committed without a re-review.
+#   acceptance: probes re-check Met rows only, not Not met/Partial ones.
+#   acceptance_persistence, web_check, sibling_2a, sibling_2b: shape-only checks.
+# Emptying the set restores halt-on-any-denial.
+CONTINUE_PAST_DENIAL = frozenset({"implement"})
+DENIALS_SHOWN = 5
+
+
+def _denied(denials: list[Any]) -> str:
+    seen: list[str] = []
+    for d in denials:
+        if not isinstance(d, dict):
+            continue
+        entry = cast("dict[str, Any]", d)
+        name = str(entry.get("tool_name") or "tool")
+        tool_input = entry.get("tool_input")
+        command = (
+            cast("dict[str, Any]", tool_input).get("command")
+            if isinstance(tool_input, dict)
+            else None
+        )
+        # Only a Bash command is shown: other tools' inputs can be file content.
+        if name == "Bash" and isinstance(command, str):
+            name = f"Bash: {command}"
+        # Drop control characters so a child's command cannot inject terminal escapes.
+        name = "".join(c for c in " ".join(name.split()) if c.isprintable())
+        text = redact_secrets.redact(name)[: headless.ACTIVITY_LIMIT]
+        if text not in seen:
+            seen.append(text)
+    if not seen:
+        return "<unrenderable denial>"
+    more = len(seen) - DENIALS_SHOWN
+    shown = "; ".join(seen[:DENIALS_SHOWN])
+    return f"{shown} (+{more} more)" if more > 0 else shown
+
+
 def _step_log(run_dir: Path, step: str) -> Path:
     return run_dir / "runner" / f"{step}.log"
 
@@ -351,9 +396,9 @@ def run_child(
         if verdict == "unknown":
             print(f"pickup_runner: no usage reading before {step}", file=sys.stderr)
 
-    def fail(reason: str) -> Halt:
+    def fail(reason: str, hint: str | None = None) -> Halt:
         mark("failure")
-        return Halt(f"{reason}:{step}")
+        return Halt(f"{reason}:{step}", hint=hint)
 
     t0 = time.monotonic()
     outcome = "success"
@@ -404,8 +449,10 @@ def run_child(
         if parsed["remaining"]:
             fields["remaining"] = parsed["remaining"]
         update_runner(ctx.run_dir, **fields)
-        if parsed["permission_denials"]:
-            raise fail("permission-denied")
+        denials = parsed["permission_denials"]
+        denied = _denied(denials) if denials else None
+        if denied and step not in CONTINUE_PAST_DENIAL:
+            raise fail("permission-denied", denied)
         if launched["timed_out"]:
             raise fail("timeout")
         if parsed["usage_exhausted"]:
@@ -417,7 +464,9 @@ def run_child(
             mark("failure")
             raise
         if not valid:
-            raise fail("invalid-output")
+            raise fail("permission-denied" if denied else "invalid-output", denied)
+        if denied:
+            _note(ctx, "warning", f"{step}: continued past denied commands: {denied}")
         mark("success")
     except Halt as halt:
         outcome = halt.reason
