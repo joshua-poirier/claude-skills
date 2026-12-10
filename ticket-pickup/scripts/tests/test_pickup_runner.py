@@ -1185,13 +1185,14 @@ def test_denials_halt(tmp_path: Path) -> None:
     assert (code, result["halt_reason"]) == (1, "permission-denied:implement")
 
 
+@pytest.mark.parametrize("left", ["success", "failure"])
 def test_child_written_phase3archive_overwritten_on_implement_halt(
-    tmp_path: Path,
+    tmp_path: Path, left: str
 ) -> None:
     run_dir = make_run(tmp_path, P2)
 
     def child_writes_state() -> None:
-        run_state.update_phase(str(run_dir), "phase3archive", "success")
+        run_state.update_phase(str(run_dir), "phase3archive", left)
 
     shell = FakeShell()
     behaviour = {"check": child_writes_state, "denials": [{"tool_name": "Bash"}]}
@@ -2055,11 +2056,12 @@ def test_phase5_records_profile_note_when_none_held(tmp_path: Path) -> None:
     assert rec(run_dir)["notes"]["profile"] in loop_tier.PROFILES
 
 
-def test_phase5_child_written_state_reset_on_halt(tmp_path: Path) -> None:
+@pytest.mark.parametrize("left", ["success", "failure"])
+def test_phase5_child_written_state_reset_on_halt(tmp_path: Path, left: str) -> None:
     run_dir = make5(tmp_path)
 
     def child_writes_state() -> None:
-        run_state.update_phase(str(run_dir), "phase5", "success")
+        run_state.update_phase(str(run_dir), "phase5", left)
 
     result, code, _, _ = go5(
         tmp_path,
