@@ -157,7 +157,7 @@ In **dry-run mode** create only the first three tasks (the implementer and post-
 
 **Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
 1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`
-2. **Reviewer dispatch** — immediately before every `run_in_background=true` parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
+2. **Reviewer dispatch** — immediately before every parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
 3. **Implementer/post-apply markers** (apply mode): `Round <N> — implementer applying fixes…` at the start of the Implementer phase, and `Round <N> — post-apply pass complete.` after the convergence/cap decision is made.
 
 If `TaskCreate`/`TaskUpdate` are unavailable in the running harness, skip the task-marker steps silently — the emit-lines alone still convey progress.
