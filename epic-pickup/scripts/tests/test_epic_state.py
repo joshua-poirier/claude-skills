@@ -284,6 +284,17 @@ def test_replace_node_rejects_bad_input(
     assert load(ctx, 778) == before
 
 
+def test_replace_node_rejects_a_previously_split_ticket_as_sub(
+    tmp_path: pathlib.Path,
+) -> None:
+    ctx = _split_state(tmp_path)
+    replace_node(ctx, 778, 20, [21, 22])
+    before = load(ctx, 778)
+    with pytest.raises(ValueError):
+        replace_node(ctx, 778, 21, [20])
+    assert load(ctx, 778) == before
+
+
 def test_replace_node_without_state_raises(tmp_path: pathlib.Path) -> None:
     with pytest.raises(RuntimeError, match="no epic-pickup state"):
         replace_node(str(tmp_path), 778, 20, [21])

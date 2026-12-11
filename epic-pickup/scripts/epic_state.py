@@ -87,9 +87,10 @@ def replace_node(
         return state
     if ticket not in order or str(ticket) in state["completed"]:
         raise ValueError(f"ticket #{ticket} is not a pending node of epic #{epic}")
-    if not subs or len(set(subs)) != len(subs) or set(subs) & set(order):
+    known = set(order) | {int(k) for k in state.get("splits", {})}
+    if not subs or len(set(subs)) != len(subs) or set(subs) & known:
         raise ValueError(
-            f"sub-issues {subs} are empty, repeated, or already in {order}"
+            f"sub-issues {subs} are empty, repeated, or already known to epic #{epic}"
         )
     i = order.index(ticket)
     order[i : i + 1] = subs
