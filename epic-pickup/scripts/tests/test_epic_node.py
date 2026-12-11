@@ -651,3 +651,98 @@ def test_main_unlock_exits_zero_even_if_unlock_raises(monkeypatch, capsys):
 def test_main_new_subcommands_print_one_json_line(tmp_path, capsys):
     assert main(["capability", "--skill-glob", str(tmp_path / "none*")]) == 1
     assert json.loads(capsys.readouterr().out)["reason"] == "not-found"
+
+
+VARIANT = {"notes": {"variant": "decomposed-no-handoff"}}
+
+
+def api(path):
+    return ("gh", "api", "--paginate", "--slurp", f"repos/{R}/issues/{path}")
+
+
+def sub(number, state="open"):
+    return {"number": number, "title": f"T{number} — x", "state": state}
+
+
+def split_shell(subs, blocked=None):
+    responses = {api("577/sub_issues"): json.dumps([subs])}
+    for number, deps in (blocked or {}).items():
+        responses[api(f"{number}/dependencies/blocked_by")] = json.dumps(
+            [[{"number": d} for d in deps]]
+        )
+    return FakeShell(responses)
+
+
+def split_confirm(tmp_path, sh, run=VARIANT):
+    seed(tmp_path)
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", run)
+    return do_confirm(tmp_path, sh)
+
+
+def test_confirm_split_orders_sub_issues_by_blocked_by(tmp_path):
+    sh = split_shell([sub(30), sub(10), sub(20)], {30: [20], 20: [10], 10: []})
+    out = split_confirm(tmp_path, sh)
+    assert out == {"status": "split", "sub_issues": [10, 20, 30]}
+    assert not sh.called(*SHOW)
+    state = epic_state.load(str(tmp_path / "ctx"), 553)
+    assert state["order"] == [577] and state["completed"] == {}
+
+
+def test_confirm_split_skips_closed_sub_issues(tmp_path):
+    sh = split_shell([sub(10, "closed"), sub(20), sub(30)], {20: [10], 30: [20]})
+    out = split_confirm(tmp_path, sh)
+    assert out == {"status": "split", "sub_issues": [20, 30]}
+    assert not sh.called(*api("10/dependencies/blocked_by"))
+
+
+def test_confirm_split_ignores_blockers_outside_the_open_set(tmp_path):
+    sh = split_shell([sub(10, "closed"), sub(20)], {20: [10, 999]})
+    assert split_confirm(tmp_path, sh)["sub_issues"] == [20]
+
+
+def test_confirm_split_wins_over_a_converged_run(tmp_path):
+    sh = split_shell([sub(10)], {10: []})
+    out = split_confirm(tmp_path, sh, {**GOOD, **VARIANT})
+    assert out == {"status": "split", "sub_issues": [10]}
+
+
+@pytest.mark.parametrize("subs", [[], [sub(10, "closed")]])
+def test_confirm_split_none_halts(tmp_path, subs):
+    out = split_confirm(tmp_path, split_shell(subs))
+    assert out["status"] == "halt" and out["reason"] == "split-none"
+    assert set(out) == FIXED
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        {api("577/sub_issues"): fail()},
+        {api("577/sub_issues"): "not json"},
+        {api("577/sub_issues"): '[[{"number": 10}]]'},
+        {
+            api("577/sub_issues"): json.dumps([[sub(10)]]),
+            api("10/dependencies/blocked_by"): fail(),
+        },
+        {
+            api("577/sub_issues"): json.dumps([[sub(10)]]),
+            api("10/dependencies/blocked_by"): "{",
+        },
+    ],
+)
+def test_confirm_split_unreadable_halts(tmp_path, responses):
+    out = split_confirm(tmp_path, FakeShell(responses))
+    assert out["status"] == "halt" and out["reason"] == "split-unreadable"
+    assert set(out) == FIXED
+
+
+def test_confirm_split_dependency_cycle_halts(tmp_path):
+    sh = split_shell([sub(10), sub(20)], {10: [20], 20: [10]})
+    assert split_confirm(tmp_path, sh)["reason"] == "split-unreadable"
+
+
+@pytest.mark.parametrize("notes", [{}, {"variant": "plain"}, [], None])
+def test_confirm_without_split_variant_is_node_failed(tmp_path, notes):
+    sh = split_shell([sub(10)], {10: []})
+    out = split_confirm(tmp_path, sh, {"notes": notes, "phase_state": {}})
+    assert out["reason"] == "node-failed"
+    assert sh.calls == []
