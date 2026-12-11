@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import loop_tier
@@ -32,6 +33,7 @@ from pickup_runner import (
     max_run_minutes,
     new_run,
     run,
+    status,
     update_runner,
 )
 
@@ -112,7 +114,7 @@ class FakeShell:
             ("git", "branch", "--show-current"): (0, "625-x\n"),
             ("git", "merge-base", "--is-ancestor"): (0, ""),
             ("git", "rev-parse", "--git-path"): (0, ".git/info/exclude\n"),
-            ("git", "status", "--porcelain"): (0, ""),
+            ("git", "status", "--porcelain", "--untracked-files=all"): (0, ""),
             ("python3", "archive_plan.py"): (0, '{"status":"success","urls":[]}'),
             ("python3", "scope_drift.py"): (0, '{"undeclared":[]}'),
             (*GUARD, "baseline"): (0, '{"status":"ok"}'),
@@ -146,6 +148,10 @@ class FakeShell:
                 0,
                 '{"status":"success","assigned":true,"moved":[],"errors":[]}',
             ),
+            ("git", "status", "--porcelain", "--untracked-files=no"): (0, ""),
+            ("git", "rev-list", "--count", "HEAD", "--not", "--remotes"): (0, "0\n"),
+            ("git", "ls-files", "--others"): (0, ""),
+            ("git", "--literal-pathspecs", "reset"): (0, ""),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -502,15 +508,14 @@ def test_phase4_incomplete_without_abort_reason_passes(tmp_path: Path) -> None:
     assert rec(tmp_path / ".context/runs/r1")["phase_state"]["phase4"] == "success"
 
 
-def test_phase4_halt_with_dirty_start_does_not_reset(tmp_path: Path) -> None:
+def test_phase4_run_id_outside_log_dir_is_rejected(tmp_path: Path) -> None:
     make_run(tmp_path, P3)
+    (tmp_path / "x.json").write_text('{"outcome":"converged-clean"}')
     shell = FakeShell()
-    shell.answers[("git", "status", "--porcelain")] = (0, " M f.txt\n")
-    launch = FakeLaunch(shell, {"adversarial_review": {"run_id": "early"}})
+    launch = FakeLaunch(shell, {"adversarial_review": {"run_id": "../x"}})
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
-    assert not [a for a in shell.calls if a[:2] == ["git", "reset"]]
-    assert "already dirty" in result["hint"]
+    assert "../x" not in result["hint"]
 
 
 def git_repo(path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., str]:
@@ -555,17 +560,18 @@ def test_shelve_restores_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     (tmp_path / "new.txt").write_text("new\n")
     (tmp_path / "adversarial-review-log").mkdir()
     (tmp_path / "adversarial-review-log" / "r.json").write_text("{}")
-    note = _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip())
+    note = _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip(), [])
     patch = ctx.run_dir / "runner" / "adversarial-review-edits.patch"
     assert note == (
-        f"The review's edits are saved in {patch}; apply with `git apply {patch}`."
+        f"The review's edits were moved to {patch}; restore them with"
+        f" `git apply {patch}`."
     )
     assert git("status", "--porcelain") == "?? adversarial-review-log/\n"
     assert (tmp_path / "adversarial-review-log" / "r.json").exists()
     git("apply", str(patch))
     assert (tmp_path / "f.txt").read_text() == "two\n"
     assert (tmp_path / "new.txt").read_text() == "new\n"
-    _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip())
+    _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip(), [])
     assert (ctx.run_dir / "runner" / "adversarial-review-edits-2.patch").exists()
     assert patch.read_text()
 
@@ -580,7 +586,7 @@ def test_shelve_leaves_moved_head(
     git("add", "g.txt")
     git("commit", "-q", "-m", "child")
     (tmp_path / "f.txt").write_text("two\n")
-    note = _shelve_review_edits(ctx, head)
+    note = _shelve_review_edits(ctx, head, [])
     assert "HEAD moved" in note
     assert git("rev-parse", "HEAD").strip() != head
     assert (tmp_path / "f.txt").read_text() == "two\n"
@@ -601,48 +607,37 @@ def test_shelve_failed_diff_unstages(
     ctx.run_shell = shell
     (tmp_path / "f.txt").write_text("two\n")
     (tmp_path / "new.txt").write_text("new\n")
-    note = _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip())
+    note = _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip(), [])
     assert "unstaged" in note
     assert git("diff", "--cached", "--name-only") == ""
     assert (tmp_path / "f.txt").read_text() == "two\n"
     assert (tmp_path / "new.txt").read_text() == "new\n"
 
 
-def _edit_child(tmp_path: Path) -> FakeLaunch:
-    def child() -> None:
-        (tmp_path / "f.txt").write_text("two\n")
-
-    review = {"check": child, "write_output": False}
-    return FakeLaunch(FakeShell(), {"adversarial_review": review})
-
-
-def test_phase4_sees_untracked_with_show_untracked_no(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("subdir", ["", "sub"])
+def test_phase4_halt_keeps_earlier_untracked_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subdir: str
 ) -> None:
     git = git_repo(tmp_path, monkeypatch)
     git("config", "status.showUntrackedFiles", "no")
-    (tmp_path / "mine.txt").write_text("mine\n")
-    with pytest.raises(Halt) as exc:
-        _phase4(real_ctx(tmp_path, _edit_child(tmp_path)))
-    assert exc.value.hint and "already dirty" in exc.value.hint
-    assert (tmp_path / "mine.txt").read_text() == "mine\n"
-    assert (tmp_path / "f.txt").read_text() == "two\n"
-
-
-def test_phase4_from_subdirectory_checks_whole_repo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git_repo(tmp_path, monkeypatch)
     (tmp_path / "sub").mkdir()
     (tmp_path / "mine.txt").write_text("mine\n")
-    ctx = real_ctx(tmp_path, _edit_child(tmp_path))
-    ctx.cwd = tmp_path / "sub"
+
+    def child() -> None:
+        (tmp_path / "f.txt").write_text("two\n")
+        (tmp_path / "new.txt").write_text("new\n")
+        git("add", "-N", "mine.txt")
+
+    review = {"check": child, "write_output": False}
+    ctx = real_ctx(tmp_path, FakeLaunch(FakeShell(), {"adversarial_review": review}))
+    ctx.cwd = tmp_path / subdir
     ctx.run_shell = partial(default_run_shell, cwd=str(ctx.cwd))
     with pytest.raises(Halt) as exc:
         _phase4(ctx)
-    assert exc.value.hint and "already dirty" in exc.value.hint
+    assert exc.value.hint and "git apply" in exc.value.hint
     assert (tmp_path / "mine.txt").read_text() == "mine\n"
-    assert (tmp_path / "f.txt").read_text() == "two\n"
+    assert (tmp_path / "f.txt").read_text() == "one\n"
+    assert not (tmp_path / "new.txt").exists()
 
 
 def test_phase4_halt_restores_tree(
@@ -3253,3 +3248,292 @@ def test_unknown_run_id_gets_no_resume_line(tmp_path: Path) -> None:
     result, _ = run("../x", cwd=tmp_path, launch=FakeLaunch(shell), run_shell=shell)
     assert result["halt_reason"] == "invalid-run-id"
     assert "hint" not in result
+
+
+SSO = "dev AWS SSO token expired (profile substra). Ticket says stop."
+
+
+def test_step_error_halts_blocked_with_text(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {"branch": "625-x", "pr_url": None, "error": SSO}
+    result, code = go(
+        tmp_path, shell, FakeLaunch(shell, {"implement": {"output": out}})
+    )
+    assert (result["halt_reason"], code) == ("blocked:implement", 1)
+    assert SSO in result["error"]
+    assert "Resume:" not in result["error"]
+    assert SSO in rec(run_dir)["runner"]["halt_hint"]
+    shown = status("r1", context_dir=str(tmp_path / ".context"))
+    assert SSO in shown["hint"]
+
+
+def test_blocked_error_is_redacted_and_capped(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {"error": "token: ghp_" + "a" * 36 + " " + "x" * 600}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": {"output": out}}))
+    assert "ghp_" not in result["error"]
+    assert "[REDACTED]" in result["error"]
+    assert len(result["error"]) <= 502
+
+
+@pytest.mark.parametrize("error", [None, "", "  ", 5])
+def test_malformed_output_stays_invalid_output(tmp_path: Path, error: Any) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {"branch": "625-x", "pr_url": None, "error": error}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": {"output": out}}))
+    assert result["halt_reason"] == "invalid-output:implement"
+    assert "error" not in result
+
+
+@pytest.mark.parametrize("step", ["implement", "adversarial_review"])
+def test_blocked_beats_denial_and_keeps_both(tmp_path: Path, step: str) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = run_dir / "runner" / f"{step}.json"
+    behaviour: dict[str, Any] = {
+        "denials": [{"tool_name": "Bash", "tool_input": {"command": "aws sso login"}}],
+        "write_output": False,
+        "check": lambda: out.write_text(json.dumps({"error": SSO})),
+    }
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {step: behaviour}))
+    assert result["halt_reason"] == f"blocked:{step}"
+    assert SSO in result["error"]
+    assert "aws sso login" in result["error"]
+
+
+def test_resume_after_blocked_review_ignores_stale_error(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = run_dir / "runner" / "adversarial_review.json"
+    behaviour: dict[str, Any] = {
+        "write_output": False,
+        "check": lambda: out.write_text(json.dumps({"error": SSO})),
+    }
+    launch = FakeLaunch(shell, {"adversarial_review": behaviour})
+    result, _ = go(tmp_path, shell, launch)
+    assert result["halt_reason"] == "blocked:adversarial_review"
+    result, code = go(tmp_path, shell, FakeLaunch(shell))
+    assert (result["status"], code) == ("done", 0)
+    assert not out.exists()
+
+
+def test_blocked_acceptance_reruns_on_resume(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    behaviours = {"acceptance": {"output": {"error": SSO}}}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, behaviours))
+    assert result["halt_reason"] == "blocked:acceptance"
+    assert rec(run_dir)["phase_state"]["phase6"] == "started"
+
+
+def test_blocked_best_effort_step_warns_and_continues(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    behaviours = {"web_check": {"table": json.dumps({"error": SSO})}}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, behaviours))
+    assert (result["status"], code) == ("done", 0)
+    assert SSO in json.dumps(rec(run_dir)["notes"])
+
+
+def test_timeout_beats_blocked(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "timed_out": True}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == "timeout:implement"
+
+
+def test_usage_exhausted_beats_blocked(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "exhausted": True}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert (code, result["halt_reason"]) == (3, "usage-exhausted")
+
+
+@pytest.mark.parametrize("denials", [[], [{"tool_name": "Bash"}]])
+def test_blocked_result_flags_denials(
+    tmp_path: Path, denials: list[dict[str, str]]
+) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "denials": denials}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == "blocked:implement"
+    assert result.get("denied") == (True if denials else None)
+
+
+def test_denied_best_effort_step_still_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    behaviour = {
+        "table": json.dumps({"error": SSO}),
+        "denials": [{"tool_name": "Bash", "tool_input": {"command": "aws sso login"}}],
+    }
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"web_check": behaviour}))
+    assert (result["status"], result["halt_reason"]) == ("halted", "blocked:web_check")
+    assert result["denied"] is True
+    assert "aws sso login" in json.dumps(rec(run_dir)["notes"])
+
+
+def test_every_step_prompt_documents_error(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    go(tmp_path, shell, launch)
+    assert launch.calls
+    assert all('{"error": "<one-line reason>"}' in p for _, p, _ in launch.calls)
+    assert not any('{{"error"' in p for _, p, _ in launch.calls)
+
+
+STATUS = ("git", "status", "--porcelain", "--untracked-files=no")
+UNPUSHED = ("git", "rev-list", "--count", "HEAD", "--not", "--remotes")
+
+
+def _dirties(shell: FakeShell) -> Callable[[], None]:
+    return lambda: shell.answers.update({STATUS: (0, " M docs/x.md\n")})
+
+
+def test_uncommitted_review_fix_halts_phase4(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"check": _dirties(shell)}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert "docs/x.md" in result["hint"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert launch.steps == ["adversarial_review"]
+    shell.answers[STATUS] = (0, "")
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert launch.steps[0] == "adversarial_review"
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_unpushed_review_fix_halts_phase4(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    ahead = {"check": lambda: shell.answers.update({UNPUSHED: (0, "1\n")})}
+    launch = FakeLaunch(shell, {"adversarial_review": ahead})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert "not pushed" in result["hint"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_dirty_tree_before_review_halts(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    _dirties(shell)()
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "dirty-tree")
+    assert "before review" in result["hint"]
+    assert launch.steps == []
+
+
+def test_dirty_tree_is_not_marked_done(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"acceptance": {"check": _dirties(shell)}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "dirty-tree")
+    assert "docs/x.md" in result["hint"]
+    assert rec(run_dir)["runner"]["state"] == "halted"
+    shell.answers[STATUS] = (0, "")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_git_status_failure_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    broken = {"check": lambda: shell.answers.update({STATUS: (128, "")})}
+    launch = FakeLaunch(shell, {"adversarial_review": broken})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "git-status-failed")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+def test_rev_list_failure_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    broken = {"check": lambda: shell.answers.update({UNPUSHED: (128, "")})}
+    launch = FakeLaunch(shell, {"adversarial_review": broken})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "git-rev-list-failed")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+def test_intent_to_add_on_prior_untracked_files_is_undone(tmp_path: Path) -> None:
+    shell = partial(pickup_runner.default_run_shell, cwd=str(tmp_path))
+    ctx: Any = SimpleNamespace(run_shell=shell)
+    ident = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    shell(["git", "init", "-q"])
+    shell([*ident, "commit", "-q", "--allow-empty", "--no-verify", "-m", "i"])
+    (tmp_path / "log.json").write_text("{}")
+    before = pickup_runner._untracked(ctx)  # pyright: ignore[reportPrivateUsage]
+    (tmp_path / "fix.py").write_text("x")
+    shell(["git", "add", "-N", "log.json", "fix.py"])
+    pickup_runner._unstage(ctx, before)  # pyright: ignore[reportPrivateUsage]
+    dirty = pickup_runner._dirty(ctx)  # pyright: ignore[reportPrivateUsage]
+    assert dirty is not None and "fix.py" in dirty and "log.json" not in dirty
+    assert (tmp_path / "log.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("behaviour", [{}, {"timed_out": True}])
+def test_phase4_unstages_prior_untracked_files(
+    tmp_path: Path, behaviour: dict[str, Any]
+) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[("git", "ls-files", "--others")] = (0, "log.json\0")
+    go(tmp_path, shell, FakeLaunch(shell, {"adversarial_review": behaviour}))
+    reset = ["git", "--literal-pathspecs", "reset", "-q", "--", "log.json"]
+    assert reset in shell.calls
+
+
+def test_dirty_hint_warns_against_discarding_intent_to_add(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[STATUS] = (0, " A log.json\n")
+    result, _ = go(tmp_path, shell, FakeLaunch(shell))
+    assert "git reset -- log.json" in result["hint"]
+    assert "discard" not in result["hint"]
+
+
+def test_phase4_uncommitted_fix_is_shelved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    logs = tmp_path / "adversarial-review-log"
+
+    def child() -> None:
+        (tmp_path / "f.txt").write_text("two\n")
+        (tmp_path / "new.txt").write_text("new\n")
+        git("add", "-N", "new.txt")
+        (tmp_path / ".adversarial-review").mkdir()
+        (tmp_path / ".adversarial-review" / "run.json").write_text('{"run_id":"r9"}')
+        logs.mkdir()
+        (logs / "r9.json").write_text('{"outcome":"converged-clean"}')
+
+    review = {"check": child, "write_output": False, "run_id": None}
+    ctx = real_ctx(tmp_path, FakeLaunch(FakeShell(), {"adversarial_review": review}))
+    with pytest.raises(Halt) as exc:
+        _phase4(ctx)
+    assert exc.value.reason == "invalid-output:adversarial_review"
+    patch = ctx.run_dir / "runner" / "adversarial-review-edits.patch"
+    assert exc.value.hint and "f.txt" in exc.value.hint and str(patch) in exc.value.hint
+    assert "git reset" not in exc.value.hint
+    assert exc.value.hint.endswith("then commit and push.")
+    assert git("status", "--porcelain") == "?? adversarial-review-log/\n"
+    git("apply", str(patch))
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+    assert (tmp_path / "new.txt").read_text() == "new\n"

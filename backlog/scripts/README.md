@@ -63,14 +63,15 @@ rest of the run. Nothing is retried.
 | `unknown` | the runner reports no usable window | prints `usage unknown` and continues |
 | `ok` | otherwise | continues |
 
-Two `halt_reason`s stop the loop instead:
+These halts stop the loop instead:
 
 - **`usage-exhausted`.** The child died of an exhausted allowance. The loop
   stops with `usage-exhausted`, exit 0, and the ticket is not logged `FAILED`.
   A preflight probe that hits it stops the same way.
 - **`permission-denied…`.** The loop prints `#N FAILED (<reason>)` and stops
   with `permission-denied`, because every later ticket would hit the same
-  denial.
+  denial; a `blocked:<step>` halt from a step that was also denied a tool stops
+  it the same way.
 
 ### Stop reasons and exit codes
 

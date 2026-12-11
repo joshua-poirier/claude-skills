@@ -1,0 +1,69 @@
+{
+  "schema_version": "1",
+  "run_id": "20261211T033701",
+  "ts": "2026-12-11T03:45:42Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 7,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 10,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 6,
+        "low": 3,
+        "info": 1
+      }
+    },
+    "verdicts": {
+      "accepted": 3,
+      "modified": 6,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261211T033701-003",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "`start` cannot return with the dead-pid lock still in place. `main` runs `_precheck` before `start`, and `_precheck` calls `_take_lock`, which reclaims a dead-pid lock and then unlocks it before the child is spawned. A `watch` launched after `start` therefore sees either no lock or the new child's l",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 315,
+      "threshold": 300,
+      "allow_large": true,
+      "skip_below": null,
+      "gated": false,
+      "overridden": true,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

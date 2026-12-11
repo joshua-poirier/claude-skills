@@ -325,6 +325,13 @@ def test_permission_denied_stops_the_loop() -> None:
     assert lines == ["#1 FAILED (permission-denied:implement)"]
 
 
+def test_blocked_after_denial_stops_the_loop() -> None:
+    blocked = RunResult(False, None, halt_reason="blocked:implement", denied=True)
+    reason, ran, _, lines = drive([1, 2], {1: blocked, 2: GOOD})
+    assert (reason, ran) == ("permission-denied", [1])
+    assert lines == ["#1 FAILED (blocked:implement)"]
+
+
 def test_iteration_log_line() -> None:
     both = RunResult(
         True, PR, verdict="ok", remaining={"five_hour": 72.0, "seven_day": 93.0}
@@ -629,6 +636,18 @@ def test_run_ticket_surfaces_status_halt_reason(
         "usage-exhausted",
         "low",
     )
+
+
+@pytest.mark.parametrize("extra,denied", [("", False), (', "denied": true', True)])
+def test_run_ticket_reads_denied_from_output_file(
+    monkeypatch: pytest.MonkeyPatch, extra: str, denied: bool
+) -> None:
+    patch_git(monkeypatch)
+    line = f'{{"status": "halted", "halt_reason": "blocked:implement"{extra}}}\n'
+    patch_popen(monkeypatch, stdout=line)
+    patch_runner_json(monkeypatch, {**STATUS_OK, "halt_reason": "blocked:implement"})
+    make_run({})
+    assert run_ticket(7, 45, 25.0, 5.0).denied is denied
 
 
 def test_run_ticket_no_run_dir_is_failed_unknown(
