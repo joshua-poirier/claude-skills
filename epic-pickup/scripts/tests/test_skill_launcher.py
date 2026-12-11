@@ -68,6 +68,7 @@ def test_launch_section_watches_unless_detached() -> None:
     for needle in (
         "epic_runner.py watch --epic <epic>",
         "Monitor",
+        "select:Monitor",
         "3600000",
         "run ended:",
         "--detach",
