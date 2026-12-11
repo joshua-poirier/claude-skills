@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import drift_check
 import epic_node
@@ -557,7 +557,10 @@ def _loop(
         )
         if argv is not None:
             prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
-        state = cast(dict[str, Any], epic_state.load(cd, epic))
+        reloaded = epic_state.load(cd, epic)
+        if reloaded is None:
+            return halt("state-missing", f"epic #{epic} state file disappeared mid-run")
+        state = reloaded
     return _finish(plan, state, deps), 0
 
 
