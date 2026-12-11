@@ -402,6 +402,22 @@ def test_split_into_known_tickets_halts_without_changes(env):
     assert epic_state.load(CTX, 621)["order"] == [631, 632, 633]
 
 
+def test_split_halts_when_the_plan_file_cannot_be_rewritten(env, monkeypatch):
+    split_plan()
+
+    def fail(plan_file, plan):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(epic_runner, "_write_order", fail)
+    result, code = go(split_fake())
+    assert (result["reason"], code) == ("confirm:split-plan-unwritten", 1)
+    assert "recorded in the state file" in result["message"]
+    assert "[631, 641, 642, 633]" in result["message"]
+    assert "disk full" in result["message"]
+    assert epic_state.load(CTX, 621)["splits"] == {"632": [641, 642]}
+    assert plan_order() == [631, 632, 633]
+
+
 def test_stale_lock_reclaimed(env, capsys):
     child = subprocess.Popen([sys.executable, "-c", "pass"])
     child.wait()

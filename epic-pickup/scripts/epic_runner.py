@@ -593,11 +593,19 @@ def _loop(
             subs = c["sub_issues"]
             try:
                 state = epic_state.replace_node(cd, epic, node, subs)
-                plan["order"] = order = state["order"]
-                _write_order(plan_file, plan)
-            except (ValueError, RuntimeError, OSError) as exc:
+            except (ValueError, RuntimeError) as exc:
                 text = f"node #{node}'s split could not be applied: {exc}"
                 return halt("confirm:split-failed", text)
+            plan["order"] = order = state["order"]
+            try:
+                _write_order(plan_file, plan)
+            except OSError as exc:
+                text = (
+                    f"node #{node}'s split is recorded in the state file but "
+                    f"{plan_file} was not rewritten ({exc}); set its order to "
+                    f"{order} and re-run"
+                )
+                return halt("confirm:split-plan-unwritten", text)
             print(f"#{node} split into {_refs(subs)}", file=sys.stderr)
             if argv is not None:
                 prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
