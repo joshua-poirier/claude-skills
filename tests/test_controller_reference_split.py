@@ -11,7 +11,7 @@ FILES = {
         "## Terminal summary",
         "1. `incomplete`",
         "Coverage loss:",
-        "write_record(rec",
+        "emit_metrics.py",
     ],
 }
 

@@ -146,51 +146,27 @@ Assemble the `detail` object from values already computed this run:
 - `issue_counts`: `total` = ledger length; `open` = count of `status == "open"`;
   `by_status` = counts of `accepted/modified/rejected/deferred/resolved/withdrawn`
 - `publish_status`
-- `guidance_sections`: do NOT put it in the detail JSON — the command below computes it with `run_metrics.count_guidance_sections` over every entry in `.adversarial-review/ledger.json` regardless of status, with `known_slugs` read by `run_metrics.load_guidance_slugs` from the `## Slugs` bullets of `references/guidance-sections.md`. Phase C4 post-apply entries carry no `guidance_section` and are not counted. If that computation fails the key is omitted and a `Warning: guidance_sections omitted: ...` line is printed to stderr; the record is still written.
+- `guidance_sections`, `base_ref`, `head_sha`, `max_rounds`, `reviewers_configured`, `issue_counts`: do NOT put them in the session object — `emit_metrics.py` derives them from `run.json`, `ledger.json` and `references/guidance-sections.md`, and drops any it is given.
 - `post_implementation_review`: `{ enabled: <bool from run.json>, runs: post_impl_review_runs }`
 
-`run_metrics.build_record` accepts an arbitrary `detail` dict (see `adversarial-review/scripts/run_metrics.py`), so every field except `guidance_sections` is a pure addition to the assembled object.
-
-Then write the record via the helper. Substitute `<skill_base_dir>` with the
-"Base directory for this skill" path from your runtime context header (same
-substitution used by `count_added_lines` in SKILL.md). This path is always absolute in the
-runtime context; never substitute a relative path here or `sys.path.insert` will
-resolve incorrectly when CWD is not the repo root. Also substitute `<repo_root>`
+Write the detail fields above, plus `outcome`, as one JSON object to
+`.adversarial-review/session.json` with the Write tool (never a shell heredoc);
+`rounds_run`, `publish_status` and the other fields override the script's defaults. Then run the
+script from the same directory as `init_run.py`. Substitute `<skill_base_dir>` with the
+"Base directory for this skill" path from your runtime context header and `<repo_root>`
 with the absolute repo root (parent of `adversarial-review/`), derived from
-`<skill_base_dir>` by stripping three trailing path components. Substitute
-`<mode>` with the run's `mode` from `run.json` — `apply` on this terminal-summary
-path (the dry-run route overrides it to `dry-run`):
+`<skill_base_dir>` by stripping three trailing path components; both are absolute, never relative.
+The command is deliberately flat, with no quotes, braces or heredoc:
 
 ```bash
-python3 -c "
-import json, sys
-from pathlib import Path
-sys.path.insert(0, str(Path('<skill_base_dir>').parent.parent / 'scripts'))
-from run_metrics import build_record, count_guidance_sections, load_guidance_slugs, write_record
-detail = json.loads(sys.stdin.read())
-try:
-    ledger = json.loads(Path('.adversarial-review/ledger.json').read_text())
-    slugs = load_guidance_slugs(Path('<skill_base_dir>').parent.parent / 'references' / 'guidance-sections.md')
-    detail['guidance_sections'] = count_guidance_sections(ledger, slugs)
-except Exception as e:
-    print(f'Warning: guidance_sections omitted: {e}', file=sys.stderr)
-rec = build_record(
-    run_id='<run_id>',
-    plugin='adversarial-review',
-    mode='<mode>',
-    outcome='<outcome>',
-    detail=detail,
-)
-print(write_record(rec, root='<repo_root>'))
-" <<'JSON'
-<detail JSON object>
-JSON
+python3 <skill_base_dir>/../../scripts/emit_metrics.py --root <repo_root>
 ```
 
-This emit is **best-effort**: if the command exits non-zero, emit a warning to
-the terminal — `"Warning: failed to write run-metrics log; continuing."` — and
-do not fail the run. The log is carried by the user's normal commits; the
-controller never auto-commits it.
+The run is not complete until this command exits 0. It rejects a `converged-*` outcome when
+`ledger.json` is missing. On a non-zero exit, do not ignore it and never run `emit_metrics.py` again:
+follow `## Mid-run aborts` (`abort_record.py`; an unresolvable script path counts as the same
+failure), print the terminal summary with `Outcome: incomplete` and the stderr line as the reason,
+and stop. The log is carried by the user's normal commits; the controller never auto-commits it.
 
 ---
 
