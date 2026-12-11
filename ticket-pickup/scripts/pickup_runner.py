@@ -888,23 +888,36 @@ def _review_incomplete(ctx: Ctx, reason: str, run_id: str) -> Halt:
     )
 
 
-def _review_ok(ctx: Ctx) -> bool | str:
+def _review_records(ctx: Ctx, run_id: str) -> list[dict[str, Any]]:
+    return [r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))]
+
+
+def _review_run_id(ctx: Ctx) -> str | None:
     run_id = _load(ctx.cwd / ".adversarial-review" / "run.json").get("run_id")
-    if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
+    return run_id if isinstance(run_id, str) and _NAME.fullmatch(run_id) else None
+
+
+def _abort_halt(ctx: Ctx, run_id: str, records: list[dict[str, Any]]) -> Halt | None:
+    detail = records[0].get("detail") if len(records) == 1 else None
+    if not (isinstance(detail, dict) and "abort_reason" in detail):
+        return None
+    reason = cast("dict[str, Any]", detail)["abort_reason"]
+    ok = isinstance(reason, str) and len(reason) <= 40 and _NAME.fullmatch(reason)
+    return _review_incomplete(ctx, reason if ok else "unknown", run_id)
+
+
+def _review_ok(ctx: Ctx) -> bool | str:
+    run_id = _review_run_id(ctx)
+    if run_id is None:
         # The child can end on a question before init_run.py writes run.json.
         raise _review_incomplete(ctx, "no-record", "<none>")
-    records = [
-        r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))
-    ]
+    records = _review_records(ctx, run_id)
     if not records:
         raise _review_incomplete(ctx, "no-record", run_id)
     if len(records) != 1:
         return False
-    detail = records[0].get("detail")
-    if isinstance(detail, dict) and "abort_reason" in detail:
-        reason = cast("dict[str, Any]", detail)["abort_reason"]
-        ok = isinstance(reason, str) and len(reason) <= 40 and _NAME.fullmatch(reason)
-        raise _review_incomplete(ctx, reason if ok else "unknown", run_id)
+    if abort := _abort_halt(ctx, run_id, records):
+        raise abort
     outcome = records[0].get("outcome")
     if not (isinstance(outcome, str) and outcome in REVIEW_OUTCOMES):
         return False
@@ -1031,6 +1044,11 @@ def _phase4(ctx: Ctx) -> None:
             lambda: _unstage(ctx, untracked) or _review_ok(ctx),
         )
     except Halt as halt:
+        # A child can record an abort and also report a deliberate stop.
+        run_id = _review_run_id(ctx) if halt.reason.startswith("blocked:") else None
+        if run_id and (abort := _abort_halt(ctx, run_id, _review_records(ctx, run_id))):
+            halt.reason = abort.reason
+            halt.hint = f"{abort.hint} The step said: {halt.hint}"
         if note := _shelve_review_edits(ctx, head, earlier):
             hint = halt.hint or ""
             # _dirty's advice is for edits still in the tree.

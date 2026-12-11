@@ -508,6 +508,26 @@ def test_phase4_incomplete_without_abort_reason_passes(tmp_path: Path) -> None:
     assert rec(tmp_path / ".context/runs/r1")["phase_state"]["phase4"] == "success"
 
 
+def test_phase4_abort_record_wins_over_error_output(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+
+    def stop() -> None:
+        out = run_dir / "runner" / "adversarial_review.json"
+        out.write_text('{"error":"meta-critic failed"}')
+
+    review = {
+        "check": stop,
+        "outcome": "incomplete",
+        "detail": {"abort_reason": "ledger-failed"},
+    }
+    shell = FakeShell()
+    result, code = go(
+        tmp_path, shell, FakeLaunch(shell, {"adversarial_review": review})
+    )
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:ledger-failed")
+    assert "meta-critic failed" in result["hint"]
+
+
 def test_phase4_run_id_outside_log_dir_is_rejected(tmp_path: Path) -> None:
     make_run(tmp_path, P3)
     (tmp_path / "x.json").write_text('{"outcome":"converged-clean"}')
