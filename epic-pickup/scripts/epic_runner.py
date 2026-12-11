@@ -34,6 +34,7 @@ _GRACE_POLLS = 4
 _USAGE = ("usage-exhausted", "low-usage")
 _PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+")
 _WARN = "Warning: stack-tip web check failed; continuing."
+_SPLIT_HALTS = {"split-none": "none open", "split-unreadable": "unreadable"}
 _LINKED = """\
 Review in order starting at #{first}. The PRs are linked as a GitHub stack. To
 land them all, merge the top PR ({top}): GitHub merges every PR below it
@@ -93,6 +94,10 @@ _RECONCILE_NOTE = (
 
 class PlanError(Exception):
     pass
+
+
+def _refs(tickets: list[int]) -> str:
+    return ", ".join(f"#{t}" for t in tickets)
 
 
 def _killpg(pid: int, sig: int) -> None:
@@ -437,7 +442,9 @@ def run(
     try:
         _result_path(cd, epic).unlink(missing_ok=True)
         try:
-            result, code = _loop(plan, node_timeout, session_limit, weekly_limit, deps)
+            result, code = _loop(
+                plan, plan_file, node_timeout, session_limit, weekly_limit, deps
+            )
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             _record(cd, epic, {"status": "failed", "error": error})
@@ -462,8 +469,16 @@ def _record(context_dir: str, epic: int, result: dict[str, Any]) -> None:
         _err(f"Warning: could not write {path}: {exc}")
 
 
+def _write_order(plan_file: str, plan: dict[str, Any]) -> None:
+    path = Path(plan_file)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(plan))
+    os.replace(tmp, path)
+
+
 def _loop(
     plan: dict[str, Any],
+    plan_file: str,
     node_timeout: float | None,
     session_limit: float,
     weekly_limit: float,
@@ -574,12 +589,32 @@ def _loop(
                 return halt("node-output", f"node #{node} gave no result: {error}")
 
         c = epic_node.confirm(cd, epic, node, repo, deps.run_shell, runs)
+        if c["status"] == "split":
+            subs = c["sub_issues"]
+            try:
+                state = epic_state.replace_node(cd, epic, node, subs)
+                plan["order"] = order = state["order"]
+                _write_order(plan_file, plan)
+            except (ValueError, RuntimeError, OSError) as exc:
+                text = f"node #{node}'s split could not be applied: {exc}"
+                return halt("confirm:split-failed", text)
+            print(f"#{node} split into {_refs(subs)}", file=sys.stderr)
+            if argv is not None:
+                prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
+            continue
         if c["status"] != "complete":
             text = f"node #{node} not confirmed ({c['reason']})"
             if c["reason"] == "node-failed":
                 text += (
                     f"; delete {cd}/baseline-{node} so a re-run starts a "
                     "fresh run --new"
+                )
+            elif c["reason"] in _SPLIT_HALTS:
+                text = (
+                    f"node #{node}'s plan step split it, but its sub-issues could "
+                    f"not be used ({_SPLIT_HALTS[c['reason']]}); fix the sub-issues "
+                    f"(or close/replan #{node}) and re-run. The finished run is "
+                    "kept, so a re-run re-reads the sub-issues"
                 )
             return halt(f"confirm:{c['reason']}", text)
         m = len(state["completed"]) + 1
@@ -722,6 +757,16 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
         + "".join(f"- #{t} → {b} ({shown(u)})\n" for t, b, u in nodes),
         para.format(first=order[0], top=urls[-1], epic=epic),
     ]
+    if splits := state.get("splits"):
+        parts.append(
+            "Split nodes (no PR closes the parent ticket):\n"
+            + "".join(
+                f"- #{t} split into {_refs(subs)}\n"
+                f"  Close #{t} by hand once #{subs[-1]} merges "
+                "(this tooling does not close it).\n"
+                for t, subs in splits.items()
+            )
+        )
     try:
         drift, counts = drift_check.check([b for _, b, _ in nodes], deps.drift_run)
     except Exception as exc:  # noqa: BLE001 — drift is advisory, never a halt

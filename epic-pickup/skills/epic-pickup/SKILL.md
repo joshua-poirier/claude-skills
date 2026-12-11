@@ -125,6 +125,8 @@ Parse the single printed JSON line.
 
    Re-running `/epic-pickup` with the same arguments resumes. `start` refuses a held lock or a changed order and prints the `Halt:` line; one that appears after the launch halts the runner and shows only in the log (a held lock also shows in `status`). To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock whose recorded owner PID is dead is reclaimed by the next run; a lock with no readable PID is refused and must be removed by hand (the `epic-<epic>.lock` directory in the runner's context directory). The runner checks out node branches in this working tree, so leave it alone until the runner finishes.
 
+   If a node's plan step splits it into sub-issues, the runner swaps the node for its open sub-issues (in blocked-by order) in both the state file and the plan file, logs `#<node> split into #<A>, #<B>`, and continues on the same stack. No PR closes the parent ticket, so the summary lists each split and tells you to close the parent once its last sub-issue's PR merges. With no open sub-issues, or unreadable ones, the runner halts `confirm:split-none` or `confirm:split-unreadable`: fix the sub-issues (or close or replan the parent) and re-run, since the finished run is kept and a re-run re-reads them. After a split, resume with the `Resume:` command, which reuses the rewritten plan file; re-running `/epic-pickup` rebuilds the original order and halts `order-changed`. If a crash between the state write and the plan-file write leaves the two orders different, set the plan file's `order` to the state file's.
+
 ---
 
 ## After the runner finishes
