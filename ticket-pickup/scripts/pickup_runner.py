@@ -683,7 +683,7 @@ def _phase2(ctx: Ctx) -> None:
         f" to {out} instead, naming the step and any sub-issues already created."
     )
     prompt = _prompt(ctx, "phase-2.md", step_text, output_line)
-    run_child(ctx, "plan", "phase2", None, prompt, out, lambda: _plan_valid(ctx, out))
+    run_child(ctx, "plan", "phase2", "opus", prompt, out, lambda: _plan_valid(ctx, out))
 
 
 def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
