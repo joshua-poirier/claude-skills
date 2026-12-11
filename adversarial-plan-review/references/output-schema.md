@@ -304,7 +304,8 @@ plugin.
   `unsupported_rejections` counts `rejected` verdicts whose `evidence` failed
   validation, and is `null` if the validator itself failed (distinguishing
   "not validated" from "zero unsupported"). `justification` is persisted
-  verbatim up to 300 chars (longer text is cut at a word boundary and ends
+  verbatim up to 300 chars (longer text is cut at the last whitespace within
+  the first 300 chars, or hard-cut to 299 chars when there is none, and ends
   with `…`) into the committed log, so reviser justifications must not
   contain credentials or hostnames.
 - `agent_dispatches` = estimator (1) + triage (1) + N specialist reviewers +
