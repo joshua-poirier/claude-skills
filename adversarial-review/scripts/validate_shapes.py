@@ -50,7 +50,7 @@ _VALID_VERDICTS = {"accepted", "modified", "rejected", "deferred"}
 
 
 def extract_json_object(raw: str) -> str:
-    """Return the JSON value starting at the first "{", else raw unchanged."""
+    """Return the JSON object at the first "{", or raw when the payload is ambiguous."""
     # Anything ambiguous stays raw so it fails to parse: a nested or smaller
     # object must not pass for the payload.
     start = raw.find("{")
