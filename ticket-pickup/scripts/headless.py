@@ -151,7 +151,7 @@ def resolve_binary(explicit: str | None = None) -> dict[str, str] | None:
     return {"path": path, "version": proc.stdout.strip()}
 
 
-def child_env() -> dict[str, str]:
+def child_env(unattended: bool = False) -> dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
@@ -160,6 +160,8 @@ def child_env() -> dict[str, str]:
     }
     env["CLAUDE_PLUGIN_ROOT"] = str(PLUGIN_ROOT)
     env["CLAUDE_SKILL_DIR"] = str(PLUGIN_ROOT / "skills" / "ticket-pickup")
+    if unattended:
+        env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
     return env
 
 
@@ -186,6 +188,7 @@ def launch(
     binary: str | None = None,
     grace_s: float = 10.0,
     on_start: Callable[[int], None] | None = None,
+    unattended: bool = False,
 ) -> dict[str, Any]:
     if binary is None:
         found = resolve_binary()
@@ -204,6 +207,8 @@ def launch(
     ]
     if model:
         argv += ["--model", model]
+    if unattended:
+        argv += ["--disallowedTools", "AskUserQuestion"]
     timed_out = False
     with (
         open(prompt_file, "rb") as stdin,
@@ -216,7 +221,7 @@ def launch(
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
-            env=child_env(),
+            env=child_env(unattended),
             start_new_session=True,
         )
         try:

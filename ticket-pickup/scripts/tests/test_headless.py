@@ -325,6 +325,24 @@ def test_launch_normal_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert argv[argv.index("--session-id") + 1] == result["session_id"]
 
 
+def test_unattended_launch_disables_background_and_questions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    monkeypatch.delenv("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", raising=False)
+    _run(tmp_path, fake, timeout_s=30, unattended=True)
+    rec = json.loads(record.read_text())
+    assert rec["env"]["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+    argv = rec["argv"]
+    assert argv[argv.index("--disallowedTools") + 1] == "AskUserQuestion"
+    _run(tmp_path, fake, timeout_s=30)
+    rec = json.loads(record.read_text())
+    assert "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" not in rec["env"]
+    assert "--disallowedTools" not in rec["argv"]
+
+
 def test_launch_argv_is_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = fake_claude(tmp_path, monkeypatch)
     record = tmp_path / "rec.json"

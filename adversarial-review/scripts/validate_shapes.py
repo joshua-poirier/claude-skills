@@ -19,11 +19,13 @@ TypeError instead of ValueError if the top-level input isn't a dict.
 
 from __future__ import annotations
 
+import json
 from typing import Any, cast
 
 from run_metrics import validate_record as validate_run_metrics_record
 
 __all__ = [
+    "extract_json_object",
     "validate_reviewer_issue",
     "validate_meta_critic_output",
     "validate_issue_verdict",
@@ -45,6 +47,30 @@ _VALID_SOURCE_REVIEWERS = _VALID_ISSUE_REVIEWERS | {"meta-critic"}
 _VALID_SIDES = {"new", "old"}
 _VALID_DISPOSITIONS = {"still_applies", "superseded", "withdrawn"}
 _VALID_VERDICTS = {"accepted", "modified", "rejected", "deferred"}
+
+
+def extract_json_object(raw: str) -> str:
+    """Return the JSON object at the first "{", or raw when the payload is ambiguous."""
+    # Anything ambiguous stays raw so it fails to parse: a nested or smaller
+    # object must not pass for the payload.
+    start = raw.find("{")
+    if start < 0 or raw[:start].rstrip().endswith("["):
+        return raw
+    decoder = json.JSONDecoder()
+    try:
+        end = decoder.raw_decode(raw, start)[1]
+    except ValueError:
+        return raw
+    later = raw.find("{", end)
+    while later >= 0:
+        try:
+            value: Any = decoder.raw_decode(raw, later)[0]
+        except ValueError:
+            value = None
+        if isinstance(value, dict) and ("issues" in value or "curated_issues" in value):
+            return raw
+        later = raw.find("{", later + 1)
+    return raw[start:end]
 
 
 def _require_str(value: Any, field: str, ctx: str) -> None:

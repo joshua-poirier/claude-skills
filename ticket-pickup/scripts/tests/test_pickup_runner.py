@@ -25,7 +25,10 @@ from pickup_runner import (
     MAX_RUN_MINUTES,
     STEP_CAPS,
     TIMEOUT_RC,
+    Ctx,
     Halt,
+    _phase4,
+    _shelve_review_edits,
     default_run_shell,
     max_run_minutes,
     new_run,
@@ -110,6 +113,8 @@ class FakeShell:
             ("git", "rev-parse", "--verify"): (0, "abc\n"),
             ("git", "branch", "--show-current"): (0, "625-x\n"),
             ("git", "merge-base", "--is-ancestor"): (0, ""),
+            ("git", "rev-parse", "--git-path"): (0, ".git/info/exclude\n"),
+            ("git", "status", "--porcelain", "--untracked-files=all"): (0, ""),
             ("python3", "archive_plan.py"): (0, '{"status":"success","urls":[]}'),
             ("python3", "scope_drift.py"): (0, '{"undeclared":[]}'),
             (*GUARD, "baseline"): (0, '{"status":"ok"}'),
@@ -224,6 +229,7 @@ class FakeLaunch:
         *,
         binary: str | None = None,
         on_start: Callable[[int], None] | None = None,
+        unattended: bool = False,
     ) -> dict[str, Any]:
         log = Path(log_path)
         step = log.stem
@@ -242,6 +248,7 @@ class FakeLaunch:
             "timeout_s": timeout_s,
             "model": model,
             "binary": binary,
+            "unattended": unattended,
         }
         self.calls.append((step, Path(prompt_file).read_text(), kwargs))
         events: list[dict[str, Any]] = [
@@ -294,8 +301,10 @@ class FakeLaunch:
                 (ar / "run.json").write_text(json.dumps({"run_id": run_id}))
                 logs = b.get("log_dir", Path(cwd) / "adversarial-review-log")
                 logs.mkdir(parents=True, exist_ok=True)
-                outcome = b.get("outcome", "converged-clean")
-                (logs / "new.json").write_text(json.dumps({"outcome": outcome}))
+                record = {"outcome": b.get("outcome", "converged-clean")}
+                if "detail" in b:
+                    record["detail"] = b["detail"]
+                (logs / "new.json").write_text(json.dumps(record))
             elif step.startswith("phase5_"):
                 m = re.search(r"as JSON to (\S+\.json)", self.calls[-1][1])
                 assert m
@@ -466,9 +475,214 @@ def test_phase4_without_record_halts_with_hint(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell, {"adversarial_review": {"run_id": "early"}})
     result, code = go(tmp_path, shell, launch)
-    assert (code, result["halt_reason"]) == (1, "review-no-record")
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
     assert "update-phase" in result["hint"]
+    assert "early" in result["hint"]
+    assert "adversarial_review.log" in result["hint"]
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def _abort(tmp_path: Path, detail: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    review = {"outcome": "incomplete", "detail": detail}
+    return go(tmp_path, shell, FakeLaunch(shell, {"adversarial_review": review}))
+
+
+def test_phase4_abort_record_names_reason(tmp_path: Path) -> None:
+    result, code = _abort(tmp_path, {"abort_reason": "ledger-failed"})
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:ledger-failed")
+    assert "update-phase" in result["hint"]
+    assert "adversarial_review.log" in result["hint"]
+
+
+def test_phase4_hostile_abort_reason(tmp_path: Path) -> None:
+    result, code = _abort(tmp_path, {"abort_reason": "x\n; rm -rf /"})
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:unknown")
+    assert "rm -rf" not in result["hint"]
+
+
+def test_phase4_incomplete_without_abort_reason_passes(tmp_path: Path) -> None:
+    result, code = _abort(tmp_path, {"base_ref": "origin/main"})
+    assert code == 0, result
+    assert rec(tmp_path / ".context/runs/r1")["phase_state"]["phase4"] == "success"
+
+
+def test_phase4_abort_record_wins_over_error_output(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+
+    def stop() -> None:
+        out = run_dir / "runner" / "adversarial_review.json"
+        out.write_text('{"error":"meta-critic failed"}')
+
+    review = {
+        "check": stop,
+        "outcome": "incomplete",
+        "detail": {"abort_reason": "ledger-failed"},
+    }
+    shell = FakeShell()
+    result, code = go(
+        tmp_path, shell, FakeLaunch(shell, {"adversarial_review": review})
+    )
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:ledger-failed")
+    assert "meta-critic failed" in result["hint"]
+
+
+def test_phase4_run_id_outside_log_dir_is_rejected(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    (tmp_path / "x.json").write_text('{"outcome":"converged-clean"}')
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"run_id": "../x"}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
+    assert "../x" not in result["hint"]
+
+
+def git_repo(path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., str]:
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(var, raising=False)
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=path, check=True, capture_output=True, text=True
+        ).stdout
+
+    git("init", "-q")
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@example.com")
+    git("config", "commit.gpgsign", "false")
+    git("config", "diff.noprefix", "true")
+    (path / ".gitignore").write_text(".context/\nclaude-config/\n")
+    (path / "f.txt").write_text("one\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    return git
+
+
+def real_ctx(tmp_path: Path, launch: Any = None) -> Ctx:
+    return Ctx(
+        make_run(tmp_path, P3),
+        tmp_path,
+        {"pr_base": "origin/main"},
+        dict(STEP_CAPS),
+        launch or FakeLaunch(FakeShell()),
+        partial(default_run_shell, cwd=str(tmp_path)),
+        None,
+        None,
+        "claude",
+    )
+
+
+def test_shelve_restores_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    ctx = real_ctx(tmp_path)
+    (tmp_path / "f.txt").write_text("two\n")
+    (tmp_path / "new.txt").write_text("new\n")
+    (tmp_path / "adversarial-review-log").mkdir()
+    (tmp_path / "adversarial-review-log" / "r.json").write_text("{}")
+    note = _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip(), [])
+    patch = ctx.run_dir / "runner" / "adversarial-review-edits.patch"
+    assert note == (
+        f"The review's edits were moved to {patch}; restore them with"
+        f" `git apply {patch}`."
+    )
+    assert git("status", "--porcelain") == "?? adversarial-review-log/\n"
+    assert (tmp_path / "adversarial-review-log" / "r.json").exists()
+    git("apply", str(patch))
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+    assert (tmp_path / "new.txt").read_text() == "new\n"
+    _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip(), [])
+    assert (ctx.run_dir / "runner" / "adversarial-review-edits-2.patch").exists()
+    assert patch.read_text()
+
+
+def test_shelve_leaves_moved_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    ctx = real_ctx(tmp_path)
+    head = git("rev-parse", "HEAD").strip()
+    (tmp_path / "g.txt").write_text("g\n")
+    git("add", "g.txt")
+    git("commit", "-q", "-m", "child")
+    (tmp_path / "f.txt").write_text("two\n")
+    note = _shelve_review_edits(ctx, head, [])
+    assert "HEAD moved" in note
+    assert git("rev-parse", "HEAD").strip() != head
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+
+
+def test_shelve_failed_diff_unstages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    ctx = real_ctx(tmp_path)
+    real = ctx.run_shell
+
+    def shell(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[:3] == ["git", "diff", "--cached"]:
+            return subprocess.CompletedProcess(argv, 1, "", "boom")
+        return real(argv, **kw)
+
+    ctx.run_shell = shell
+    (tmp_path / "f.txt").write_text("two\n")
+    (tmp_path / "new.txt").write_text("new\n")
+    note = _shelve_review_edits(ctx, git("rev-parse", "HEAD").strip(), [])
+    assert "unstaged" in note
+    assert git("diff", "--cached", "--name-only") == ""
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+    assert (tmp_path / "new.txt").read_text() == "new\n"
+
+
+@pytest.mark.parametrize("subdir", ["", "sub"])
+def test_phase4_halt_keeps_earlier_untracked_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subdir: str
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    git("config", "status.showUntrackedFiles", "no")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "mine.txt").write_text("mine\n")
+
+    def child() -> None:
+        (tmp_path / "f.txt").write_text("two\n")
+        (tmp_path / "new.txt").write_text("new\n")
+        git("add", "-N", "mine.txt")
+
+    review = {"check": child, "write_output": False}
+    ctx = real_ctx(tmp_path, FakeLaunch(FakeShell(), {"adversarial_review": review}))
+    ctx.cwd = tmp_path / subdir
+    ctx.run_shell = partial(default_run_shell, cwd=str(ctx.cwd))
+    with pytest.raises(Halt) as exc:
+        _phase4(ctx)
+    assert exc.value.hint and "git apply" in exc.value.hint
+    assert (tmp_path / "mine.txt").read_text() == "mine\n"
+    assert (tmp_path / "f.txt").read_text() == "one\n"
+    assert not (tmp_path / "new.txt").exists()
+
+
+def test_phase4_halt_restores_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+
+    def child() -> None:
+        (tmp_path / "f.txt").write_text("two\n")
+        (tmp_path / "new.txt").write_text("new\n")
+        (tmp_path / ".adversarial-review").mkdir()
+        (tmp_path / ".adversarial-review" / "ledger.json").write_text("{}")
+        with (tmp_path / ".gitignore").open("a") as fh:
+            fh.write(".adversarial-review/\n")
+        print("Should I continue with round 2?")
+
+    review = {"check": child, "write_output": False}
+    ctx = real_ctx(tmp_path, FakeLaunch(FakeShell(), {"adversarial_review": review}))
+    with pytest.raises(Halt) as exc:
+        _phase4(ctx)
+    assert exc.value.reason == "review-incomplete:no-record"
+    assert git("status", "--porcelain") == ""
+    assert (tmp_path / ".adversarial-review" / "ledger.json").exists()
+    patch = ctx.run_dir / "runner" / "adversarial-review-edits.patch"
+    assert exc.value.hint and str(patch) in exc.value.hint
 
 
 def test_implement_finished_never_recorded_is_recorded(tmp_path: Path) -> None:
@@ -1058,14 +1272,28 @@ def test_direct_run_records_branch(tmp_path: Path) -> None:
     assert rec(run_dir)["runner"]["branch"] == "625-x"
 
 
-def test_phase4_inherits_default_model(tmp_path: Path) -> None:
+def test_phase4_pins_sonnet(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P3)
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.calls[0][2]["model"] is None
+    assert launch.calls[0][2]["model"] == "sonnet"
     line = (run_dir / "metrics.jsonl").read_text().splitlines()[0]
-    assert json.loads(line)["model"] == "default"
+    assert json.loads(line)["model"] == "sonnet"
+
+
+def test_phase4_child_is_unattended(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert {s: k["unattended"] for s, _, k in launch.calls} == {
+        "implement": False,
+        "adversarial_review": True,
+        "phase5_reviewer": False,
+        "acceptance": False,
+    }
+    assert "Do not stop to ask questions" in launch.calls[1][1]
 
 
 @pytest.mark.parametrize("outcome", ["bogus", ["converged-clean"]])
@@ -1191,7 +1419,7 @@ def test_stale_adversarial_review_record_rejected(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell, {"adversarial_review": {"write_output": False}})
     result, code = go(tmp_path, shell, launch)
-    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
 
 
@@ -3299,3 +3527,33 @@ def test_dirty_hint_warns_against_discarding_intent_to_add(tmp_path: Path) -> No
     result, _ = go(tmp_path, shell, FakeLaunch(shell))
     assert "git reset -- log.json" in result["hint"]
     assert "discard" not in result["hint"]
+
+
+def test_phase4_uncommitted_fix_is_shelved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    logs = tmp_path / "adversarial-review-log"
+
+    def child() -> None:
+        (tmp_path / "f.txt").write_text("two\n")
+        (tmp_path / "new.txt").write_text("new\n")
+        git("add", "-N", "new.txt")
+        (tmp_path / ".adversarial-review").mkdir()
+        (tmp_path / ".adversarial-review" / "run.json").write_text('{"run_id":"r9"}')
+        logs.mkdir()
+        (logs / "r9.json").write_text('{"outcome":"converged-clean"}')
+
+    review = {"check": child, "write_output": False, "run_id": None}
+    ctx = real_ctx(tmp_path, FakeLaunch(FakeShell(), {"adversarial_review": review}))
+    with pytest.raises(Halt) as exc:
+        _phase4(ctx)
+    assert exc.value.reason == "invalid-output:adversarial_review"
+    patch = ctx.run_dir / "runner" / "adversarial-review-edits.patch"
+    assert exc.value.hint and "f.txt" in exc.value.hint and str(patch) in exc.value.hint
+    assert "git reset" not in exc.value.hint
+    assert exc.value.hint.endswith("then commit and push.")
+    assert git("status", "--porcelain") == "?? adversarial-review-log/\n"
+    git("apply", str(patch))
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+    assert (tmp_path / "new.txt").read_text() == "new\n"

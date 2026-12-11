@@ -57,7 +57,7 @@ Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting fo
 ```
 where `<count>` is the number of reviewers in `phase_d_set` and `<comma-separated names>` lists them. (Phase D shares the `postapply` task — no separate task is created. If `phase_d_set` is empty, D4 is skipped and this message is not emitted.)
 
-Use the same dispatch mechanics as the main-round Reviewer Dispatch section in SKILL.md (`subagent_type` from its table, JSON input as the whole prompt). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch). Increment `agent_dispatches` by 1 per reviewer dispatched in this fan-out.
+Use the same dispatch mechanics as the main-round Reviewer Dispatch section in SKILL.md (`subagent_type` from its table, JSON input as the whole prompt). Dispatch all reviewers in `phase_d_set` with `run_in_background=true` (when exposed; either way, send all the calls in one message) and wait for ALL to complete before continuing (parallel fan-out, mirroring main-round dispatch). Increment `agent_dispatches` by 1 per reviewer dispatched in this fan-out.
 
 Per-reviewer input shapes (note: `prior_curated_issues_from_self` is OMITTED for every reviewer in Phase D — this is a fresh micro-diff pass, not a re-evaluation of prior issues. `acceptance_criteria`, `changelog_inconsistencies`, and `shared_symbols` are also omitted):
 

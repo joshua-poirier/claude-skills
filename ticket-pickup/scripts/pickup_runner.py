@@ -447,6 +447,7 @@ def run_child(
                 model,
                 binary=ctx.binary,
                 on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
+                unattended=step == "adversarial_review",
             )
         except Exception as exc:
             raise fail("launch-failed") from exc
@@ -878,38 +879,151 @@ def _review_log_dirs(cwd: Path) -> list[Path]:
     return list(dict.fromkeys(d.resolve() for d in dirs))
 
 
-def _review_ok(ctx: Ctx) -> bool | str:
+def _review_incomplete(ctx: Ctx, reason: str, run_id: str) -> Halt:
+    log = _step_log(ctx.run_dir, "adversarial_review")
+    return Halt(
+        f"review-incomplete:{reason}",
+        hint=f"adversarial-review run {run_id} did not finish ({reason}). Check"
+        f" {log}, then record phase4 with run_state.py update-phase.",
+    )
+
+
+def _review_records(ctx: Ctx, run_id: str) -> list[dict[str, Any]]:
+    return [r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))]
+
+
+def _review_run_id(ctx: Ctx) -> str | None:
     run_id = _load(ctx.cwd / ".adversarial-review" / "run.json").get("run_id")
-    if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
-        return False
-    records = [
-        r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))
-    ]
+    return run_id if isinstance(run_id, str) and _NAME.fullmatch(run_id) else None
+
+
+def _abort_halt(ctx: Ctx, run_id: str, records: list[dict[str, Any]]) -> Halt | None:
+    detail = records[0].get("detail") if len(records) == 1 else None
+    if not (isinstance(detail, dict) and "abort_reason" in detail):
+        return None
+    reason = cast("dict[str, Any]", detail)["abort_reason"]
+    ok = isinstance(reason, str) and len(reason) <= 40 and _NAME.fullmatch(reason)
+    return _review_incomplete(ctx, reason if ok else "unknown", run_id)
+
+
+def _review_ok(ctx: Ctx) -> bool | str:
+    run_id = _review_run_id(ctx)
+    if run_id is None:
+        # The child can end on a question before init_run.py writes run.json.
+        raise _review_incomplete(ctx, "no-record", "<none>")
+    records = _review_records(ctx, run_id)
     if not records:
-        raise Halt(
-            "review-no-record",
-            hint=f"adversarial-review run {run_id} wrote no run-metrics record"
-            " (an early exit or a failed write). Check its output, then record"
-            " phase4 with run_state.py update-phase.",
-        )
+        raise _review_incomplete(ctx, "no-record", run_id)
     if len(records) != 1:
         return False
+    if abort := _abort_halt(ctx, run_id, records):
+        raise abort
     outcome = records[0].get("outcome")
     if not (isinstance(outcome, str) and outcome in REVIEW_OUTCOMES):
         return False
     return _dirty(ctx) or _unpushed(ctx) or True
 
 
+REVIEW_LOG = "adversarial-review-log"
+
+
+def _git_ok(ctx: Ctx, *args: str) -> bool:
+    return ctx.run_shell(["git", *args]).returncode == 0
+
+
+def _kept_paths(ctx: Ctx, untracked: list[str]) -> list[str]:
+    """Pathspec bodies a shelve leaves alone; `untracked` is top-relative."""
+    kept = [f"top,literal){p}" for p in [REVIEW_LOG, *untracked]]
+    if ctx.run_dir.is_relative_to(ctx.cwd):
+        kept.append(f"literal){ctx.run_dir.relative_to(ctx.cwd).as_posix()}")
+    return kept
+
+
+def _tree_clean(ctx: Ctx, kept: list[str]) -> bool:
+    argv = ["git", "status", "--porcelain", "--untracked-files=all", "--", ":/"]
+    argv += [f":(exclude,{k}" for k in kept]
+    proc = ctx.run_shell(argv)
+    return proc.returncode == 0 and not proc.stdout.strip()
+
+
+def _exclude_review_state(ctx: Ctx) -> None:
+    # The child's only ignore rule for its ledger is an uncommitted .gitignore
+    # line, which _shelve_review_edits' reset reverts.
+    proc = ctx.run_shell(["git", "rev-parse", "--git-path", "info/exclude"])
+    name = proc.stdout.strip()
+    if proc.returncode != 0 or not name:
+        return
+    path = ctx.cwd / name
+    text = path.read_text() if path.exists() else ""
+    if ".adversarial-review/" not in text.splitlines():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sep = "\n" if text and not text.endswith("\n") else ""
+        with path.open("a") as fh:
+            fh.write(f"{sep}.adversarial-review/\n")
+
+
+def _shelve_review_edits(ctx: Ctx, head: str, untracked: list[str]) -> str:
+    kept = _kept_paths(ctx, untracked)
+    if _tree_clean(ctx, kept):
+        return ""
+    proc = ctx.run_shell(["git", "rev-parse", "HEAD"])
+    if proc.returncode != 0 or proc.stdout.strip() != head:
+        return "HEAD moved during the review; the tree was not touched."
+    runner = ctx.run_dir / "runner"
+    runner.mkdir(exist_ok=True)
+    patch = runner / "adversarial-review-edits.patch"
+    n = 2
+    while patch.exists():
+        patch = runner / f"adversarial-review-edits-{n}.patch"
+        n += 1
+    # Unstaging the kept paths also undoes the review's `git add -N` on them, which
+    # would otherwise let reset --hard delete them. `add` cannot exclude them
+    # itself: it fails on a pathspec naming an ignored path.
+    saved = (
+        _git_ok(ctx, "add", "-A", "--", ":/")
+        and _git_ok(ctx, "reset", "-q", "--", *(f":({k}" for k in kept))
+        and _git_ok(
+            ctx,
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            f"--output={patch}",
+            "HEAD",
+        )
+        and patch.is_file()
+        and patch.stat().st_size > 0
+        and _git_ok(ctx, "apply", "--cached", "--reverse", "--check", str(patch))
+        and _git_ok(ctx, "reset", "--hard", "-q", "HEAD")
+    )
+    if saved:
+        return (
+            f"The review's edits were moved to {patch};"
+            f" restore them with `git apply {patch}`."
+        )
+    ctx.run_shell(["git", "reset", "-q"])
+    return "Saving the review's edits failed; they were left unstaged in the tree."
+
+
 def _phase4(ctx: Ctx) -> None:
     if problem := _dirty(ctx):
         raise Halt("dirty-tree", hint=f"before review: {problem}")
     (ctx.cwd / ".adversarial-review" / "run.json").unlink(missing_ok=True)
+    _exclude_review_state(ctx)
+    head = _head(ctx)
     step_text = (
         f"run /adversarial-review --base '{ctx.inputs['pr_base']}'"
         " and wait for its terminal summary. After the terminal summary, commit and"
         " push every file the review changed or created, staging each by explicit"
         " path (never `git add -A` or `git commit -a`) and never committing review"
         " logs (`.adversarial-review/`, `adversarial-review-log/`)."
+        " Do not stop to ask questions or offer choices. Change ledger state only"
+        " through the scripts the skill names. If you cannot finish the loop, follow"
+        " the controller's Mid-run aborts section and end without committing."
     )
     output = ctx.run_dir / "runner" / "adversarial_review.json"
     output_line = (
@@ -918,16 +1032,33 @@ def _phase4(ctx: Ctx) -> None:
     )
     prompt = _prompt(ctx, "phase-4.md", step_text, output_line)
     untracked = _untracked(ctx)
+    earlier = _untracked(ctx, "--full-name", "--", ":/")
     try:
         run_child(
             ctx,
             "adversarial_review",
             "phase4",
-            None,
+            # This child runs the whole review loop; a Haiku run quit partway through it.
+            "sonnet",
             prompt,
             output,
             lambda: _unstage(ctx, untracked) or _review_ok(ctx),
         )
+    except Halt as halt:
+        # A child can record an abort and also report a deliberate stop.
+        run_id = _review_run_id(ctx) if halt.reason.startswith("blocked:") else None
+        if run_id and (abort := _abort_halt(ctx, run_id, _review_records(ctx, run_id))):
+            halt.reason = abort.reason
+            halt.hint = f"{abort.hint} The step said: {halt.hint}"
+        if note := _shelve_review_edits(ctx, head, earlier):
+            hint = halt.hint or ""
+            # _dirty's advice is for edits still in the tree.
+            if note.startswith("The review's edits were moved"):
+                hint, stale = _TREE_ADVICE.subn("", hint)
+                if stale:
+                    note = note.rstrip(".") + ", then commit and push."
+            halt.hint = f"{hint.rstrip('.')}. {note}" if hint else note
+        raise
     finally:
         _unstage(ctx, untracked)
 
@@ -979,8 +1110,9 @@ def _head(ctx: Ctx) -> str:
     return proc.stdout.strip()
 
 
-def _untracked(ctx: Ctx) -> list[str]:
-    proc = ctx.run_shell(["git", "ls-files", "--others", "--exclude-standard", "-z"])
+def _untracked(ctx: Ctx, *scope: str) -> list[str]:
+    argv = ["git", "ls-files", "--others", "--exclude-standard", "-z", *scope]
+    proc = ctx.run_shell(argv)
     if proc.returncode != 0:
         raise Halt("git-ls-files-failed")
     return [p for p in proc.stdout.split("\0") if p]
@@ -993,6 +1125,11 @@ def _unstage(ctx: Ctx, paths: list[str]) -> None:
         argv = ["git", "--literal-pathspecs", "reset", "-q", "--", *paths]
         if ctx.run_shell(argv).returncode != 0:
             print("pickup_runner: could not undo intent-to-add", file=sys.stderr)
+
+
+_TREE_ADVICE = re.compile(
+    r"; (do not restore the intent-to-add files|commit and push, or discard).*"
+)
 
 
 def _dirty(ctx: Ctx) -> str | None:

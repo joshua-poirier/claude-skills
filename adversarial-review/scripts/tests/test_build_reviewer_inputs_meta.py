@@ -283,25 +283,51 @@ def test_meta_fenced_output_matches_unfenced(tmp_path: Path, opener: str) -> Non
     assert fenced == plain == {"status": "ok"}
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        f"Here you go:\n```json\n{_ok()}\n```",
-        f"```json\n{_ok()}\n```\nHope that helps",
-        f"```json\n{_ok()}",
-        f"{_ok()}\n```",
-    ],
-)
-def test_meta_fence_with_surrounding_text_is_malformed(
-    tmp_path: Path, raw: str
-) -> None:
+def _nine_issues() -> str:
+    issue = {
+        "severity": "low",
+        "title": "t",
+        "explanation": "e",
+        "suggestion": "s",
+        "location": {"file": "a.py", "side": "new", "start_line": 1, "end_line": 1},
+    }
+    return _ok(issues=[{**issue, "source_issue_id": f"G-{i}"} for i in range(1, 10)])
+
+
+def _assert_nine_ok(tmp_path: Path, raw: str) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": raw})
+    res = _meta(tmp_path)[1]
+    assert res["reviewers"]["generalist"] == {"status": "ok"}
+    written = json.loads(Path(res["meta_critic_input"]).read_text())
+    assert len(written["reviewer_outputs"][0]["issues"]) == 9
+
+
+def test_fenced_output_with_trailing_prose_is_ok(tmp_path: Path) -> None:
+    _assert_nine_ok(tmp_path, f"```json\n{_nine_issues()}\n```\n\nI found nine issues.")
+
+
+def test_braces_in_trailing_prose_are_ignored(tmp_path: Path) -> None:
+    _assert_nine_ok(tmp_path, f"{_nine_issues()}\nSee {{config}}.")
+
+
+def test_braces_before_the_payload_are_malformed(tmp_path: Path) -> None:
+    raw = f"See {{config}}.\n{_nine_issues()}"
     _setup(tmp_path, {"generalist": {}}, {"generalist": raw})
     assert _status(tmp_path)["status"] == "malformed-json"
 
 
-def test_strip_code_fence_is_linear() -> None:
-    for raw in ("```\n" + "\n" * 200_000, "```\n{}\n" + " \n" * 200_000 + "x```"):
-        assert bri.strip_code_fence(raw) == raw
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"{_ok()}\n{_nine_issues()}",
+        f"[{_ok()}, {_nine_issues()}]",
+        f'{{"reviewer": "generalist", "issues": [], "extra": {_ok()}',
+    ],
+    ids=["empty-then-real", "array", "truncated-outer"],
+)
+def test_more_than_one_payload_is_malformed(tmp_path: Path, raw: str) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": raw})
+    assert _status(tmp_path)["status"] == "malformed-json"
 
 
 def test_meta_invalid_utf8_output(tmp_path: Path) -> None:
@@ -324,3 +350,25 @@ def test_meta_errors(tmp_path: Path) -> None:
         assert (
             bri.main(["meta-critic", "--run-dir", str(tmp_path), "--round", "0"]) == 1
         )
+
+
+def test_repair_prompt_points_at_full_prior_output(tmp_path: Path) -> None:
+    raw = "FINDING-MARKER\r\n" * 400
+    _setup(tmp_path, {"generalist": {}}, {})
+    out = tmp_path / "outputs" / "round-1" / "generalist.json"
+    out.write_bytes(raw.encode())
+    prompt = _status(tmp_path)["repair_prompt"]
+    saved = out.with_name("generalist.attempt-1.txt").resolve()
+    assert saved.read_bytes() == raw.encode()
+    assert str(saved) in prompt
+    assert "FINDING-MARKER" not in prompt
+    assert "untrusted" in prompt.lower()
+
+
+def test_repair_prompt_keeps_first_attempt(tmp_path: Path) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": "first"})
+    _meta(tmp_path)
+    out = tmp_path / "outputs" / "round-1" / "generalist.json"
+    out.write_text("second")
+    assert "repair_prompt" in _status(tmp_path)
+    assert out.with_name("generalist.attempt-1.txt").read_text() == "first"

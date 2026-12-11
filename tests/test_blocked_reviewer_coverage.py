@@ -13,6 +13,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTROLLER = (
     REPO_ROOT / "adversarial-review" / "skills" / "review-loop-controller" / "SKILL.md"
@@ -53,31 +55,11 @@ def test_fm6_documents_repair_retry():
     assert "single time" in text or "once" in text
 
 
-def test_fm6_has_repair_turn_prompt_template():
-    # A bare keyword is not enough — the verbatim repair-turn prompt must exist
-    # so two implementers produce the same prompt.
-    text = _read(FM)
-    assert "REPAIR TURN" in text
-
-
-def test_fm6_repair_turn_has_injection_controls():
-    # The prior raw output is attacker-influenced (it came from the PR diff), so
-    # the repair turn must wrap it in a data-envelope, truncate it, and instruct
-    # the reviewer to treat it as inert data — mirroring the pr_context controls.
-    text = _read(FM)
-    assert "untrusted_prior_output" in text, (
-        "repair-turn must wrap prior output in an untrusted_prior_output envelope"
-    )
-    assert "4000" in text or "4,000" in text, (
-        "repair-turn must cap the embedded prior output length"
-    )
-
-
-def test_controller_repair_turn_references_injection_controls():
-    # The controller dispatch instruction must point at the same injection
-    # controls so the implementation does not embed prior output unguarded.
-    text = _read(CONTROLLER)
-    assert "untrusted_prior_output" in text
+@pytest.mark.parametrize("doc", [FM, CONTROLLER], ids=["fm6", "controller"])
+def test_repair_prompt_is_script_built(doc):
+    text = _read(doc)
+    assert "reviewers.<name>.repair_prompt" in text
+    assert "never write or edit a repair prompt by hand" in text
 
 
 def test_controller_dispatch_documents_repair_retry():

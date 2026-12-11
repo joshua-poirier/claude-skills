@@ -1,4 +1,4 @@
-## Phase 4 — Adversarial review [Haiku]
+## Phase 4 — Adversarial review [Sonnet]
 
 Invoke the `adversarial-review:adversarial-review` skill in the current
 session, with override args including `--base <pr_base>` (substitute the
@@ -10,4 +10,4 @@ convention. Without `--base`, the skill diffs against its default
 
 Wait for it to complete before proceeding.
 
-The session model only runs the thin entry-point shim (argument parsing, base ref resolution, init); Haiku is sufficient for the shim.
+The session model runs the whole review loop, not only the entry-point shim, so the runner pins Sonnet.

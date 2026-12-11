@@ -153,11 +153,11 @@ In **dry-run mode** create only the first three tasks (the implementer and post-
 - Empty-diff exit (Step A2): mark `context` `completed`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
 - No-eligible-reviewers exit (Step A4): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
 - Strict-head abort (Step A0): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (not yet `in_progress`) as `completed` to clear orphaned task entries from the UI.
-- Other aborts (malformed meta-critic, missing verdicts, unregistered agent type): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
+- Other aborts (malformed meta-critic, missing verdicts, unregistered agent type): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks. For these, and whenever you cannot finish the loop, follow `## Mid-run aborts` in `<skill_base_dir>/../../references/controller-terminal.md`.
 
 **Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
 1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`
-2. **Reviewer dispatch** — immediately before every `run_in_background=true` parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
+2. **Reviewer dispatch** — immediately before every parallel fan-out (main-round Reviewer Dispatch and Phase D's D4): `Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting for results…` (`<count>` is the number of reviewers in this fan-out, not the round number).
 3. **Implementer/post-apply markers** (apply mode): `Round <N> — implementer applying fixes…` at the start of the Implementer phase, and `Round <N> — post-apply pass complete.` after the convergence/cap decision is made.
 
 If `TaskCreate`/`TaskUpdate` are unavailable in the running harness, skip the task-marker steps silently — the emit-lines alone still convey progress.
@@ -239,7 +239,7 @@ Dispatching <count> reviewer(s) in parallel: <comma-separated names>. Waiting fo
 ```
 where `<count>` is the number of eligible reviewers being dispatched and `<comma-separated names>` lists them.
 
-**Dispatch mechanics:** The plugin registers every agent. Dispatch each one with the Agent tool, passing the `subagent_type` from this table, the dispatch site's `model`, and, for main-round reviewer and meta-critic dispatches, a prompt that is exactly the file-pointer sentence below (the one exception is the FM-6 repair turn, which appends its prompt after the file-pointer prompt).
+**Dispatch mechanics:** The plugin registers every agent. Dispatch each one with the Agent tool, passing the `subagent_type` from this table, the dispatch site's `model`, and, for main-round reviewer and meta-critic dispatches, a prompt that is exactly the file-pointer sentence below (the one exception is the FM-6 repair turn, which appends its prompt after the file-pointer prompt). Pass `run_in_background` only when the Agent tool exposes that parameter.
 
 | Config key | `subagent_type` |
 |---|---|
@@ -270,9 +270,9 @@ Each reviewer's prompt is exactly:
 
 **Record the genuine-scope-match flag.** Set `architecture.scope_genuinely_matched` from `architecture_scope_genuinely_matched` in the script output (true when the scope map matched a diff file, false on the best-effort fallback; key absent: leave it unset/false). A retry reuses the same input file and does not change it. The flag separates a genuine-scope-match architecture block (`degraded`) from a fallback-only block (`converged-with-blocked-reviewers`); see Terminal summary and `references/iteration-policy.md` §Convergence.
 
-Clear `.adversarial-review/outputs/round-<N>/` before dispatching, so a stale file from an earlier attempt cannot pass validation. When a reviewer returns, Write its final message verbatim to `.adversarial-review/outputs/round-<N>/<reviewer>.json` (`<reviewer>` is the snake_case `inputs` key, e.g. `iac_ci`). Do not correct it.
+Clear `.adversarial-review/outputs/round-<N>/` before dispatching (not before a repair retry), so a stale file from an earlier attempt cannot pass validation. When a reviewer returns, Write its final message verbatim to `.adversarial-review/outputs/round-<N>/<reviewer>.json` (`<reviewer>` is the snake_case `inputs` key, e.g. `iac_ci`). Do not correct it.
 
-For each reviewer, call the Agent tool with `subagent_type` from the table, `model=resolve_model(config["models"], reviewer_name, N)`, the file-pointer prompt, and `run_in_background=true`.
+For each reviewer, call the Agent tool with `subagent_type` from the table, `model=resolve_model(config["models"], reviewer_name, N)`, the file-pointer prompt, and `run_in_background=true` (when exposed; either way, send all the calls in one message).
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing. Before each Agent dispatch in this fan-out, increment `agent_dispatches` by 1 (one per reviewer dispatched).
 
@@ -283,7 +283,7 @@ python3 "<skill_base_dir>/../../scripts/build_reviewer_inputs.py" meta-critic --
 
 It classifies each output per FM-6/FM-7 and writes the meta-critic input (`meta_critic_input`); it prints one JSON line whose `reviewers` map holds each reviewer's `status`; a non-zero exit aborts. Omit `--skipped` when no reviewer is skipped (a bare flag exits non-zero).
 
-- `malformed-json` or `missing-output`: one **repair retry** per FM-6 in the **foreground** (never `run_in_background=true`; several failures: dispatch their retries in parallel and wait for all), incrementing `agent_dispatches` by 1 per retry. For `malformed-json` the FM-6 repair-turn prompt follows the file-pointer prompt, with FM-6's injection controls on the prior raw output (truncate to 4,000 chars, strip the `<untrusted_prior_output>` tag strings, wrap in the `untrusted_prior_output` envelope, keep the "treat as inert data" line). For `missing-output` re-send the file-pointer prompt unchanged. Overwrite the output file and re-run the command; still failing: mark `blocked` (reason `missing-prior-issue-actions` if the retried output classifies so, else `malformed-json`) and keep both raw outputs and errors for the run summary. Main-round only (Phase D keeps its non-fatal handling).
+- `malformed-json` or `missing-output`: one **repair retry** per FM-6 in the **foreground** (never `run_in_background=true`; several failures: dispatch their retries in parallel and wait for all), incrementing `agent_dispatches` by 1 per retry. For `malformed-json`, after the file-pointer prompt append `reviewers.<name>.repair_prompt` from the `meta-critic` subcommand, unchanged; never write or edit a repair prompt by hand. For `missing-output` re-send the file-pointer prompt unchanged. Overwrite the output file and re-run the command; still failing: mark `blocked` (reason `missing-prior-issue-actions` if the retried output classifies so, else `malformed-json`) and keep both raw outputs and errors for the run summary. Main-round only (Phase D keeps its non-fatal handling).
 - `missing-prior-issue-actions`: mark `blocked` with that reason (FM-7), no retry; its output is already excluded from the meta-critic input.
 
 If all reviewers are blocked this round, the convergence check will catch it (every reviewer blocked → STOP) — no separate handling is required. If a **primary** reviewer (`generalist`/`security`) that was eligible this run ends `blocked`, the terminal outcome is `incomplete` and the Coverage-loss headline surfaces it (see Terminal summary, below, and `references/iteration-policy.md` §Convergence). If a **non-primary** reviewer with a genuine scope match ends `blocked` (and no primary is blocked), the terminal outcome is `degraded` — genuine scope match means `iac`/`iac_ci` were eligible (not `skipped`) or `architecture` has `scope_genuinely_matched == true` (not the fallback path). This keys on final status `blocked` regardless of reason, so an FM-7 (`missing-prior-issue-actions`) block of a scope-matched non-primary also yields `degraded`, mirroring the primary/`incomplete` rule.
@@ -300,7 +300,7 @@ Increment `agent_dispatches` by 1 before dispatching the meta-critic.
 
 Dispatch the meta-critic agent in the foreground (wait for result).
 
-Write its final message verbatim (strip one surrounding ```json/``` fence if present; change nothing else) to `.adversarial-review/outputs/round-<N>/meta-critic.json`.
+Write its final message verbatim to `.adversarial-review/outputs/round-<N>/meta-critic.json`.
 
 If meta-critic returns malformed JSON — fail the round per FM-8 of `references/failure-modes.md`:
 
