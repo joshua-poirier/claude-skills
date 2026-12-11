@@ -3557,3 +3557,106 @@ def test_phase4_uncommitted_fix_is_shelved(
     git("apply", str(patch))
     assert (tmp_path / "f.txt").read_text() == "two\n"
     assert (tmp_path / "new.txt").read_text() == "new\n"
+
+
+def _watch(tmp_path: Path, capsys: pytest.CaptureFixture[str], *runners: Any) -> Any:
+    sleeps: list[float] = []
+    later = list(runners)
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        path = tmp_path / ".context" / "runs" / "r1" / "run.json"
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, "runner": later.pop(0)}))
+
+    code = pickup_runner.watch(
+        "r1", context_dir=str(tmp_path / ".context"), sleep=sleep
+    )
+    return code, capsys.readouterr().out.splitlines(), sleeps
+
+
+RUNNING = {"state": "running", "pid": os.getpid(), "step": "implement"}
+
+
+def test_watch_reports_steps_then_done(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_run(tmp_path, P2, runner=RUNNING)
+    review = {**RUNNING, "step": "adversarial_review"}
+    done = {**review, "state": "done"}
+    code, lines, _ = _watch(tmp_path, capsys, RUNNING, review, done)
+    assert code == 0
+    assert sum("step implement" in line for line in lines) == 1
+    assert sum("step adversarial_review" in line for line in lines) == 1
+    assert "run ended: done" in lines[-1]
+    assert "summary.txt" in lines[-1]
+
+
+def test_watch_reports_halt_with_reason_and_hint(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    halted = {
+        "state": "halted",
+        "halt_reason": "blocked:implement",
+        "halt_hint": "no\ncreds\x1b",
+    }
+    make_run(tmp_path, P2, runner=halted)
+    code, lines, sleeps = _watch(tmp_path, capsys)
+    assert (code, len(lines), sleeps) == (1, 1, [])
+    assert "run ended: halted (blocked:implement)" in lines[0]
+    assert "no creds" in lines[0]
+    assert "Resume:" in lines[0]
+    assert "\x1b" not in lines[0]
+
+
+def test_watch_reports_a_dead_runner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(pickup_runner, "_alive", lambda _pid: False)
+    make_run(tmp_path, P2, runner={"state": "running", "pid": 4242})
+    code, lines, sleeps = _watch(tmp_path, capsys)
+    assert (code, len(lines), sleeps) == (1, 1, [])
+    assert "pid 4242 exited without recording a final state" in lines[0]
+    assert "runner.log" in lines[0]
+
+
+def test_watch_rereads_before_reporting_dead(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reads = [{"state": "running", "alive": False}, {"state": "done"}]
+    monkeypatch.setattr(pickup_runner, "status", lambda *_, **__: reads.pop(0))
+    code, lines, sleeps = _watch(tmp_path, capsys)
+    assert (code, len(lines), sleeps) == (0, 1, [])
+    assert "run ended: done" in lines[0]
+
+
+def test_watch_without_a_runner_record_ends(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_run(tmp_path, P2)
+    code, lines, sleeps = _watch(tmp_path, capsys)
+    assert (code, len(lines), sleeps) == (1, 1, [])
+    assert "run ended: failed: no runner recorded" in lines[0]
+
+
+@pytest.mark.parametrize("run_id", ["r1", "../x"], ids=["missing", "bad-id"])
+def test_watch_survives_a_missing_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], run_id: str
+) -> None:
+    assert pickup_runner.watch(run_id, context_dir=str(tmp_path)) == 1
+    out = capsys.readouterr().out
+    assert "watch failed:" in out
+    assert "runner.log" in out
+
+
+def test_watch_cli_prints_no_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_run(tmp_path, P2, runner={"state": "done"})
+    argv = ["watch", "--run-id", "r1", "--context-dir", str(tmp_path / ".context")]
+    assert pickup_runner.main(argv) == 0
+    assert "{" not in capsys.readouterr().out
