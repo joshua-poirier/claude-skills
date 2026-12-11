@@ -878,15 +878,19 @@ def _phase4(ctx: Ctx) -> None:
         " logs (`.adversarial-review/`, `adversarial-review-log/`)."
     )
     prompt = _prompt(ctx, "phase-4.md", step_text, "Write no output file.")
-    run_child(
-        ctx,
-        "adversarial_review",
-        "phase4",
-        None,
-        prompt,
-        None,
-        lambda: _review_ok(ctx),
-    )
+    untracked = _untracked(ctx)
+    try:
+        run_child(
+            ctx,
+            "adversarial_review",
+            "phase4",
+            None,
+            prompt,
+            None,
+            lambda: _unstage(ctx, untracked) or _review_ok(ctx),
+        )
+    finally:
+        _unstage(ctx, untracked)
 
 
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -934,6 +938,20 @@ def _head(ctx: Ctx) -> str:
     if proc.returncode != 0:
         raise Halt("git-rev-parse-failed")
     return proc.stdout.strip()
+
+
+def _untracked(ctx: Ctx) -> list[str]:
+    proc = ctx.run_shell(["git", "ls-files", "--others", "--exclude-standard", "-z"])
+    if proc.returncode != 0:
+        raise Halt("git-ls-files-failed")
+    return [p for p in proc.stdout.split("\0") if p]
+
+
+def _unstage(ctx: Ctx, paths: list[str]) -> None:
+    # adversarial-review runs `git add -N` on every untracked file, which would
+    # make files that predate it read as uncommitted changes.
+    if paths:  # a bare `git reset --` would reset the whole index
+        ctx.run_shell(["git", "--literal-pathspecs", "reset", "-q", "--", *paths])
 
 
 def _dirty(ctx: Ctx) -> str | None:

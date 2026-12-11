@@ -9,7 +9,9 @@ import subprocess  # nosec B404
 import threading
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import loop_tier
@@ -142,6 +144,8 @@ class FakeShell:
             ),
             ("git", "status", "--porcelain", "--untracked-files=no"): (0, ""),
             ("git", "rev-list", "--count", "HEAD", "--not", "--remotes"): (0, "0\n"),
+            ("git", "ls-files", "--others"): (0, ""),
+            ("git", "--literal-pathspecs", "reset"): (0, ""),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -3116,3 +3120,31 @@ def test_rev_list_failure_halts(tmp_path: Path) -> None:
     assert (code, result["halt_reason"]) == (1, "git-rev-list-failed")
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
     assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+def test_intent_to_add_on_prior_untracked_files_is_undone(tmp_path: Path) -> None:
+    shell = partial(pickup_runner.default_run_shell, cwd=str(tmp_path))
+    ctx: Any = SimpleNamespace(run_shell=shell)
+    ident = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    shell(["git", "init", "-q"])
+    shell([*ident, "commit", "-q", "--allow-empty", "--no-verify", "-m", "i"])
+    (tmp_path / "log.json").write_text("{}")
+    before = pickup_runner._untracked(ctx)  # pyright: ignore[reportPrivateUsage]
+    (tmp_path / "fix.py").write_text("x")
+    shell(["git", "add", "-N", "log.json", "fix.py"])
+    pickup_runner._unstage(ctx, before)  # pyright: ignore[reportPrivateUsage]
+    dirty = pickup_runner._dirty(ctx)  # pyright: ignore[reportPrivateUsage]
+    assert dirty is not None and "fix.py" in dirty and "log.json" not in dirty
+    assert (tmp_path / "log.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("behaviour", [{}, {"timed_out": True}])
+def test_phase4_unstages_prior_untracked_files(
+    tmp_path: Path, behaviour: dict[str, Any]
+) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[("git", "ls-files", "--others")] = (0, "log.json\0")
+    go(tmp_path, shell, FakeLaunch(shell, {"adversarial_review": behaviour}))
+    reset = ["git", "--literal-pathspecs", "reset", "-q", "--", "log.json"]
+    assert reset in shell.calls
