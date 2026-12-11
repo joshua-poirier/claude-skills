@@ -3125,6 +3125,26 @@ def test_timeout_beats_blocked(tmp_path: Path) -> None:
     assert result["halt_reason"] == "timeout:implement"
 
 
+def test_usage_exhausted_beats_blocked(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "exhausted": True}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert (code, result["halt_reason"]) == (3, "usage-exhausted")
+
+
+@pytest.mark.parametrize("denials", [[], [{"tool_name": "Bash"}]])
+def test_blocked_result_flags_denials(
+    tmp_path: Path, denials: list[dict[str, str]]
+) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "denials": denials}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == "blocked:implement"
+    assert result.get("denied") == (True if denials else None)
+
+
 def test_every_step_prompt_documents_error(tmp_path: Path) -> None:
     make_run(tmp_path, P2)
     shell = FakeShell()

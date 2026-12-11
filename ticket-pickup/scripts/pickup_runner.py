@@ -106,8 +106,15 @@ REVIEW_OUTCOMES = frozenset(
 
 
 class Halt(Exception):
-    def __init__(self, reason: str, code: int = 1, hint: str | None = None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        code: int = 1,
+        hint: str | None = None,
+        denied: bool = False,
+    ) -> None:
         super().__init__(reason)
+        self.denied = denied
         self.reason = reason
         self.code = code
         self.hint = hint
@@ -410,9 +417,9 @@ def run_child(
         if verdict == "unknown":
             print(f"pickup_runner: no usage reading before {step}", file=sys.stderr)
 
-    def fail(reason: str, hint: str | None = None) -> Halt:
+    def fail(reason: str, hint: str | None = None, denied: bool = False) -> Halt:
         mark("failure")
-        return Halt(f"{reason}:{step}", hint=hint)
+        return Halt(f"{reason}:{step}", hint=hint, denied=denied)
 
     t0 = time.monotonic()
     outcome = "success"
@@ -479,7 +486,8 @@ def run_child(
             raise Halt("usage-exhausted", 3)
         if blocked:
             _note(ctx, "warning", f"{step} stopped: {blocked}")
-            raise fail("blocked", "; ".join(x for x in (blocked, denied) if x))
+            hint = "; ".join(x for x in (blocked, denied) if x)
+            raise fail("blocked", hint, denied=bool(denied))
         try:
             valid = validate()
         except Halt:
@@ -1805,6 +1813,8 @@ def run(
         result = {"status": "halted", "halt_reason": halt.reason}
         if halt.reason.startswith("blocked:"):
             result["error"] = halt.hint
+        if halt.denied:
+            result["denied"] = True
         hint = (
             _hint(halt.hint, halt.reason, run_id, root, root / context_dir)
             if run_dir is not None
