@@ -1,0 +1,70 @@
+{
+  "schema_version": "1",
+  "run_id": "20261211T044710",
+  "ts": "2026-12-11T04:54:31Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "origin/main",
+    "head_sha": "d30bf3a30adc3b754278df3f0386e0e98dceef57",
+    "head_drifted": false,
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": [
+      "generalist",
+      "security",
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "issue_counts": {
+      "total": 11,
+      "open": 0,
+      "by_status": {
+        "accepted": 1,
+        "modified": 0,
+        "rejected": 4,
+        "deferred": 6,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "publish_status": "not-attempted:held-for-confirmation",
+    "verification_runs": [
+      {
+        "round": 1,
+        "results": "first attempt failed lint (docstring line 98 chars); fixed; re-run passed lint and tests"
+      }
+    ],
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    },
+    "guidance_sections": {
+      "general": 10
+    }
+  }
+}

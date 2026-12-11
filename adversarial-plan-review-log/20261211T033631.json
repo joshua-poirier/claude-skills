@@ -1,0 +1,134 @@
+{
+  "schema_version": "1",
+  "run_id": "20261211T033631",
+  "ts": "2026-12-11T03:50:26Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "feasibility",
+      "alternatives",
+      "scope",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 11,
+    "agent_dispatches": 9,
+    "issue_counts": {
+      "total": 23,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 15,
+        "low": 6,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 6,
+      "modified": 7,
+      "rejected": 9,
+      "deferred": 1
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261211T033631-001",
+        "verdict": "rejected",
+        "root_cause_category": "risk-data-loss",
+        "justification": "None of the seven agent files declares a tools restriction, so each has Read, and none forbids reading a file named in its dispatch prompt; every reviewer already reads its input this way through the file-pointer prompt. The meta-critic is never repair-retried (FM-8 aborts). A zero-issue guard adds ",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-006",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "launch() passes the prompt on stdin, not as a positional argument, so the variadic option has no prompt to consume.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-007",
+        "verdict": "rejected",
+        "root_cause_category": "feasibility-external-dependency-risk",
+        "justification": "A runner version gate or log detector is new machinery with no known version where the variable fails. The plan records the version it was checked on, the manual done condition rechecks the behaviour on the real CLI, and a loop that fails anyway still halts with a named reason.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-009",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "launch() already SIGKILLs the child's process group after wait() on every path, including timeout and exceptions, before it returns, so shelving runs after the child tree is dead.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-013",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "FM-6 already defines one repair retry and then blocked with reason malformed-json, keeping both outputs. Task 2 replaces only the prompt construction steps and template, so the limit and outcome stand and no second repair prompt is ever sent.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-014",
+        "verdict": "rejected",
+        "root_cause_category": "risk-data-loss",
+        "justification": "init_run.py removes .adversarial-review/ at the start of every run, and the controller clears outputs/round-<N>/ before dispatching, so no earlier attempt file can be present.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-015",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "build_record takes keyword arguments run_id, plugin, mode, outcome and detail, needs no round or ledger data, and 'incomplete' is a valid adversarial-review outcome. Task 3 is buildable as written.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-017",
+        "verdict": "rejected",
+        "root_cause_category": "alternatives-trade-off-unexplored",
+        "justification": "The runner already halts deterministically with a named reason, and Task 5 restores the tree, which meets the criterion without a record. A runner-written record would require ticket-pickup to locate and run a script in a separate plugin and pick its log root.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-020",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "_NAME is [A-Za-z0-9_-]+, which includes hyphens, and every slug in Task 3's list is under 40 characters, so none can become 'unknown'.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033631-022",
+        "verdict": "deferred",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The information needed is not yet available: it is unverified whether reviewers emit single-line output large enough for Read to fail or truncate, and wrapping unparseable JSON safely is not trivial. The saved attempt files from real runs will show it.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": null,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": true
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
