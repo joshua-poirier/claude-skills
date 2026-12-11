@@ -55,6 +55,7 @@ class RunResult:
     halt_reason: str | None = None
     verdict: str = "unknown"
     remaining: dict[str, float] = field(default_factory=dict[str, float])
+    denied: bool = False
 
 
 def _obj(value: Any) -> dict[str, Any]:
@@ -303,11 +304,15 @@ def _stop(proc: subprocess.Popen[Any]) -> None:
         proc.wait()
 
 
-def _output_reason(path: Path) -> str | None:
+def _output(path: Path) -> dict[str, Any]:
     try:
-        last = _last_object(path.read_text(errors="replace")) or {}
+        return _last_object(path.read_text(errors="replace")) or {}
     except OSError:
-        return None
+        return {}
+
+
+def _output_reason(path: Path) -> str | None:
+    last = _output(path)
     reason = last.get("halt_reason") or last.get("error")
     return reason if isinstance(reason, str) else None
 
@@ -397,6 +402,7 @@ def run_ticket(
         else None,
         verdict=verdict if verdict in ("ok", "low", "unknown") else "unknown",
         remaining=remaining,
+        denied=bool(_output(out_path).get("denied")),
     )
 
 
@@ -414,7 +420,7 @@ def loop(
         reason = result.halt_reason
         if reason == "usage-exhausted":
             return "usage-exhausted"
-        if reason and reason.startswith("permission-denied"):
+        if reason and (result.denied or reason.startswith("permission-denied")):
             log(f"#{n} FAILED ({reason})")
             return "permission-denied"
         shown = ", ".join(f"{name} {pct:g}%" for name, pct in result.remaining.items())
