@@ -425,6 +425,7 @@ def run_child(
                 model,
                 binary=ctx.binary,
                 on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
+                unattended=step == "adversarial_review",
             )
         except Exception as exc:
             raise fail("launch-failed") from exc
@@ -868,6 +869,9 @@ def _phase4(ctx: Ctx) -> None:
     step_text = (
         f"run /adversarial-review --base '{ctx.inputs['pr_base']}'"
         " and wait for its terminal summary."
+        " Do not stop to ask questions or offer choices. Change ledger state only"
+        " through the scripts the skill names. Do not commit. If you cannot finish"
+        " the loop, follow the controller's Mid-run aborts section and end."
     )
     prompt = _prompt(ctx, "phase-4.md", step_text, "Write no output file.")
     run_child(

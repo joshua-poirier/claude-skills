@@ -217,6 +217,7 @@ class FakeLaunch:
         *,
         binary: str | None = None,
         on_start: Callable[[int], None] | None = None,
+        unattended: bool = False,
     ) -> dict[str, Any]:
         log = Path(log_path)
         step = log.stem
@@ -235,6 +236,7 @@ class FakeLaunch:
             "timeout_s": timeout_s,
             "model": model,
             "binary": binary,
+            "unattended": unattended,
         }
         self.calls.append((step, Path(prompt_file).read_text(), kwargs))
         events: list[dict[str, Any]] = [
@@ -1059,6 +1061,20 @@ def test_phase4_inherits_default_model(tmp_path: Path) -> None:
     assert launch.calls[0][2]["model"] is None
     line = (run_dir / "metrics.jsonl").read_text().splitlines()[0]
     assert json.loads(line)["model"] == "default"
+
+
+def test_phase4_child_is_unattended(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert {s: k["unattended"] for s, _, k in launch.calls} == {
+        "implement": False,
+        "adversarial_review": True,
+        "phase5_reviewer": False,
+        "acceptance": False,
+    }
+    assert "Do not stop to ask questions" in launch.calls[1][1]
 
 
 @pytest.mark.parametrize("outcome", ["bogus", ["converged-clean"]])
