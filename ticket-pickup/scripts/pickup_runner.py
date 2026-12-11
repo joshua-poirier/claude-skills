@@ -325,7 +325,8 @@ def _now() -> str:
 #   plan: _plan_valid checks shape, not that the child could read what it needed.
 #   implement: continues. _implement_problem needs a matching open PR on an ancestor
 #     base, and Phases 4-6 review the code (the #754 case).
-#   adversarial_review: _review_ok only checks that a run-metrics record exists.
+#   adversarial_review: _review_ok checks for a run-metrics record and a clean,
+#     pushed tree, not what the review could read.
 #   phase5_reviewer: an empty issue list is also what a reviewer denied the diff
 #     writes, and it ends the loop.
 #   phase5_fixer: at ROUND_CAP its fixes are committed without a re-review.
@@ -843,7 +844,7 @@ def _review_log_dirs(cwd: Path) -> list[Path]:
     return list(dict.fromkeys(d.resolve() for d in dirs))
 
 
-def _review_ok(ctx: Ctx) -> bool:
+def _review_ok(ctx: Ctx) -> bool | str:
     run_id = _load(ctx.cwd / ".adversarial-review" / "run.json").get("run_id")
     if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
         return False
@@ -860,14 +861,21 @@ def _review_ok(ctx: Ctx) -> bool:
     if len(records) != 1:
         return False
     outcome = records[0].get("outcome")
-    return isinstance(outcome, str) and outcome in REVIEW_OUTCOMES
+    if not (isinstance(outcome, str) and outcome in REVIEW_OUTCOMES):
+        return False
+    return _dirty(ctx) or _unpushed(ctx) or True
 
 
 def _phase4(ctx: Ctx) -> None:
+    if problem := _dirty(ctx):
+        raise Halt("dirty-tree", hint=f"before review: {problem}")
     (ctx.cwd / ".adversarial-review" / "run.json").unlink(missing_ok=True)
     step_text = (
         f"run /adversarial-review --base '{ctx.inputs['pr_base']}'"
-        " and wait for its terminal summary."
+        " and wait for its terminal summary. After the terminal summary, commit and"
+        " push every file the review changed or created, staging each by explicit"
+        " path (never `git add -A` or `git commit -a`) and never committing review"
+        " logs (`.adversarial-review/`, `adversarial-review-log/`)."
     )
     prompt = _prompt(ctx, "phase-4.md", step_text, "Write no output file.")
     run_child(
@@ -926,6 +934,25 @@ def _head(ctx: Ctx) -> str:
     if proc.returncode != 0:
         raise Halt("git-rev-parse-failed")
     return proc.stdout.strip()
+
+
+def _dirty(ctx: Ctx) -> str | None:
+    proc = ctx.run_shell(["git", "status", "--porcelain", "--untracked-files=no"])
+    if proc.returncode != 0:
+        raise Halt("git-status-failed")
+    paths = " ".join(_q(line[3:]) for line in proc.stdout.splitlines() if line)
+    if not paths:
+        return None
+    return f"uncommitted tracked changes: {paths}; commit and push, or discard them"
+
+
+def _unpushed(ctx: Ctx) -> str | None:
+    argv = ["git", "rev-list", "--count", "HEAD", "--not", "--remotes"]
+    proc = ctx.run_shell(argv)
+    if proc.returncode != 0:
+        raise Halt("git-rev-list-failed")
+    n = proc.stdout.strip()
+    return None if n == "0" else f"{n} commit(s) not pushed to any remote; push them"
 
 
 def _issue_lines(issues: list[dict[str, Any]]) -> str:
@@ -1742,6 +1769,8 @@ def run(
             try:
                 while (nxt := run_state.current_phase(str(run_dir))["next"]) in _PHASES:
                     _PHASES[nxt](ctx)
+                if problem := _dirty(ctx):
+                    raise Halt("dirty-tree", hint=problem)
                 result: dict[str, Any] = {"status": "done", "next": nxt}
                 if nxt == "summary":
                     result["summary"] = str(_summary(ctx))

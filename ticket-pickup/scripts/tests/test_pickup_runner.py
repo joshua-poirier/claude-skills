@@ -140,6 +140,8 @@ class FakeShell:
                 0,
                 '{"status":"success","assigned":true,"moved":[],"errors":[]}',
             ),
+            ("git", "status", "--porcelain", "--untracked-files=no"): (0, ""),
+            ("git", "rev-list", "--count", "HEAD", "--not", "--remotes"): (0, "0\n"),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -3025,3 +3027,73 @@ def test_unknown_run_id_gets_no_resume_line(tmp_path: Path) -> None:
     result, _ = run("../x", cwd=tmp_path, launch=FakeLaunch(shell), run_shell=shell)
     assert result["halt_reason"] == "invalid-run-id"
     assert "hint" not in result
+
+
+STATUS = ("git", "status", "--porcelain", "--untracked-files=no")
+UNPUSHED = ("git", "rev-list", "--count", "HEAD", "--not", "--remotes")
+
+
+def _dirties(shell: FakeShell) -> Callable[[], None]:
+    return lambda: shell.answers.update({STATUS: (0, " M docs/x.md\n")})
+
+
+def test_uncommitted_review_fix_halts_phase4(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"check": _dirties(shell)}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert "docs/x.md" in result["hint"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert launch.steps == ["adversarial_review"]
+    shell.answers[STATUS] = (0, "")
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert launch.steps[0] == "adversarial_review"
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_unpushed_review_fix_halts_phase4(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    ahead = {"check": lambda: shell.answers.update({UNPUSHED: (0, "1\n")})}
+    launch = FakeLaunch(shell, {"adversarial_review": ahead})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert "not pushed" in result["hint"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_dirty_tree_before_review_halts(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    _dirties(shell)()
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "dirty-tree")
+    assert "before review" in result["hint"]
+    assert launch.steps == []
+
+
+def test_dirty_tree_is_not_marked_done(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"acceptance": {"check": _dirties(shell)}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "dirty-tree")
+    assert "docs/x.md" in result["hint"]
+    assert rec(run_dir)["runner"]["state"] == "halted"
+    shell.answers[STATUS] = (0, "")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_git_status_failure_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    broken = {"check": lambda: shell.answers.update({STATUS: (128, "")})}
+    launch = FakeLaunch(shell, {"adversarial_review": broken})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "git-status-failed")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert rec(run_dir)["runner"]["state"] == "halted"
