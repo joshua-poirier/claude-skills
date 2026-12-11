@@ -61,3 +61,18 @@ def test_deleted_sections_are_gone() -> None:
         "### Link the stack",
     ):
         assert heading not in SKILL_MD, heading
+
+
+def test_launch_section_watches_unless_detached() -> None:
+    step4 = _step4()
+    for needle in (
+        "epic_runner.py watch --epic <epic>",
+        "Monitor",
+        "select:Monitor",
+        "1800000",
+        "run ended:",
+        "--detach",
+        "End the turn",
+    ):
+        assert needle in step4, needle
+    assert "| `--detach` |" in SKILL_MD
