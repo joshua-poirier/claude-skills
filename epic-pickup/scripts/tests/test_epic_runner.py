@@ -1033,3 +1033,44 @@ def test_watch_halt_without_run_json(env, capsys, with_run):
     assert line.startswith("run ended: halted (")
     assert ("Bash: rm x" in line) is with_run
     assert "Remaining: 631, 632" in line
+
+
+def test_watch_reports_state_error_once(env, capsys):
+    init_state()
+    path = epic_state.state_path(CTX, 621)
+    good = path.read_text()
+    hold_lock()
+    path.write_text("{")
+
+    def restore():
+        path.write_text(good)
+        finish()()
+
+    assert watch(stepper(noop, restore)) == 0
+    lines = watch_lines(capsys)
+    assert [x for x in lines if x.startswith("watch:")] == [lines[0]]
+    assert lines[-1].startswith("run ended: done")
+
+
+@pytest.mark.parametrize("loadable", [True, False])
+def test_watch_failed_result_redacts_or_omits_error(env, capsys, loadable):
+    write_result({"status": "failed", "error": "boom token: abc12345678"})
+    glob = REPO_SKILL if loadable else str(env / "missing/SKILL.md")
+    assert watch(stepper(), glob) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith("run ended: failed")
+    assert "abc12345678" not in line
+    assert ("[REDACTED]" in line) is loadable
+    assert (f"log: {CTX}/epic-621.log" in line) is not loadable
+    assert line.endswith("epic-621.plan.json")
+
+
+def test_run_records_nothing_on_system_exit(env, monkeypatch):
+    def stop(*a):
+        raise SystemExit(143)
+
+    monkeypatch.setattr(epic_runner, "_loop", stop)
+    with pytest.raises(SystemExit):
+        go(Fake())
+    assert not RESULT.exists()
+    assert not LOCK.exists()

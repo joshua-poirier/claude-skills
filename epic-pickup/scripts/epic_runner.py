@@ -825,6 +825,7 @@ def _read_result(context_dir: str, epic: int) -> dict[str, Any] | None:
 
 def _end_line(result: dict[str, Any] | None, why: str, epic: int, deps: Deps) -> str:
     cd = deps.context_dir
+    log = Path(cd) / f"epic-{epic}.log"
     if result is not None and result.get("status") == "done":
         return (
             f"run ended: done, {len(result.get('completed') or [])}/"
@@ -832,7 +833,7 @@ def _end_line(result: dict[str, Any] | None, why: str, epic: int, deps: Deps) ->
             f"web check: {result.get('web_check')}; summary: {result.get('summary')}"
         )
     if result is None:
-        line = f"run ended: {why}; log: {Path(cd) / f'epic-{epic}.log'}"
+        line = f"run ended: {why}; log: {log}"
     else:
         redact = _redactor(deps.skill_glob)
 
@@ -846,6 +847,8 @@ def _end_line(result: dict[str, Any] | None, why: str, epic: int, deps: Deps) ->
             line, text = "run ended: failed", free(result.get("error"))
         if text:
             line += f": {text}"
+        if redact is None:
+            line += f"; log: {log}"
         remaining = result.get("remaining")
         if (
             str(result.get("reason")).startswith("node-halted:")
