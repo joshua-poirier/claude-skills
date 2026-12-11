@@ -120,7 +120,7 @@ def test_does_not_redact_secretary_word() -> None:
 def test_labeled_pattern_stays_linear_on_long_uppercase_run(
     tmp_path: pathlib.Path,
 ) -> None:
-    """LABELED_VALUE_PATTERN's uppercase-led continuation must stay an atomic
+    """LABEL_PATTERN's uppercase-led continuation must stay an atomic
     group. Dropping the `(?>...)` reintroduces catastrophic backtracking on a
     long uppercase run with no reachable `:`/`=` — a realistic shape for the
     untrusted PR text this script processes — which all the other tests still
@@ -208,6 +208,8 @@ def test_cli_refuses_to_follow_symlink(tmp_path: pathlib.Path) -> None:
         ("password=nonesuch", "password=[REDACTED]"),
         ("password=null!x", "password=[REDACTED]"),
         ("password={Abc123", "password=[REDACTED]"),
+        ("password=((((((((", "password=[REDACTED]"),
+        ("token: \\abc", "token: \\[REDACTED]"),
     ],
 )
 def test_redacts_short_labeled_value(text: str, expected: str) -> None:
@@ -234,12 +236,39 @@ def test_leaves_non_secret_literals(text: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "template",
+    [
+        "secret: token: {}",
+        "secret:\n  token: {}",
+        "Rotate the token:\nSecret: {}",
+        "password: API_KEY = {}",
+        'token: SECRET: "{}"',
+        "secret: api_key: {}",
+        "token: password: {}",
+        "Rotate the token:\\nPassword: {}",
+        "secret: {{token: {}}}",
+        "password: <token: {}>",
+    ],
+)
+@pytest.mark.parametrize("secret", ["abc", "Zq8vN3kLp0XwT7"])
+def test_label_before_label_does_not_hide_secret(template: str, secret: str) -> None:
+    assert secret not in redact(template.format(secret))
+
+
+@pytest.mark.parametrize("value", ["MySecret=", "client_token:x"])
+def test_long_value_containing_a_label_is_still_redacted(value: str) -> None:
+    assert redact(f"password={value}") == "password=[REDACTED]"
+
+
+@pytest.mark.parametrize(
     "probe",
     [
         "token=none" + ")" * 100_000,
         "token=none) " * 50_000,
         "token=" * 50_000,
         "token=" + ")" * 100_000 + "x",
+        "token=" + "token" * 50_000,
+        "token=token" + " " * 100_000,
     ],
 )
 def test_labeled_value_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
@@ -296,3 +325,10 @@ def test_url_userinfo_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -
         timeout=30,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "body", ["set token:\n next", "the secret:\tx", "secret: token:\nsee docs"]
+)
+def test_json_escapes_after_a_label_stay_valid_json(body: str) -> None:
+    json.loads(redact(json.dumps({"body": body})))

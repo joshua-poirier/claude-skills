@@ -42,7 +42,7 @@ WHOLE_MATCH_PATTERNS = [
     r"npm_[A-Za-z0-9]{30,}",  # npm access tokens
     r"AIza[0-9A-Za-z_-]{35,}",  # Google API keys
     # `Authorization: Bearer <token>` headers (space-separated, not
-    # colon/equals — handled here rather than in LABELED_VALUE_PATTERN
+    # colon/equals — handled here rather than by LABEL_PATTERN
     # below); includes `+`/`/` for the standard base64 alphabet, not just
     # URL-safe base64; the digit lookahead requires the run to actually
     # look like a token (real tokens/JWTs always contain digits) so plain
@@ -80,24 +80,42 @@ WHOLE_MATCH_PATTERNS = [
 # length 500+, versus multi-second hangs at length ~25 without it) -- this
 # matters because this script processes untrusted, externally-authored PR
 # comment/review text (and plan excerpts), so an adversarial or accidental
-# long uppercase run is a realistic input shape. Captures the label,
-# separator (including any quote/backslash immediately before the
-# delimiter), and any optional surrounding quote/backslash around the value
-# in groups so only the secret value itself is replaced -- this keeps the
-# file valid JSON.
-# Bare literals (`token: none.`, `def f(token=None):`) are code, not secrets.
-LABELED_VALUE_PATTERN = re.compile(
-    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)(?!(?:none|null|true|false|str)?[{}\[\]()=.;:`]*(?![^\'",\s\\]))([^\'",\s\\]+)(\\?[\'"]?)'
+# long uppercase run is a realistic input shape. Matches only up to the value,
+# so a value that is itself a label (`secret: api_key: x`) is still matched as
+# one and cannot hide `x`. Only the value is replaced, which keeps quoted
+# values valid JSON; unquoted ones are not.
+LABEL_PATTERN = re.compile(
+    r"(?i)(?:api[_-]?key|token|secret|password)"
+    r"(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*"
+    # JSON-escaped whitespace is skipped so its letter is not taken for the value.
+    r'\\?[\'"]?\s*[:=](?:\s|\\[nrt])*\\?[\'"]?'
 )
+VALUE_PATTERN = re.compile(r'[^\'",\s\\]+')
+# Bare literals and punctuation (`token: none.`, `def f(token=None):`) are code.
+CODE_LITERAL_PATTERN = re.compile(r"(?i)(?:none|null|true|false|str)?[{}\[\]()=.;:`]*")
+
+
+def _redact_labeled(text: str) -> str:
+    parts, done = [], 0
+    for label in LABEL_PATTERN.finditer(text):
+        # A value starting inside the last redacted run ends where that run did.
+        if label.end() < done:
+            continue
+        value = VALUE_PATTERN.match(text, label.end())
+        # 8+ characters are redacted even if they look like code.
+        if not value or (
+            len(value[0]) < 8 and CODE_LITERAL_PATTERN.fullmatch(value[0])
+        ):
+            continue
+        parts += [text[done : value.start()], "[REDACTED]"]
+        done = value.end()
+    return "".join(parts) + text[done:]
 
 
 def redact(text: str) -> str:
     for pattern in WHOLE_MATCH_PATTERNS:
         text = re.sub(pattern, "[REDACTED]", text)
-    return LABELED_VALUE_PATTERN.sub(
-        lambda m: m.group(1) + m.group(2) + m.group(3) + "[REDACTED]" + m.group(5),
-        text,
-    )
+    return _redact_labeled(text)
 
 
 def main(argv: list[str] | None = None) -> int:
