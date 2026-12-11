@@ -25,7 +25,9 @@ nothing and report "already present".
 For each Met criterion, decide whether it is expressible as an assertion on
 durable, observable behavior or contract (no line numbers, no exact diff text,
 nothing that merely restates the implementation). Write tests only for those;
-each test cites its criterion text. The test must be hermetic: no network, no
+each test cites its criterion by number or a short label, never the full
+criterion text, and every docstring and comment stays within the project's
+line limit. The test must be hermetic: no network, no
 shell-outs beyond the repo's own code under test, no env var or credential
 reads, no dependence on wall-clock time, test order, or running services, and
 writes only under a temp dir. List every other criterion as "not encoded" with
@@ -48,6 +50,17 @@ the test once; never change implementation code. If either run
 fails, times out, or hits a runner/environment error, delete the file and
 report "not committed" with the cause: assertion failure, timeout, or
 environment error.
+
+After both runs pass, run the project's formatter and lint check on that one
+file only, found the way you found the test runner (e.g. `ruff format` then
+`ruff check` when pyproject.toml configures ruff; the lint target in the
+Makefile or package.json otherwise). Fix what they report, wrapping or
+shortening long lines, then re-run both until the file is clean. If the file
+still fails lint after one fix attempt, or the repo has a linter but you
+cannot run it on the file, delete the file and report "not committed" with the
+cause: lint failure. Never report "passed" for a file that fails the project's
+lint check. A formatter that changed the file requires one more run of the
+test; if that fails, treat it as a failing run.
 
 Do NOT stage or commit anything. Report exactly: the file path (or "none"),
 the criteria encoded (count and names), the criteria "not encoded" with
