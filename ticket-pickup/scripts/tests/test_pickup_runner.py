@@ -9,7 +9,9 @@ import subprocess  # nosec B404
 import threading
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import loop_tier
@@ -141,6 +143,10 @@ class FakeShell:
                 0,
                 '{"status":"success","assigned":true,"moved":[],"errors":[]}',
             ),
+            ("git", "status", "--porcelain", "--untracked-files=no"): (0, ""),
+            ("git", "rev-list", "--count", "HEAD", "--not", "--remotes"): (0, "0\n"),
+            ("git", "ls-files", "--others"): (0, ""),
+            ("git", "--literal-pathspecs", "reset"): (0, ""),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -3175,3 +3181,121 @@ def test_every_step_prompt_documents_error(tmp_path: Path) -> None:
     assert launch.calls
     assert all('{"error": "<one-line reason>"}' in p for _, p, _ in launch.calls)
     assert not any('{{"error"' in p for _, p, _ in launch.calls)
+
+
+STATUS = ("git", "status", "--porcelain", "--untracked-files=no")
+UNPUSHED = ("git", "rev-list", "--count", "HEAD", "--not", "--remotes")
+
+
+def _dirties(shell: FakeShell) -> Callable[[], None]:
+    return lambda: shell.answers.update({STATUS: (0, " M docs/x.md\n")})
+
+
+def test_uncommitted_review_fix_halts_phase4(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"check": _dirties(shell)}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert "docs/x.md" in result["hint"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert launch.steps == ["adversarial_review"]
+    shell.answers[STATUS] = (0, "")
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert launch.steps[0] == "adversarial_review"
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_unpushed_review_fix_halts_phase4(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    ahead = {"check": lambda: shell.answers.update({UNPUSHED: (0, "1\n")})}
+    launch = FakeLaunch(shell, {"adversarial_review": ahead})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
+    assert "not pushed" in result["hint"]
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_dirty_tree_before_review_halts(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    _dirties(shell)()
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "dirty-tree")
+    assert "before review" in result["hint"]
+    assert launch.steps == []
+
+
+def test_dirty_tree_is_not_marked_done(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"acceptance": {"check": _dirties(shell)}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "dirty-tree")
+    assert "docs/x.md" in result["hint"]
+    assert rec(run_dir)["runner"]["state"] == "halted"
+    shell.answers[STATUS] = (0, "")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["state"] == "done"
+
+
+def test_git_status_failure_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    broken = {"check": lambda: shell.answers.update({STATUS: (128, "")})}
+    launch = FakeLaunch(shell, {"adversarial_review": broken})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "git-status-failed")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+def test_rev_list_failure_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    broken = {"check": lambda: shell.answers.update({UNPUSHED: (128, "")})}
+    launch = FakeLaunch(shell, {"adversarial_review": broken})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "git-rev-list-failed")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+def test_intent_to_add_on_prior_untracked_files_is_undone(tmp_path: Path) -> None:
+    shell = partial(pickup_runner.default_run_shell, cwd=str(tmp_path))
+    ctx: Any = SimpleNamespace(run_shell=shell)
+    ident = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    shell(["git", "init", "-q"])
+    shell([*ident, "commit", "-q", "--allow-empty", "--no-verify", "-m", "i"])
+    (tmp_path / "log.json").write_text("{}")
+    before = pickup_runner._untracked(ctx)  # pyright: ignore[reportPrivateUsage]
+    (tmp_path / "fix.py").write_text("x")
+    shell(["git", "add", "-N", "log.json", "fix.py"])
+    pickup_runner._unstage(ctx, before)  # pyright: ignore[reportPrivateUsage]
+    dirty = pickup_runner._dirty(ctx)  # pyright: ignore[reportPrivateUsage]
+    assert dirty is not None and "fix.py" in dirty and "log.json" not in dirty
+    assert (tmp_path / "log.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("behaviour", [{}, {"timed_out": True}])
+def test_phase4_unstages_prior_untracked_files(
+    tmp_path: Path, behaviour: dict[str, Any]
+) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[("git", "ls-files", "--others")] = (0, "log.json\0")
+    go(tmp_path, shell, FakeLaunch(shell, {"adversarial_review": behaviour}))
+    reset = ["git", "--literal-pathspecs", "reset", "-q", "--", "log.json"]
+    assert reset in shell.calls
+
+
+def test_dirty_hint_warns_against_discarding_intent_to_add(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[STATUS] = (0, " A log.json\n")
+    result, _ = go(tmp_path, shell, FakeLaunch(shell))
+    assert "git reset -- log.json" in result["hint"]
+    assert "discard" not in result["hint"]
