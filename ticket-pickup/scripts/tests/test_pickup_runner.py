@@ -3148,3 +3148,12 @@ def test_phase4_unstages_prior_untracked_files(
     go(tmp_path, shell, FakeLaunch(shell, {"adversarial_review": behaviour}))
     reset = ["git", "--literal-pathspecs", "reset", "-q", "--", "log.json"]
     assert reset in shell.calls
+
+
+def test_dirty_hint_warns_against_discarding_intent_to_add(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[STATUS] = (0, " A log.json\n")
+    result, _ = go(tmp_path, shell, FakeLaunch(shell))
+    assert "git reset -- log.json" in result["hint"]
+    assert "discard" not in result["hint"]

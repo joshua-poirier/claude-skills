@@ -951,17 +951,27 @@ def _unstage(ctx: Ctx, paths: list[str]) -> None:
     # adversarial-review runs `git add -N` on every untracked file, which would
     # make files that predate it read as uncommitted changes.
     if paths:  # a bare `git reset --` would reset the whole index
-        ctx.run_shell(["git", "--literal-pathspecs", "reset", "-q", "--", *paths])
+        argv = ["git", "--literal-pathspecs", "reset", "-q", "--", *paths]
+        if ctx.run_shell(argv).returncode != 0:
+            print("pickup_runner: could not undo intent-to-add", file=sys.stderr)
 
 
 def _dirty(ctx: Ctx) -> str | None:
     proc = ctx.run_shell(["git", "status", "--porcelain", "--untracked-files=no"])
     if proc.returncode != 0:
         raise Halt("git-status-failed")
-    paths = " ".join(_q(line[3:]) for line in proc.stdout.splitlines() if line)
-    if not paths:
+    lines = [line for line in proc.stdout.splitlines() if line]
+    if not lines:
         return None
-    return f"uncommitted tracked changes: {paths}; commit and push, or discard them"
+    paths = " ".join(_q(line[3:]) for line in lines)
+    # Restoring an intent-to-add file empties it.
+    added = " ".join(_q(line[3:]) for line in lines if line.startswith(" A"))
+    fix = (
+        f"do not restore the intent-to-add files, run git reset -- {added}"
+        if added
+        else "commit and push, or discard them"
+    )
+    return f"uncommitted tracked changes: {paths}; {fix}"
 
 
 def _unpushed(ctx: Ctx) -> str | None:
