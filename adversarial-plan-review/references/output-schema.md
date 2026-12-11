@@ -272,7 +272,7 @@ plugin.
         "issue_id": "APR-20260604T143022-004",
         "verdict": "rejected",
         "root_cause_category": "scope-gold-plating",
-        "justification": "...(capped 300 chars)",
+        "justification": "...(over 300 chars: cut at a word boundary, ends with …)",
         "evidence_ok": true
       }
     ],
@@ -304,8 +304,10 @@ plugin.
   `unsupported_rejections` counts `rejected` verdicts whose `evidence` failed
   validation, and is `null` if the validator itself failed (distinguishing
   "not validated" from "zero unsupported"). `justification` is persisted
-  verbatim (capped at 300 chars) into the committed log, so reviser
-  justifications must not contain credentials or hostnames.
+  verbatim up to 300 chars (longer text is cut at the last whitespace within
+  the first 300 chars, or hard-cut to 299 chars when there is none, and ends
+  with `…`) into the committed log, so reviser justifications must not
+  contain credentials or hostnames.
 - `agent_dispatches` = estimator (1) + triage (1) + N specialist reviewers +
   meta-critic (1) + plan-reviser (1). The estimator runs unconditionally
   before Phase 1 on every invocation, so its dispatch is counted on every
