@@ -1038,7 +1038,8 @@ def _phase4(ctx: Ctx) -> None:
             ctx,
             "adversarial_review",
             "phase4",
-            None,
+            # This child runs the whole review loop; Haiku quits partway through.
+            "sonnet",
             prompt,
             output,
             lambda: _unstage(ctx, untracked) or _review_ok(ctx),

@@ -1272,14 +1272,14 @@ def test_direct_run_records_branch(tmp_path: Path) -> None:
     assert rec(run_dir)["runner"]["branch"] == "625-x"
 
 
-def test_phase4_inherits_default_model(tmp_path: Path) -> None:
+def test_phase4_pins_sonnet(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P3)
     shell = FakeShell()
     launch = FakeLaunch(shell)
     assert go(tmp_path, shell, launch)[1] == 0
-    assert launch.calls[0][2]["model"] is None
+    assert launch.calls[0][2]["model"] == "sonnet"
     line = (run_dir / "metrics.jsonl").read_text().splitlines()[0]
-    assert json.loads(line)["model"] == "default"
+    assert json.loads(line)["model"] == "sonnet"
 
 
 def test_phase4_child_is_unattended(tmp_path: Path) -> None:
