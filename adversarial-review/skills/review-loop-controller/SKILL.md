@@ -300,7 +300,7 @@ Increment `agent_dispatches` by 1 before dispatching the meta-critic.
 
 Dispatch the meta-critic agent in the foreground (wait for result).
 
-Write its final message verbatim (strip one surrounding ```json/``` fence if present; change nothing else) to `.adversarial-review/outputs/round-<N>/meta-critic.json`.
+Write its final message verbatim to `.adversarial-review/outputs/round-<N>/meta-critic.json`.
 
 If meta-critic returns malformed JSON — fail the round per FM-8 of `references/failure-modes.md`:
 

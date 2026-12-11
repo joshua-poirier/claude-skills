@@ -335,6 +335,20 @@ def test_open_blocking_by_reviewer_honours_min_severity() -> None:
     assert summary["open_blocking_by_reviewer"] == {"generalist": 2, "security": 1}
 
 
+def test_reconcile_accepts_wrapped_curated_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    body = json.dumps(
+        {
+            "curated_issues": [_curated(2)],
+            "round_summary": "r",
+            "conflicts_resolved": [],
+        }
+    )
+    argv = _run_dir(tmp_path, [], f"Here you go:\n{body}\nDone.")
+    assert _main(argv, capsys)[0] == 0
+
+
 @pytest.mark.parametrize("curated", ["not json", '{"curated_issues": "x"}'])
 def test_invalid_meta_critic_output_fm8(
     curated: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]

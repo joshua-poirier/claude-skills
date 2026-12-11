@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from normalize_diff import DiffPayload, canonical_key, diff_snippet, snippet_fingerprint
-from validate_shapes import validate_meta_critic_output
+from validate_shapes import extract_json_object, validate_meta_critic_output
 
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 _CONTENT_KEYS = (
@@ -266,7 +266,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         if not isinstance(outputs, list):
             raise ValueError("reviewer_outputs must be an array")
     try:
-        curated = _load(Path(args.curated))
+        text = Path(args.curated).read_text(encoding="utf-8")
+        curated = json.loads(extract_json_object(text))
         validate_meta_critic_output(curated)
     except (OSError, ValueError) as exc:
         raise _CuratedError(str(exc)) from exc

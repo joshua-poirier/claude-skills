@@ -19,11 +19,13 @@ TypeError instead of ValueError if the top-level input isn't a dict.
 
 from __future__ import annotations
 
+import json
 from typing import Any, cast
 
 from run_metrics import validate_record as validate_run_metrics_record
 
 __all__ = [
+    "extract_json_object",
     "validate_reviewer_issue",
     "validate_meta_critic_output",
     "validate_issue_verdict",
@@ -45,6 +47,20 @@ _VALID_SOURCE_REVIEWERS = _VALID_ISSUE_REVIEWERS | {"meta-critic"}
 _VALID_SIDES = {"new", "old"}
 _VALID_DISPOSITIONS = {"still_applies", "superseded", "withdrawn"}
 _VALID_VERDICTS = {"accepted", "modified", "rejected", "deferred"}
+
+
+def extract_json_object(raw: str) -> str:
+    """Return the JSON value starting at the first "{", else raw unchanged."""
+    # No scan past a failed decode: a nested or smaller object must not pass
+    # for the payload.
+    start = raw.find("{")
+    if start < 0:
+        return raw
+    try:
+        end = json.JSONDecoder().raw_decode(raw, start)[1]
+    except ValueError:
+        return raw
+    return raw[start:end]
 
 
 def _require_str(value: Any, field: str, ctx: str) -> None:
