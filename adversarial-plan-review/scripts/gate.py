@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import TypeGuard
@@ -73,9 +74,11 @@ def _reject(reason: str) -> None:
 def load_estimate(path: str) -> dict | None:
     try:
         text = Path(path).read_text(encoding="utf-8").strip()
-        lines = text.splitlines()
-        if len(lines) >= 2 and lines[0].startswith("```") and lines[-1] == "```":
-            text = "\n".join(lines[1:-1])
+        fenced = re.search(
+            r"^```[^\n]*\n(.*?)\n```[ \t]*$", text, re.DOTALL | re.MULTILINE
+        )
+        if fenced:
+            text = fenced.group(1)
         data = json.loads(text)
     except (OSError, ValueError) as exc:
         return _reject(f"cannot read {path}: {exc}")
