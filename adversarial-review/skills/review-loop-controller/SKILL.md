@@ -153,7 +153,7 @@ In **dry-run mode** create only the first three tasks (the implementer and post-
 - Empty-diff exit (Step A2): mark `context` `completed`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
 - No-eligible-reviewers exit (Step A4): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (still pending, not yet `in_progress`) as `completed` to clear orphaned task entries from the UI, then stop.
 - Strict-head abort (Step A0): leave `context` `in_progress`; additionally, mark all other `round_tasks` entries (not yet `in_progress`) as `completed` to clear orphaned task entries from the UI.
-- Other aborts (malformed meta-critic, missing verdicts, unregistered agent type): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks.
+- Other aborts (malformed meta-critic, missing verdicts, unregistered agent type): leave the current `in_progress` task unchanged so the list shows where the run stopped; do not complete or delete remaining tasks. For these, and whenever you cannot finish the loop, follow `## Mid-run aborts` in `<skill_base_dir>/../../references/controller-terminal.md`.
 
 **Terminal emit-lines** (printed to the terminal as ordinary output, in addition to the task markers):
 1. **Round banner** — top of every round's Phase A: `Round <N> / up to <max_rounds> — building diff context…`

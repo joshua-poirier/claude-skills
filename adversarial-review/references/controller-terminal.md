@@ -132,7 +132,7 @@ run-metrics record. This runs for the normal terminal-summary outcomes
 `converged-with-blocked-reviewers`, `cap-hit`, `incomplete`, `degraded`) and for the dry-run stop
 (`outcome = "dry-run"`, `publish_status = "skipped:dry-run"`). It does NOT run
 on degenerate pre-round exits (empty-diff, no-eligible-reviewers,
-strict-head-abort) or mid-run aborts.
+strict-head-abort). Mid-run aborts write their record per `## Mid-run aborts`.
 
 Assemble the `detail` object from values already computed this run:
 
@@ -191,3 +191,30 @@ This emit is **best-effort**: if the command exits non-zero, emit a warning to
 the terminal — `"Warning: failed to write run-metrics log; continuing."` — and
 do not fail the run. The log is carried by the user's normal commits; the
 controller never auto-commits it.
+
+---
+
+## Mid-run aborts
+
+On any mid-run abort after `init_run.py` (the "Other aborts" cases of SKILL.md
+"## Progress signals"), or when you cannot finish the loop, run this from the same
+directory as `init_run.py`, with the same `<skill_base_dir>` / `<repo_root>`
+substitution as "## Emit run metrics":
+
+```bash
+python3 <skill_base_dir>/../../scripts/abort_record.py --reason <slug> --root <repo_root>
+```
+
+`<slug>` is one of:
+
+- `meta-critic-unparseable`: meta-critic output could not be parsed
+- `ledger-failed`: ledger reconcile or update failed, including missing verdicts
+- `agent-dispatch-failed`: an agent could not be dispatched
+- `script-failed`: another script exited non-zero or returned a non-ok status
+- `cannot-continue`: anything else
+
+Then print the terminal summary with `Outcome: incomplete` and the reason, and
+stop. If the command exits non-zero (unreadable `run.json`, failed write), warn,
+still print the summary and stop; the runner then halts
+`review-incomplete:no-record`. Do not ask what to do next and do not hand-edit
+`ledger.json`.
