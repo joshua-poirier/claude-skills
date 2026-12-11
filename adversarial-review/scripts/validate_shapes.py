@@ -51,15 +51,25 @@ _VALID_VERDICTS = {"accepted", "modified", "rejected", "deferred"}
 
 def extract_json_object(raw: str) -> str:
     """Return the JSON value starting at the first "{", else raw unchanged."""
-    # No scan past a failed decode: a nested or smaller object must not pass
-    # for the payload.
+    # Anything ambiguous stays raw so it fails to parse: a nested or smaller
+    # object must not pass for the payload.
     start = raw.find("{")
-    if start < 0:
+    if start < 0 or raw[:start].rstrip().endswith("["):
         return raw
+    decoder = json.JSONDecoder()
     try:
-        end = json.JSONDecoder().raw_decode(raw, start)[1]
+        end = decoder.raw_decode(raw, start)[1]
     except ValueError:
         return raw
+    later = raw.find("{", end)
+    while later >= 0:
+        try:
+            value: Any = decoder.raw_decode(raw, later)[0]
+        except ValueError:
+            value = None
+        if isinstance(value, dict) and ("issues" in value or "curated_issues" in value):
+            return raw
+        later = raw.find("{", later + 1)
     return raw[start:end]
 
 

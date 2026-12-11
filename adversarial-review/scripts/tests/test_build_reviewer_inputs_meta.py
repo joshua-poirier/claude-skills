@@ -316,6 +316,20 @@ def test_braces_before_the_payload_are_malformed(tmp_path: Path) -> None:
     assert _status(tmp_path)["status"] == "malformed-json"
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"{_ok()}\n{_nine_issues()}",
+        f"[{_ok()}, {_nine_issues()}]",
+        f'{{"reviewer": "generalist", "issues": [], "extra": {_ok()}',
+    ],
+    ids=["empty-then-real", "array", "truncated-outer"],
+)
+def test_more_than_one_payload_is_malformed(tmp_path: Path, raw: str) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": raw})
+    assert _status(tmp_path)["status"] == "malformed-json"
+
+
 def test_meta_invalid_utf8_output(tmp_path: Path) -> None:
     _setup(tmp_path, {"generalist": {}}, {})
     (tmp_path / "outputs" / "round-1" / "generalist.json").write_bytes(b"\xff\xfe")
