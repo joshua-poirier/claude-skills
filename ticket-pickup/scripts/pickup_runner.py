@@ -1038,7 +1038,7 @@ def _phase4(ctx: Ctx) -> None:
             ctx,
             "adversarial_review",
             "phase4",
-            # This child runs the whole review loop; Haiku quits partway through.
+            # This child runs the whole review loop; a Haiku run quit partway through it.
             "sonnet",
             prompt,
             output,
