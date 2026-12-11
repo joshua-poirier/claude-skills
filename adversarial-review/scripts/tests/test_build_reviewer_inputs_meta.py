@@ -350,3 +350,25 @@ def test_meta_errors(tmp_path: Path) -> None:
         assert (
             bri.main(["meta-critic", "--run-dir", str(tmp_path), "--round", "0"]) == 1
         )
+
+
+def test_repair_prompt_points_at_full_prior_output(tmp_path: Path) -> None:
+    raw = "FINDING-MARKER\r\n" * 400
+    _setup(tmp_path, {"generalist": {}}, {})
+    out = tmp_path / "outputs" / "round-1" / "generalist.json"
+    out.write_bytes(raw.encode())
+    prompt = _status(tmp_path)["repair_prompt"]
+    saved = out.with_name("generalist.attempt-1.txt").resolve()
+    assert saved.read_bytes() == raw.encode()
+    assert str(saved) in prompt
+    assert "FINDING-MARKER" not in prompt
+    assert "untrusted" in prompt.lower()
+
+
+def test_repair_prompt_keeps_first_attempt(tmp_path: Path) -> None:
+    _setup(tmp_path, {"generalist": {}}, {"generalist": "first"})
+    _meta(tmp_path)
+    out = tmp_path / "outputs" / "round-1" / "generalist.json"
+    out.write_text("second")
+    assert "repair_prompt" in _status(tmp_path)
+    assert out.with_name("generalist.attempt-1.txt").read_text() == "first"
