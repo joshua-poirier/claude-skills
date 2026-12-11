@@ -986,6 +986,16 @@ def test_plan_step_pins_its_model(tmp_path: Path) -> None:
     assert (step, kwargs["model"]) == ("plan", "opus")
 
 
+def test_phase4_and_web_check_pin_their_models(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    launch = FakeLaunch(shell)
+    go(tmp_path, shell, launch)
+    used = {step: kw["model"] for step, _, kw in launch.calls}
+    assert (used["adversarial_review"], used["web_check"]) == ("sonnet", "sonnet")
+
+
 def test_phase2_deletes_stale_plan_before_launch(tmp_path: Path) -> None:
     plan = tmp_path / ".context" / "implementation-plan.md"
     plan.parent.mkdir()
