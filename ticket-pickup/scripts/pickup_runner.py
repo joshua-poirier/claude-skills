@@ -844,28 +844,112 @@ def _review_log_dirs(cwd: Path) -> list[Path]:
     return list(dict.fromkeys(d.resolve() for d in dirs))
 
 
+def _review_incomplete(ctx: Ctx, reason: str, run_id: str) -> Halt:
+    log = _step_log(ctx.run_dir, "adversarial_review")
+    return Halt(
+        f"review-incomplete:{reason}",
+        hint=f"adversarial-review run {run_id} did not finish ({reason}). Check"
+        f" {log}, then record phase4 with run_state.py update-phase.",
+    )
+
+
 def _review_ok(ctx: Ctx) -> bool:
     run_id = _load(ctx.cwd / ".adversarial-review" / "run.json").get("run_id")
     if not (isinstance(run_id, str) and _NAME.fullmatch(run_id)):
-        return False
+        # The child can end on a question before init_run.py writes run.json.
+        raise _review_incomplete(ctx, "no-record", "<none>")
     records = [
         r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))
     ]
     if not records:
-        raise Halt(
-            "review-no-record",
-            hint=f"adversarial-review run {run_id} wrote no run-metrics record"
-            " (an early exit or a failed write). Check its output, then record"
-            " phase4 with run_state.py update-phase.",
-        )
+        raise _review_incomplete(ctx, "no-record", run_id)
     if len(records) != 1:
         return False
+    detail = records[0].get("detail")
+    if isinstance(detail, dict) and "abort_reason" in detail:
+        reason = cast("dict[str, Any]", detail)["abort_reason"]
+        ok = isinstance(reason, str) and len(reason) <= 40 and _NAME.fullmatch(reason)
+        raise _review_incomplete(ctx, reason if ok else "unknown", run_id)
     outcome = records[0].get("outcome")
     return isinstance(outcome, str) and outcome in REVIEW_OUTCOMES
 
 
+REVIEW_LOG = "adversarial-review-log"
+
+
+def _git_ok(ctx: Ctx, *args: str) -> bool:
+    return ctx.run_shell(["git", *args]).returncode == 0
+
+
+def _tree_clean(ctx: Ctx) -> bool:
+    proc = ctx.run_shell(
+        ["git", "status", "--porcelain", "--", ".", f":(exclude){REVIEW_LOG}"]
+    )
+    return proc.returncode == 0 and not proc.stdout.strip()
+
+
+def _exclude_review_state(ctx: Ctx) -> None:
+    # The child's only ignore rule for its ledger is an uncommitted .gitignore
+    # line, which _shelve_review_edits' reset reverts.
+    proc = ctx.run_shell(["git", "rev-parse", "--git-path", "info/exclude"])
+    if proc.returncode != 0:
+        return
+    path = ctx.cwd / proc.stdout.strip()
+    text = path.read_text() if path.exists() else ""
+    if ".adversarial-review/" not in text.splitlines():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sep = "\n" if text and not text.endswith("\n") else ""
+        with path.open("a") as fh:
+            fh.write(f"{sep}.adversarial-review/\n")
+
+
+def _shelve_review_edits(ctx: Ctx, head: str) -> str:
+    if _tree_clean(ctx):
+        return ""
+    proc = ctx.run_shell(["git", "rev-parse", "HEAD"])
+    if proc.returncode != 0 or proc.stdout.strip() != head:
+        return "HEAD moved during the review; the tree was not touched."
+    runner = ctx.run_dir / "runner"
+    runner.mkdir(exist_ok=True)
+    patch = runner / "adversarial-review-edits.patch"
+    n = 2
+    while patch.exists():
+        patch = runner / f"adversarial-review-edits-{n}.patch"
+        n += 1
+    saved = (
+        _git_ok(ctx, "add", "-A")
+        and _git_ok(ctx, "reset", "-q", "--", REVIEW_LOG)
+        and _git_ok(
+            ctx,
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            f"--output={patch}",
+            "HEAD",
+        )
+        and patch.is_file()
+        and patch.stat().st_size > 0
+        and _git_ok(ctx, "apply", "--cached", "--reverse", "--check", str(patch))
+        and _git_ok(ctx, "reset", "--hard", "-q", "HEAD")
+    )
+    if saved:
+        return (
+            f"The review's edits are saved in {patch}; apply with `git apply {patch}`."
+        )
+    ctx.run_shell(["git", "reset", "-q"])
+    return "Saving the review's edits failed; they were left unstaged in the tree."
+
+
 def _phase4(ctx: Ctx) -> None:
     (ctx.cwd / ".adversarial-review" / "run.json").unlink(missing_ok=True)
+    _exclude_review_state(ctx)
+    head = _head(ctx)
+    clean = _tree_clean(ctx)
     step_text = (
         f"run /adversarial-review --base '{ctx.inputs['pr_base']}'"
         " and wait for its terminal summary."
@@ -874,15 +958,25 @@ def _phase4(ctx: Ctx) -> None:
         " the loop, follow the controller's Mid-run aborts section and end."
     )
     prompt = _prompt(ctx, "phase-4.md", step_text, "Write no output file.")
-    run_child(
-        ctx,
-        "adversarial_review",
-        "phase4",
-        None,
-        prompt,
-        None,
-        lambda: _review_ok(ctx),
-    )
+    try:
+        run_child(
+            ctx,
+            "adversarial_review",
+            "phase4",
+            None,
+            prompt,
+            None,
+            lambda: _review_ok(ctx),
+        )
+    except Halt as halt:
+        note = (
+            _shelve_review_edits(ctx, head)
+            if clean
+            else "The tree was already dirty before the review; it was not touched."
+        )
+        if note:
+            halt.hint = f"{halt.hint} {note}" if halt.hint else note
+        raise
 
 
 SEVERITIES = ("critical", "high", "medium", "low")
