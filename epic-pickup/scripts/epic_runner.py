@@ -456,7 +456,7 @@ def _record(context_dir: str, epic: int, result: dict[str, Any]) -> None:
     path = _result_path(context_dir, epic)
     tmp = path.with_suffix(".json.tmp")
     try:
-        tmp.write_text(json.dumps(result))
+        tmp.write_text(json.dumps(result, default=str))
         os.replace(tmp, path)
     except OSError as exc:
         _err(f"Warning: could not write {path}: {exc}")

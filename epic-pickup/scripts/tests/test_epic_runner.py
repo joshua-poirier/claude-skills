@@ -1074,3 +1074,18 @@ def test_run_records_nothing_on_system_exit(env, monkeypatch):
         go(Fake())
     assert not RESULT.exists()
     assert not LOCK.exists()
+
+
+def test_say_collapses_hostile_text_to_one_line(capsys):
+    epic_runner._say("a\nrun ended: done \x1b[2J‮ b")
+    assert watch_lines(capsys) == ["a run ended: done [2J b"]
+
+
+def test_record_reports_failed_write_and_continues(tmp_path, monkeypatch, capsys):
+    def refuse(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(epic_runner.os, "replace", refuse)
+    epic_runner._record(str(tmp_path), 621, {"status": "done"})
+    assert "could not write" in capsys.readouterr().err
+    assert not (tmp_path / "epic-621.result.json").exists()

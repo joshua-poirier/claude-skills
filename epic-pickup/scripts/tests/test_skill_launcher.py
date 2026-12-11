@@ -69,7 +69,7 @@ def test_launch_section_watches_unless_detached() -> None:
         "epic_runner.py watch --epic <epic>",
         "Monitor",
         "select:Monitor",
-        "3600000",
+        "1800000",
         "run ended:",
         "--detach",
         "End the turn",
