@@ -33,6 +33,13 @@ def _norm(s: str) -> str:
     return " ".join(s.split())
 
 
+def _cap(s: str, limit: int = 300) -> str:
+    if len(s) <= limit:
+        return s
+    m = re.match(r"(.*\S)\s", s[:limit], re.DOTALL)
+    return (m.group(1) if m else s[: limit - 1]) + "…"
+
+
 def _evidence_ok(
     evidence: Any, plan: str, ticket_body: str | None, repo_root: Path
 ) -> bool:
@@ -83,7 +90,7 @@ def validate_verdicts(
                 "issue_id": v.get("issue_id", ""),
                 "verdict": verdict,
                 "root_cause_category": v.get("root_cause_category", ""),
-                "justification": str(v.get("justification") or "")[:300],
+                "justification": _cap(str(v.get("justification") or "")),
                 # deferred with no evidence is allowed
                 "evidence_ok": ok or (verdict == "deferred" and "evidence" not in v),
             }

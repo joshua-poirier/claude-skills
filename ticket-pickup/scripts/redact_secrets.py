@@ -4,8 +4,9 @@ Used by /ticket-pickup's Phase 6 self-improvement collation to scrub PR
 comments and reviews (untrusted, externally-authored) before they are
 transcribed into .context/self-improvement.md. Redacts well-known
 self-identifying credential formats (AWS keys, GitHub PATs, PEM/PGP key
-blocks, Slack/Stripe/npm/Google tokens, Bearer headers) and labeled
-key/value secrets (e.g. `token: abc123`, `"api_key": "sk-..."`)."""
+blocks, Slack/Stripe/npm/Google tokens, Bearer headers), labeled
+key/value secrets (e.g. `token: abc123`, `"api_key": "sk-..."`), and URL
+`user:password` userinfo (e.g. `https://user:pw@host`)."""
 
 import argparse
 import pathlib
@@ -41,7 +42,7 @@ WHOLE_MATCH_PATTERNS = [
     r"npm_[A-Za-z0-9]{30,}",  # npm access tokens
     r"AIza[0-9A-Za-z_-]{35,}",  # Google API keys
     # `Authorization: Bearer <token>` headers (space-separated, not
-    # colon/equals — handled here rather than in LABELED_VALUE_PATTERN
+    # colon/equals — handled here rather than by LABEL_PATTERN
     # below); includes `+`/`/` for the standard base64 alphabet, not just
     # URL-safe base64; the digit lookahead requires the run to actually
     # look like a token (real tokens/JWTs always contain digits) so plain
@@ -49,6 +50,10 @@ WHOLE_MATCH_PATTERNS = [
     # scheme/handshake" are not over-redacted
     r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",
 ]
+
+# URL userinfo `user:password@`; both classes admit `@` so an email-address
+# username matches up to the last `@` of the authority.
+URL_USERINFO_PATTERN = re.compile(r'(?<=://)[^/\s:?#"`\\<>]*:[^/\s?#"`\\<>]+(?=@)')
 
 # Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside
 # free-form comment prose, or a JSON key/value pair like `"token": "..."`
@@ -76,23 +81,53 @@ WHOLE_MATCH_PATTERNS = [
 # length 500+, versus multi-second hangs at length ~25 without it) -- this
 # matters because this script processes untrusted, externally-authored PR
 # comment/review text (and plan excerpts), so an adversarial or accidental
-# long uppercase run is a realistic input shape. Captures the label,
-# separator (including any quote/backslash immediately before the
-# delimiter), and any optional surrounding quote/backslash around the value
-# in groups so only the secret value itself is replaced -- this keeps the
-# file valid JSON.
-LABELED_VALUE_PATTERN = re.compile(
-    r'(?i)((?:api[_-]?key|token|secret|password)(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*)(\\?[\'"]?\s*[:=]\s*)(\\?[\'"]?)([^\'",\s\\]{8,})(\\?[\'"]?)'
+# long uppercase run is a realistic input shape. Matches only up to the value,
+# so a value that is itself a label (`secret: api_key: x`) is still matched as
+# one and cannot hide `x`. Only the value is replaced, which keeps quoted
+# values valid JSON; unquoted ones are not.
+LABEL_PATTERN = re.compile(
+    r"(?i)(?:api[_-]?key|token|secret|password)"
+    r"(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*"
+    # A JSON-escaped newline or tab is separator only if no value starts at its letter.
+    r'\\?[\'"]?\s*[:=](?:\s|\\[nrt](?=[\s\\\'"]))*\\?[\'"]?'
 )
+VALUE_PATTERN = re.compile(r'[^\'",\s\\]+')
+# Bare literals and punctuation (`token: none.`, `def f(token=None):`) are code.
+CODE_LITERAL_PATTERN = re.compile(r"(?i)(?:none|null|true|false|str)?[{}\[\]()=.;:`]*")
+
+
+def _labeled_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    done = 0
+    for label in LABEL_PATTERN.finditer(text):
+        # A value starting inside the last redacted run ends where that run did.
+        if label.end() < done:
+            continue
+        value = VALUE_PATTERN.match(text, label.end())
+        # 8+ characters are redacted even if they look like code.
+        if not value or (
+            len(value[0]) < 8 and CODE_LITERAL_PATTERN.fullmatch(value[0])
+        ):
+            continue
+        start, done = value.span()
+        # Take a lone backslash too, or `\u00e9` would leave an invalid JSON escape.
+        spans.append((start - (text[start - 1] == "\\"), done))
+    return spans
 
 
 def redact(text: str) -> str:
     for pattern in WHOLE_MATCH_PATTERNS:
         text = re.sub(pattern, "[REDACTED]", text)
-    return LABELED_VALUE_PATTERN.sub(
-        lambda m: m.group(1) + m.group(2) + m.group(3) + "[REDACTED]" + m.group(5),
-        text,
-    )
+    # Both are found before either is replaced: replacing userinfo first would
+    # eat the label in `://db:1433;password=p@ss` and leave `ss` behind.
+    url_spans = [m.span() for m in URL_USERINFO_PATTERN.finditer(text)]
+    parts: list[str] = []
+    done = 0
+    for start, end in sorted(url_spans + _labeled_spans(text)):
+        if start >= done:
+            parts += [text[done:start], "[REDACTED]"]
+        done = max(done, end)
+    return "".join(parts) + text[done:]
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,0 +1,55 @@
+{
+  "schema_version": "1",
+  "run_id": "20261210T210926",
+  "ts": "2026-12-10T21:09:45Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "skipped-small",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 0,
+    "agent_dispatches": 1,
+    "issue_counts": {
+      "total": 0,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "info": 0
+      }
+    },
+    "verdicts": null,
+    "verdict_detail": [],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 26,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": true,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
