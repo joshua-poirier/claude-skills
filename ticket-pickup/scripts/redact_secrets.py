@@ -121,7 +121,8 @@ def redact(text: str) -> str:
     # Both are found before either is replaced: replacing userinfo first would
     # eat the label in `://db:1433;password=p@ss` and leave `ss` behind.
     url_spans = [m.span() for m in URL_USERINFO_PATTERN.finditer(text)]
-    parts, done = [], 0
+    parts: list[str] = []
+    done = 0
     for start, end in sorted(url_spans + _labeled_spans(text)):
         if start >= done:
             parts += [text[done:start], "[REDACTED]"]
