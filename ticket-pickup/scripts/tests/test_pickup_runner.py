@@ -3097,3 +3097,14 @@ def test_git_status_failure_halts(tmp_path: Path) -> None:
     assert (code, result["halt_reason"]) == (1, "git-status-failed")
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
     assert rec(run_dir)["runner"]["state"] == "halted"
+
+
+def test_rev_list_failure_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    broken = {"check": lambda: shell.answers.update({UNPUSHED: (128, "")})}
+    launch = FakeLaunch(shell, {"adversarial_review": broken})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "git-rev-list-failed")
+    assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+    assert rec(run_dir)["runner"]["state"] == "halted"
