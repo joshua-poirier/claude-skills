@@ -608,6 +608,43 @@ def test_shelve_failed_diff_unstages(
     assert (tmp_path / "new.txt").read_text() == "new\n"
 
 
+def _edit_child(tmp_path: Path) -> FakeLaunch:
+    def child() -> None:
+        (tmp_path / "f.txt").write_text("two\n")
+
+    review = {"check": child, "write_output": False}
+    return FakeLaunch(FakeShell(), {"adversarial_review": review})
+
+
+def test_phase4_sees_untracked_with_show_untracked_no(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = git_repo(tmp_path, monkeypatch)
+    git("config", "status.showUntrackedFiles", "no")
+    (tmp_path / "mine.txt").write_text("mine\n")
+    with pytest.raises(Halt) as exc:
+        _phase4(real_ctx(tmp_path, _edit_child(tmp_path)))
+    assert exc.value.hint and "already dirty" in exc.value.hint
+    assert (tmp_path / "mine.txt").read_text() == "mine\n"
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+
+
+def test_phase4_from_subdirectory_checks_whole_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git_repo(tmp_path, monkeypatch)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "mine.txt").write_text("mine\n")
+    ctx = real_ctx(tmp_path, _edit_child(tmp_path))
+    ctx.cwd = tmp_path / "sub"
+    ctx.run_shell = partial(default_run_shell, cwd=str(ctx.cwd))
+    with pytest.raises(Halt) as exc:
+        _phase4(ctx)
+    assert exc.value.hint and "already dirty" in exc.value.hint
+    assert (tmp_path / "mine.txt").read_text() == "mine\n"
+    assert (tmp_path / "f.txt").read_text() == "two\n"
+
+
 def test_phase4_halt_restores_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -883,7 +883,15 @@ def _git_ok(ctx: Ctx, *args: str) -> bool:
 
 def _tree_clean(ctx: Ctx) -> bool:
     proc = ctx.run_shell(
-        ["git", "status", "--porcelain", "--", ".", f":(exclude){REVIEW_LOG}"]
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--",
+            ":/",
+            f":(exclude,top){REVIEW_LOG}",
+        ]
     )
     return proc.returncode == 0 and not proc.stdout.strip()
 
@@ -918,7 +926,7 @@ def _shelve_review_edits(ctx: Ctx, head: str) -> str:
         n += 1
     saved = (
         _git_ok(ctx, "add", "-A")
-        and _git_ok(ctx, "reset", "-q", "--", REVIEW_LOG)
+        and _git_ok(ctx, "reset", "-q", "--", f":/{REVIEW_LOG}")
         and _git_ok(
             ctx,
             "diff",
