@@ -758,6 +758,14 @@ def test_new_run_end_to_end_phases_1_to_6(tmp_path: Path) -> None:
         assert text in plan
 
 
+def test_plan_step_pins_its_model(tmp_path: Path) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    go_new(tmp_path, shell, launch)
+    step, _, kwargs = launch.calls[0]
+    assert (step, kwargs["model"]) == ("plan", "opus")
+
+
 def test_phase2_deletes_stale_plan_before_launch(tmp_path: Path) -> None:
     plan = tmp_path / ".context" / "implementation-plan.md"
     plan.parent.mkdir()
