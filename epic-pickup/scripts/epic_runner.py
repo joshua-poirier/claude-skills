@@ -8,6 +8,7 @@ import importlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess  # nosec B404
 import sys
@@ -28,6 +29,8 @@ _SKILL_GLOB = str(
     / "ticket-pickup/*/skills/ticket-pickup/SKILL.md"
 )
 _GRACE_S = 10
+_POLL_S = 15
+_GRACE_POLLS = 4
 _USAGE = ("usage-exhausted", "low-usage")
 _PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+")
 _WARN = "Warning: stack-tip web check failed; continuing."
@@ -352,12 +355,16 @@ def _pending(context_dir: str, runs_dir: str, ticket: int) -> str | None:
     return fresh[-1] if fresh else None
 
 
-def _runner_state(run_dir: str) -> Any:
+def _run_record(run_dir: str) -> dict[str, Any]:
     try:
-        record = json.loads((Path(run_dir) / "run.json").read_text())
-        return record["runner"]["state"]
+        runner = json.loads((Path(run_dir) / "run.json").read_text())["runner"]
     except (OSError, ValueError, KeyError, TypeError):
-        return None
+        return {}
+    return runner if isinstance(runner, dict) else {}
+
+
+def _runner_state(run_dir: str) -> Any:
+    return _run_record(run_dir).get("state")
 
 
 def _pickup_runner(skill_glob: str) -> Path | None:
@@ -428,9 +435,31 @@ def run(
     if got["status"] != "locked":
         return _lock_halt(got, cd, plan)
     try:
-        return _loop(plan, node_timeout, session_limit, weekly_limit, deps)
+        _result_path(cd, epic).unlink(missing_ok=True)
+        try:
+            result, code = _loop(plan, node_timeout, session_limit, weekly_limit, deps)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            _record(cd, epic, {"status": "failed", "error": error})
+            raise
+        _record(cd, epic, result)
+        return result, code
     finally:
         epic_node.unlock(cd, epic)
+
+
+def _result_path(context_dir: str, epic: int) -> Path:
+    return Path(context_dir) / f"epic-{epic}.result.json"
+
+
+def _record(context_dir: str, epic: int, result: dict[str, Any]) -> None:
+    path = _result_path(context_dir, epic)
+    tmp = path.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(result))
+        os.replace(tmp, path)
+    except OSError as exc:
+        _err(f"Warning: could not write {path}: {exc}")
 
 
 def _loop(
@@ -725,6 +754,7 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
 def start(argv_tail: list[str], *, context_dir: str, epic: int) -> dict[str, Any]:
     Path(context_dir).mkdir(parents=True, exist_ok=True)
     log = Path(context_dir) / f"epic-{epic}.log"
+    _result_path(context_dir, epic).unlink(missing_ok=True)
     with open(log, "a") as fh:
         child = subprocess.Popen(  # nosec B603
             [sys.executable, str(Path(__file__).resolve()), "run", *argv_tail],
@@ -736,16 +766,20 @@ def start(argv_tail: list[str], *, context_dir: str, epic: int) -> dict[str, Any
     return {"status": "started", "pid": child.pid, "log": str(log)}
 
 
+def _lock_status(context_dir: str, epic: int) -> dict[str, Any]:
+    pid = _lock_pid(context_dir, epic)
+    return {
+        "held": (Path(context_dir) / f"epic-{epic}.lock").is_dir(),
+        "pid": pid,
+        "since": _lock_info(context_dir, epic).get("started"),
+        "alive": pid is not None and _alive(pid),
+    }
+
+
 def status(epic: int, *, deps: Deps) -> dict[str, Any]:
     cd = deps.context_dir
     state = epic_state.load(cd, epic)
-    pid = _lock_pid(cd, epic)
-    lock = {
-        "held": (Path(cd) / f"epic-{epic}.lock").is_dir(),
-        "pid": pid,
-        "since": _lock_info(cd, epic).get("started"),
-        "alive": pid is not None and _alive(pid),
-    }
+    lock = _lock_status(cd, epic)
     node = epic_state.next_node(state) if state else None
     pending = _pending(cd, deps.runs_dir, node) if node else None
     runner = _pickup_runner(deps.skill_glob) if pending else None
@@ -756,6 +790,146 @@ def status(epic: int, *, deps: Deps) -> dict[str, Any]:
         res = deps.launch([*argv, os.path.basename(pending)], 60, Path(cd) / "status")
         node_run = _last_json(res["stdout"]) or None
     return {"state": state, "lock": lock, "next_node": node, "node_run": node_run}
+
+
+def _say(text: str) -> None:
+    text = "".join(c for c in re.sub(r"\s", " ", text) if c.isprintable())
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(stamp, " ".join(text.split()), flush=True)
+
+
+def _redactor(skill_glob: str) -> Callable[[str], str] | None:
+    runner = _pickup_runner(skill_glob)
+    if runner is None:
+        return None
+    path = str(runner.parent)
+    added = path not in sys.path
+    if added:
+        sys.path.append(path)
+    try:
+        return importlib.import_module("redact_secrets").redact
+    except Exception:  # noqa: BLE001 — unredacted fields are omitted instead
+        return None
+    finally:
+        if added:
+            sys.path.remove(path)
+
+
+def _read_result(context_dir: str, epic: int) -> dict[str, Any] | None:
+    try:
+        value = json.loads(_result_path(context_dir, epic).read_text())
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _end_line(result: dict[str, Any] | None, why: str, epic: int, deps: Deps) -> str:
+    cd = deps.context_dir
+    if result is not None and result.get("status") == "done":
+        return (
+            f"run ended: done, {len(result.get('completed') or [])}/"
+            f"{result.get('total')} nodes; {result.get('stack_link')}; "
+            f"web check: {result.get('web_check')}; summary: {result.get('summary')}"
+        )
+    if result is None:
+        line = f"run ended: {why}; log: {Path(cd) / f'epic-{epic}.log'}"
+    else:
+        redact = _redactor(deps.skill_glob)
+
+        def free(value: Any) -> str | None:
+            return redact(str(value))[:500] if redact and value else None
+
+        if result.get("status") == "halted":
+            line = f"run ended: halted ({result.get('reason')})"
+            text = free(result.get("message"))
+        else:
+            line, text = "run ended: failed", free(result.get("error"))
+        if text:
+            line += f": {text}"
+        remaining = result.get("remaining")
+        if (
+            str(result.get("reason")).startswith("node-halted:")
+            and isinstance(remaining, list)
+            and remaining
+        ):
+            run = _pending(cd, deps.runs_dir, remaining[0])
+            hint = free(_run_record(run).get("halt_hint")) if run else None
+            if hint:
+                line += f"; hint: {hint}"
+    plan = Path(cd).resolve() / f"epic-{epic}.plan.json"
+    resume = [
+        *("cd", str(Path.cwd()), "&&", "python3", str(Path(__file__).resolve())),
+        *("start", "--plan-file", str(plan)),
+    ]
+    return f"{line}; Resume: " + " ".join(
+        a if a == "&&" else shlex.quote(a) for a in resume
+    )
+
+
+def _watch(epic: int, deps: Deps, sleep: Callable[[float], None]) -> int:
+    cd = deps.context_dir
+    said: set[str] = set()
+    last_step = None
+    first_pid = None
+    sleeps = 0
+
+    def once(text: str) -> None:
+        if text not in said:
+            said.add(text)
+            _say(text)
+
+    while True:
+        lock = _lock_status(cd, epic)
+        if first_pid is None:
+            first_pid = lock["pid"]
+        try:
+            state = epic_state.load(cd, epic)
+            if state:
+                order, completed = state["order"], state["completed"]
+                for t in order:
+                    if str(t) in completed:
+                        once(f"node #{t} done: {completed[str(t)]['pr_url']}")
+                node = epic_state.next_node(state)
+                if node and lock["alive"]:
+                    once(f"node #{node} started ({order.index(node) + 1}/{len(order)})")
+                    run = _pending(cd, deps.runs_dir, node)
+                    runner = _run_record(run) if run else {}
+                    step = runner.get("step")
+                    started = runner.get("step_started_at")
+                    if step and started and (node, step) != last_step:
+                        last_step = (node, step)
+                        _say(f"node #{node} step {step}")
+        except Exception as exc:  # noqa: BLE001 — a bad read must not end the watch
+            once(f"watch: {exc}")
+        result = _read_result(cd, epic)
+        held = first_pid is not None and lock["pid"] == first_pid and lock["alive"]
+        if held or (result is None and first_pid is None and sleeps < _GRACE_POLLS):
+            sleep(_POLL_S)
+            sleeps += 1
+            continue
+        break
+    if result is not None:
+        why = ""
+    elif first_pid is None and not lock["held"]:
+        why = "no runner holds the lock and none recorded a result"
+    elif first_pid is not None and not _alive(first_pid):
+        why = f"no result recorded; runner pid {first_pid} was killed or crashed"
+    else:
+        why = (
+            "no result recorded; lock lost or runner interrupted "
+            f"(pid {first_pid or 'unknown'})"
+        )
+    _say(_end_line(result, why, epic, deps))
+    return 0 if result is not None and result.get("status") == "done" else 1
+
+
+def watch(epic: int, *, deps: Deps, sleep: Callable[[float], None] = time.sleep) -> int:
+    try:
+        return _watch(epic, deps, sleep)
+    except Exception as exc:  # noqa: BLE001 — a crash is never silent
+        log = Path(deps.context_dir) / f"epic-{epic}.log"
+        _say(f"watch failed: {exc}; the runner may still be running; log: {log}")
+        return 1
 
 
 def _minutes(value: str) -> float:
@@ -782,9 +956,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--node-timeout", type=_minutes)
         p.add_argument("--session-limit", type=float, default=25)
         p.add_argument("--weekly-limit", type=float, default=5)
-    sub.add_parser("status", add_help=False).add_argument(
-        "--epic", required=True, type=int
-    )
+    for name in ("status", "watch"):
+        sub.add_parser(name, add_help=False).add_argument(
+            "--epic", required=True, type=int
+        )
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -792,6 +967,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     code = 0
     try:
+        if args.command == "watch":
+            return watch(args.epic, deps=Deps())
         if args.command == "status":
             result = status(args.epic, deps=Deps())
         elif args.command == "start":
