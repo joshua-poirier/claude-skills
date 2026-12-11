@@ -272,7 +272,7 @@ Each reviewer's prompt is exactly:
 
 Clear `.adversarial-review/outputs/round-<N>/` before dispatching (not before a repair retry), so a stale file from an earlier attempt cannot pass validation. When a reviewer returns, Write its final message verbatim to `.adversarial-review/outputs/round-<N>/<reviewer>.json` (`<reviewer>` is the snake_case `inputs` key, e.g. `iac_ci`). Do not correct it.
 
-For each reviewer, call the Agent tool with `subagent_type` from the table, `model=resolve_model(config["models"], reviewer_name, N)`, the file-pointer prompt, and `run_in_background=true`.
+For each reviewer, call the Agent tool with `subagent_type` from the table, `model=resolve_model(config["models"], reviewer_name, N)`, the file-pointer prompt, and `run_in_background=true` (when exposed; either way, send all the calls in one message).
 
 Dispatch all eligible reviewers this way. Wait for ALL to complete before continuing. Before each Agent dispatch in this fan-out, increment `agent_dispatches` by 1 (one per reviewer dispatched).
 
