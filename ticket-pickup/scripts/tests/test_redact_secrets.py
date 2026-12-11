@@ -209,7 +209,8 @@ def test_cli_refuses_to_follow_symlink(tmp_path: pathlib.Path) -> None:
         ("password=null!x", "password=[REDACTED]"),
         ("password={Abc123", "password=[REDACTED]"),
         ("password=((((((((", "password=[REDACTED]"),
-        ("token: \\abc", "token: \\[REDACTED]"),
+        ("token: \\abc", "token: [REDACTED]"),
+        ("password: \\nimbus2000x", "password: [REDACTED]"),
     ],
 )
 def test_redacts_short_labeled_value(text: str, expected: str) -> None:
@@ -328,7 +329,36 @@ def test_url_userinfo_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -
 
 
 @pytest.mark.parametrize(
-    "body", ["set token:\n next", "the secret:\tx", "secret: token:\nsee docs"]
+    "body",
+    [
+        "set token:\n next",
+        "the secret:\tx",
+        "secret: token:\nsee docs",
+        "token: \u2014 see docs",
+        "password: \u00e9",
+        "token:\x0c",
+    ],
 )
 def test_json_escapes_after_a_label_stay_valid_json(body: str) -> None:
     json.loads(redact(json.dumps({"body": body})))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "jdbc:sqlserver://db:1433;password=Zq8vN3k@Lp0XwT7",
+        "redis://cache:6379,password=Zq8v@N3kLp0XwT7",
+        "https://example.com:443,secret:x@N3kLp0XwT7",
+    ],
+)
+def test_url_pattern_does_not_hide_a_label(text: str) -> None:
+    assert "N3k" not in redact(text) and "Lp0XwT7" not in redact(text)
+
+
+@pytest.mark.parametrize(
+    "body", ['password:\n"hunter2"', "token:\t'hunter2'", 'secret:\r\n"hunter2"']
+)
+def test_redacts_quoted_value_after_a_json_escape(body: str) -> None:
+    result = redact(json.dumps({"body": body}))
+    assert "hunter2" not in result
+    json.loads(result)

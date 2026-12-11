@@ -49,10 +49,11 @@ WHOLE_MATCH_PATTERNS = [
     # slash-joined English phrases like "Bearer auth/authz" or "Bearer
     # scheme/handshake" are not over-redacted
     r"(?i)\bBearer\s+(?=[A-Za-z0-9+/\-_.=]*\d)[A-Za-z0-9+/\-_.=]{8,}",
-    # URL userinfo `user:password@`; both classes admit `@` so an email-address
-    # username matches up to the last `@` of the authority
-    r'(?<=://)[^/\s:?#"`\\<>]*:[^/\s?#"`\\<>]+(?=@)',
 ]
+
+# URL userinfo `user:password@`; both classes admit `@` so an email-address
+# username matches up to the last `@` of the authority.
+URL_USERINFO_PATTERN = re.compile(r'(?<=://)[^/\s:?#"`\\<>]*:[^/\s?#"`\\<>]+(?=@)')
 
 # Labeled key/value secrets (e.g. `token: abc123`, `api_key="sk-..."` inside
 # free-form comment prose, or a JSON key/value pair like `"token": "..."`
@@ -87,16 +88,17 @@ WHOLE_MATCH_PATTERNS = [
 LABEL_PATTERN = re.compile(
     r"(?i)(?:api[_-]?key|token|secret|password)"
     r"(?:[_-][A-Za-z]+|(?=(?-i:[A-Z]))(?>[A-Za-z]+))*"
-    # JSON-escaped whitespace is skipped so its letter is not taken for the value.
-    r'\\?[\'"]?\s*[:=](?:\s|\\[nrt])*\\?[\'"]?'
+    # A JSON-escaped newline or tab is separator only if no value starts at its letter.
+    r'\\?[\'"]?\s*[:=](?:\s|\\[nrt](?=[\s\\\'"]))*\\?[\'"]?'
 )
 VALUE_PATTERN = re.compile(r'[^\'",\s\\]+')
 # Bare literals and punctuation (`token: none.`, `def f(token=None):`) are code.
 CODE_LITERAL_PATTERN = re.compile(r"(?i)(?:none|null|true|false|str)?[{}\[\]()=.;:`]*")
 
 
-def _redact_labeled(text: str) -> str:
-    parts, done = [], 0
+def _labeled_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    done = 0
     for label in LABEL_PATTERN.finditer(text):
         # A value starting inside the last redacted run ends where that run did.
         if label.end() < done:
@@ -107,15 +109,24 @@ def _redact_labeled(text: str) -> str:
             len(value[0]) < 8 and CODE_LITERAL_PATTERN.fullmatch(value[0])
         ):
             continue
-        parts += [text[done : value.start()], "[REDACTED]"]
-        done = value.end()
-    return "".join(parts) + text[done:]
+        start, done = value.span()
+        # Take a lone backslash too, or `\u00e9` would leave an invalid JSON escape.
+        spans.append((start - (text[start - 1] == "\\"), done))
+    return spans
 
 
 def redact(text: str) -> str:
     for pattern in WHOLE_MATCH_PATTERNS:
         text = re.sub(pattern, "[REDACTED]", text)
-    return _redact_labeled(text)
+    # Both are found before either is replaced: replacing userinfo first would
+    # eat the label in `://db:1433;password=p@ss` and leave `ss` behind.
+    url_spans = [m.span() for m in URL_USERINFO_PATTERN.finditer(text)]
+    parts, done = [], 0
+    for start, end in sorted(url_spans + _labeled_spans(text)):
+        if start >= done:
+            parts += [text[done:start], "[REDACTED]"]
+        done = max(done, end)
+    return "".join(parts) + text[done:]
 
 
 def main(argv: list[str] | None = None) -> int:
