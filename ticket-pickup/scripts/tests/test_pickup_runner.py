@@ -1294,6 +1294,8 @@ def test_phase4_child_is_unattended(tmp_path: Path) -> None:
         "acceptance": False,
     }
     assert "Do not stop to ask questions" in launch.calls[1][1]
+    assert "emit_metrics.py" in launch.calls[1][1]
+    assert "no run-metrics record" in launch.calls[1][1]
 
 
 @pytest.mark.parametrize("outcome", ["bogus", ["converged-clean"]])
