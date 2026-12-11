@@ -295,7 +295,8 @@ def _lock_info(context_dir: str, epic: int) -> dict[str, str]:
         text = (Path(context_dir) / f"epic-{epic}.lock" / "info").read_text()
     except OSError:
         return {}
-    return dict(line.partition("=")[::2] for line in text.splitlines())
+    parts = (line.partition("=") for line in text.splitlines())
+    return {key: value for key, _, value in parts}
 
 
 def _lock_pid(context_dir: str, epic: int) -> int | None:
@@ -441,11 +442,12 @@ def _loop(
 ) -> tuple[dict[str, Any], int]:
     epic, repo, order = plan["epic"], plan["repo"], plan["order"]
     cd, runs = deps.context_dir, deps.runs_dir
-    state = epic_state.load(cd, epic)
-    if state is None:
+    loaded = epic_state.load(cd, epic)
+    if loaded is None:
         for t in order:
             (Path(cd) / f"baseline-{t}").unlink(missing_ok=True)
-        state = epic_state.init(cd, epic, order)
+        loaded = epic_state.init(cd, epic, order)
+    state = loaded
     if order_halt := _order_halt(cd, plan, state):
         return order_halt
 
@@ -555,7 +557,10 @@ def _loop(
         )
         if argv is not None:
             prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
-        state = epic_state.load(cd, epic)
+        reloaded = epic_state.load(cd, epic)
+        if reloaded is None:
+            return halt("state-missing", f"epic #{epic} state file disappeared mid-run")
+        state = reloaded
     return _finish(plan, state, deps), 0
 
 
@@ -651,11 +656,11 @@ def _stack_tip_check(plan: dict[str, Any], state: dict[str, Any], deps: Deps) ->
         except RuntimeError:
             _err(f"Warning: could not check out {start} again; continuing.")
     if token not in ("PASS", "FAIL", "UNSURE"):
-        token = "UNSURE"
+        token = "UNSURE"  # nosec B105
     text = table.read_text(errors="replace") if table.exists() else ""
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
     _err(f"Stack-tip web check (#{task}): {token}", text)
-    if token == "PASS":
+    if token == "PASS":  # nosec B105
         try:
             marker.write_text(token)
         except OSError as exc:

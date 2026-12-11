@@ -231,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
 
                 _set_rounds(args.run_dir, 0)
                 run_state.update_phase(args.run_dir, "phase5", "started")
-            except Exception:  # noqa: BLE001, S110 — best-effort bookkeeping
+            except Exception:  # noqa: BLE001, S110 — best-effort bookkeeping  # nosec B110
                 pass
             result = {
                 "action": "dispatch",

@@ -2,7 +2,7 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from normalize_diff import DiffPayload
+    from normalize_diff import DiffPayload, FileEntry
 
 _TERRAFORM_REF = re.compile(r"terraform", re.IGNORECASE)
 
@@ -29,7 +29,7 @@ def _is_terraform_file(path: str) -> bool:
     return path.endswith(".tf") or path.endswith(".tfvars") or path.endswith(".tf.json")
 
 
-def _is_terraform_ci_workflow(path: str, file_entry: dict) -> bool:
+def _is_terraform_ci_workflow(path: str, file_entry: "FileEntry") -> bool:
     if not path.startswith(".github/workflows/"):
         return False
     if not (path.endswith(".yml") or path.endswith(".yaml")):
