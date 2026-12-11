@@ -63,7 +63,7 @@ rest of the run. Nothing is retried.
 | `unknown` | the runner reports no usable window | prints `usage unknown` and continues |
 | `ok` | otherwise | continues |
 
-Two `halt_reason`s stop the loop instead:
+These halts stop the loop instead:
 
 - **`usage-exhausted`.** The child died of an exhausted allowance. The loop
   stops with `usage-exhausted`, exit 0, and the ticket is not logged `FAILED`.
