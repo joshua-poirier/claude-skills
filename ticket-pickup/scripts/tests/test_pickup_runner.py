@@ -3153,6 +3153,20 @@ def test_blocked_result_flags_denials(
     assert result.get("denied") == (True if denials else None)
 
 
+def test_denied_best_effort_step_still_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    behaviour = {
+        "table": json.dumps({"error": SSO}),
+        "denials": [{"tool_name": "Bash", "tool_input": {"command": "aws sso login"}}],
+    }
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"web_check": behaviour}))
+    assert (result["status"], result["halt_reason"]) == ("halted", "blocked:web_check")
+    assert result["denied"] is True
+    assert "aws sso login" in json.dumps(rec(run_dir)["notes"])
+
+
 def test_every_step_prompt_documents_error(tmp_path: Path) -> None:
     make_run(tmp_path, P2)
     shell = FakeShell()
@@ -3160,3 +3174,4 @@ def test_every_step_prompt_documents_error(tmp_path: Path) -> None:
     go(tmp_path, shell, launch)
     assert launch.calls
     assert all('{"error": "<one-line reason>"}' in p for _, p, _ in launch.calls)
+    assert not any('{{"error"' in p for _, p, _ in launch.calls)

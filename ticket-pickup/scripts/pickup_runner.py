@@ -346,6 +346,7 @@ def _now() -> str:
 # Emptying the set restores halt-on-any-denial.
 CONTINUE_PAST_DENIAL = frozenset({"implement"})
 DENIALS_SHOWN = 5
+# Applied before quoting, so the quoted text can be longer.
 ERROR_LIMIT = 500
 
 
@@ -485,8 +486,8 @@ def run_child(
             mark("started")
             raise Halt("usage-exhausted", 3)
         if blocked:
-            _note(ctx, "warning", f"{step} stopped: {blocked}")
             hint = "; ".join(x for x in (blocked, denied) if x)
+            _note(ctx, "warning", f"{step} stopped: {hint}")
             raise fail("blocked", hint, denied=bool(denied))
         try:
             valid = validate()
@@ -1172,7 +1173,7 @@ def _note(ctx: Ctx, key: str, value: str) -> None:
 
 
 def _best_effort(halt: Halt) -> bool:
-    return halt.reason.startswith(
+    return not halt.denied and halt.reason.startswith(
         ("timeout:", "invalid-output:", "launch-failed:", "blocked:")
     )
 
