@@ -1,0 +1,82 @@
+{
+  "schema_version": "1",
+  "run_id": "20261211T172151",
+  "ts": "2026-12-11T17:29:22Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 9,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 4,
+        "low": 4,
+        "info": 1
+      }
+    },
+    "verdicts": {
+      "accepted": 3,
+      "modified": 3,
+      "rejected": 3,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261211T172151-003",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "start() writes pid, state=running and cleared halt_reason/halt_hint to run.json under the file lock before it returns (pickup_runner.py:2091-2103), so watch cannot see a missing record or the earlier halted state. Only `step` can be left over from an earlier attempt, which at worst prints one old st",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T172151-004",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "_write_run writes a temp file and then os.replace()s it (run_state.py:44-46), so a reader cannot see a partial run.json. Retry logic would guard a failure that this write path does not produce.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T172151-005",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The ticket asks for restart on timeout only, and each runner child step is already capped by STEP_CAPS, so a live runner does not stall without bound. A consecutive-timeout cap would add speculative machinery.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 170,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
