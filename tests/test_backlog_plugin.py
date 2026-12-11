@@ -121,7 +121,12 @@ def test_pickup_pins_safety_contract() -> None:
 
 def test_pickup_detaches_spawned_ticket_pickup() -> None:
     text = PICKUP.read_text(encoding="utf-8")
-    assert "/ticket-pickup --ticket <N> --base origin/<default> --detach" in text
+    assert any(
+        line.startswith(
+            "2. Run /ticket-pickup --ticket <N> --base origin/<default> --detach"
+        )
+        for line in text.splitlines()
+    )
 
 
 def test_pickup_registered_in_plugin_metadata() -> None:

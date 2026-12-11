@@ -3609,6 +3609,17 @@ def test_watch_reports_halt_with_reason_and_hint(
     assert "\x1b" not in lines[0]
 
 
+def test_watch_halt_without_hint_uses_status_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_run(
+        tmp_path, P2, runner={"state": "halted", "halt_reason": "runner-interrupted"}
+    )
+    code, lines, sleeps = _watch(tmp_path, capsys)
+    assert (code, len(lines), sleeps) == (1, 1, [])
+    assert "run ended: halted (runner-interrupted); hint: Resume:" in lines[0]
+
+
 def test_watch_reports_a_dead_runner(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

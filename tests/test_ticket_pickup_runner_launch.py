@@ -75,10 +75,10 @@ def test_launch_section_names_the_failure_paths() -> None:
 def test_launch_section_follows_the_runner() -> None:
     section = _normalised(_launch_section())
     assert 'pickup_runner.py" watch --run-id' in section
-    assert "1800000" in section
+    assert "timeout_ms` 1800000" in section
     assert "run ended:" in section
     assert "`--detach`" in section
-    assert "never run a " in section
+    assert "never run a `Resume:` or hinted command" in section
     assert "select:Monitor" in section
     assert "End the turn. Do not wait for the runner." in section
 
