@@ -584,6 +584,18 @@ def test_node_runner_other_halt_does_not_confirm(env):
     assert not LOCK.exists()
 
 
+def test_node_blocked_halt_line_shows_child_error(env):
+    fake = Fake()
+    fake.results[631] = {
+        "status": "halted",
+        "halt_reason": "blocked:implement",
+        "error": "'sso token expired'",
+    }
+    result, code = go(fake)
+    assert (result["reason"], code) == ("node-halted:blocked:implement", 1)
+    assert "halted: blocked:implement: 'sso token expired'" in result["message"]
+
+
 def test_capability_missing_new_flag_halts(env):
     (env / "tp/1.0/scripts/pickup_runner.py").write_text("run only\n")
     fake = Fake()

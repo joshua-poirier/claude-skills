@@ -565,7 +565,10 @@ def _loop(
             if out.get("status") == "halted" and reason in _USAGE:
                 return halt(reason, f"node #{node} stopped: {reason}; re-run resumes")
             if out.get("status") == "halted":
-                return halt(f"node-halted:{reason}", f"node #{node} halted: {reason}")
+                detail = f": {out['error']}" if out.get("error") else ""
+                return halt(
+                    f"node-halted:{reason}", f"node #{node} halted: {reason}{detail}"
+                )
             if out.get("status") != "done":
                 error = out.get("error") or "no parseable result"
                 return halt("node-output", f"node #{node} gave no result: {error}")

@@ -1,0 +1,76 @@
+{
+  "schema_version": "1",
+  "run_id": "20261211T033514",
+  "ts": "2026-12-11T03:42:02Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 8,
+      "by_severity": {
+        "critical": 0,
+        "high": 1,
+        "medium": 3,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 1,
+      "modified": 5,
+      "rejected": 2,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261211T033514-005",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "run_child does not load or validate the output file itself; each step passes its own validate callable, and Phase 4's (_review_ok) reads .adversarial-review/run.json, not the output path. _load returns {} for a missing file, so _blocked returns None. FakeLaunch writes no adversarial_review.json, so ",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261211T033514-008",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-acceptance-criteria",
+        "justification": "epic_runner.status returns the pickup_runner status JSON unchanged as node_run, and the existing test_status_reports_pending_node_run already asserts that passthrough. The epic log halt line is the printed result message, which the Task 2 test asserts. A further epic test would only check a fake's r",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 113,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

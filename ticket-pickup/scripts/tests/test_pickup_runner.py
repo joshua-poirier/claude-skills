@@ -30,6 +30,7 @@ from pickup_runner import (
     max_run_minutes,
     new_run,
     run,
+    status,
     update_runner,
 )
 
@@ -3039,6 +3040,147 @@ def test_unknown_run_id_gets_no_resume_line(tmp_path: Path) -> None:
     result, _ = run("../x", cwd=tmp_path, launch=FakeLaunch(shell), run_shell=shell)
     assert result["halt_reason"] == "invalid-run-id"
     assert "hint" not in result
+
+
+SSO = "dev AWS SSO token expired (profile substra). Ticket says stop."
+
+
+def test_step_error_halts_blocked_with_text(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {"branch": "625-x", "pr_url": None, "error": SSO}
+    result, code = go(
+        tmp_path, shell, FakeLaunch(shell, {"implement": {"output": out}})
+    )
+    assert (result["halt_reason"], code) == ("blocked:implement", 1)
+    assert SSO in result["error"]
+    assert "Resume:" not in result["error"]
+    assert SSO in rec(run_dir)["runner"]["halt_hint"]
+    shown = status("r1", context_dir=str(tmp_path / ".context"))
+    assert SSO in shown["hint"]
+
+
+def test_blocked_error_is_redacted_and_capped(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {"error": "token: ghp_" + "a" * 36 + " " + "x" * 600}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": {"output": out}}))
+    assert "ghp_" not in result["error"]
+    assert "[REDACTED]" in result["error"]
+    assert len(result["error"]) <= 502
+
+
+@pytest.mark.parametrize("error", [None, "", "  ", 5])
+def test_malformed_output_stays_invalid_output(tmp_path: Path, error: Any) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {"branch": "625-x", "pr_url": None, "error": error}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": {"output": out}}))
+    assert result["halt_reason"] == "invalid-output:implement"
+    assert "error" not in result
+
+
+@pytest.mark.parametrize("step", ["implement", "adversarial_review"])
+def test_blocked_beats_denial_and_keeps_both(tmp_path: Path, step: str) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = run_dir / "runner" / f"{step}.json"
+    behaviour: dict[str, Any] = {
+        "denials": [{"tool_name": "Bash", "tool_input": {"command": "aws sso login"}}],
+        "write_output": False,
+        "check": lambda: out.write_text(json.dumps({"error": SSO})),
+    }
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {step: behaviour}))
+    assert result["halt_reason"] == f"blocked:{step}"
+    assert SSO in result["error"]
+    assert "aws sso login" in result["error"]
+
+
+def test_resume_after_blocked_review_ignores_stale_error(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = run_dir / "runner" / "adversarial_review.json"
+    behaviour: dict[str, Any] = {
+        "write_output": False,
+        "check": lambda: out.write_text(json.dumps({"error": SSO})),
+    }
+    launch = FakeLaunch(shell, {"adversarial_review": behaviour})
+    result, _ = go(tmp_path, shell, launch)
+    assert result["halt_reason"] == "blocked:adversarial_review"
+    result, code = go(tmp_path, shell, FakeLaunch(shell))
+    assert (result["status"], code) == ("done", 0)
+    assert not out.exists()
+
+
+def test_blocked_acceptance_reruns_on_resume(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    behaviours = {"acceptance": {"output": {"error": SSO}}}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, behaviours))
+    assert result["halt_reason"] == "blocked:acceptance"
+    assert rec(run_dir)["phase_state"]["phase6"] == "started"
+
+
+def test_blocked_best_effort_step_warns_and_continues(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    behaviours = {"web_check": {"table": json.dumps({"error": SSO})}}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, behaviours))
+    assert (result["status"], code) == ("done", 0)
+    assert SSO in json.dumps(rec(run_dir)["notes"])
+
+
+def test_timeout_beats_blocked(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "timed_out": True}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == "timeout:implement"
+
+
+def test_usage_exhausted_beats_blocked(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "exhausted": True}
+    result, code = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert (code, result["halt_reason"]) == (3, "usage-exhausted")
+
+
+@pytest.mark.parametrize("denials", [[], [{"tool_name": "Bash"}]])
+def test_blocked_result_flags_denials(
+    tmp_path: Path, denials: list[dict[str, str]]
+) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    behaviour = {"output": {"error": SSO}, "denials": denials}
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
+    assert result["halt_reason"] == "blocked:implement"
+    assert result.get("denied") == (True if denials else None)
+
+
+def test_denied_best_effort_step_still_halts(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3 | {"phase4": "success", "phase5": "success"})
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    behaviour = {
+        "table": json.dumps({"error": SSO}),
+        "denials": [{"tool_name": "Bash", "tool_input": {"command": "aws sso login"}}],
+    }
+    result, _ = go(tmp_path, shell, FakeLaunch(shell, {"web_check": behaviour}))
+    assert (result["status"], result["halt_reason"]) == ("halted", "blocked:web_check")
+    assert result["denied"] is True
+    assert "aws sso login" in json.dumps(rec(run_dir)["notes"])
+
+
+def test_every_step_prompt_documents_error(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    go(tmp_path, shell, launch)
+    assert launch.calls
+    assert all('{"error": "<one-line reason>"}' in p for _, p, _ in launch.calls)
+    assert not any('{{"error"' in p for _, p, _ in launch.calls)
 
 
 STATUS = ("git", "status", "--porcelain", "--untracked-files=no")
