@@ -120,7 +120,7 @@ def test_does_not_redact_secretary_word() -> None:
 def test_labeled_pattern_stays_linear_on_long_uppercase_run(
     tmp_path: pathlib.Path,
 ) -> None:
-    """LABELED_VALUE_PATTERN's uppercase-led continuation must stay an atomic
+    """LABEL_PATTERN's uppercase-led continuation must stay an atomic
     group. Dropping the `(?>...)` reintroduces catastrophic backtracking on a
     long uppercase run with no reachable `:`/`=` — a realistic shape for the
     untrusted PR text this script processes — which all the other tests still
@@ -197,3 +197,168 @@ def test_cli_refuses_to_follow_symlink(tmp_path: pathlib.Path) -> None:
     assert result.returncode != 0
     assert "symlink" in result.stderr
     assert "abc12345XYZ" in target.read_text()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("TOKEN=abc", "TOKEN=[REDACTED]"),
+        ("password: hunter2", "password: [REDACTED]"),
+        ("secret=x", "secret=[REDACTED]"),
+        ("password=nonesuch", "password=[REDACTED]"),
+        ("password=null!x", "password=[REDACTED]"),
+        ("password={Abc123", "password=[REDACTED]"),
+        ("password=((((((((", "password=[REDACTED]"),
+        ("token: \\abc", "token: [REDACTED]"),
+        ("password: \\nimbus2000x", "password: [REDACTED]"),
+    ],
+)
+def test_redacts_short_labeled_value(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token: none.",
+        "token=None",
+        "def f(token: str) -> None",
+        '{"token": null, "secret": false}',
+        "def f(token=None):",
+        "def f(token: str):",
+        "`token: none`",
+        '{"token": {"a": 1}}',
+        '{"token": []}',
+        "token == x",
+    ],
+)
+def test_leaves_non_secret_literals(text: str) -> None:
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "secret: token: {}",
+        "secret:\n  token: {}",
+        "Rotate the token:\nSecret: {}",
+        "password: API_KEY = {}",
+        'token: SECRET: "{}"',
+        "secret: api_key: {}",
+        "token: password: {}",
+        "Rotate the token:\\nPassword: {}",
+        "secret: {{token: {}}}",
+        "password: <token: {}>",
+    ],
+)
+@pytest.mark.parametrize("secret", ["abc", "Zq8vN3kLp0XwT7"])
+def test_label_before_label_does_not_hide_secret(template: str, secret: str) -> None:
+    assert secret not in redact(template.format(secret))
+
+
+@pytest.mark.parametrize("value", ["MySecret=", "client_token:x"])
+def test_long_value_containing_a_label_is_still_redacted(value: str) -> None:
+    assert redact(f"password={value}") == "password=[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "token=none" + ")" * 100_000,
+        "token=none) " * 50_000,
+        "token=" * 50_000,
+        "token=" + ")" * 100_000 + "x",
+        "token=" + "token" * 50_000,
+        "token=token" + " " * 100_000,
+    ],
+)
+def test_labeled_value_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
+    f = tmp_path / "probe.txt"
+    f.write_text(probe)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(f)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("curl https://user:pw@example.com/x", "curl https://[REDACTED]@example.com/x"),
+        ("redis://:pw@host:6379", "redis://[REDACTED]@host:6379"),
+        ("https://u:p@ss@host/x", "https://[REDACTED]@host/x"),
+        ("smtp://user@example.com:pw@host", "smtp://[REDACTED]@host"),
+    ],
+)
+def test_redacts_url_userinfo(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ssh://git@github.com/org/repo.git",
+        "http://localhost:8080/p@x",
+        "https://example.com:8080?email=a@b.com",
+        '["https://example.com:8080","a@b.com"]',
+        r"http://localhost:8080\n@reviewer",
+        "`http://localhost:8080`@reviewer",
+        "<http://localhost:8080>@reviewer",
+    ],
+)
+def test_leaves_url_without_password(text: str) -> None:
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "probe", ["https://" + "a:" * 100_000, "://a:b" * 50_000, "://u:" + "@" * 100_000]
+)
+def test_url_userinfo_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
+    f = tmp_path / "probe.txt"
+    f.write_text(probe)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(f)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "set token:\n next",
+        "the secret:\tx",
+        "secret: token:\nsee docs",
+        "token: \u2014 see docs",
+        "password: \u00e9",
+        "token:\x0c",
+    ],
+)
+def test_json_escapes_after_a_label_stay_valid_json(body: str) -> None:
+    json.loads(redact(json.dumps({"body": body})))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "jdbc:sqlserver://db:1433;password=Zq8vN3k@Lp0XwT7",
+        "redis://cache:6379,password=Zq8v@N3kLp0XwT7",
+        "https://example.com:443,secret:x@N3kLp0XwT7",
+    ],
+)
+def test_url_pattern_does_not_hide_a_label(text: str) -> None:
+    assert "N3k" not in redact(text) and "Lp0XwT7" not in redact(text)
+
+
+@pytest.mark.parametrize(
+    "body", ['password:\n"hunter2"', "token:\t'hunter2'", 'secret:\r\n"hunter2"']
+)
+def test_redacts_quoted_value_after_a_json_escape(body: str) -> None:
+    result = redact(json.dumps({"body": body}))
+    assert "hunter2" not in result
+    json.loads(result)
