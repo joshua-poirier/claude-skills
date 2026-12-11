@@ -86,7 +86,7 @@ You are running unattended, started by /backlog-pickup. Take GitHub issue #<N> t
    git fetch origin <default>
    gh issue develop <N> --name backlog-pickup/<N> --base <default> --checkout
    If that fails, stop and report the error.
-2. Run /ticket-pickup --ticket <N> --base origin/<default>
+2. Run /ticket-pickup --ticket <N> --base origin/<default> --detach
 
 If a decision is needed, consult /advisor opus instead of waiting for a human. Stop when the PR is open, or when only a human can unblock you, and say which in your last message.
 ```

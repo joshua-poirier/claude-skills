@@ -347,6 +347,7 @@ def _now() -> str:
 # Emptying the set restores halt-on-any-denial.
 CONTINUE_PAST_DENIAL = frozenset({"implement"})
 DENIALS_SHOWN = 5
+_POLL_S = 15
 # Applied before quoting, so the quoted text can be longer.
 ERROR_LIMIT = 500
 
@@ -1038,7 +1039,8 @@ def _phase4(ctx: Ctx) -> None:
             ctx,
             "adversarial_review",
             "phase4",
-            # This child runs the whole review loop; a Haiku run quit partway through it.
+            # This child runs the whole review loop; a Haiku run quit partway
+            # through it.
             "sonnet",
             prompt,
             output,
@@ -2168,6 +2170,57 @@ def status(
     }
 
 
+def _say(text: str) -> None:
+    text = "".join(c for c in re.sub(r"\s", " ", text) if c.isprintable())
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(stamp, " ".join(text.split()), flush=True)
+
+
+def watch(
+    run_id: str,
+    *,
+    context_dir: str = ".context",
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    run_dir = Path(context_dir) / "runs" / run_id
+    log = run_dir / "runner" / "runner.log"
+    last_step = None
+    reread = False
+    try:
+        while True:
+            now = status(run_id, context_dir=context_dir)
+            step, state = now.get("step"), now.get("state")
+            if step and step != last_step:
+                _say(f"step {step}")
+                last_step = step
+            if state == "done":
+                _say(f"run ended: done; summary: {run_dir / 'summary.txt'}")
+                return 0
+            if state == "halted":
+                hint = now.get("hint")
+                tail = f"; hint: {hint}" if hint else ""
+                _say(f"run ended: halted ({now.get('halt_reason')}){tail}")
+                return 1
+            if state != "running":
+                _say("run ended: failed: no runner recorded for this run")
+                return 1
+            if now.get("alive"):
+                reread = False
+                sleep(_POLL_S)
+            elif reread:
+                _say(
+                    f"run ended: failed: runner pid {now.get('pid')} exited without "
+                    f"recording a final state; log: {log}"
+                )
+                return 1
+            else:
+                # It may have written its final state just before exiting.
+                reread = True
+    except Exception as exc:  # noqa: BLE001 — a crash is never silent
+        _say(f"watch failed: {exc}; the runner may still be running; log: {log}")
+        return 1
+
+
 def preflight_cmd(
     run_dir: Path,
     *,
@@ -2207,6 +2260,9 @@ def _build_parser() -> argparse.ArgumentParser:
         if name != "status":
             p.add_argument("--timeout", action="append", default=[])
             p.add_argument("--binary")
+    p = sub.add_parser("watch", add_help=False)
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--context-dir", default=".context")
     p = sub.add_parser("preflight", add_help=False)
     p.add_argument("--run-dir", required=True)
     p.add_argument("--session-limit", type=float)
@@ -2271,6 +2327,8 @@ def main(argv: list[str] | None = None) -> int:
                 binary=args.binary,
             )
             code = 0 if result["status"] == "started" else 1
+        elif args.command == "watch":
+            return watch(args.run_id, context_dir=args.context_dir)
         elif args.command == "status":
             result = status(
                 args.run_id,
