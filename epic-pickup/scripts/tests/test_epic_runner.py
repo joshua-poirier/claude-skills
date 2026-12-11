@@ -2,6 +2,9 @@ import contextlib
 import fcntl
 import json
 import os
+import re
+import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -732,3 +735,369 @@ def test_confirm_only_node_does_not_reread_usage_status(env):
     assert fake.subcommands() == ["preflight", "run"]
     (argv,) = fake.runs()
     assert "--new" in argv and argv[argv.index("--ticket") + 1] == "632"
+
+
+RESULT = Path(CTX) / "epic-621.result.json"
+REPO_SKILL = str(
+    Path(epic_runner.__file__).resolve().parents[2]
+    / "ticket-pickup/skills/ticket-pickup/SKILL.md"
+)
+DONE = {
+    "status": "done",
+    "completed": [631, 632],
+    "total": 2,
+    "stack_link": "Stack link: linked",
+    "web_check": "PASS",
+    "summary": "s.txt",
+}
+HALTED = epic_runner._halt(
+    "node-halted:permission-denied:plan",
+    "node #631 halted: permission-denied:plan",
+    [631, 632],
+    {},
+)[0]
+
+
+def test_run_records_result_file(env, monkeypatch):
+    result, _ = go(Fake())
+    assert json.loads(RESULT.read_text()) == result
+    fake = Fake()
+    fake.results[631] = {"status": "halted", "halt_reason": "timeout:implement"}
+    shutil.rmtree(Path(CTX) / "epic-pickup")
+    result, _ = go(fake)
+    assert result["status"] == "halted"
+    assert json.loads(RESULT.read_text()) == result
+
+    def boom(*a):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(epic_runner, "_loop", boom)
+    with pytest.raises(RuntimeError):
+        go(Fake())
+    assert json.loads(RESULT.read_text()) == {
+        "status": "failed",
+        "error": "RuntimeError: boom",
+    }
+    assert not LOCK.exists()
+
+
+def test_start_clears_stale_result(env, monkeypatch, capsys):
+    RESULT.parent.mkdir(parents=True)
+    RESULT.write_text(json.dumps(DONE))
+    result, _, _ = start_cli(monkeypatch, capsys)
+    assert result["status"] == "started"
+    assert not RESULT.exists()
+
+
+def hold_lock(pid: int | None = None) -> None:
+    LOCK.mkdir(parents=True, exist_ok=True)
+    (LOCK / "info").write_text(f"pid={pid or os.getpid()}\nstarted=x\n")
+
+
+def write_result(result) -> None:
+    RESULT.parent.mkdir(parents=True, exist_ok=True)
+    RESULT.write_text(result if isinstance(result, str) else json.dumps(result))
+
+
+def node_run(ticket: int, **runner) -> Path:
+    if not (Path(CTX) / f"baseline-{ticket}").exists():
+        write_baseline(ticket)
+    run = RUNS / f"20261210T000000Z-ticket-{ticket}-1"
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "run.json").write_text(json.dumps({"runner": runner}))
+    return run
+
+
+def finish(result=DONE):
+    def apply():
+        write_result(result)
+        shutil.rmtree(LOCK, ignore_errors=True)
+
+    return apply
+
+
+def noop():
+    pass
+
+
+def stepper(*changes):
+    pending = list(changes)
+    calls: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        calls.append(seconds)
+        if not pending:
+            pytest.fail("watch kept polling")
+        pending.pop(0)()
+
+    sleep.calls = calls
+    return sleep
+
+
+def watch(sleep, skill_glob: str | None = None) -> int:
+    d = deps(Fake())
+    if skill_glob:
+        d.skill_glob = skill_glob
+    return epic_runner.watch(621, deps=d, sleep=sleep)
+
+
+def watch_lines(capsys) -> list[str]:
+    lines = capsys.readouterr().out.splitlines()
+    for line in lines:
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \S.*", line)
+    return [line.split(" ", 1)[1] for line in lines]
+
+
+RUNNING = {"state": "running", "step_started_at": "2026-12-10T00:00:00Z"}
+
+
+def test_watch_reports_progress_then_done(env, capsys):
+    init_state()
+    hold_lock()
+    node_run(631, **RUNNING, step="plan")
+
+    def last():
+        epic_state.mark_complete(CTX, 621, 632, "632-slug", "https://x/pull/632")
+        finish()()
+
+    sleep = stepper(
+        lambda: node_run(631, **RUNNING, step="implement"),
+        lambda: epic_state.mark_complete(
+            CTX, 621, 631, "631-slug", "https://x/pull/631"
+        ),
+        last,
+    )
+    assert watch(sleep) == 0
+    lines = watch_lines(capsys)
+    assert lines[:-1] == [
+        "node #631 started (1/2)",
+        "node #631 step plan",
+        "node #631 step implement",
+        "node #631 done: https://x/pull/631",
+        "node #632 started (2/2)",
+        "node #632 done: https://x/pull/632",
+    ]
+    assert lines[-1] == (
+        "run ended: done, 2/2 nodes; Stack link: linked; web check: PASS; "
+        "summary: s.txt"
+    )
+    assert sleep.calls == [epic_runner._POLL_S] * 3
+
+
+def test_watch_silent_while_nothing_changes(env, capsys):
+    init_state()
+    hold_lock()
+    run = node_run(631, **RUNNING, step="plan", last_activity="a")
+    sleep = stepper(
+        lambda: node_run(631, **RUNNING, step="plan", last_activity="b"),
+        lambda: node_run(631, **RUNNING, step="plan", last_activity="c"),
+        lambda: (run / "run.json").write_text('{"runner": {"st'),
+        lambda: (run / "run.json").unlink(),
+        finish(),
+    )
+    assert watch(sleep) == 0
+    lines = watch_lines(capsys)
+    assert lines[:2] == ["node #631 started (1/2)", "node #631 step plan"]
+    assert len(lines) == 3 and lines[2].startswith("run ended: done")
+
+
+def test_watch_halt_names_reason_hint_and_resume(env, capsys):
+    init_state()
+    node_run(631, state="halted", halt_hint="Bash: rm x")
+    write_result(HALTED)
+    assert watch(stepper(), REPO_SKILL) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith("run ended: halted (node-halted:permission-denied:plan): ")
+    assert "Bash: rm x" in line
+    assert "epic_runner.py start --plan-file" in line
+    assert line.endswith("epic-621.plan.json")
+
+
+def test_watch_reports_dead_runner(env, capsys):
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    hold_lock(child.pid)
+    assert watch(stepper()) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith(
+        f"run ended: no result recorded; runner pid {child.pid} was killed or crashed"
+    )
+    assert f"{CTX}/epic-621.log" in line
+    assert "epic_runner.py start --plan-file" in line
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_watch_reports_lock_lost(env, capsys, replaced):
+    hold_lock()
+
+    def change():
+        if replaced:
+            hold_lock(os.getppid())
+        else:
+            shutil.rmtree(LOCK)
+
+    assert watch(stepper(change)) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith(
+        "run ended: no result recorded; lock lost or runner interrupted"
+    )
+    assert "epic_runner.py start --plan-file" in line
+
+
+def test_watch_waits_for_lock_after_start(env, capsys):
+    sleep = stepper(hold_lock, *[noop] * epic_runner._GRACE_POLLS, finish())
+    assert watch(sleep) == 0
+    (line,) = watch_lines(capsys)
+    assert line.startswith("run ended: done")
+
+
+def test_watch_without_runner_ends(env, capsys):
+    sleep = stepper(*[noop] * epic_runner._GRACE_POLLS)
+    assert watch(sleep) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith(
+        "run ended: no runner holds the lock and none recorded a result"
+    )
+    assert len(sleep.calls) == epic_runner._GRACE_POLLS
+
+
+def test_watch_after_end_prints_end_line(env, capsys):
+    init_state(completed=[631, 632])
+    write_result(DONE)
+    assert watch(stepper()) == 0
+    lines = watch_lines(capsys)
+    assert lines[:2] == [
+        "node #631 done: https://x/pull/631",
+        "node #632 done: https://x/pull/632",
+    ]
+    assert len(lines) == 3 and lines[2].startswith("run ended: done")
+
+
+def test_watch_cli_flushes_each_line(env):
+    init_state()
+    hold_lock()
+    script = str(Path(epic_runner.__file__).resolve())
+    proc = subprocess.Popen(
+        [sys.executable, script, "watch", "--epic", "621"],
+        stdout=subprocess.PIPE,
+        cwd=env,
+    )
+    try:
+        ready, _, _ = select.select([proc.stdout], [], [], 10)
+        assert ready and proc.poll() is None
+        assert "node #631 started (1/2)" in proc.stdout.readline().decode()
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_watch_reports_own_failure(env, capsys, monkeypatch):
+    def boom(*a):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(epic_runner, "_lock_info", boom)
+    assert watch(stepper()) == 1
+    assert watch_lines(capsys) == [
+        f"watch failed: boom; the runner may still be running; log: {CTX}/epic-621.log"
+    ]
+
+
+def test_watch_restart_reports_earlier_completions(env, capsys):
+    init_state(completed=[631])
+    hold_lock()
+    node_run(632, **RUNNING, step="implement")
+    assert watch(stepper(finish())) == 0
+    lines = watch_lines(capsys)
+    assert lines[:3] == [
+        "node #631 done: https://x/pull/631",
+        "node #632 started (2/2)",
+        "node #632 step implement",
+    ]
+
+
+def test_watch_ignores_truncated_result(env, capsys):
+    write_result('{"status": "do')
+    assert watch(stepper(*[noop] * epic_runner._GRACE_POLLS)) == 1
+    out, err = capsys.readouterr()
+    assert "run ended: no runner" in out and "Traceback" not in out + err
+
+
+def test_watch_redacts_free_text(env, capsys):
+    init_state()
+    hint = "token: abc12345678 " + "x" * 600
+    node_run(631, state="halted", halt_hint=hint)
+    write_result(HALTED)
+    assert watch(stepper(), REPO_SKILL) == 1
+    (line,) = watch_lines(capsys)
+    assert "[REDACTED]" in line and "abc12345678" not in line
+    assert "x" * 500 not in line
+    assert line.endswith("epic-621.plan.json")
+
+
+@pytest.mark.parametrize("with_run", [True, False])
+def test_watch_halt_without_run_json(env, capsys, with_run):
+    init_state()
+    if with_run:
+        node_run(631, state="halted", halt_hint="Bash: rm x")
+    write_result(HALTED)
+    assert watch(stepper(), REPO_SKILL) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith("run ended: halted (")
+    assert ("Bash: rm x" in line) is with_run
+    assert "Remaining: 631, 632" in line
+
+
+def test_watch_reports_state_error_once(env, capsys):
+    init_state()
+    path = epic_state.state_path(CTX, 621)
+    good = path.read_text()
+    hold_lock()
+    path.write_text("{")
+
+    def restore():
+        path.write_text(good)
+        finish()()
+
+    assert watch(stepper(noop, restore)) == 0
+    lines = watch_lines(capsys)
+    assert [x for x in lines if x.startswith("watch:")] == [lines[0]]
+    assert lines[-1].startswith("run ended: done")
+
+
+@pytest.mark.parametrize("loadable", [True, False])
+def test_watch_failed_result_redacts_or_omits_error(env, capsys, loadable):
+    write_result({"status": "failed", "error": "boom token: abc12345678"})
+    glob = REPO_SKILL if loadable else str(env / "missing/SKILL.md")
+    assert watch(stepper(), glob) == 1
+    (line,) = watch_lines(capsys)
+    assert line.startswith("run ended: failed")
+    assert "abc12345678" not in line
+    assert ("[REDACTED]" in line) is loadable
+    assert (f"log: {CTX}/epic-621.log" in line) is not loadable
+    assert line.endswith("epic-621.plan.json")
+
+
+def test_run_records_nothing_on_system_exit(env, monkeypatch):
+    def stop(*a):
+        raise SystemExit(143)
+
+    monkeypatch.setattr(epic_runner, "_loop", stop)
+    with pytest.raises(SystemExit):
+        go(Fake())
+    assert not RESULT.exists()
+    assert not LOCK.exists()
+
+
+def test_say_collapses_hostile_text_to_one_line(capsys):
+    epic_runner._say("a\nrun ended: done \x1b[2J‮ b")
+    assert watch_lines(capsys) == ["a run ended: done [2J b"]
+
+
+def test_record_reports_failed_write_and_continues(tmp_path, monkeypatch, capsys):
+    def refuse(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(epic_runner.os, "replace", refuse)
+    epic_runner._record(str(tmp_path), 621, {"status": "done"})
+    assert "could not write" in capsys.readouterr().err
+    assert not (tmp_path / "epic-621.result.json").exists()
