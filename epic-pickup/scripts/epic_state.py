@@ -75,6 +75,30 @@ def mark_complete(
     return state
 
 
+def replace_node(
+    context_dir: str, epic: int, ticket: int, subs: list[int]
+) -> dict[str, Any]:
+    # ponytail: single-writer like mark_complete; a lock if runs ever overlap.
+    state = load(context_dir, epic)
+    if state is None:
+        raise RuntimeError(f"no epic-pickup state for epic #{epic} — call init first")
+    order = state["order"]
+    if state.get("splits", {}).get(str(ticket)) == subs:
+        return state
+    if ticket not in order or str(ticket) in state["completed"]:
+        raise ValueError(f"ticket #{ticket} is not a pending node of epic #{epic}")
+    known = set(order) | {int(k) for k in state.get("splits", {})}
+    if not subs or len(set(subs)) != len(subs) or set(subs) & known:
+        raise ValueError(
+            f"sub-issues {subs} are empty, repeated, or already known to epic #{epic}"
+        )
+    i = order.index(ticket)
+    order[i : i + 1] = subs
+    state.setdefault("splits", {})[str(ticket)] = list(subs)
+    save(context_dir, epic, state)
+    return state
+
+
 def next_node(state: dict[str, Any]) -> int | None:
     """First ticket in `order` not yet present in `completed`, or None
     when every node has completed."""

@@ -8,6 +8,7 @@ from epic_state import (
     main,
     mark_complete,
     next_node,
+    replace_node,
     resume_base,
     state_path,
 )
@@ -237,3 +238,63 @@ def test_cli_catches_domain_exceptions_as_one_json_error_line(
     out = capsys.readouterr().out
     assert len(out.splitlines()) == 1
     assert "error" in json.loads(out)
+
+
+def _split_state(tmp_path: pathlib.Path) -> str:
+    ctx = str(tmp_path)
+    init(ctx, 778, [10, 20, 30])
+    mark_complete(ctx, 778, 10, "10-a", "https://x/pull/10")
+    return ctx
+
+
+def test_replace_node_swaps_in_place_and_persists(tmp_path: pathlib.Path) -> None:
+    ctx = _split_state(tmp_path)
+    state = replace_node(ctx, 778, 20, [21, 22])
+    assert state["order"] == [10, 21, 22, 30]
+    assert state["splits"] == {"20": [21, 22]}
+    assert load(ctx, 778) == state
+    assert next_node(state) == 21
+
+
+def test_replace_node_repeat_with_same_subs_is_a_noop(tmp_path: pathlib.Path) -> None:
+    ctx = _split_state(tmp_path)
+    first = replace_node(ctx, 778, 20, [21, 22])
+    assert replace_node(ctx, 778, 20, [21, 22]) == first
+
+
+@pytest.mark.parametrize(
+    ("ticket", "subs"),
+    [
+        (99, [21]),
+        (10, [21]),
+        (20, []),
+        (20, [21, 21]),
+        (20, [30]),
+        (20, [20]),
+    ],
+    ids=["not-in-order", "completed", "empty", "repeated", "already-in-order", "self"],
+)
+def test_replace_node_rejects_bad_input(
+    tmp_path: pathlib.Path, ticket: int, subs: list[int]
+) -> None:
+    ctx = _split_state(tmp_path)
+    before = load(ctx, 778)
+    with pytest.raises(ValueError):
+        replace_node(ctx, 778, ticket, subs)
+    assert load(ctx, 778) == before
+
+
+def test_replace_node_rejects_a_previously_split_ticket_as_sub(
+    tmp_path: pathlib.Path,
+) -> None:
+    ctx = _split_state(tmp_path)
+    replace_node(ctx, 778, 20, [21, 22])
+    before = load(ctx, 778)
+    with pytest.raises(ValueError):
+        replace_node(ctx, 778, 21, [20])
+    assert load(ctx, 778) == before
+
+
+def test_replace_node_without_state_raises(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(RuntimeError, match="no epic-pickup state"):
+        replace_node(str(tmp_path), 778, 20, [21])
