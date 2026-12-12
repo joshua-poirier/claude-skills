@@ -148,12 +148,16 @@ def test_pickup_checks_runner_status_before_archiving() -> None:
 
 
 def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
-    flat = " ".join(PICKUP.read_text(encoding="utf-8").split())
-    step5 = flat.split("## Step 5")[1]
+    section = PICKUP.read_text(encoding="utf-8").split("## Step 5")[1].split("\n## ")[0]
+    step5 = " ".join(section.split())
     for needle in (
         "issues/<N>/sub_issues",
         "open sub-issue",
         "stack of sub-issue PRs",
+        "highest sub-issue number first",
+        "only when every open sub-issue is closed by some open PR",
+        "| open PR for `<N>` or for all its open sub-issues (`idle` or `error`) "
+        "| `pr-open` | archive if clean (below) |",
         "| no open PR |",
     ):
         assert needle in step5, needle

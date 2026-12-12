@@ -153,19 +153,20 @@ gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
 
 If that prints nothing, `<N>` may have ended as a stack of sub-issue PRs
 (ticket-pickup decomposes a large ticket, and none of those PRs closes `<N>`).
-List its open sub-issues, then print the URL of each open PR that closes one:
+List its open sub-issues, then print the URL of each open PR that closes one,
+highest sub-issue number first (top of the stack), only when every open
+sub-issue is closed by some open PR:
 
 ```bash
 SUBS=$(gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues/<N>/sub_issues?per_page=100" \
   --jq '[.[] | select(.state == "open") | .number]')
 gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
-  | jq -r --argjson subs "$SUBS" '.[] | select(any(.closingIssuesReferences[]; .number as $n | $subs | index($n))) | .url'
+  | jq -r --argjson subs "$SUBS" '[.[] | {url, ns: [.closingIssuesReferences[].number | select(. as $x | $subs | index($x))]} | select(.ns | length > 0)] as $m | select(($subs | length) > 0 and all($subs[]; . as $s | any($m[]; .ns | index($s)))) | $m | sort_by(-(.ns | max)) | .[].url'
 ```
 
-The run is `pr-open` only when the open sub-issue list is non-empty and every
-number in it is closed by some open PR. Report those PR URLs, each once, highest
-sub-issue number first (top of the stack). Otherwise there is no open PR for
-`<N>`.
+The run is `pr-open` only when that prints URLs. Printing nothing, because the
+open sub-issue list is empty or some open sub-issue has no open PR, means there
+is no open PR for `<N>`.
 
 Classify it with the first matching row, and archive only where the row says so:
 
