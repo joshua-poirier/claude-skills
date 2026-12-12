@@ -632,10 +632,10 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
             "variant",
             "decomposed-no-handoff" if ctx.inputs["epic"] else "handed-off",
         )
-        est, thr = res.get("estimated_loc"), res.get("threshold")
-        if all(type(v) is int and v >= 0 for v in (est, thr)):
+        est, limit = res.get("estimated_loc"), res.get("threshold")
+        if all(type(v) is int and v >= 0 for v in (est, limit)):
             _note(ctx, "split_estimate_loc", str(est))
-            _note(ctx, "split_threshold", str(thr))
+            _note(ctx, "split_threshold", str(limit))
     return True
 
 

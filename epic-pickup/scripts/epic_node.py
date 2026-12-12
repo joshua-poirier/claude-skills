@@ -351,14 +351,14 @@ def confirm(
             return _confirm_halt("split-none")
         notes = run.get("notes")
         est = _note_int(notes, "split_estimate_loc")
-        thr = _note_int(notes, "split_threshold")
-        if est is None or thr is None:
+        limit = _note_int(notes, "split_threshold")
+        if est is None or limit is None:
             return {"status": "split", "sub_issues": subs}
         return {
             "status": "split",
             "sub_issues": subs,
             "estimate_loc": est,
-            "threshold": thr,
+            "threshold": limit,
         }
 
     phase6 = _field(run.get("phase_state"), "phase6")
