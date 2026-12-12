@@ -1374,9 +1374,13 @@ def test_body_is_passed_as_one_argv_element(env):
 
 
 def _recording_shell(calls):
+    bodies: dict[str, str] = {}
+
     def sh(cmd):
         calls.append(cmd)
-        return json.dumps({"state": "OPEN", "body": ""})
+        if cmd[2] == "edit":
+            bodies[cmd[3]] = cmd[5]
+        return json.dumps({"state": "OPEN", "body": bodies.get(cmd[3], "")})
 
     return sh
 
@@ -1389,15 +1393,30 @@ def test_nested_split_targets_the_deepest_last_leaf():
     splits = {"632": [641, 642], "642": [651, 652]}
     done = {str(n): {"pr_url": _pr(n)} for n in (641, 651, 652)}
     calls: list[list[str]] = []
-    assert epic_runner._close_split_parents(splits, done, _recording_shell(calls)) == []
-    assert {c[3] for c in calls if c[2] == "edit"} == {_pr(652)}
+    leaves, uncovered = epic_runner._close_split_parents(
+        splits, done, _recording_shell(calls)
+    )
+    assert (leaves, uncovered) == ({"632": 652, "642": 652}, set())
+    edits = [c for c in calls if c[2] == "edit"]
+    assert {c[3] for c in edits} == {_pr(652)}
+    assert "Closes #632" in edits[-1][5] and "Closes #642" in edits[-1][5]
+
+
+def test_cyclic_splits_are_uncovered_not_a_hang():
+    _, uncovered = epic_runner._close_split_parents(
+        {"1": [2], "2": [1]}, {}, _recording_shell([])
+    )
+    assert uncovered == {"1", "2"}
 
 
 def test_two_splits_edit_two_leaf_prs():
     splits = {"632": [641, 642], "633": [643]}
     done = {str(n): {"pr_url": _pr(n)} for n in (642, 643)}
     calls: list[list[str]] = []
-    assert epic_runner._close_split_parents(splits, done, _recording_shell(calls)) == []
+    _, uncovered = epic_runner._close_split_parents(
+        splits, done, _recording_shell(calls)
+    )
+    assert uncovered == set()
     edits = {c[3]: c[5] for c in calls if c[2] == "edit"}
     assert edits == {_pr(642): "Closes #632", _pr(643): "Closes #633"}
 
