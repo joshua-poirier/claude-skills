@@ -145,3 +145,18 @@ def test_pickup_checks_runner_status_before_archiving() -> None:
     assert "alive" in text and "halted" in text
     assert "no `runner` key" in text
     assert "runner-live" in text
+
+
+def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
+    flat = " ".join(PICKUP.read_text(encoding="utf-8").split())
+    step5 = flat.split("## Step 5")[1]
+    for needle in (
+        "issues/<N>/sub_issues",
+        "open sub-issue",
+        "stack of sub-issue PRs",
+        "| no open PR |",
+    ):
+        assert needle in step5, needle
+    assert step5.index("issues/<N>/sub_issues") < step5.index(
+        "Classify it with the first matching row"
+    )

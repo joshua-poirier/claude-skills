@@ -151,13 +151,29 @@ gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
   --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .url'
 ```
 
+If that prints nothing, `<N>` may have ended as a stack of sub-issue PRs
+(ticket-pickup decomposes a large ticket, and none of those PRs closes `<N>`).
+List its open sub-issues, then print the URL of each open PR that closes one:
+
+```bash
+SUBS=$(gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues/<N>/sub_issues?per_page=100" \
+  --jq '[.[] | select(.state == "open") | .number]')
+gh pr list --state open --limit 1000 --json url,closingIssuesReferences \
+  | jq -r --argjson subs "$SUBS" '.[] | select(any(.closingIssuesReferences[]; .number as $n | $subs | index($n))) | .url'
+```
+
+The run is `pr-open` only when the open sub-issue list is non-empty and every
+number in it is closed by some open PR. Report those PR URLs, each once, highest
+sub-issue number first (top of the stack). Otherwise there is no open PR for
+`<N>`.
+
 Classify it with the first matching row, and archive only where the row says so:
 
 | Session | Outcome | Workspace |
 |---|---|---|
 | in `missingIds` | `workspace-gone` | nothing to do |
 | `waiting_for_user` | `needs-you` | keep |
-| open PR (`idle` or `error`) | `pr-open` | archive if clean (below) |
+| open PR for `<N>` or for all its open sub-issues (`idle` or `error`) | `pr-open` | archive if clean (below) |
 | no open PR | `no-pr` | keep |
 
 Print one line: `#<N> <outcome> <PR url, else the workspace appUrl>`, plus
