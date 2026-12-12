@@ -743,6 +743,51 @@ def _stack_tip_check(plan: dict[str, Any], state: dict[str, Any], deps: Deps) ->
     return token
 
 
+def _close_split_parents(
+    splits: dict[str, list[int]],
+    done: dict[str, Any],
+    run_shell: Callable[[list[str]], str],
+) -> list[str]:
+    uncovered = []
+    for parent, subs in splits.items():
+        last = subs[-1]
+        while str(last) in splits:
+            last = splits[str(last)][-1]
+        url = done.get(str(last), {}).get("pr_url", "")
+        if not isinstance(url, str) or not _PR_URL.fullmatch(url):
+            _err(
+                f"Split #{parent}: #{last} has no valid PR URL; "
+                f"close #{parent} by hand."
+            )
+            uncovered.append(parent)
+            continue
+        try:
+            pr = json.loads(
+                run_shell(["gh", "pr", "view", url, "--json", "state,body"])
+            )
+            body = pr["body"] or ""
+            if pr["state"] != "OPEN":
+                _err(
+                    f"Split #{parent}: {url} is {pr['state']}; close #{parent} by hand."
+                )
+                uncovered.append(parent)
+                continue
+            closes = rf"\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\s+#{parent}(?!\d)"
+            if re.search(closes, body, re.I):
+                _err(f"Split #{parent}: {url} already closes it.")
+                continue
+            new = f"{body}\n\nCloses #{parent}" if body else f"Closes #{parent}"
+            run_shell(["gh", "pr", "edit", url, "--body", new])
+            _err(f"Split #{parent}: added Closes #{parent} to {url}.")
+        except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+            _err(
+                f"Split #{parent}: could not update {url} ({exc}); "
+                f"close #{parent} by hand."
+            )
+            uncovered.append(parent)
+    return uncovered
+
+
 def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str, Any]:
     epic, order, cd = plan["epic"], plan["order"], deps.context_dir
     done = state["completed"]
@@ -766,12 +811,17 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
         para.format(first=order[0], top=urls[-1], epic=epic),
     ]
     if splits := state.get("splits"):
+        uncovered = set(_close_split_parents(splits, done, deps.run_shell))
         parts.append(
-            "Split nodes (no PR closes the parent ticket):\n"
+            "Split nodes:\n"
             + "".join(
                 f"- #{t} split into {_refs(subs)}\n"
-                f"  Close #{t} by hand once #{subs[-1]} merges "
-                "(this tooling does not close it).\n"
+                + (
+                    f"  Close #{t} by hand once #{subs[-1]} merges "
+                    "(the runner could not add the closing reference).\n"
+                    if t in uncovered
+                    else f"  #{subs[-1]}'s PR closes #{t} when it merges.\n"
+                )
                 for t, subs in splits.items()
             )
         )
