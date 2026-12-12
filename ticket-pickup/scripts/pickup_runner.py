@@ -1703,7 +1703,7 @@ def _web_check(ctx: Ctx) -> str:
             ctx,
             "web_check",
             "phase6",
-            None,
+            "sonnet",
             _prompt(ctx, "phase-6b.md", step_text, output_line),
             table,
             lambda: table.is_file() and table.stat().st_size > 0,

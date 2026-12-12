@@ -27,3 +27,5 @@ the keyword; see `/epic-pickup`'s "After the runner finishes" section for the
 merge order and reconcile check.
 
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
+
+The runner does not set a minimum model for implementer subagents. The `superpowers:subagent-driven-development` default stands: mechanical tasks may go to a cheaper model. The controller reviews each task, and a commit signed by the wrong model is fixed with an amend.
