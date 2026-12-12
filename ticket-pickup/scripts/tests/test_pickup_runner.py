@@ -1520,6 +1520,13 @@ def test_sentinel_never_in_argv_or_prompt(tmp_path: Path) -> None:
     assert "/adversarial-review --base 'origin/main'" in launch.calls[1][1]
 
 
+def test_prompt_tells_child_to_write_output_with_write_tool() -> None:
+    assert (
+        "Write output files with the Write tool, never a Bash heredoc or `python -c`."
+        in pickup_runner.PROMPT
+    )
+
+
 def test_record_child_called_per_child(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P2)
     shell = FakeShell()
