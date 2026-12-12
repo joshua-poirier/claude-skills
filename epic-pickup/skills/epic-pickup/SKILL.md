@@ -115,7 +115,8 @@ Parse the single printed JSON line.
    Error: /epic-pickup needs the Claude Code CLI to run its nodes; none was found on PATH or in $CLAUDE_CODE_EXECPATH.
    ```
 2. Print `Epic #<epic>: <n> node(s) in order <order>. Node timeout: the runner's max_run_minutes. Usage limits: session 25%, weekly 5%.`
-3. Run `mkdir -p .context/epic-pickup && rm -f .context/epic-pickup/epic-<epic>.plan.json` (the Write tool refuses to overwrite a file it has not read), then write `.context/epic-pickup/epic-<epic>.plan.json` with the Write tool: `{"epic": <epic>, "repo": "<github_repo>", "order": [<order>]}`, plus `"tickets": [<tickets>]` only when `--tickets` was given.4. Run `python3 <base_dir>/../../scripts/epic_runner.py start --plan-file .context/epic-pickup/epic-<epic>.plan.json`. On `"status": "started"`, print:
+3. Run `mkdir -p .context/epic-pickup && rm -f .context/epic-pickup/epic-<epic>.plan.json` (the Write tool refuses to overwrite a file it has not read), then write `.context/epic-pickup/epic-<epic>.plan.json` with the Write tool: `{"epic": <epic>, "repo": "<github_repo>", "order": [<order>]}`, plus `"tickets": [<tickets>]` only when `--tickets` was given.
+4. Run `python3 <base_dir>/../../scripts/epic_runner.py start --plan-file .context/epic-pickup/epic-<epic>.plan.json`. On `"status": "started"`, print:
    ```
    Runner started for epic #<epic> (pid <pid>, claude <binary>). Log: <log>. Progress: python3 <base_dir>/../../scripts/epic_runner.py status --epic <epic>
    ```
