@@ -534,5 +534,5 @@ Read `<skill_base_dir>/../../references/controller-terminal.md` in full now and 
 
 ## Emit run metrics (durable log)
 
-Runs after publishing resolves, and from the dry-run exit; follow the file's Emit run metrics section.
+Runs after publishing resolves, and from the dry-run exit; follow the file's Emit run metrics section. The run is not complete until the record is written.
 Read `<skill_base_dir>/../../references/controller-terminal.md` in full now and follow it. Re-Read it if the conversation was compacted since you last read it.

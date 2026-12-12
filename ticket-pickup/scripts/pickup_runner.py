@@ -1026,6 +1026,9 @@ def _phase4(ctx: Ctx) -> None:
         " Do not stop to ask questions or offer choices. Change ledger state only"
         " through the scripts the skill names. If you cannot finish the loop, follow"
         " the controller's Mid-run aborts section and end without committing."
+        " The step has failed if the run ends with no run-metrics record: the"
+        " controller's Emit run metrics step writes it with `emit_metrics.py`; run"
+        " it before you finish."
     )
     output = ctx.run_dir / "runner" / "adversarial_review.json"
     output_line = (
