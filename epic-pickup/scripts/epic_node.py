@@ -13,6 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+import dag
 import epic_state
 
 _ALLOWLIST_TEXT = "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
@@ -286,6 +287,24 @@ def _field(parent: Any, key: str) -> Any:
     return parent.get(key) if isinstance(parent, dict) else None
 
 
+def _split_children(ticket: int, repo: str, run_shell: _Shell) -> list[int]:
+    open_subs = [
+        s
+        for s in dag.fetch_sub_issues(ticket, repo, run_shell)
+        if s["state"] != "closed"
+    ]
+    children = dag.children_from_sub_issues(open_subs)
+    edges = {
+        c.number: dag.fetch_blocked_by(c.number, repo, run_shell) for c in children
+    }
+    graph = dag.DagResult(
+        edges=edges,
+        wave=dict.fromkeys(edges, 0),
+        position={c.number: c.position for c in children},
+    )
+    return dag.topo_order(graph)
+
+
 def confirm(
     context_dir: str,
     epic: int,
@@ -311,6 +330,15 @@ def confirm(
             run = None
     if not isinstance(run, dict):
         return _confirm_halt("no-run-json")
+
+    if _field(run.get("notes"), "variant") == "decomposed-no-handoff":
+        try:
+            subs = _split_children(ticket, repo, run_shell)
+        except (RuntimeError, ValueError, LookupError, TypeError, dag.CycleError):
+            return _confirm_halt("split-unreadable")
+        if not subs:
+            return _confirm_halt("split-none")
+        return {"status": "split", "sub_issues": subs}
 
     phase6 = _field(run.get("phase_state"), "phase6")
     outcome = _field(run.get("loop_review"), "outcome")
