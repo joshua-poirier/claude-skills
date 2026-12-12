@@ -256,6 +256,19 @@ def test_replace_node_swaps_in_place_and_persists(tmp_path: pathlib.Path) -> Non
     assert next_node(state) == 21
 
 
+def test_replace_node_saves_the_estimate_only_when_given(
+    tmp_path: pathlib.Path,
+) -> None:
+    ctx = _split_state(tmp_path)
+    est = {"estimate_loc": 415, "threshold": 300}
+    state = replace_node(ctx, 778, 20, [21, 22], est)
+    assert state["split_estimates"] == {"20": est}
+    assert load(ctx, 778) == state
+    assert "split_estimates" not in replace_node(
+        _split_state(tmp_path / "b"), 778, 20, [21, 22]
+    )
+
+
 def test_replace_node_repeat_with_same_subs_is_a_noop(tmp_path: pathlib.Path) -> None:
     ctx = _split_state(tmp_path)
     first = replace_node(ctx, 778, 20, [21, 22])

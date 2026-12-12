@@ -76,7 +76,11 @@ def mark_complete(
 
 
 def replace_node(
-    context_dir: str, epic: int, ticket: int, subs: list[int]
+    context_dir: str,
+    epic: int,
+    ticket: int,
+    subs: list[int],
+    estimate: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     # ponytail: single-writer like mark_complete; a lock if runs ever overlap.
     state = load(context_dir, epic)
@@ -95,6 +99,8 @@ def replace_node(
     i = order.index(ticket)
     order[i : i + 1] = subs
     state.setdefault("splits", {})[str(ticket)] = list(subs)
+    if estimate is not None:
+        state.setdefault("split_estimates", {})[str(ticket)] = estimate
     save(context_dir, epic, state)
     return state
 

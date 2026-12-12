@@ -679,6 +679,52 @@ def split_confirm(tmp_path, sh, run=VARIANT):
     return do_confirm(tmp_path, sh)
 
 
+def split_pair():
+    return split_shell([sub(10), sub(20)], {10: [], 20: []})
+
+
+def estimate_run(**notes):
+    return {"notes": {**VARIANT["notes"], **notes}}
+
+
+def test_confirm_split_returns_the_plan_estimate(tmp_path):
+    run = estimate_run(split_estimate_loc="415", split_threshold="300")
+    out = split_confirm(tmp_path, split_pair(), run)
+    assert out == {
+        "status": "split",
+        "sub_issues": [10, 20],
+        "estimate_loc": 415,
+        "threshold": 300,
+    }
+
+
+def test_confirm_split_zero_estimate_is_kept(tmp_path):
+    run = estimate_run(split_estimate_loc="0", split_threshold="300")
+    out = split_confirm(tmp_path, split_pair(), run)
+    assert out["estimate_loc"] == 0
+
+
+def test_confirm_split_without_an_estimate_is_unchanged(tmp_path):
+    out = split_confirm(tmp_path, split_pair())
+    assert out == {"status": "split", "sub_issues": [10, 20]}
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        {"split_threshold": "300"},
+        {"split_estimate_loc": "300"},
+        {"split_estimate_loc": "x", "split_threshold": "300"},
+        {"split_estimate_loc": "\u00b2", "split_threshold": "300"},
+        {"split_estimate_loc": "-1", "split_threshold": "300"},
+        {"split_estimate_loc": "True", "split_threshold": "300"},
+    ],
+)
+def test_confirm_split_ignores_a_partial_or_malformed_estimate(tmp_path, notes):
+    out = split_confirm(tmp_path, split_pair(), estimate_run(**notes))
+    assert out == {"status": "split", "sub_issues": [10, 20]}
+
+
 def test_confirm_split_orders_sub_issues_by_blocked_by(tmp_path):
     sh = split_shell([sub(30), sub(10), sub(20)], {30: [20], 20: [10], 10: []})
     out = split_confirm(tmp_path, sh)

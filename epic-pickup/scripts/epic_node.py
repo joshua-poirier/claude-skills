@@ -287,6 +287,17 @@ def _field(parent: Any, key: str) -> Any:
     return parent.get(key) if isinstance(parent, dict) else None
 
 
+def _note_int(notes: Any, key: str) -> int | None:
+    value = _field(notes, key)
+    if not isinstance(value, str | int) or isinstance(value, bool):
+        return None
+    try:
+        n = int(value)
+    except ValueError:
+        return None
+    return n if n >= 0 else None
+
+
 def _split_children(ticket: int, repo: str, run_shell: _Shell) -> list[int]:
     open_subs = [
         s
@@ -338,7 +349,17 @@ def confirm(
             return _confirm_halt("split-unreadable")
         if not subs:
             return _confirm_halt("split-none")
-        return {"status": "split", "sub_issues": subs}
+        notes = run.get("notes")
+        est = _note_int(notes, "split_estimate_loc")
+        thr = _note_int(notes, "split_threshold")
+        if est is None or thr is None:
+            return {"status": "split", "sub_issues": subs}
+        return {
+            "status": "split",
+            "sub_issues": subs,
+            "estimate_loc": est,
+            "threshold": thr,
+        }
 
     phase6 = _field(run.get("phase_state"), "phase6")
     outcome = _field(run.get("loop_review"), "outcome")
