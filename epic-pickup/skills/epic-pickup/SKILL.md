@@ -115,8 +115,7 @@ Parse the single printed JSON line.
    Error: /epic-pickup needs the Claude Code CLI to run its nodes; none was found on PATH or in $CLAUDE_CODE_EXECPATH.
    ```
 2. Print `Epic #<epic>: <n> node(s) in order <order>. Node timeout: the runner's max_run_minutes. Usage limits: session 25%, weekly 5%.`
-3. Run `mkdir -p .context/epic-pickup && rm -f .context/epic-pickup/epic-<epic>.plan.json` (the Write tool refuses to overwrite a file it has not read), then write `.context/epic-pickup/epic-<epic>.plan.json` with the Write tool: `{"epic": <epic>, "repo": "<github_repo>", "order": [<order>]}`, plus `"tickets": [<tickets>]` only when `--tickets` was given. If `.context/epic-pickup/epic-pickup/epic-<epic>.json` exists and has a `splits` map, first replace each split parent in `<order>` with its recorded sub-issues, so a resume keeps the split order.
-4. Run `python3 <base_dir>/../../scripts/epic_runner.py start --plan-file .context/epic-pickup/epic-<epic>.plan.json`. On `"status": "started"`, print:
+3. Run `mkdir -p .context/epic-pickup && rm -f .context/epic-pickup/epic-<epic>.plan.json` (the Write tool refuses to overwrite a file it has not read), then write `.context/epic-pickup/epic-<epic>.plan.json` with the Write tool: `{"epic": <epic>, "repo": "<github_repo>", "order": [<order>]}`, plus `"tickets": [<tickets>]` only when `--tickets` was given.4. Run `python3 <base_dir>/../../scripts/epic_runner.py start --plan-file .context/epic-pickup/epic-<epic>.plan.json`. On `"status": "started"`, print:
    ```
    Runner started for epic #<epic> (pid <pid>, claude <binary>). Log: <log>. Progress: python3 <base_dir>/../../scripts/epic_runner.py status --epic <epic>
    ```
@@ -125,8 +124,7 @@ Parse the single printed JSON line.
 
    Re-running `/epic-pickup` with the same arguments resumes. `start` refuses a held lock or a changed order and prints the `Halt:` line; one that appears after the launch halts the runner and shows only in the log (a held lock also shows in `status`). To restart from scratch after a changed order, delete `.context/epic-pickup/epic-pickup/epic-<epic>.json`. To stop a runner, `kill` the `lock.pid` that `status` reports (SIGTERM; the runner stops its node child). A lock whose recorded owner PID is dead is reclaimed by the next run; a lock with no readable PID is refused and must be removed by hand (the `epic-<epic>.lock` directory in the runner's context directory). The runner checks out node branches in this working tree, so leave it alone until the runner finishes.
 
-   If a node's plan step splits it into sub-issues, the runner swaps the node for its open sub-issues (in blocked-by order) in both the state file and the plan file, logs `#<node> split into #<A>, #<B>`, and continues on the same stack. No PR closes the parent ticket, so the summary lists each split and tells you to close the parent once its last sub-issue's PR merges. With no open sub-issues, or unreadable ones, the runner halts `confirm:split-none` or `confirm:split-unreadable`: fix the sub-issues (or close or replan the parent) and re-run, since the finished run is kept and a re-run re-reads them. If a crash between the state write and the plan-file write leaves the two orders different, set the plan file's `order` to the state file's.
-
+   If a node's plan step splits it into sub-issues, the runner swaps the node for its open sub-issues (in blocked-by order) in both the state file and the plan file, logs `#<node> split into #<A>, #<B>`, and continues on the same stack. No PR closes the parent ticket, so the summary lists each split and tells you to close the parent once its last sub-issue's PR merges. With no open sub-issues, or unreadable ones, the runner halts `confirm:split-none` or `confirm:split-unreadable`: fix the sub-issues (or close or replan the parent) and re-run, since the finished run is kept and a re-run re-reads them.
 ---
 
 ## After the runner finishes
