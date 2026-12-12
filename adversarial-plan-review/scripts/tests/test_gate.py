@@ -233,6 +233,19 @@ def test_cli_accepts_fenced_estimate(tmp_path, capsys) -> None:
     assert printed["gated"] is True
 
 
+def test_cli_accepts_fenced_estimate_with_surrounding_prose(tmp_path, capsys) -> None:
+    text = f"Estimate:\n```json\n{json.dumps(BIG)}\n```\n\nThe 300 LOC task dominates."
+    printed, _ = _run(tmp_path, capsys, text, "--allow-large", "false")
+    assert printed["estimator_failed"] is False
+    assert printed["gated"] is True
+
+
+def test_cli_prose_without_json_fails_open(tmp_path, capsys) -> None:
+    text = "No estimate.\n```\nnot json\n```\n"
+    printed, _ = _run(tmp_path, capsys, text, "--allow-large", "false")
+    assert printed["estimator_failed"] is True
+
+
 def test_cli_sum_mismatch_reports_reason(tmp_path, capsys) -> None:
     est = tmp_path / "estimate.json"
     est.write_text(json.dumps({**BIG, "estimated_loc_total": 999}))
