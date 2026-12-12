@@ -41,6 +41,9 @@ class Fake:
         self.argvs: list[list[str]] = []
         self.calls: list[list[str]] = []
         self.drift_calls: list[list[str]] = []
+        self.sub_issues: dict[int, list[int]] = {}
+        self.blocked: dict[int, list[int]] = {}
+        self.api_fails = False
         self.n = 0
 
     def launch(self, argv: list[str], timeout_s: float, log_dir: Path) -> dict:
@@ -62,7 +65,12 @@ class Fake:
                 ticket = int(run_dir.name.split("-")[2])
             out = self.results.get(ticket, {"status": "done"})
             state = "done" if out["status"] == "done" else "halted"
-            write_run(run_dir, state, self.phase6)
+            notes = (
+                {"variant": "decomposed-no-handoff"}
+                if ticket in self.sub_issues
+                else None
+            )
+            write_run(run_dir, state, self.phase6, notes)
         return {
             "code": 0,
             "stdout": "noise\n" + json.dumps(out) + "\n\n",
@@ -73,6 +81,21 @@ class Fake:
         self.calls.append(cmd)
         if cmd[:3] == ["git", "status", "--porcelain"]:
             return self.porcelain
+        if cmd[:4] == ["gh", "api", "--paginate", "--slurp"]:
+            if self.api_fails:
+                raise RuntimeError("gh api failed")
+            m = re.search(
+                r"/issues/(\d+)/(sub_issues|dependencies/blocked_by)$", cmd[4]
+            )
+            assert m, cmd
+            number = m[1]
+            if m[2] == "sub_issues":
+                subs = self.sub_issues[int(number)]
+                item = {"title": "T1 — x", "state": "open"}
+                return json.dumps([[{"number": n, **item} for n in subs]])
+            return json.dumps(
+                [[{"number": n} for n in self.blocked.get(int(number), [])]]
+            )
         if cmd[:3] == ["git", "branch", "--show-current"]:
             return self.current + "\n"
         if cmd[:2] == ["git", "checkout"] and "--detach" not in cmd:
@@ -97,13 +120,17 @@ class Fake:
         return any(c[:3] == ["gh", "pr", "view"] for c in self.calls)
 
 
-def write_run(run_dir: Path, state: str, phase6: str = "success") -> None:
+def write_run(
+    run_dir: Path, state: str, phase6: str = "success", notes: dict | None = None
+) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
-    record = {
+    record: dict = {
         "runner": {"state": state},
         "phase_state": {"phase6": phase6},
         "loop_review": {"outcome": "converged"},
     }
+    if notes:
+        record["notes"] = notes
     (run_dir / "run.json").write_text(json.dumps(record))
 
 
@@ -249,6 +276,146 @@ def test_failed_node_halts_without_marking(env):
     assert f"{CTX}/baseline-631" in result["message"]
     assert completed() == {}
     assert not LOCK.exists()
+
+
+def split_fake() -> Fake:
+    fake = Fake()
+    fake.sub_issues = {632: [642, 641]}
+    fake.blocked = {642: [641]}
+    return fake
+
+
+def split_plan() -> None:
+    write_plan(order=[631, 632, 633], tickets=[631, 632, 633])
+
+
+def plan_order() -> list[int]:
+    return json.loads(Path("plan.json").read_text())["order"]
+
+
+def test_split_node_continues_with_sub_issues_on_the_same_stack(env, capsys):
+    split_plan()
+    fake = split_fake()
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    runs = fake.runs()
+    tickets = [a[a.index("--ticket") + 1] for a in runs]
+    assert tickets == ["631", "632", "641", "642", "633"]
+    bases = [a[a.index("--base") + 1] for a in runs]
+    assert bases == [
+        "origin/main",
+        "631-slug",
+        "631-slug",
+        "641-slug",
+        "642-slug",
+    ]
+    state = epic_state.load(CTX, 621)
+    assert state["order"] == plan_order() == [631, 641, 642, 633]
+    assert state["splits"] == {"632": [641, 642]}
+    assert set(state["completed"]) == {"631", "641", "642", "633"}
+    assert result["completed"] == [631, 641, 642, 633] and result["total"] == 4
+    assert json.loads(Path("plan.json").read_text())["tickets"] == [631, 632, 633]
+    assert "#632 split into #641, #642" in capsys.readouterr().err
+    status = [a for a in fake.argvs if a[2] == "status"][1]
+    assert status[status.index("--run-id") + 1] == "20261209T000002Z-ticket-632-1"
+    assert not LOCK.exists()
+
+
+def test_split_summary_lists_the_split_and_the_manual_close(env):
+    split_plan()
+    go(split_fake())
+    summary = (Path(CTX) / "epic-621.summary.txt").read_text()
+    assert "- #632 split into #641, #642\n" in summary
+    assert "Close #632 by hand once #642 merges" in summary
+    assert "does not close it" in summary
+
+
+def test_no_split_section_without_splits(env):
+    go(Fake())
+    assert "Split nodes" not in (Path(CTX) / "epic-621.summary.txt").read_text()
+
+
+def test_rerun_after_a_halt_following_a_split_is_not_order_changed(env):
+    split_plan()
+    fake = split_fake()
+    fake.results[641] = {"status": "halted", "halt_reason": "blocked:x"}
+    result, code = go(fake)
+    assert (result["reason"], code) == ("node-halted:blocked:x", 1)
+    assert plan_order() == epic_state.load(CTX, 621)["order"] == [631, 641, 642, 633]
+    assert epic_runner._precheck(CTX, epic_runner.load_plan("plan.json")) is None
+    result, code = go(Fake(current="641-slug"))
+    assert (result["status"], code) == ("done", 0)
+    assert set(completed()) == {"631", "641", "642", "633"}
+
+
+@pytest.mark.parametrize(
+    ("reason", "why"),
+    [("split-none", "none open"), ("split-unreadable", "unreadable")],
+)
+def test_unusable_split_halts_with_a_hint_that_works(env, reason, why):
+    split_plan()
+    fake = Fake()
+    if reason == "split-none":
+        fake.sub_issues = {632: []}
+    else:
+        fake.sub_issues = {632: [641]}
+        fake.api_fails = True
+    before = (Path("plan.json").read_text(), epic_state.state_path(CTX, 621))
+    result, code = go(fake)
+    assert (result["reason"], code) == (f"confirm:{reason}", 1)
+    message = result["message"]
+    assert (
+        f"node #632's plan step split it, but its sub-issues could not be used ({why})"
+        in message
+    )
+    assert "fix the sub-issues (or close/replan #632) and re-run" in message
+    assert "a re-run re-reads the sub-issues" in message
+    assert "baseline" not in message
+    assert Path("plan.json").read_text() == before[0]
+    state = epic_state.load(CTX, 621)
+    assert state["order"] == [631, 632, 633] and "splits" not in state
+    assert (Path(CTX) / "baseline-632").exists()
+
+
+def test_unusable_split_hint_works_on_rerun(env):
+    split_plan()
+    fake = Fake()
+    fake.sub_issues = {632: []}
+    go(fake)
+    fake = split_fake()
+    fake.results[632] = {"status": "done"}
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    assert [a[a.index("--ticket") + 1] for a in fake.runs()] == ["641", "642", "633"]
+
+
+def test_split_into_known_tickets_halts_without_changes(env):
+    split_plan()
+    fake = Fake()
+    fake.sub_issues = {632: [633]}
+    plan_before = Path("plan.json").read_text()
+    result, code = go(fake)
+    assert (result["reason"], code) == ("confirm:split-failed", 1)
+    assert "node #632's split could not be applied" in result["message"]
+    assert "already known" in result["message"]
+    assert Path("plan.json").read_text() == plan_before
+    assert epic_state.load(CTX, 621)["order"] == [631, 632, 633]
+
+
+def test_split_halts_when_the_plan_file_cannot_be_rewritten(env, monkeypatch):
+    split_plan()
+
+    def fail(plan_file, plan):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(epic_runner, "_write_order", fail)
+    result, code = go(split_fake())
+    assert (result["reason"], code) == ("confirm:split-plan-unwritten", 1)
+    assert "recorded in the state file" in result["message"]
+    assert "[631, 641, 642, 633]" in result["message"]
+    assert "disk full" in result["message"]
+    assert epic_state.load(CTX, 621)["splits"] == {"632": [641, 642]}
+    assert plan_order() == [631, 632, 633]
 
 
 def test_stale_lock_reclaimed(env, capsys):
