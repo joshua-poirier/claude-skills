@@ -269,6 +269,8 @@ NOTE_KEYS = frozenset(
         "sibling_2b",
         "variant",
         "sub_issue_count",
+        "split_estimate_loc",
+        "split_threshold",
         "warning",
     }
 )

@@ -634,6 +634,10 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool | str:
             "variant",
             "decomposed-no-handoff" if ctx.inputs["epic"] else "handed-off",
         )
+        est, limit = res.get("estimated_loc"), res.get("threshold")
+        if all(type(v) is int and v >= 0 for v in (est, limit)):
+            _note(ctx, "split_estimate_loc", str(est))
+            _note(ctx, "split_threshold", str(limit))
     return True
 
 
@@ -713,8 +717,12 @@ def _phase2(ctx: Ctx) -> None:
         ' breakdown.py reports created, write {"profile": "<profile>", "reviewers":'
         ' ["<reviewer>", ...], "rationale": "<rationale>", "plan_review_skipped":'
         ' true|false, "variant": "decomposed", "sub_issue_count": <sub-issues'
-        f" created>}} as JSON to {out}, with variant and sub_issue_count only after"
-        ' created. On any other stop, write {"stop": "<one-line reason>"} as JSON'
+        ' created>, "estimated_loc": <estimated_loc_total from step 7a\'s'
+        ' breakdown.py --decide output>, "threshold": <threshold from the same'
+        f" output>}} as JSON to {out}, with variant, sub_issue_count, estimated_loc"
+        " and threshold only after created, and estimated_loc and threshold omitted"
+        " when step 7a printed no integer for them. On any other stop, write"
+        ' {"stop": "<one-line reason>"} as JSON'
         f" to {out} instead, naming the step and any sub-issues already created."
     )
     prompt = _prompt(ctx, "phase-2.md", step_text, output_line)

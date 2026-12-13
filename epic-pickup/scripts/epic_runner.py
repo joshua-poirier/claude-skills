@@ -100,6 +100,15 @@ def _refs(tickets: list[int]) -> str:
     return ", ".join(f"#{t}" for t in tickets)
 
 
+def _split_detail(estimate: dict[str, int] | None) -> str:
+    if not estimate:
+        return ""
+    return (
+        f" (plan estimate {estimate['estimate_loc']} LOC,"
+        f" threshold {estimate['threshold']})"
+    )
+
+
 def _killpg(pid: int, sig: int) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(pid, sig)
@@ -613,8 +622,13 @@ def _loop(
         c = epic_node.confirm(cd, epic, node, repo, deps.run_shell, runs)
         if c["status"] == "split":
             subs = c["sub_issues"]
+            estimate = (
+                {"estimate_loc": c["estimate_loc"], "threshold": c["threshold"]}
+                if "estimate_loc" in c
+                else None
+            )
             try:
-                state = epic_state.replace_node(cd, epic, node, subs)
+                state = epic_state.replace_node(cd, epic, node, subs, estimate)
             except (ValueError, RuntimeError) as exc:
                 text = f"node #{node}'s split could not be applied: {exc}"
                 return halt("confirm:split-failed", text)
@@ -628,7 +642,10 @@ def _loop(
                     f"it to {order}"
                 )
                 return halt("confirm:split-plan-unwritten", text)
-            print(f"#{node} split into {_refs(subs)}", file=sys.stderr)
+            print(
+                f"#{node} split into {_refs(subs)}{_split_detail(estimate)}",
+                file=sys.stderr,
+            )
             if argv is not None:
                 prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
             continue
@@ -846,7 +863,8 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
         parts.append(
             "Split nodes:\n"
             + "".join(
-                f"- #{t} split into {_refs(subs)}\n"
+                f"- #{t} split into {_refs(subs)}"
+                f"{_split_detail(state.get('split_estimates', {}).get(t))}\n"
                 + (
                     f"  Close #{t} by hand once #{leaves[t]} merges "
                     "(the runner could not add the closing reference).\n"

@@ -1218,6 +1218,46 @@ def test_decompose_stops_after_phase2(
     assert result.get("halt_reason") == halt
 
 
+def _split_notes(tmp_path: Path, extra: dict[str, Any], decomposed: bool = True):
+    shell = FakeShell()
+    out = {**PLAN_OUT, **extra}
+    if decomposed:
+        out = {**out, "variant": "decomposed", "sub_issue_count": 3}
+    review = "decompose-required" if decomposed else None
+    launch = FakeLaunch(shell, {"plan": {"output": out, "review": review}})
+    result, code, run_dir = go_new(tmp_path, shell, launch, epic=7)
+    return result, code, rec(run_dir), launch
+
+
+def test_decompose_records_split_estimate(tmp_path: Path) -> None:
+    _, code, r, _ = _split_notes(tmp_path, {"estimated_loc": 415, "threshold": 300})
+    assert code == 0
+    assert r["notes"]["split_estimate_loc"] == "415"
+    assert r["notes"]["split_threshold"] == "300"
+
+
+def test_decompose_ignores_malformed_split_estimate(tmp_path: Path) -> None:
+    _, code, r, _ = _split_notes(tmp_path, {"estimated_loc": "lots", "threshold": 300})
+    assert code == 0
+    assert r["phase_state"]["phase2"] == "success"
+    assert "split_estimate_loc" not in r["notes"]
+    assert "split_threshold" not in r["notes"]
+
+
+def test_non_decomposed_plan_ignores_split_estimate(tmp_path: Path) -> None:
+    _, _, r, _ = _split_notes(
+        tmp_path, {"estimated_loc": 415, "threshold": 300}, decomposed=False
+    )
+    assert "split_estimate_loc" not in r["notes"]
+    assert "split_threshold" not in r["notes"]
+
+
+def test_plan_prompt_asks_for_the_split_estimate(tmp_path: Path) -> None:
+    *_, launch = _split_notes(tmp_path, {})
+    assert "estimated_loc" in launch.calls[0][1]
+    assert "threshold" in launch.calls[0][1]
+
+
 def test_live_runner_pid_refused(tmp_path: Path) -> None:
     proc = subprocess.Popen(["sleep", "30"])  # nosec B603 B607
     try:

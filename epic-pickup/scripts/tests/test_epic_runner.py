@@ -42,6 +42,7 @@ class Fake:
         self.calls: list[list[str]] = []
         self.drift_calls: list[list[str]] = []
         self.sub_issues: dict[int, list[int]] = {}
+        self.split_notes: dict[str, str] = {}
         self.blocked: dict[int, list[int]] = {}
         self.api_fails = False
         self.n = 0
@@ -72,7 +73,7 @@ class Fake:
             out = self.results.get(ticket, {"status": "done"})
             state = "done" if out["status"] == "done" else "halted"
             notes = (
-                {"variant": "decomposed-no-handoff"}
+                {"variant": "decomposed-no-handoff", **self.split_notes}
                 if ticket in self.sub_issues
                 else None
             )
@@ -345,6 +346,25 @@ def test_split_summary_lists_the_split_and_the_manual_close(env):
     assert "- #632 split into #641, #642\n" in summary
     assert "Close #632 by hand" not in summary
     assert "#642's PR closes #632" in summary
+
+
+def test_split_log_and_summary_show_the_plan_estimate(env, capsys):
+    split_plan()
+    fake = split_fake()
+    fake.split_notes = {"split_estimate_loc": "415", "split_threshold": "300"}
+    go(fake)
+    detail = "#632 split into #641, #642 (plan estimate 415 LOC, threshold 300)"
+    assert detail in capsys.readouterr().err
+    summary = (Path(CTX) / "epic-621.summary.txt").read_text()
+    assert f"- {detail}\n" in summary
+
+
+def test_split_log_prints_a_zero_estimate(env, capsys):
+    split_plan()
+    fake = split_fake()
+    fake.split_notes = {"split_estimate_loc": "0", "split_threshold": "300"}
+    go(fake)
+    assert "plan estimate 0 LOC" in capsys.readouterr().err
 
 
 def test_no_split_section_without_splits(env):

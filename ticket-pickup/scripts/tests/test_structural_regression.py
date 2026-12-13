@@ -242,6 +242,8 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
         "sibling_2b",
         "acceptance_test",
         "web_check",
+        "split_estimate_loc",
+        "split_threshold",
     }
     assert all(f'"{k}"' in RUNNER_PY for k in runner_keys)
     assert keys <= run_state.NOTE_KEYS, keys - run_state.NOTE_KEYS
