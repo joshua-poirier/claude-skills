@@ -395,8 +395,17 @@ def _lock_halt(
     return _halt("lock-failed", text, order, {})
 
 
+def _expand_splits(order: list[int], splits: dict[str, Any]) -> list[int]:
+    out = list(order)
+    for parent, subs in splits.items():
+        if int(parent) in out:
+            i = out.index(int(parent))
+            out[i : i + 1] = subs
+    return out
+
+
 def _order_halt(
-    context_dir: str, plan: dict[str, Any], state: dict[str, Any]
+    context_dir: str, plan: dict[str, Any], state: dict[str, Any], plan_file: str
 ) -> tuple[dict[str, Any], int] | None:
     epic, order = plan["epic"], plan["order"]
     if state["order"] == order:
@@ -405,11 +414,21 @@ def _order_halt(
         f"the plan's order {order} differs from the recorded order "
         f"{state['order']} in {epic_state.state_path(context_dir, epic)}"
     )
+    splits = state.get("splits")
+    if splits and _expand_splits(order, splits) == state["order"]:
+        try:
+            _write_order(plan_file, {**plan, "order": state["order"]})
+        except OSError as exc:
+            text += f"; could not rewrite {plan_file} to the state order: {exc}"
+            return _halt("order-changed", text, order, {})
+        plan["order"] = state["order"]
+        _err(f"plan order healed from split state: {order} -> {state['order']}")
+        return None
     return _halt("order-changed", text, order, {})
 
 
 def _precheck(
-    context_dir: str, plan: dict[str, Any]
+    context_dir: str, plan: dict[str, Any], plan_file: str
 ) -> tuple[dict[str, Any], int] | None:
     epic = plan["epic"]
     # SKILL.md reads start's output as a single JSON line.
@@ -418,7 +437,9 @@ def _precheck(
         return _lock_halt(got, context_dir, plan)
     try:
         state = epic_state.load(context_dir, epic)
-        return None if state is None else _order_halt(context_dir, plan, state)
+        if state is None:
+            return None
+        return _order_halt(context_dir, plan, state, plan_file)
     finally:
         epic_node.unlock(context_dir, epic)
 
@@ -492,8 +513,9 @@ def _loop(
             (Path(cd) / f"baseline-{t}").unlink(missing_ok=True)
         loaded = epic_state.init(cd, epic, order)
     state = loaded
-    if order_halt := _order_halt(cd, plan, state):
+    if order_halt := _order_halt(cd, plan, state, plan_file):
         return order_halt
+    order = plan["order"]
 
     def halt(reason: str, text: str) -> tuple[dict[str, Any], int]:
         return _halt(reason, text, order, state["completed"])
@@ -602,8 +624,8 @@ def _loop(
             except OSError as exc:
                 text = (
                     f"node #{node}'s split is recorded in the state file but "
-                    f"{plan_file} was not rewritten ({exc}); set its order to "
-                    f"{order} and re-run"
+                    f"{plan_file} was not rewritten ({exc}); re-run to rewrite "
+                    f"it to {order}"
                 )
                 return halt("confirm:split-plan-unwritten", text)
             print(f"#{node} split into {_refs(subs)}", file=sys.stderr)
@@ -1037,7 +1059,7 @@ def main(argv: list[str] | None = None) -> int:
                 result, code = _invalid_plan(args.plan_file, exc)
             else:
                 cd = Deps().context_dir
-                result, code = _precheck(cd, plan) or (
+                result, code = _precheck(cd, plan, args.plan_file) or (
                     start(argv[1:], context_dir=cd, epic=plan["epic"]),
                     0,
                 )
