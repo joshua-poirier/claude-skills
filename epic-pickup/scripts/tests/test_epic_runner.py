@@ -45,6 +45,12 @@ class Fake:
         self.blocked: dict[int, list[int]] = {}
         self.api_fails = False
         self.n = 0
+        self.prs: dict[str, dict] = {}
+        self.view_error: str | None = None
+        self.edit_fails = False
+
+    def edits(self) -> list[list[str]]:
+        return [c for c in self.calls if c[:3] == ["gh", "pr", "edit"]]
 
     def launch(self, argv: list[str], timeout_s: float, log_dir: Path) -> dict:
         self.argvs.append(argv)
@@ -100,6 +106,17 @@ class Fake:
             return self.current + "\n"
         if cmd[:2] == ["git", "checkout"] and "--detach" not in cmd:
             self.current = cmd[-1]
+        if cmd[:3] == ["gh", "pr", "view"] and cmd[4:] == ["--json", "state,body"]:
+            if self.view_error == "raise":
+                raise RuntimeError("gh pr view failed")
+            if self.view_error:
+                return self.view_error
+            return json.dumps({"state": "OPEN", "body": "", **self.prs.get(cmd[3], {})})
+        if cmd[:3] == ["gh", "pr", "edit"]:
+            if self.edit_fails:
+                raise RuntimeError("gh pr edit failed")
+            self.prs.setdefault(cmd[3], {})["body"] = cmd[5]
+            return ""
         if cmd[:3] == ["gh", "pr", "view"]:
             return f"https://github.com/o/r/pull/{cmd[3].split('-')[0]}\n"
         if cmd[:3] == ["gh", "issue", "develop"] and "--list" in cmd:
@@ -326,8 +343,8 @@ def test_split_summary_lists_the_split_and_the_manual_close(env):
     go(split_fake())
     summary = (Path(CTX) / "epic-621.summary.txt").read_text()
     assert "- #632 split into #641, #642\n" in summary
-    assert "Close #632 by hand once #642 merges" in summary
-    assert "does not close it" in summary
+    assert "Close #632 by hand" not in summary
+    assert "#642's PR closes #632" in summary
 
 
 def test_no_split_section_without_splits(env):
@@ -1331,3 +1348,146 @@ def test_record_reports_failed_write_and_continues(tmp_path, monkeypatch, capsys
     epic_runner._record(str(tmp_path), 621, {"status": "done"})
     assert "could not write" in capsys.readouterr().err
     assert not (tmp_path / "epic-621.result.json").exists()
+
+
+PR642 = "https://github.com/o/r/pull/642"
+
+
+def split_summary() -> str:
+    return (Path(CTX) / "epic-621.summary.txt").read_text()
+
+
+def test_last_sub_issue_pr_gets_the_closing_reference(env):
+    fake = split_fake()
+    split_plan()
+    go(fake)
+    assert len(fake.edits()) == 1
+    assert fake.edits()[0][3] == PR642
+    assert fake.edits()[0][5] == "Closes #632"
+
+
+@pytest.mark.parametrize(
+    "body,edits",
+    [("Closes #632", 0), ("fixes #632", 0), ("Closes #6320", 1), ("hello", 1)],
+)
+def test_existing_closing_reference_is_not_duplicated(env, body, edits):
+    fake = split_fake()
+    fake.prs[PR642] = {"body": body}
+    split_plan()
+    go(fake)
+    assert len(fake.edits()) == edits
+    assert "Close #632 by hand" not in split_summary()
+
+
+def test_no_edit_without_splits(env):
+    fake = Fake()
+    go(fake)
+    assert fake.edits() == []
+
+
+def test_failed_edit_keeps_the_by_hand_line(env):
+    fake = split_fake()
+    fake.edit_fails = True
+    split_plan()
+    go(fake)
+    assert "Close #632 by hand once #642 merges" in split_summary()
+
+
+@pytest.mark.parametrize(
+    "case", ["no-url", "bad-url", "merged", "view-raises", "non-json"]
+)
+def test_uncovered_cases_keep_the_by_hand_line(env, case, monkeypatch):
+    fake = split_fake()
+    split_plan()
+    if case == "merged":
+        fake.prs[PR642] = {"state": "MERGED"}
+    elif case == "view-raises":
+        fake.view_error = "raise"
+    elif case == "non-json":
+        fake.view_error = "not json"
+    else:
+        real = epic_state.mark_complete
+
+        def mark(cd, epic, t, branch, url):
+            bad = "" if case == "no-url" else "bad"
+            real(cd, epic, t, branch, bad if t == 642 else url)
+
+        monkeypatch.setattr(epic_state, "mark_complete", mark)
+    result, _ = go(fake)
+    assert result["status"] == "done"
+    assert fake.edits() == []
+    assert "Close #632 by hand once #642 merges" in split_summary()
+
+
+def test_null_body_is_treated_as_empty(env):
+    fake = split_fake()
+    fake.prs[PR642] = {"body": None}
+    split_plan()
+    go(fake)
+    assert fake.edits()[0][5] == "Closes #632"
+
+
+def test_body_is_passed_as_one_argv_element(env):
+    body = "a `b` $(c) \"d\" 'e'\nline2"
+    fake = split_fake()
+    fake.prs[PR642] = {"body": body}
+    split_plan()
+    go(fake)
+    assert fake.edits()[0][5] == f"{body}\n\nCloses #632"
+
+
+def _recording_shell(calls):
+    bodies: dict[str, str] = {}
+
+    def sh(cmd):
+        calls.append(cmd)
+        if cmd[2] == "edit":
+            bodies[cmd[3]] = cmd[5]
+        return json.dumps({"state": "OPEN", "body": bodies.get(cmd[3], "")})
+
+    return sh
+
+
+def _pr(n):
+    return f"https://github.com/o/r/pull/{n}"
+
+
+def test_nested_split_targets_the_deepest_last_leaf():
+    splits = {"632": [641, 642], "642": [651, 652]}
+    done = {str(n): {"pr_url": _pr(n)} for n in (641, 651, 652)}
+    calls: list[list[str]] = []
+    leaves, uncovered = epic_runner._close_split_parents(
+        splits, done, _recording_shell(calls)
+    )
+    assert (leaves, uncovered) == ({"632": 652, "642": 652}, set())
+    edits = [c for c in calls if c[2] == "edit"]
+    assert {c[3] for c in edits} == {_pr(652)}
+    assert "Closes #632" in edits[-1][5] and "Closes #642" in edits[-1][5]
+
+
+def test_cyclic_splits_are_uncovered_not_a_hang():
+    _, uncovered = epic_runner._close_split_parents(
+        {"1": [2], "2": [1]}, {}, _recording_shell([])
+    )
+    assert uncovered == {"1", "2"}
+
+
+def test_two_splits_edit_two_leaf_prs():
+    splits = {"632": [641, 642], "633": [643]}
+    done = {str(n): {"pr_url": _pr(n)} for n in (642, 643)}
+    calls: list[list[str]] = []
+    _, uncovered = epic_runner._close_split_parents(
+        splits, done, _recording_shell(calls)
+    )
+    assert uncovered == set()
+    edits = {c[3]: c[5] for c in calls if c[2] == "edit"}
+    assert edits == {_pr(642): "Closes #632", _pr(643): "Closes #633"}
+
+
+def test_second_finish_issues_no_second_edit(env):
+    fake = split_fake()
+    split_plan()
+    go(fake)
+    state = epic_state.load(CTX, 621)
+    epic_runner._finish(epic_runner.load_plan("plan.json"), state, deps(fake))
+    assert len(fake.edits()) == 1
