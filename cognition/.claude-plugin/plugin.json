@@ -1,7 +1,7 @@
 {
   "name": "cognition",
   "description": "Skills and agents for LLM research, Wikipedia-style knowledge authoring, and cognitive workflows",
-  "version": "1.97.0",
+  "version": "1.97.1",
   "author": {
     "name": "Lubricate-AI"
   },
