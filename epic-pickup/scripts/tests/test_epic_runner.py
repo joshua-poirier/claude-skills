@@ -359,7 +359,8 @@ def test_rerun_after_a_halt_following_a_split_is_not_order_changed(env):
     result, code = go(fake)
     assert (result["reason"], code) == ("node-halted:blocked:x", 1)
     assert plan_order() == epic_state.load(CTX, 621)["order"] == [631, 641, 642, 633]
-    assert epic_runner._precheck(CTX, epic_runner.load_plan("plan.json")) is None
+    plan = epic_runner.load_plan("plan.json")
+    assert epic_runner._precheck(CTX, plan, "plan.json") is None
     result, code = go(Fake(current="641-slug"))
     assert (result["status"], code) == ("done", 0)
     assert set(completed()) == {"631", "641", "642", "633"}
@@ -432,6 +433,68 @@ def test_split_halts_when_the_plan_file_cannot_be_rewritten(env, monkeypatch):
     assert "[631, 641, 642, 633]" in result["message"]
     assert "disk full" in result["message"]
     assert epic_state.load(CTX, 621)["splits"] == {"632": [641, 642]}
+    assert plan_order() == [631, 632, 633]
+
+
+def orphaned_split(*splits) -> None:
+    split_plan()
+    init_state(order=(631, 632, 633), completed=(631,))
+    for parent, subs in splits:
+        epic_state.replace_node(CTX, 621, parent, subs)
+
+
+def test_rerun_heals_plan_left_behind_by_a_crashed_split(env, capsys):
+    orphaned_split((632, [641, 642]))
+    fake = Fake(current="631-slug")
+    fake.sub_issues = {}
+    result, code = go(fake)
+    assert (result["status"], code) == ("done", 0)
+    plan = json.loads(Path("plan.json").read_text())
+    assert plan["order"] == [631, 641, 642, 633]
+    assert plan["tickets"] == [631, 632, 633]
+    err = capsys.readouterr().err
+    assert (
+        "plan order healed from split state: [631, 632, 633] -> [631, 641, 642, 633]"
+    ) in err
+
+
+def test_precheck_heals_plan_left_behind_by_a_crashed_split(env, capsys):
+    orphaned_split((632, [641, 642]))
+    plan = epic_runner.load_plan("plan.json")
+    assert epic_runner._precheck(CTX, plan, "plan.json") is None
+    assert plan_order() == [631, 641, 642, 633]
+    assert "plan order healed from split state" in capsys.readouterr().err
+
+
+def test_nested_split_heals(env):
+    orphaned_split((632, [641, 642]), (641, [651, 652]))
+    plan = epic_runner.load_plan("plan.json")
+    assert epic_runner._precheck(CTX, plan, "plan.json") is None
+    assert plan_order() == [631, 651, 652, 642, 633]
+
+
+def test_unrelated_order_mismatch_still_halts(env):
+    orphaned_split((632, [641, 642]))
+    for order in ([633, 632, 631], [631, 633]):
+        write_plan(order=order, tickets=order)
+        plan = epic_runner.load_plan("plan.json")
+        halt = epic_runner._precheck(CTX, plan, "plan.json")
+        assert halt is not None
+        assert (halt[0]["reason"], halt[1]) == ("order-changed", 1)
+        assert plan_order() == order
+
+
+def test_failed_heal_write_halts_order_changed(env, monkeypatch):
+    orphaned_split((632, [641, 642]))
+
+    def fail(plan_file, plan):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(epic_runner, "_write_order", fail)
+    result, code = go(Fake(current="631-slug"))
+    assert (result["reason"], code) == ("order-changed", 1)
+    for text in ("[631, 632, 633]", "[631, 641, 642, 633]", "disk full"):
+        assert text in result["message"]
     assert plan_order() == [631, 632, 633]
 
 
