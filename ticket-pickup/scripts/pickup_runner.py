@@ -570,10 +570,10 @@ def _phase1(ctx: Ctx) -> None:
         _note(ctx, "warning", f"could not fully claim #{n}: {_error_text(rc, out)}")
 
 
-def _plan_valid(ctx: Ctx, out: Path) -> bool:
-    def reject(why: str) -> bool:
+def _plan_valid(ctx: Ctx, out: Path) -> bool | str:
+    def reject(why: str) -> str:
         _note(ctx, "warning", f"phase 2 output rejected: {why}")
-        return False
+        return why
 
     res = _load(out)
     stop = res.get("stop")
@@ -604,8 +604,10 @@ def _plan_valid(ctx: Ctx, out: Path) -> bool:
             return reject("no valid .adversarial-plan-review/run.json run_id")
         log = ctx.cwd / "adversarial-plan-review-log" / f"{run_id}.json"
         outcome = _load(log).get("outcome")
-        if not isinstance(outcome, str):
+        if not isinstance(outcome, str) and not skipped:
             return reject(f"no outcome in plan-review log {run_id}")
+        if not isinstance(outcome, str):
+            _note(ctx, "warning", f"no outcome in plan-review log {run_id}")
         if outcome == "integrity-violation":
             return reject(f"plan-review {run_id} reported integrity-violation")
         if (outcome == "decompose-required") != (variant == "decomposed"):
