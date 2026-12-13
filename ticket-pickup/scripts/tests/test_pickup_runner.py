@@ -286,7 +286,7 @@ class FakeLaunch:
                     (apr / "run.json").write_text(json.dumps({"run_id": rid}))
                     logs = Path(cwd) / "adversarial-plan-review-log"
                     logs.mkdir(exist_ok=True)
-                    if isinstance(rid, str):
+                    if isinstance(rid, str) and b.get("write_log", True):
                         target = logs / f"{rid}.json"
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_text(json.dumps({"outcome": outcome}))
@@ -1035,6 +1035,28 @@ def test_skipped_plan_review_without_record_is_valid(tmp_path: Path) -> None:
     launch = FakeLaunch(shell, {"plan": {"output": out, "review": None}})
     _, code, _ = go_new(tmp_path, shell, launch)
     assert code == 0
+
+
+def test_skipped_plan_review_with_run_but_no_log_is_valid(tmp_path: Path) -> None:
+    shell = FakeShell()
+    out = {**PLAN_OUT, "plan_review_skipped": True}
+    behaviour = {"output": out, "write_log": False}
+    launch = FakeLaunch(shell, {"plan": behaviour})
+    _, code, run_dir = go_new(tmp_path, shell, launch)
+    assert code == 0
+    r = rec(run_dir)
+    assert r["phase_state"]["phase2"] == "success"
+    assert r["notes"]["plan_review_skipped"] == "true"
+    assert r["notes"]["warning"][-1] == "no outcome in plan-review log pr1"
+
+
+def test_rejected_plan_output_hint_names_reason(tmp_path: Path) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"write_log": False}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert "no outcome in plan-review log pr1" in result["hint"]
+    assert rec(run_dir)["runner"]["halt_hint"] == "no outcome in plan-review log pr1"
 
 
 def test_skipped_plan_review_needs_skip_allowed(tmp_path: Path) -> None:
