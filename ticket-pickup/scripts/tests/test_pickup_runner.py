@@ -6,6 +6,7 @@ import re
 import shlex
 import signal
 import subprocess  # nosec B404
+import sys
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -480,6 +481,116 @@ def test_phase4_without_record_halts_with_hint(tmp_path: Path) -> None:
     assert "early" in result["hint"]
     assert "adversarial_review.log" in result["hint"]
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def _marketplaces(config: Path, content: Any) -> None:
+    (config / "plugins").mkdir(parents=True)
+    text = content if isinstance(content, str) else json.dumps(content)
+    (config / "plugins" / "known_marketplaces.json").write_text(text)
+
+
+def _stray(tmp_path: Path, source: Any, *, record: bool = True) -> dict[str, Any]:
+    mp = tmp_path / "mp"
+    if record:
+        (mp / "adversarial-review-log").mkdir(parents=True)
+        (mp / "adversarial-review-log" / "early.json").write_text("{}")
+    if source is not None:
+        _marketplaces(tmp_path / "claude-config", source)
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"run_id": "early"}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
+    return result
+
+
+def _directory(tmp_path: Path) -> dict[str, Any]:
+    return {"mp": {"source": {"source": "directory", "path": str(tmp_path / "mp")}}}
+
+
+def test_no_record_hint_names_marketplace_record(tmp_path: Path) -> None:
+    result = _stray(tmp_path, _directory(tmp_path))
+    assert (
+        str(tmp_path / "mp" / "adversarial-review-log" / "early.json") in result["hint"]
+    )
+
+
+def test_no_record_hint_plain_when_marketplace_file_missing(tmp_path: Path) -> None:
+    assert "Record found" not in _stray(tmp_path, None)["hint"]
+
+
+def test_no_record_hint_plain_when_marketplace_file_malformed(tmp_path: Path) -> None:
+    assert "Record found" not in _stray(tmp_path, "not json")["hint"]
+
+
+def test_no_record_hint_plain_when_directory_has_no_record(tmp_path: Path) -> None:
+    assert (
+        "Record found"
+        not in _stray(tmp_path, _directory(tmp_path), record=False)["hint"]
+    )
+
+
+def test_no_record_hint_ignores_github_source_marketplace(tmp_path: Path) -> None:
+    github = {
+        "mp": {
+            "source": {"source": "github", "repo": "o/r", "path": str(tmp_path / "mp")}
+        }
+    }
+    assert "Record found" not in _stray(tmp_path, github)["hint"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        [],
+        None,
+        {"mp": "x"},
+        {"mp": {"source": "directory"}},
+        {"mp": {"source": {"source": "directory", "path": 7}}},
+    ],
+)
+def test_no_record_hint_plain_for_malformed_marketplace_shapes(
+    tmp_path: Path, content: Any
+) -> None:
+    (tmp_path / "claude-config" / "plugins").mkdir(parents=True)
+    (tmp_path / "claude-config" / "plugins" / "known_marketplaces.json").write_text(
+        json.dumps(content)
+    )
+    assert "Record found" not in _stray(tmp_path, None)["hint"]
+
+
+def test_abort_halt_hint_has_no_stray_record(tmp_path: Path) -> None:
+    (tmp_path / "mp" / "adversarial-review-log").mkdir(parents=True)
+    _marketplaces(tmp_path / "claude-config", _directory(tmp_path))
+    result, _ = _abort(tmp_path, {"abort_reason": "cannot-continue"})
+    assert result["halt_reason"] == "review-incomplete:cannot-continue"
+    assert "Record found" not in result["hint"]
+
+
+def test_review_records_find_record_written_to_cwd(tmp_path: Path) -> None:
+    state = tmp_path / ".adversarial-review"
+    state.mkdir()
+    run = {
+        "run_id": "20260101T000000",
+        "mode": "apply",
+        "base_ref": "main",
+        "head_sha": "a1",
+        "current_round": 1,
+        "max_rounds": 5,
+        "reviewers": ["generalist"],
+        "post_implementation_review": True,
+    }
+    (state / "run.json").write_text(json.dumps(run))
+    (state / "session.json").write_text('{"outcome": "incomplete"}')
+    script = (
+        Path(__file__).parents[3] / "adversarial-review" / "scripts" / "emit_metrics.py"
+    )
+    done = subprocess.run(  # nosec B603
+        [sys.executable, str(script)], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    ctx = SimpleNamespace(cwd=tmp_path)
+    assert len(pickup_runner._review_records(ctx, "20260101T000000")) == 1
 
 
 def _abort(tmp_path: Path, detail: dict[str, Any]) -> tuple[dict[str, Any], int]:

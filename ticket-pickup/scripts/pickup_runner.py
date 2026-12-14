@@ -879,9 +879,8 @@ def _phase3(ctx: Ctx) -> None:
 
 
 def _review_log_dirs(cwd: Path) -> list[Path]:
-    # adversarial-review writes its log under its own plugin root, which is the
-    # plugin cache (possibly versioned) when installed and the repo only when
-    # run from claude-skills.
+    # The log is under the reviewed repo (cwd) by default, or under the plugin
+    # cache (possibly versioned) for older runs.
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     dirs = [
         cwd / "adversarial-review-log",
@@ -891,13 +890,31 @@ def _review_log_dirs(cwd: Path) -> list[Path]:
     return list(dict.fromkeys(d.resolve() for d in dirs))
 
 
+def _stray_record(run_id: str) -> Path | None:
+    if not _NAME.fullmatch(run_id):
+        return None
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    for entry in _load(config / "plugins" / "known_marketplaces.json").values():
+        source = entry.get("source") if isinstance(entry, dict) else None
+        if not (isinstance(source, dict) and source.get("source") == "directory"):
+            continue
+        path = source.get("path")
+        if isinstance(path, str):
+            record = Path(path) / "adversarial-review-log" / f"{run_id}.json"
+            if record.is_file():
+                return record
+    return None
+
+
 def _review_incomplete(ctx: Ctx, reason: str, run_id: str) -> Halt:
     log = _step_log(ctx.run_dir, "adversarial_review")
-    return Halt(
-        f"review-incomplete:{reason}",
-        hint=f"adversarial-review run {run_id} did not finish ({reason}). Check"
-        f" {log}, then record phase4 with run_state.py update-phase.",
+    hint = (
+        f"adversarial-review run {run_id} did not finish ({reason}). Check"
+        f" {log}, then record phase4 with run_state.py update-phase."
     )
+    if reason == "no-record" and (stray := _stray_record(run_id)):
+        hint += f" Record found at {stray}, outside the runner's search path."
+    return Halt(f"review-incomplete:{reason}", hint=hint)
 
 
 def _review_records(ctx: Ctx, run_id: str) -> list[dict[str, Any]]:
