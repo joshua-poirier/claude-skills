@@ -153,13 +153,12 @@ Write the detail fields above, plus `outcome`, as one JSON object to
 `.adversarial-review/session.json` with the Write tool (never a shell heredoc);
 `rounds_run`, `publish_status` and the other fields override the script's defaults. Then run the
 script from the same directory as `init_run.py`. Substitute `<skill_base_dir>` with the
-"Base directory for this skill" path from your runtime context header and `<repo_root>`
-with the absolute repo root (parent of `adversarial-review/`), derived from
-`<skill_base_dir>` by stripping three trailing path components; both are absolute, never relative.
-The command is deliberately flat, with no quotes, braces or heredoc:
+"Base directory for this skill" path from your runtime context header; it is absolute, never
+relative. The record lands in `adversarial-review-log/` of the current directory, the reviewed
+repo; never pass `--root`. The command is deliberately flat, with no quotes, braces or heredoc:
 
 ```bash
-python3 <skill_base_dir>/../../scripts/emit_metrics.py --root <repo_root>
+python3 <skill_base_dir>/../../scripts/emit_metrics.py
 ```
 
 The run is not complete until this command exits 0. It rejects a `converged-*` outcome when
@@ -174,11 +173,11 @@ and stop. The log is carried by the user's normal commits; the controller never 
 
 On any mid-run abort after `init_run.py` (the "Other aborts" cases of SKILL.md
 "## Progress signals"), or when you cannot finish the loop, run this from the same
-directory as `init_run.py`, with the same `<skill_base_dir>` / `<repo_root>`
+directory as `init_run.py`, with the same `<skill_base_dir>`
 substitution as "## Emit run metrics":
 
 ```bash
-python3 <skill_base_dir>/../../scripts/abort_record.py --reason <slug> --root <repo_root>
+python3 <skill_base_dir>/../../scripts/abort_record.py --reason <slug>
 ```
 
 `<slug>` is one of:

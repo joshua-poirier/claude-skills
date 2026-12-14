@@ -165,3 +165,16 @@ def test_repeat_call_rejected(tmp_path):
 
     assert result.returncode == 2
     assert (_dest(tmp_path) / f"{RUN_ID}.json").read_text() == first
+
+
+def test_root_defaults_to_cwd(tmp_path):
+    _setup(tmp_path, {"outcome": "converged-clean"}, ledger=[])
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT)], cwd=tmp_path, capture_output=True, text=True
+    )
+
+    expected = tmp_path / "adversarial-review-log" / f"{RUN_ID}.json"
+    assert result.returncode == 0, result.stderr
+    assert expected.exists()
+    assert f"adversarial-review-log/{RUN_ID}.json" in result.stdout
