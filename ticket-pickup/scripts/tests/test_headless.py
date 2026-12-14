@@ -17,6 +17,7 @@ import pytest
 from headless import (
     ACTIVITY_LIMIT,
     MANAGED_SETTINGS_PATHS,
+    PERMISSION_MODE_ENV,
     PLUGIN_ROOT,
     REQUIRED_ALLOW_RULES,
     allowed_rules,
@@ -31,6 +32,12 @@ from headless import (
     settings_paths,
     usage_verdict,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_permission_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(PERMISSION_MODE_ENV, raising=False)
+
 
 _RESULT: dict[str, Any] = {
     "type": "result",
@@ -368,6 +375,20 @@ def test_launch_argv_is_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert argv[argv.index("--model") + 1] == "haiku"
 
 
+def test_launch_passes_permission_mode_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    monkeypatch.setenv(PERMISSION_MODE_ENV, "bypassPermissions")
+    _run(tmp_path, fake, timeout_s=30)
+    rec = json.loads(record.read_text())
+    argv = rec["argv"]
+    assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
+    assert rec["env"][PERMISSION_MODE_ENV] == "bypassPermissions"
+
+
 def test_launch_scrubs_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = fake_claude(tmp_path, monkeypatch)
     record = tmp_path / "rec.json"
@@ -614,6 +635,16 @@ def test_preflight_missing_gh_rule_halts(
     assert result["missing_rules"] == ["Bash(gh:*)"]
     assert '"Bash(gh:*)"' in result["message"]
     assert ".claude/settings.local.json" in result["message"]
+
+
+def test_preflight_bypass_mode_needs_no_allow_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd, run_dir, fake = _pf_env(tmp_path, monkeypatch, [])
+    monkeypatch.setenv(PERMISSION_MODE_ENV, "bypassPermissions")
+    result = preflight(cwd, run_dir, binary=str(fake))
+    assert result["ok"] is True
+    assert result["missing_rules"] == []
 
 
 def test_preflight_broad_bash_rule_covers(
