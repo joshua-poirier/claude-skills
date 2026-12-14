@@ -1,7 +1,7 @@
 """Write the adversarial-review run-metrics record for a finished run.
 
 Reads .adversarial-review/{run,session,ledger}.json from the working directory;
---root only locates the adversarial-review-log directory.
+--root locates the adversarial-review-log directory, default the working directory.
 """
 
 import argparse
@@ -41,7 +41,7 @@ def _issue_counts(ledger: list[dict[str, Any]]) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True)
+    parser.add_argument("--root", default=".")
     args = parser.parse_args(argv)
     try:
         run = json.loads((STATE / "run.json").read_text())

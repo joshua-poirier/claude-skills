@@ -16,7 +16,7 @@ REASONS = (
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reason", required=True, choices=REASONS)
-    parser.add_argument("--root", required=True)
+    parser.add_argument("--root", default=".")
     args = parser.parse_args()
 
     run = json.loads(pathlib.Path(".adversarial-review/run.json").read_text())

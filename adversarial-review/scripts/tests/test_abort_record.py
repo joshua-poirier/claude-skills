@@ -71,3 +71,19 @@ def test_analyzer_reads_abort_record(tmp_path):
 
     stats = compute_ar_stats(records["adversarial-review"])
     assert stats["outcomes"]["incomplete"] == 1
+
+
+def test_root_defaults_to_cwd(tmp_path):
+    _write_run_json(tmp_path)
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--reason", "cannot-continue"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+    expected = tmp_path / "adversarial-review-log" / f"{RUN_ID}.json"
+    assert result.returncode == 0, result.stderr
+    assert expected.exists()
+    assert f"adversarial-review-log/{RUN_ID}.json" in result.stdout
