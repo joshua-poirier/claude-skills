@@ -47,3 +47,9 @@ def test_emit_failure_aborts_without_retrying_the_script() -> None:
 
 def test_skill_pointer_says_run_is_not_complete() -> None:
     assert "not complete" in _section(SKILL, "\n## Emit run metrics (durable log)")
+
+
+def test_emit_and_abort_commands_pass_no_root() -> None:
+    text = TERMINAL.read_text(encoding="utf-8")
+    assert not re.search(r"scripts/(?:emit_metrics|abort_record)\.py[^`]*--root", text)
+    assert "<repo_root>" not in text
