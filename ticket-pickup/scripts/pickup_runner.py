@@ -911,7 +911,8 @@ def _review_incomplete(ctx: Ctx, reason: str, run_id: str) -> Halt:
 
 
 def _review_records(ctx: Ctx, run_id: str) -> list[dict[str, Any]]:
-    return [r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))]
+    found = (r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json")))
+    return list({json.dumps(r, sort_keys=True): r for r in found}.values())
 
 
 def _review_run_id(ctx: Ctx) -> str | None:

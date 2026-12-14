@@ -482,11 +482,23 @@ def test_phase4_ambiguous_record_rejected(tmp_path: Path, config_dir: Path) -> N
     run_dir = make_run(tmp_path, P3)
     other = config_dir / "plugins/cache/mkt/adversarial-review/adversarial-review-log"
     other.mkdir(parents=True)
-    (other / "new.json").write_text('{"outcome":"converged-clean"}')
+    (other / "new.json").write_text('{"outcome":"converged-with-unresolved-issues"}')
     shell = FakeShell()
     result, code = go(tmp_path, shell, FakeLaunch(shell))
     assert (code, result["halt_reason"]) == (1, "invalid-output:adversarial_review")
     assert rec(run_dir)["phase_state"]["phase4"] == "failure"
+
+
+def test_phase4_identical_copies_of_a_record_count_once(
+    tmp_path: Path, config_dir: Path
+) -> None:
+    run_dir = make_run(tmp_path, P3)
+    other = config_dir / "plugins/cache/mkt/adversarial-review/adversarial-review-log"
+    other.mkdir(parents=True)
+    (other / "new.json").write_text('{"outcome":"converged-clean"}')
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
 def test_phase4_without_record_halts_with_hint(tmp_path: Path) -> None:
