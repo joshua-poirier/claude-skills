@@ -446,6 +446,25 @@ def test_phase4_reads_record_from_installed_plugin_root(
     assert rec(run_dir)["phase_state"]["phase4"] == "success"
 
 
+@pytest.mark.parametrize(
+    "rel", ["adversarial-review-log", "adversarial-review/adversarial-review-log"]
+)
+def test_phase4_reads_record_from_directory_marketplace(
+    tmp_path: Path, config_dir: Path, rel: str
+) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    src = tmp_path / "src"
+    known = config_dir / "plugins/known_marketplaces.json"
+    known.parent.mkdir(parents=True, exist_ok=True)
+    known.write_text(
+        json.dumps({"mkt": {"source": {"source": "directory", "path": str(src)}}})
+    )
+    launch = FakeLaunch(shell, {"adversarial_review": {"log_dir": src / rel}})
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert rec(run_dir)["phase_state"]["phase4"] == "success"
+
+
 def test_phase4_reads_record_from_versioned_plugin_root(
     tmp_path: Path, config_dir: Path
 ) -> None:
