@@ -177,6 +177,11 @@ def _killpg(pid: int, sig: int) -> None:
         os.killpg(pid, sig)
 
 
+# Headless children never inherit the parent session's permission mode, so a
+# bypass parent's children fall back to allow rules and halt on every denial.
+PERMISSION_MODE_ENV = "PICKUP_PERMISSION_MODE"
+
+
 def launch(
     prompt_file: str | os.PathLike[str],
     cwd: str | os.PathLike[str],
@@ -207,6 +212,8 @@ def launch(
     ]
     if model:
         argv += ["--model", model]
+    if mode := os.environ.get(PERMISSION_MODE_ENV):
+        argv += ["--permission-mode", mode]
     if unattended:
         argv += ["--disallowedTools", "AskUserQuestion"]
     timed_out = False
@@ -363,6 +370,8 @@ def preflight(
 ) -> dict[str, Any]:
     allowed = allowed_rules(settings_paths(cwd))
     missing = [r for r in REQUIRED_ALLOW_RULES if not covers(allowed, r)]
+    if os.environ.get(PERMISSION_MODE_ENV) == "bypassPermissions":
+        missing = []
     errors: list[str] = []
     remaining: dict[str, float] = {}
     exhausted = False
