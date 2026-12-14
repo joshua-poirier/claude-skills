@@ -431,6 +431,22 @@ def skill_glob(root):
     return str(root / "ticket-pickup" / "*" / "skills" / "ticket-pickup" / "SKILL.md")
 
 
+def test_capability_finds_source_layout_skill(tmp_path):
+    import glob
+
+    import epic_runner
+
+    f = tmp_path / "ticket-pickup" / "skills" / "ticket-pickup" / "SKILL.md"
+    f.parent.mkdir(parents=True)
+    f.write_text("--base <ref>")
+    source = str(f)
+    assert capability((skill_glob(tmp_path / "nowhere"), source)) == {
+        "status": "ok",
+        "path": source,
+    }
+    assert glob.glob(epic_runner._SOURCE_SKILL_GLOB)
+
+
 def test_capability_picks_highest_version(tmp_path):
     make_skill(tmp_path, "1.9.0", "--base <ref>")
     new = make_skill(tmp_path, "1.10.0", "--base <ref>")

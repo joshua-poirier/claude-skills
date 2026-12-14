@@ -245,8 +245,9 @@ def _natural_key(path: str) -> list[Any]:
     return [int(t) if i % 2 else t for i, t in enumerate(re.split(r"(\d+)", path))]
 
 
-def capability(skill_glob: str) -> dict[str, Any]:
-    matches = glob.glob(skill_glob)
+def capability(skill_glob: str | tuple[str, ...]) -> dict[str, Any]:
+    patterns = (skill_glob,) if isinstance(skill_glob, str) else skill_glob
+    matches = [m for pat in patterns for m in glob.glob(pat)]
     if not matches:
         return {"status": "halt", "reason": "not-found"}
     path = max(matches, key=_natural_key)

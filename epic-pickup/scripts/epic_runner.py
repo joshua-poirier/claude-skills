@@ -28,6 +28,9 @@ _SKILL_GLOB = str(
     Path(__file__).resolve().parents[3]
     / "ticket-pickup/*/skills/ticket-pickup/SKILL.md"
 )
+_SOURCE_SKILL_GLOB = str(
+    Path(__file__).resolve().parents[2] / "ticket-pickup/skills/ticket-pickup/SKILL.md"
+)
 _GRACE_S = 10
 _POLL_S = 15
 _GRACE_POLLS = 4
@@ -231,7 +234,7 @@ class Deps:
     run_shell: Callable[[list[str]], str] = epic_node._default_run_shell
     drift_run: Callable[[list[str]], tuple[int, str]] = drift_check._default_run
     launch: Callable[[list[str], float, Path], dict[str, Any]] = launch_child
-    skill_glob: str = _SKILL_GLOB
+    skill_glob: str | tuple[str, ...] = (_SKILL_GLOB, _SOURCE_SKILL_GLOB)
     web_check: Callable[[int, Path, Path], str] = web_check_child
     context_dir: str = _CONTEXT_DIR
     runs_dir: str = _RUNS_DIR
@@ -381,7 +384,7 @@ def _runner_state(run_dir: str) -> Any:
     return _run_record(run_dir).get("state")
 
 
-def _pickup_runner(skill_glob: str) -> Path | None:
+def _pickup_runner(skill_glob: str | tuple[str, ...]) -> Path | None:
     cap = epic_node.capability(skill_glob)
     if cap.get("status") != "ok":
         return None
@@ -953,7 +956,7 @@ def _say(text: str) -> None:
     print(stamp, " ".join(text.split()), flush=True)
 
 
-def _redactor(skill_glob: str) -> Callable[[str], str] | None:
+def _redactor(skill_glob: str | tuple[str, ...]) -> Callable[[str], str] | None:
     runner = _pickup_runner(skill_glob)
     if runner is None:
         return None
