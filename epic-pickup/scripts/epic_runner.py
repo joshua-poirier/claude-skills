@@ -4,6 +4,7 @@ under a timeout and usage checks, resumable from the epic state on disk."""
 import argparse
 import contextlib
 import fcntl
+import glob
 import importlib
 import json
 import os
@@ -24,12 +25,13 @@ import epic_state
 
 _CONTEXT_DIR = ".context/epic-pickup"
 _RUNS_DIR = ".context/runs"
-_SKILL_GLOB = str(
-    Path(__file__).resolve().parents[3]
-    / "ticket-pickup/*/skills/ticket-pickup/SKILL.md"
+_SKILL_GLOB = (
+    glob.escape(str(Path(__file__).resolve().parents[3]))
+    + "/ticket-pickup/*/skills/ticket-pickup/SKILL.md"
 )
-_SOURCE_SKILL_GLOB = str(
-    Path(__file__).resolve().parents[2] / "ticket-pickup/skills/ticket-pickup/SKILL.md"
+_SOURCE_SKILL_GLOB = (
+    glob.escape(str(Path(__file__).resolve().parents[2]))
+    + "/ticket-pickup/skills/ticket-pickup/SKILL.md"
 )
 _GRACE_S = 10
 _POLL_S = 15
