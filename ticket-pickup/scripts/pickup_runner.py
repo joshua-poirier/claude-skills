@@ -879,14 +879,25 @@ def _phase3(ctx: Ctx) -> None:
 
 
 def _review_log_dirs(cwd: Path) -> list[Path]:
-    # The log is under the reviewed repo (cwd) by default, or under the plugin
-    # cache (possibly versioned) for older runs.
+    # The log is under the reviewed repo (cwd) by default, under the plugin
+    # cache (possibly versioned) for older runs, or under the source checkout
+    # of a directory marketplace.
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     dirs = [
         cwd / "adversarial-review-log",
         *config.glob("plugins/cache/*/adversarial-review/adversarial-review-log"),
         *config.glob("plugins/cache/*/adversarial-review/*/adversarial-review-log"),
     ]
+    for entry in _load(config / "plugins/known_marketplaces.json").values():
+        src = entry.get("source") if isinstance(entry, dict) else None
+        if isinstance(src, dict) and src.get("source") == "directory":
+            path = src.get("path")
+            if isinstance(path, str):
+                root = Path(path).expanduser()
+                dirs += [
+                    root / "adversarial-review-log",
+                    root / "adversarial-review/adversarial-review-log",
+                ]
     return list(dict.fromkeys(d.resolve() for d in dirs))
 
 
@@ -918,7 +929,8 @@ def _review_incomplete(ctx: Ctx, reason: str, run_id: str) -> Halt:
 
 
 def _review_records(ctx: Ctx, run_id: str) -> list[dict[str, Any]]:
-    return [r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json"))]
+    found = (r for d in _review_log_dirs(ctx.cwd) if (r := _load(d / f"{run_id}.json")))
+    return list({json.dumps(r, sort_keys=True): r for r in found}.values())
 
 
 def _review_run_id(ctx: Ctx) -> str | None:
