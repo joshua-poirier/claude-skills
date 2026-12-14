@@ -51,7 +51,5 @@ def test_skill_pointer_says_run_is_not_complete() -> None:
 
 def test_emit_and_abort_commands_pass_no_root() -> None:
     text = TERMINAL.read_text(encoding="utf-8")
-    for line in text.splitlines():
-        if "scripts/emit_metrics.py" in line or "scripts/abort_record.py" in line:
-            assert "--root" not in line
+    assert not re.search(r"scripts/(?:emit_metrics|abort_record)\.py[^`]*--root", text)
     assert "<repo_root>" not in text

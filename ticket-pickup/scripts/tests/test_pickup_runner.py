@@ -561,6 +561,7 @@ def test_no_record_hint_plain_for_malformed_marketplace_shapes(
 
 def test_abort_halt_hint_has_no_stray_record(tmp_path: Path) -> None:
     (tmp_path / "mp" / "adversarial-review-log").mkdir(parents=True)
+    (tmp_path / "mp" / "adversarial-review-log" / "early.json").write_text("{}")
     _marketplaces(tmp_path / "claude-config", _directory(tmp_path))
     result, _ = _abort(tmp_path, {"abort_reason": "cannot-continue"})
     assert result["halt_reason"] == "review-incomplete:cannot-continue"

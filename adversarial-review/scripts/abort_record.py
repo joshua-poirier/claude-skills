@@ -19,7 +19,10 @@ def main() -> None:
     parser.add_argument("--root", default=".")
     args = parser.parse_args()
 
-    run = json.loads(pathlib.Path(".adversarial-review/run.json").read_text())
+    try:
+        run = json.loads(pathlib.Path(".adversarial-review/run.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"abort_record: cannot read run.json: {exc}") from exc
     record = build_record(
         run_id=run["run_id"],
         plugin="adversarial-review",
