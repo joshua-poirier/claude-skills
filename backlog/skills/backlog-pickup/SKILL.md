@@ -130,8 +130,8 @@ version), and find the newest run for `<N>`:
 ```bash
 RUNNER="<base_dir>/../../../ticket-pickup/scripts/pickup_runner.py"
 [ -f "$RUNNER" ] || RUNNER=$(find -L "<base_dir>/../../../../ticket-pickup" -maxdepth 3 -path '*/scripts/pickup_runner.py' 2>/dev/null | sort -V | tail -1)
-RUN=$(ls -d "<path>"/.context/runs/*-ticket-<N>-* | sort | tail -1)
-python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+RUN=$(find "<path>/.context/runs" -maxdepth 1 -name '*-ticket-<N>-*' 2>/dev/null | sort | tail -1)
+[ -n "$RUN" ] && python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
 ```
 
 When `RUNNER` is empty, print one `WARNING: pickup_runner.py not found under
