@@ -122,17 +122,23 @@ back through Step 5's settlement. When every ticket in `running` is
 
 For every settled session (`idle`, `waiting_for_user`, `error`, or listed in
 `missingIds`), check its runner first. `/ticket-pickup` may return while its
-`pickup_runner.py` is still working in the workspace. Resolve the runner the way
-`/epic-pickup` does, and find the newest run for `<N>`:
+`pickup_runner.py` is still working in the workspace. Resolve the runner from the
+directory-source layout (`ticket-pickup` beside `backlog`), else the newest
+cached `ticket-pickup` version (intentional: the cache keeps one directory per
+version), and find the newest run for `<N>`:
 
 ```bash
-RUNNER=$(ls -d <base_dir>/../../../../ticket-pickup/*/scripts/pickup_runner.py | sort -V | tail -1)
+RUNNER="<base_dir>/../../../ticket-pickup/scripts/pickup_runner.py"
+[ -f "$RUNNER" ] || RUNNER=$(find -L "<base_dir>/../../../../ticket-pickup" -maxdepth 3 -path '*/scripts/pickup_runner.py' 2>/dev/null | sort -V | tail -1)
 RUN=$(ls -d "<path>"/.context/runs/*-ticket-<N>-* | sort | tail -1)
 python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
 ```
 
-No `RUNNER` prints `pickup_runner.py not found; skipping the runner check`. No
-`RUN` means no runner. The runner is live only when `state` is `running` and
+When `RUNNER` is empty, print one `WARNING: pickup_runner.py not found under
+<base_dir>; no workspaces will be archived` line per run. Treat it like an
+unreadable status: keep each workspace (`kept: runner status unknown`), never
+archived, and settle the ticket through the normal PR lookup rather than
+holding it in `running`. No `RUN` means no runner. The runner is live only when `state` is `running` and
 `alive` is `true`. A null `state` (a run with no `runner` key), `done`,
 `halted`, or `alive: false` is not live. If `status` fails or prints non-JSON
 for an existing `RUN`, treat the runner as not live but keep the workspace
