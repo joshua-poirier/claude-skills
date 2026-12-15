@@ -80,8 +80,8 @@ def test_green_twice_under_timeout_or_not_committed():
 
 def test_lint_step_includes_type_check():
     block = _block()
-    assert "type checker" in block
-    assert "pyright" in block
+    assert "formatter, linter and type checker" in block
+    assert "`ruff format`, `ruff check` and `pyright`" in block
 
 
 def test_controller_invariants():

@@ -57,8 +57,8 @@ way you found the test runner (e.g. `ruff format`, `ruff check` and `pyright`
 when pyproject.toml configures them; the lint target in the Makefile or
 package.json otherwise). Untyped helper parameters are the usual type-check
 failure. Fix what they report, wrapping or shortening long lines, then re-run
-all until the file is clean. If the file
-still fails lint after one fix attempt, or the repo has a linter but you
+all once. If the file
+still fails lint after that one fix attempt, or the repo has a linter but you
 cannot run it on the file, delete the file and report "not committed" with the
 cause: lint failure. Never report "passed" for a file that fails the project's
 lint check. A formatter that changed the file requires one more run of the
