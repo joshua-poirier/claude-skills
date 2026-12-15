@@ -941,7 +941,7 @@ def test_decide_accepts_heading_prefixed_names(tmp_path, monkeypatch):
     )
     code, out, _ = _main(monkeypatch, ["--gate-file", str(p), "--decide"], [])
     assert code == 0
-    assert out["decision"] == "override"
+    assert out["decision"] == "decompose"
     assert out["per_task_loc"] == [10, 10]
 
 
