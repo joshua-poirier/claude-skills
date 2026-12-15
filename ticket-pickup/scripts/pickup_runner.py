@@ -971,6 +971,7 @@ def _review_ok(ctx: Ctx) -> bool | str:
 
 
 REVIEW_LOG = "adversarial-review-log"
+REVIEW_LOGS = (REVIEW_LOG, "adversarial-plan-review-log")
 
 
 def _git_ok(ctx: Ctx, *args: str) -> bool:
@@ -1055,6 +1056,51 @@ def _shelve_review_edits(ctx: Ctx, head: str, untracked: list[str]) -> str:
     return "Saving the review's edits failed; they were left unstaged in the tree."
 
 
+def _commit_review_logs(ctx: Ctx) -> None:
+    """Commit and push the untracked review run logs so the worktree ends clean.
+
+    Never raises: a failure records a warning. A failed push is rolled back so the
+    logs are untracked again, unless the rollback itself fails.
+    """
+    step = "ls-files"
+    try:
+        paths = _untracked(ctx, "--", *REVIEW_LOGS)
+        if not paths:
+            return
+        steps = {
+            "add": ["git", "--literal-pathspecs", "add", "--", *paths],
+            "commit": [
+                "git",
+                "--literal-pathspecs",
+                "commit",
+                "-m",
+                "chore(ticket-pickup): add review run logs",
+                "--",
+                *paths,
+            ],
+            "push": ["git", "push"],
+        }
+        for step, argv in steps.items():
+            proc = ctx.run_shell(argv)
+            if proc.returncode != 0:
+                if step == "commit":
+                    _unstage(ctx, paths)
+                elif step == "push":
+                    undo = ctx.run_shell(["git", "reset", "-q", "HEAD~1"])
+                    if undo.returncode != 0:
+                        _note(
+                            ctx,
+                            "warning",
+                            "review log commit: rollback failed, local commit left"
+                            f" in place: {(undo.stderr or '').strip()}",
+                        )
+                err = (proc.stderr or "").strip()
+                _note(ctx, "warning", f"review log commit: git {step} failed: {err}")
+                return
+    except Exception as exc:
+        _note(ctx, "warning", f"review log commit: git {step} raised {exc!r}")
+
+
 def _phase4(ctx: Ctx) -> None:
     if problem := _dirty(ctx):
         raise Halt("dirty-tree", hint=f"before review: {problem}")
@@ -1065,8 +1111,9 @@ def _phase4(ctx: Ctx) -> None:
         f"run /adversarial-review --base '{ctx.inputs['pr_base']}'"
         " and wait for its terminal summary. After the terminal summary, commit and"
         " push every file the review changed or created, staging each by explicit"
-        " path (never `git add -A` or `git commit -a`) and never committing review"
-        " logs (`.adversarial-review/`, `adversarial-review-log/`)."
+        " path (never `git add -A` or `git commit -a`) and never committing"
+        " `.adversarial-review/` (the runner commits `adversarial-review-log/`"
+        " itself)."
         " Do not stop to ask questions or offer choices. Change ledger state only"
         " through the scripts the skill names. If you cannot finish the loop, follow"
         " the controller's Mid-run aborts section and end without committing."
@@ -2106,6 +2153,7 @@ def run(
                     raise Halt(
                         f"decomposed: run /epic-pickup --epic {inputs['ticket']}"
                     )
+                _commit_review_logs(ctx)
             except SystemExit:
                 update_runner(run_dir, state="halted", halt_reason="runner-interrupted")
                 raise
