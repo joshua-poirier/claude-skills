@@ -65,6 +65,7 @@ test; if that fails, treat it as a failing run.
 Do NOT stage or commit anything. Report exactly: the file path (or "none"),
 the criteria encoded (count and names), the criteria "not encoded" with
 reasons, and the run result.
+Put any scratch check under `.context/runs/<RUN_ID>/runner/scratch/persistence` or delete it before you finish; leave no new file in the repo tree other than the test file you report.
 ```
 
 Residual risk: `env -i` is not a sandbox, and a committed test later runs in CI and on contributors' machines. This step narrows the exposure but does not remove it; there is no opt-out flag, so use `/ticket-pickup` only on repositories whose issue authors you trust.

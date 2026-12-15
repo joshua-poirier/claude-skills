@@ -1177,6 +1177,66 @@ def _unstage(ctx: Ctx, paths: list[str]) -> None:
             print("pickup_runner: could not undo intent-to-add", file=sys.stderr)
 
 
+def _shelve_scratch(
+    ctx: Ctx, step: str, before: list[str]
+) -> tuple[list[str], list[str]]:
+    moved: list[str] = []
+    stuck: list[str] = []
+    for rel in sorted(set(_untracked(ctx)) - set(before)):
+        dest = ctx.run_dir / "runner" / "scratch" / step / rel
+        try:
+            n = 1
+            while dest.exists():
+                dest = dest.with_name(f"{Path(rel).name}.{n}")
+                n += 1
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(ctx.cwd / rel, dest)
+            moved.append(rel)
+        except OSError:
+            stuck.append(rel)
+    return moved, stuck
+
+
+def _snapshot(ctx: Ctx) -> list[str] | None:
+    try:
+        return _untracked(ctx)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _sweep_scratch(ctx: Ctx, name: str, before: list[str] | None) -> None:
+    # Runs in a finally: it must not replace the exception being propagated.
+    try:
+        if before is None:
+            _note(
+                ctx,
+                "warning",
+                f"{name} scratch sweep skipped: untracked listing failed",
+            )
+            return
+        moved, stuck = _shelve_scratch(ctx, name, before)
+        if moved or stuck:
+            where = ctx.run_dir / "runner" / "scratch" / name
+            if stuck:
+                _note(
+                    ctx,
+                    "warning",
+                    f"{name} scratch files could not be moved: {', '.join(stuck)}",
+                )
+            if moved:
+                _note(
+                    ctx,
+                    "warning",
+                    f"{name} moved {len(moved)} scratch file(s) to {where}",
+                )
+    except Exception as exc:  # noqa: BLE001
+        print(f"pickup_runner: scratch sweep failed: {exc!r}", file=sys.stderr)
+        try:
+            _note(ctx, "warning", f"{name} scratch sweep failed: {exc!r}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 _TREE_ADVICE = re.compile(
     r"; (do not restore the intent-to-add files|commit and push, or discard).*"
 )
@@ -1507,6 +1567,8 @@ def _acceptance(ctx: Ctx) -> str:
         ' ["uv", "run", "--frozen", "pytest"]. A skipped or xfailed test does not'
         " count as a pass. A Met row with no probe is reported as"
         " Partial (unverified: no probe)."
+        f" Put any scratch check under {d / 'runner' / 'scratch' / 'acceptance'}"
+        " or delete it before you finish; leave no new file in the repo tree."
     )
     prompt = _prompt(ctx, "phase-6.md", step_text, output_line)
     run_child(
@@ -1572,7 +1634,8 @@ def _auto_commit(ctx: Ctx, msg: Path) -> subprocess.CompletedProcess[str]:
 def _persistence_failed(ctx: Ctx, timed_out_path: Any = None) -> str:
     text = (
         "acceptance test persistence failed; review and delete any"
-        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file"
+        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file in the tree or"
+        f" under {ctx.run_dir / 'runner' / 'scratch' / 'persistence'}"
     )
     if timed_out_path is not None:
         text += (
@@ -1641,6 +1704,9 @@ def _persistence(ctx: Ctx) -> str:
         ' ["<criterion>", ...]}'
         f' as JSON to {out}; report "passed" only when the file you wrote passed'
         " both runs."
+        f" Put any scratch check under {d / 'runner' / 'scratch' / 'persistence'}"
+        " or delete it before you finish; leave no new file in the repo tree"
+        " other than the test file you report."
     )
     prompt = _prompt(ctx, "phase-6b.md", step_text, output_line)
     child: dict[str, Any] = {}
@@ -1895,7 +1961,13 @@ def _phase6(ctx: Ctx) -> None:
             if done and (name != "acceptance" or _final(ctx) is not None):
                 continue
             update_runner(d, steps={name: "started"})
-            token = fn(ctx)
+            sweep = name in ("acceptance", "persistence")
+            before = _snapshot(ctx) if sweep else None
+            try:
+                token = fn(ctx)
+            finally:
+                if sweep:
+                    _sweep_scratch(ctx, name, before)
             if key:
                 _note(ctx, key, token)
             # A child may write phase6 itself; resume must not trust it.
