@@ -78,6 +78,12 @@ def test_green_twice_under_timeout_or_not_committed():
     assert "not committed" in block
 
 
+def test_lint_step_includes_type_check():
+    block = _block()
+    assert "type checker" in block
+    assert "pyright" in block
+
+
 def test_controller_invariants():
     block = _block()
     assert "os.environ" in block
