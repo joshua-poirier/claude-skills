@@ -153,6 +153,10 @@ class FakeShell:
             ("git", "rev-list", "--count", "HEAD", "--not", "--remotes"): (0, "0\n"),
             ("git", "ls-files", "--others"): (0, ""),
             ("git", "--literal-pathspecs", "reset"): (0, ""),
+            ("git", "--literal-pathspecs", "add"): (0, ""),
+            ("git", "--literal-pathspecs", "commit"): (0, ""),
+            ("git", "push"): (0, ""),
+            ("git", "reset", "-q", "HEAD~1"): (0, ""),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -4094,3 +4098,131 @@ def test_scratch_prompt_sentence_in_phase_docs(name: str) -> None:
     ).read_text()
     assert "Put any scratch check under" in text
     assert "runner/scratch" in text
+
+
+LOGS_OUT = (
+    0,
+    "adversarial-plan-review-log/a.json\0adversarial-review-log/b.json\0",
+)
+
+
+def _git_calls(shell: FakeShell, sub: str) -> list[list[str]]:
+    return [a for a in shell.calls if a[:1] == ["git"] and sub in a[1:3]]
+
+
+def _logs_run(tmp_path: Path) -> tuple[Path, FakeShell]:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
+    return run_dir, shell
+
+
+def _warnings(run_dir: Path) -> str:
+    return str(rec(run_dir).get("notes", {}).get("warning", ""))
+
+
+def test_review_logs_committed_and_pushed(tmp_path: Path) -> None:
+    _, shell = _logs_run(tmp_path)
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    tail = [a for a in shell.calls if {"add", "commit", "push"} & set(a[1:3])]
+    assert [
+        next(w for w in a[1:3] if w in ("add", "commit", "push")) for a in tail
+    ] == [
+        "add",
+        "commit",
+        "push",
+    ]
+    add = tail[0]
+    assert "adversarial-plan-review-log/a.json" in add
+    assert "adversarial-review-log/b.json" in add
+    assert "-A" not in add
+
+
+def test_no_review_logs_no_commit(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert not [a for a in shell.calls if a[1:2] in (["commit"], ["push"])]
+
+
+def test_review_log_push_failure_is_rolled_back(tmp_path: Path) -> None:
+    run_dir, shell = _logs_run(tmp_path)
+    shell.answers[("git", "push")] = (1, "", "rejected")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["state"] == "done"
+    assert "rejected" in _warnings(run_dir)
+    pushed = shell.calls.index(["git", "push"])
+    assert ["git", "reset", "-q", "HEAD~1"] in shell.calls[pushed:]
+
+
+def test_review_log_commit_failure_unstages(tmp_path: Path) -> None:
+    run_dir, shell = _logs_run(tmp_path)
+    shell.answers[("git", "--literal-pathspecs", "commit")] = (1, "", "hook failed")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["state"] == "done"
+    assert "hook failed" in _warnings(run_dir)
+    assert not _git_calls(shell, "push")
+    assert [
+        a
+        for a in shell.calls
+        if a[:4] == ["git", "--literal-pathspecs", "reset", "-q"]
+        and "adversarial-review-log/b.json" in a
+    ]
+
+
+def test_review_log_add_failure_is_a_warning(tmp_path: Path) -> None:
+    run_dir, shell = _logs_run(tmp_path)
+    shell.answers[("git", "--literal-pathspecs", "add")] = (1, "", "index.lock")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert rec(run_dir)["runner"]["state"] == "done"
+    assert "index.lock" in _warnings(run_dir)
+    assert not _git_calls(shell, "commit")
+    assert not _git_calls(shell, "push")
+
+
+def test_halted_run_commits_no_logs(tmp_path: Path) -> None:
+    run_dir, shell = _logs_run(tmp_path)
+    launch = FakeLaunch(shell, {"acceptance": {"check": _dirties(shell)}})
+    assert go(tmp_path, shell, launch)[1] == 1
+    for sub in ("add", "commit", "push"):
+        assert not _git_calls(shell, sub)
+
+
+def test_review_logs_leave_clean_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = git_repo(repo, monkeypatch)
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    git("remote", "add", "origin", str(origin))
+    git("push", "-q", "-u", "origin", "HEAD")
+    for rel in ("adversarial-review-log/a.json", "adversarial-plan-review-log/b.json"):
+        (repo / rel).parent.mkdir(exist_ok=True)
+        (repo / rel).write_text("{}")
+    (repo / "scratch.txt").write_text("x")
+    ctx = real_ctx(repo)
+    pickup_runner._commit_review_logs(ctx)
+    assert git("status", "--porcelain").strip() == "?? scratch.txt"
+    assert git("rev-list", "--count", "HEAD", "--not", "--remotes").strip() == "0"
+
+    git("reset", "-q", "--hard", "HEAD~1")
+    git("remote", "remove", "origin")
+    for rel in ("adversarial-review-log/a.json", "adversarial-plan-review-log/b.json"):
+        (repo / rel).parent.mkdir(exist_ok=True)
+        (repo / rel).write_text("{}")
+    pickup_runner._commit_review_logs(ctx)
+    status = git("status", "--porcelain")
+    assert "?? adversarial-review-log/" in status
+    assert "?? adversarial-plan-review-log/" in status
+
+
+def test_phase4_step_text_allows_review_log_commit(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    assert go(tmp_path, shell, launch)[1] == 0
+    text = launch.calls[1][1]
+    assert "never committing `.adversarial-review/`" in text
+    assert "never committing review" not in text
