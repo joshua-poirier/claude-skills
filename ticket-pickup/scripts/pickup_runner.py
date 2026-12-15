@@ -1177,15 +1177,20 @@ def _shelve_scratch(
 ) -> tuple[list[str], list[str]]:
     moved: list[str] = []
     stuck: list[str] = []
-    with contextlib.suppress(Halt):
-        for rel in sorted(set(_untracked(ctx)) - set(before)):
-            dest = ctx.run_dir / "runner" / "scratch" / step / rel
-            try:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(ctx.cwd / rel, dest)
-                moved.append(rel)
-            except OSError:
-                stuck.append(rel)
+    try:
+        fresh = sorted(set(_untracked(ctx)) - set(before))
+    except Halt:
+        return moved, ["(untracked listing failed)"]
+    for rel in fresh:
+        dest = ctx.run_dir / "runner" / "scratch" / step / rel
+        try:
+            if dest.exists():
+                raise FileExistsError(dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(ctx.cwd / rel, dest)
+            moved.append(rel)
+        except OSError:
+            stuck.append(rel)
     return moved, stuck
 
 
