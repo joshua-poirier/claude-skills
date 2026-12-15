@@ -122,18 +122,29 @@ back through Step 5's settlement. When every ticket in `running` is
 
 For every settled session (`idle`, `waiting_for_user`, `error`, or listed in
 `missingIds`), check its runner first. `/ticket-pickup` may return while its
-`pickup_runner.py` is still working in the workspace. Resolve the runner the way
-`/epic-pickup` does, and find the newest run for `<N>`:
+`pickup_runner.py` is still working in the workspace. Resolve the runner from the
+directory-source layout (`ticket-pickup` beside `backlog`), else the newest
+cached `ticket-pickup` version (intentional: the cache keeps one directory per
+version), and find the newest run for `<N>`:
 
 ```bash
-RUNNER=$(ls -d <base_dir>/../../../../ticket-pickup/*/scripts/pickup_runner.py | sort -V | tail -1)
-RUN=$(ls -d "<path>"/.context/runs/*-ticket-<N>-* | sort | tail -1)
-python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+RUNNER="<base_dir>/../../../ticket-pickup/scripts/pickup_runner.py"
+[ -f "$RUNNER" ] || RUNNER=$(find -L "<base_dir>/../../../../ticket-pickup" -maxdepth 3 -path '*/scripts/pickup_runner.py' 2>/dev/null | sort -V | tail -1)
+RUN=$(find "<path>/.context/runs" -maxdepth 1 -name '*-ticket-<N>-*' 2>/dev/null | sort | tail -1)
+if [ -n "$RUN" ]; then
+  if [ -n "$RUNNER" ]; then
+    python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+  else
+    echo "WARNING: pickup_runner.py not found under <base_dir>; no workspaces will be archived"
+  fi
+fi
 ```
 
-No `RUNNER` prints `pickup_runner.py not found; skipping the runner check`. No
-`RUN` means no runner. The runner is live only when `state` is `running` and
-`alive` is `true`. A null `state` (a run with no `runner` key), `done`,
+The block prints the `WARNING` only for an existing `RUN` whose `RUNNER` is
+empty. Treat that like an unreadable status: keep the workspace (`kept: runner
+status unknown`), never archive it, and settle the ticket through the normal PR
+lookup rather than holding it in `running`. No `RUN` means no runner. The
+runner is live only when `state` is `running` and `alive` is `true`. A null `state` (a run with no `runner` key), `done`,
 `halted`, or `alive: false` is not live. If `status` fails or prints non-JSON
 for an existing `RUN`, treat the runner as not live but keep the workspace
 (`kept: runner status unknown`).
