@@ -377,6 +377,7 @@ def decompose(
 
 
 _TASK_NUM_RE = re.compile(r"^Task (\d+):")
+_HEADING_PREFIX_RE = re.compile(r"^#+\s*")
 
 
 def _is_int(v: Any) -> TypeGuard[int]:
@@ -407,6 +408,8 @@ def load_gate(path: str) -> tuple[list[TaskEstimate], int, int]:
         if not isinstance(entry, dict):
             raise ValueError(f"gate task entry is not an object: {entry!r}")
         name = entry.get("task")
+        if isinstance(name, str):
+            name = _HEADING_PREFIX_RE.sub("", name)
         m = _TASK_NUM_RE.match(name) if isinstance(name, str) else None
         if not m or not isinstance(name, str):
             raise ValueError(f"gate task name must start 'Task N:': {name!r}")
