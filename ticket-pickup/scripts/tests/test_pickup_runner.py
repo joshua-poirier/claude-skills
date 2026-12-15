@@ -3939,6 +3939,50 @@ def test_shelve_scratch_survives_a_failed_move(
     )
     assert (moved, stuck) == (["b.txt"], ["a.txt"])
     assert (tmp_path / "a.txt").exists()
+    notes: list[str] = []
+    monkeypatch.setattr(pickup_runner, "_note", lambda _c, _k, text: notes.append(text))
+    (tmp_path / "c.txt").write_text("c")
+    (tmp_path / "a.txt").write_text("a")
+    pickup_runner._sweep_scratch(ctx, "persistence", [])  # pyright: ignore[reportPrivateUsage]
+    assert "could not move: a.txt" in notes[0]
+
+
+def test_shelve_scratch_suffixes_on_rerun_collision(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    tmp_path = repo
+    shell = partial(pickup_runner.default_run_shell, cwd=str(repo))
+    run_dir = repo.parent / "run"
+    ctx: Any = SimpleNamespace(run_shell=shell, cwd=tmp_path, run_dir=run_dir)
+    shell(["git", "init", "-q"])
+    dest = run_dir / "runner" / "scratch" / "acceptance"
+    dest.mkdir(parents=True)
+    (dest / "a.txt").write_text("old")
+    (tmp_path / "a.txt").write_text("new")
+    moved, stuck = pickup_runner._shelve_scratch(  # pyright: ignore[reportPrivateUsage]
+        ctx, "acceptance", []
+    )
+    assert (moved, stuck) == (["a.txt"], [])
+    assert (dest / "a.txt").read_text() == "old"
+    assert (dest / "a.txt.1").read_text() == "new"
+
+
+def test_sweep_scratch_reports_failed_listing_and_never_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes: list[str] = []
+    monkeypatch.setattr(pickup_runner, "_note", lambda _c, _k, text: notes.append(text))
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise pickup_runner.Halt("git-ls-files-failed")
+
+    monkeypatch.setattr(pickup_runner, "_untracked", broken)
+    ctx: Any = SimpleNamespace(cwd=tmp_path, run_dir=tmp_path / "run")
+    assert pickup_runner._snapshot(ctx) is None  # pyright: ignore[reportPrivateUsage]
+    pickup_runner._sweep_scratch(ctx, "acceptance", None)  # pyright: ignore[reportPrivateUsage]
+    pickup_runner._sweep_scratch(ctx, "acceptance", [])  # pyright: ignore[reportPrivateUsage]
+    assert "skipped" in notes[0]
+    assert "failed" in notes[1]
 
 
 def test_phase6_shelves_scratch_from_both_acceptance_children(
@@ -3995,3 +4039,4 @@ def test_scratch_prompt_sentence_in_phase_docs(name: str) -> None:
         pickup_runner.SCRIPTS.parent / "skills/ticket-pickup/phases" / name
     ).read_text()
     assert "Put any scratch check under" in text
+    assert "runner/scratch" in text

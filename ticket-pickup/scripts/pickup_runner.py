@@ -1177,11 +1177,7 @@ def _shelve_scratch(
 ) -> tuple[list[str], list[str]]:
     moved: list[str] = []
     stuck: list[str] = []
-    try:
-        fresh = sorted(set(_untracked(ctx)) - set(before))
-    except Halt:
-        return moved, ["(untracked listing failed)"]
-    for rel in fresh:
+    for rel in sorted(set(_untracked(ctx)) - set(before)):
         dest = ctx.run_dir / "runner" / "scratch" / step / rel
         try:
             n = 1
@@ -1203,9 +1199,16 @@ def _snapshot(ctx: Ctx) -> list[str] | None:
         return None
 
 
-def _sweep_scratch(ctx: Ctx, name: str, before: list[str]) -> None:
+def _sweep_scratch(ctx: Ctx, name: str, before: list[str] | None) -> None:
     # Runs in a finally: it must not replace the exception being propagated.
     try:
+        if before is None:
+            _note(
+                ctx,
+                "warning",
+                f"{name} scratch sweep skipped: untracked listing failed",
+            )
+            return
         moved, stuck = _shelve_scratch(ctx, name, before)
         if moved or stuck:
             where = ctx.run_dir / "runner" / "scratch" / name
@@ -1216,7 +1219,11 @@ def _sweep_scratch(ctx: Ctx, name: str, before: list[str]) -> None:
                 text += f"; could not move: {', '.join(stuck)}"
             _note(ctx, "warning", text)
     except Exception as exc:  # noqa: BLE001
-        print(f"pickup_runner: scratch sweep failed: {exc}", file=sys.stderr)
+        print(f"pickup_runner: scratch sweep failed: {exc!r}", file=sys.stderr)
+        try:
+            _note(ctx, "warning", f"{name} scratch sweep failed: {exc!r}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 _TREE_ADVICE = re.compile(
@@ -1947,7 +1954,7 @@ def _phase6(ctx: Ctx) -> None:
             try:
                 token = fn(ctx)
             finally:
-                if before is not None:
+                if sweep:
                     _sweep_scratch(ctx, name, before)
             if key:
                 _note(ctx, key, token)
