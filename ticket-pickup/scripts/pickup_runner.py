@@ -1212,12 +1212,18 @@ def _sweep_scratch(ctx: Ctx, name: str, before: list[str] | None) -> None:
         moved, stuck = _shelve_scratch(ctx, name, before)
         if moved or stuck:
             where = ctx.run_dir / "runner" / "scratch" / name
-            text = f"{name} left scratch files in the tree"
-            if moved:
-                text += f"; moved to {where}: {', '.join(moved)}"
             if stuck:
-                text += f"; could not move: {', '.join(stuck)}"
-            _note(ctx, "warning", text)
+                _note(
+                    ctx,
+                    "warning",
+                    f"{name} scratch files could not be moved: {', '.join(stuck)}",
+                )
+            if moved:
+                _note(
+                    ctx,
+                    "warning",
+                    f"{name} moved {len(moved)} scratch file(s) to {where}",
+                )
     except Exception as exc:  # noqa: BLE001
         print(f"pickup_runner: scratch sweep failed: {exc!r}", file=sys.stderr)
         try:
