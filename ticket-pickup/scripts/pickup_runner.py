@@ -770,10 +770,15 @@ def _implement_problem(ctx: Ctx) -> str | None:
     if pr.get("url") != url:
         return f"PR URL {_q(pr.get('url'))} does not match implement.json's {_q(url)}"
     base = ctx.inputs["pr_base"]
-    if ctx.run_shell(["git", "merge-base", "--is-ancestor", base, "HEAD"]).returncode:
+    base_sha = _read(ctx.run_dir).get("base_sha") or base
+    if ctx.run_shell(
+        ["git", "merge-base", "--is-ancestor", base_sha, "HEAD"]
+    ).returncode:
         return (
-            f"{_q(base)} is not an ancestor of HEAD;"
-            f" run git merge {_q(base)} && git push"
+            f"{_q(base_sha)} is not an ancestor of HEAD;"
+            f" run git merge {_q(base)} && git push, then python3"
+            f" {_q(run_state.__file__)} update-phase --run-dir {_q(str(ctx.run_dir))}"
+            " --phase phase3 --status started"
         )
     return None
 
