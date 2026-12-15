@@ -1059,9 +1059,10 @@ def _shelve_review_edits(ctx: Ctx, head: str, untracked: list[str]) -> str:
 def _commit_review_logs(ctx: Ctx) -> None:
     """Commit and push the untracked review run logs so the worktree ends clean.
 
-    Never raises: a failure leaves the logs untracked and records a warning.
+    Never raises: a failure records a warning. A failed push is rolled back so the
+    logs are untracked again, unless the rollback itself fails.
     """
-    step = "add"
+    step = "ls-files"
     try:
         paths = _untracked(ctx, "--", *REVIEW_LOGS)
         if not paths:
@@ -1085,7 +1086,14 @@ def _commit_review_logs(ctx: Ctx) -> None:
                 if step == "commit":
                     _unstage(ctx, paths)
                 elif step == "push":
-                    ctx.run_shell(["git", "reset", "-q", "HEAD~1"])
+                    undo = ctx.run_shell(["git", "reset", "-q", "HEAD~1"])
+                    if undo.returncode != 0:
+                        _note(
+                            ctx,
+                            "warning",
+                            "review log commit: rollback failed, local commit left"
+                            f" in place: {(undo.stderr or '').strip()}",
+                        )
                 err = (proc.stderr or "").strip()
                 _note(ctx, "warning", f"review log commit: git {step} failed: {err}")
                 return

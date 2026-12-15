@@ -4142,7 +4142,16 @@ def test_no_review_logs_no_commit(tmp_path: Path) -> None:
     make_run(tmp_path, P3)
     shell = FakeShell()
     assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
-    assert not [a for a in shell.calls if a[1:2] in (["commit"], ["push"])]
+    assert not _git_calls(shell, "commit")
+    assert not _git_calls(shell, "push")
+
+
+def test_review_log_rollback_failure_is_warned(tmp_path: Path) -> None:
+    run_dir, shell = _logs_run(tmp_path)
+    shell.answers[("git", "push")] = (1, "", "rejected")
+    shell.answers[("git", "reset", "-q", "HEAD~1")] = (1, "", "index.lock")
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    assert "rollback failed" in _warnings(run_dir)
 
 
 def test_review_log_push_failure_is_rolled_back(tmp_path: Path) -> None:
