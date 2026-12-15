@@ -2156,8 +2156,16 @@ def test_implement_ancestry_uses_base_sha(tmp_path: Path) -> None:
     assert not any("origin/main" in c for c in ancestry)
 
 
+def test_implement_ancestry_falls_back_to_pr_base(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    go(tmp_path, shell, FakeLaunch(shell))
+    ancestry = [c for c in shell.calls if "--is-ancestor" in c]
+    assert ["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"] in ancestry
+
+
 P4 = {**P3, "phase4": "success"}
-MED ={"severity": "medium", "file": "a.py", "summary": "bug"}
+MED = {"severity": "medium", "file": "a.py", "summary": "bug"}
 ESCALATION = loop_tier.decide_escalation("sonnet")["trigger"]
 
 
