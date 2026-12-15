@@ -119,21 +119,42 @@ def test_no_ticket_pickup_is_silent(shell: str, tmp_path: Path) -> None:
     assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
 
 
-def test_old_cache_only_glob_is_gone() -> None:
-    assert "ls -d <base_dir>/../../../../ticket-pickup/*/" not in SKILL.read_text(
-        encoding="utf-8"
+def _run_block(shell: str, base: Path, path: Path) -> subprocess.CompletedProcess[str]:
+    script = _runner_block().replace("<base_dir>", str(base))
+    script = script.replace("<path>", str(path)).replace("<N>", "826")
+    return subprocess.run(
+        [shell, "-c", script], capture_output=True, text=True, check=False
     )
 
 
-def test_missing_runner_keeps_workspace() -> None:
-    text = " ".join(SKILL.read_text(encoding="utf-8").split())
-    m = re.search(r"When `RUNNER` is empty,.*?never archived", text)
-    assert m, "empty-RUNNER sentence missing"
-    assert "WARNING: pickup_runner.py not found" in m.group(0)
-    assert "kept: runner status unknown" in m.group(0)
+@pytest.mark.parametrize("shell", SHELLS)
+def test_run_without_runner_warns_and_does_not_call_python(
+    shell: str, tmp_path: Path
+) -> None:
+    base = tmp_path / "backlog" / "skills" / "backlog-pickup"
+    base.mkdir(parents=True)
+    (tmp_path / "ws" / ".context" / "runs" / "r-ticket-826-1").mkdir(parents=True)
+    out = _run_block(shell, base, tmp_path / "ws")
+    assert out.returncode == 0
+    assert "WARNING: pickup_runner.py not found" in out.stdout
+    assert out.stderr == ""
 
 
-def test_run_lookup_is_guarded() -> None:
-    block = _runner_block()
-    assert 'RUN=$(find "' in block
-    assert '[ -n "$RUN" ] &&' in block
+@pytest.mark.parametrize("shell", SHELLS)
+def test_no_run_without_runner_is_silent(shell: str, tmp_path: Path) -> None:
+    base = tmp_path / "backlog" / "skills" / "backlog-pickup"
+    base.mkdir(parents=True)
+    out = _run_block(shell, base, tmp_path / "ws")
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_run_with_runner_calls_status(shell: str, tmp_path: Path) -> None:
+    base = tmp_path / "backlog" / "skills" / "backlog-pickup"
+    base.mkdir(parents=True)
+    runner = tmp_path / "ticket-pickup" / "scripts" / "pickup_runner.py"
+    runner.parent.mkdir(parents=True)
+    runner.write_text("import sys\nprint(' '.join(sys.argv[1:]))\n")
+    (tmp_path / "ws" / ".context" / "runs" / "r-ticket-826-1").mkdir(parents=True)
+    out = _run_block(shell, base, tmp_path / "ws")
+    assert out.stdout.startswith("status --run-id r-ticket-826-1 --context-dir ")

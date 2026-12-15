@@ -131,15 +131,20 @@ version), and find the newest run for `<N>`:
 RUNNER="<base_dir>/../../../ticket-pickup/scripts/pickup_runner.py"
 [ -f "$RUNNER" ] || RUNNER=$(find -L "<base_dir>/../../../../ticket-pickup" -maxdepth 3 -path '*/scripts/pickup_runner.py' 2>/dev/null | sort -V | tail -1)
 RUN=$(find "<path>/.context/runs" -maxdepth 1 -name '*-ticket-<N>-*' 2>/dev/null | sort | tail -1)
-[ -n "$RUN" ] && python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+if [ -n "$RUN" ]; then
+  if [ -n "$RUNNER" ]; then
+    python3 "$RUNNER" status --run-id "$(basename "$RUN")" --context-dir "<path>/.context"
+  else
+    echo "WARNING: pickup_runner.py not found under <base_dir>; no workspaces will be archived"
+  fi
+fi
 ```
 
-When `RUNNER` is empty, print one `WARNING: pickup_runner.py not found under
-<base_dir>; no workspaces will be archived` line per run. Treat it like an
-unreadable status: keep each workspace (`kept: runner status unknown`), never
-archived, and settle the ticket through the normal PR lookup rather than
-holding it in `running`. No `RUN` means no runner. The runner is live only when `state` is `running` and
-`alive` is `true`. A null `state` (a run with no `runner` key), `done`,
+The block prints the `WARNING` only for an existing `RUN` whose `RUNNER` is
+empty. Treat that like an unreadable status: keep the workspace (`kept: runner
+status unknown`), never archive it, and settle the ticket through the normal PR
+lookup rather than holding it in `running`. No `RUN` means no runner. The
+runner is live only when `state` is `running` and `alive` is `true`. A null `state` (a run with no `runner` key), `done`,
 `halted`, or `alive: false` is not live. If `status` fails or prints non-JSON
 for an existing `RUN`, treat the runner as not live but keep the workspace
 (`kept: runner status unknown`).
