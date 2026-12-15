@@ -202,6 +202,7 @@ def test_phase2_plan_lint_continues_past_ponytail_review() -> None:
     assert start < end, "step 5 anchor must precede step 6 anchor"
     step5 = " ".join(SKILL_MD[start:end].split())  # SKILL.md wraps lines
     assert "not a stopping point" in step5
+    assert "Agent tool" in step5 and "tool result" in step5
     assert "Plan lint: <N> finding(s), <M> applied, <U> undecided" in step5
 
 

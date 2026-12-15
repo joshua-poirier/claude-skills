@@ -81,15 +81,18 @@ This phase runs in the current session.
    ```
 5. Cheap plan-level over-engineering pass, before the far more expensive
    `adversarial-plan-review` loop below.
-   a. Build a diff of the plan (`git diff --no-index -- /dev/null
-      .context/implementation-plan.md`; exit code 1 is expected) and invoke
-      `ponytail:ponytail-review` against it. Drop `stdlib:`/`native:`
-      findings from the result.
+   a. Dispatch a general-purpose subagent through the Agent tool. Its prompt
+      names `.context/implementation-plan.md`, tells it to run `git diff
+      --no-index -- /dev/null .context/implementation-plan.md` (exit code 1 is
+      expected), invoke `ponytail:ponytail-review` on that diff, and return the
+      findings verbatim. Drop `stdlib:`/`native:` findings from the result.
 
-      ponytail-review's output, including its closing `net: -<N> lines
-      possible.` or `Lean already. Ship.` line, is an input to 5b/5c, not the
-      end of the turn. Its "stop" is **not a stopping point** for this
-      workflow: continue to 5b in the same turn.
+      The subagent's reply, including ponytail-review's closing `net: -<N>
+      lines possible.` or `Lean already. Ship.` line, arrives as a tool
+      result, an input to 5b/5c, not the end of the turn. Its "stop" ends the
+      subagent's turn only and is **not a stopping point** for this workflow:
+      continue to 5b in the same turn. Do not invoke ponytail-review in this
+      session.
    b. When ponytail-review returns, continue here immediately. If it errored
       or returned nothing, treat that as no findings and add a one-line
       failure note. If no findings remain after that filtering (including the
