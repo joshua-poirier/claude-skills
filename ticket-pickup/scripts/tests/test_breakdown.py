@@ -911,6 +911,40 @@ def test_load_gate_sorts_numerically(tmp_path):
     assert (threshold, total) == (300, 100)
 
 
+def test_load_gate_strips_verbatim_heading_prefix(tmp_path):
+    p = tmp_path / "g.json"
+    p.write_text(
+        json.dumps(
+            _gate(
+                tasks=[
+                    _task(task="### Task 1: A", estimated_loc=10),
+                    _task(task="## Task 2: B", estimated_loc=10),
+                ]
+            )
+        )
+    )
+    tasks, _, _ = breakdown.load_gate(str(p))
+    assert [t["task"] for t in tasks] == ["Task 1: A", "Task 2: B"]
+
+
+def test_decide_accepts_heading_prefixed_names(tmp_path, monkeypatch):
+    p = tmp_path / "g.json"
+    p.write_text(
+        json.dumps(
+            _gate(
+                tasks=[
+                    _task(task="### Task 1: A", estimated_loc=10),
+                    _task(task="### Task 2: B", estimated_loc=10),
+                ]
+            )
+        )
+    )
+    code, out, _ = _main(monkeypatch, ["--gate-file", str(p), "--decide"], [])
+    assert code == 0
+    assert out["decision"] == "decompose"
+    assert out["per_task_loc"] == [10, 10]
+
+
 def test_decide_without_gate_file_fails(monkeypatch):
     code, out, rs = _main(monkeypatch, ["--decide"], [])
     assert code == 1
@@ -972,6 +1006,7 @@ def _task(**over):
         _gate(tasks=["Task 1: A"]),
         _gate(tasks=[_task(task=1)]),
         _gate(tasks=[_task(task="First")]),
+        _gate(tasks=[_task(task="### First")]),
         _gate(
             estimated_loc_total=40,
             tasks=[_task(estimated_loc=20), _task(task="Task 1: B", estimated_loc=20)],
@@ -992,6 +1027,7 @@ def _task(**over):
         "entry-not-dict",
         "non-str-task",
         "no-task-prefix",
+        "heading-no-task-prefix",
         "duplicate-numbers",
         "non-int-loc",
         "non-list-files",
