@@ -51,12 +51,14 @@ fails, times out, or hits a runner/environment error, delete the file and
 report "not committed" with the cause: assertion failure, timeout, or
 environment error.
 
-After both runs pass, run the project's formatter and lint check on that one
-file only, found the way you found the test runner (e.g. `ruff format` then
-`ruff check` when pyproject.toml configures ruff; the lint target in the
-Makefile or package.json otherwise). Fix what they report, wrapping or
-shortening long lines, then re-run both until the file is clean. If the file
-still fails lint after one fix attempt, or the repo has a linter but you
+After both runs pass, run every check the project's lint gate (`make lint`,
+CI) runs, on that one file only: formatter, linter and type checker, found the
+way you found the test runner (e.g. `ruff format`, `ruff check` and `pyright`
+when pyproject.toml configures them; the lint target in the Makefile or
+package.json otherwise). Untyped helper parameters are the usual type-check
+failure. Fix what they report, wrapping or shortening long lines, then re-run
+all once. If the file
+still fails lint after that one fix attempt, or the repo has a linter but you
 cannot run it on the file, delete the file and report "not committed" with the
 cause: lint failure. Never report "passed" for a file that fails the project's
 lint check. A formatter that changed the file requires one more run of the
