@@ -134,7 +134,7 @@ wheels = [
 
 [[package]]
 name = "cognition"
-version = "1.97.3"
+version = "1.97.4"
 source = { editable = "." }
 dependencies = [
     { name = "pyyaml" },
