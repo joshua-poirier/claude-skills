@@ -37,6 +37,7 @@ exactly one of ["pytest"], ["python3", "-m", "pytest"], ["python", "-m", "pytest
 or ["uv", "run", "--frozen", "pytest"]. A skipped or xfailed test does not count
 as a pass. Probes are read-only re-checks; use no other class and
 no shell. A Met row with no valid probe is reported as unverified.
+Put any scratch check under `.context/runs/<RUN_ID>/runner/scratch/acceptance` or delete it before you finish; leave no new file in the repo tree.
 ```
 
 Next, Read `phase-6b.md` in this same directory and follow it.

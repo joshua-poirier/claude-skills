@@ -3895,3 +3895,103 @@ def test_watch_cli_prints_no_json(
     argv = ["watch", "--run-id", "r1", "--context-dir", str(tmp_path / ".context")]
     assert pickup_runner.main(argv) == 0
     assert "{" not in capsys.readouterr().out
+
+
+def test_shelve_scratch_moves_new_untracked_files(tmp_path: Path) -> None:
+    shell = partial(pickup_runner.default_run_shell, cwd=str(tmp_path))
+    run_dir = tmp_path / "run"
+    ctx: Any = SimpleNamespace(run_shell=shell, cwd=tmp_path, run_dir=run_dir)
+    ident = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    shell(["git", "init", "-q"])
+    shell([*ident, "commit", "-q", "--allow-empty", "--no-verify", "-m", "i"])
+    (tmp_path / "log.json").write_text("{}")
+    before = pickup_runner._untracked(ctx)  # pyright: ignore[reportPrivateUsage]
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "scratch.test.ts").write_text("x")
+    moved, stuck = pickup_runner._shelve_scratch(  # pyright: ignore[reportPrivateUsage]
+        ctx, "acceptance", before
+    )
+    assert (moved, stuck) == (["sub/scratch.test.ts"], [])
+    dest = run_dir / "runner" / "scratch" / "acceptance" / "sub" / "scratch.test.ts"
+    assert dest.read_text() == "x"
+    assert not (tmp_path / "sub" / "scratch.test.ts").exists()
+    assert (tmp_path / "log.json").read_text() == "{}"
+
+
+def test_shelve_scratch_survives_a_failed_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell = partial(pickup_runner.default_run_shell, cwd=str(tmp_path))
+    ctx: Any = SimpleNamespace(run_shell=shell, cwd=tmp_path, run_dir=tmp_path / "run")
+    shell(["git", "init", "-q"])
+    (tmp_path / "a.txt").write_text("a")
+    (tmp_path / "b.txt").write_text("b")
+    real = os.replace
+
+    def flaky(src: Any, dst: Any) -> None:
+        if str(src).endswith("a.txt"):
+            raise OSError("nope")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky)
+    moved, stuck = pickup_runner._shelve_scratch(  # pyright: ignore[reportPrivateUsage]
+        ctx, "persistence", []
+    )
+    assert (moved, stuck) == (["b.txt"], ["a.txt"])
+    assert (tmp_path / "a.txt").exists()
+
+
+def test_phase6_shelves_scratch_from_both_acceptance_children(
+    tmp_path: Path,
+) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    crit = "crit A"
+    path = "tests/test_issue_625_acceptance.py"
+    shell.answer(
+        (*GUARD, "finalize"),
+        {"status": "staged", "path": path, "reason": None, "changed_hash": None},
+    )
+
+    def leave(name: str) -> Callable[[], None]:
+        def check() -> None:
+            (tmp_path / name).write_text(name)
+            shell.answers[("git", "ls-files", "--others")] = (
+                0,
+                "".join(
+                    f"{n}\0" for n in sorted(p.name for p in tmp_path.glob("*.tmp"))
+                ),
+            )
+
+        return check
+
+    _, code, _, launch = go6(
+        tmp_path,
+        shell,
+        acceptance={"output": met(tmp_path, crit), "check": leave("one.tmp")},
+        acceptance_persistence={
+            "output": {"path": path, "report": "passed", "encoded": [crit]},
+            "check": leave("two.tmp"),
+        },
+    )
+    assert code == 0
+    scratch = run_dir / "runner" / "scratch"
+    assert (scratch / "acceptance" / "one.tmp").read_text() == "one.tmp"
+    assert (scratch / "persistence" / "two.tmp").read_text() == "two.tmp"
+    assert not list(tmp_path.glob("*.tmp"))
+    warnings = rec(run_dir)["notes"]["warning"]
+    assert len(warnings) == 2
+    assert "acceptance" in warnings[0] and "one.tmp" in warnings[0]
+    assert "persistence" in warnings[1] and "two.tmp" in warnings[1]
+    prompts = {s: p for s, p, _ in launch.calls}
+    for step in ("acceptance", "persistence"):
+        key = "acceptance" if step == "acceptance" else "acceptance_persistence"
+        assert str(scratch / step) in prompts[key]
+
+
+@pytest.mark.parametrize("name", ["phase-6.md", "phase-6b.md"])
+def test_scratch_prompt_sentence_in_phase_docs(name: str) -> None:
+    text = (
+        pickup_runner.SCRIPTS.parent / "skills/ticket-pickup/phases" / name
+    ).read_text()
+    assert "Put any scratch check under" in text

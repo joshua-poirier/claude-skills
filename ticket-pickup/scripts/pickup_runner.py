@@ -1172,6 +1172,23 @@ def _unstage(ctx: Ctx, paths: list[str]) -> None:
             print("pickup_runner: could not undo intent-to-add", file=sys.stderr)
 
 
+def _shelve_scratch(
+    ctx: Ctx, step: str, before: list[str]
+) -> tuple[list[str], list[str]]:
+    moved: list[str] = []
+    stuck: list[str] = []
+    with contextlib.suppress(Halt):
+        for rel in sorted(set(_untracked(ctx)) - set(before)):
+            dest = ctx.run_dir / "runner" / "scratch" / step / rel
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(ctx.cwd / rel, dest)
+                moved.append(rel)
+            except OSError:
+                stuck.append(rel)
+    return moved, stuck
+
+
 _TREE_ADVICE = re.compile(
     r"; (do not restore the intent-to-add files|commit and push, or discard).*"
 )
@@ -1502,6 +1519,8 @@ def _acceptance(ctx: Ctx) -> str:
         ' ["uv", "run", "--frozen", "pytest"]. A skipped or xfailed test does not'
         " count as a pass. A Met row with no probe is reported as"
         " Partial (unverified: no probe)."
+        f" Put any scratch check under {d / 'runner' / 'scratch' / 'acceptance'}"
+        " or delete it before you finish; leave no new file in the repo tree."
     )
     prompt = _prompt(ctx, "phase-6.md", step_text, output_line)
     run_child(
@@ -1636,6 +1655,9 @@ def _persistence(ctx: Ctx) -> str:
         ' ["<criterion>", ...]}'
         f' as JSON to {out}; report "passed" only when the file you wrote passed'
         " both runs."
+        f" Put any scratch check under {d / 'runner' / 'scratch' / 'persistence'}"
+        " or delete it before you finish; leave no new file in the repo tree"
+        " other than the test file you report."
     )
     prompt = _prompt(ctx, "phase-6b.md", step_text, output_line)
     child: dict[str, Any] = {}
@@ -1890,7 +1912,21 @@ def _phase6(ctx: Ctx) -> None:
             if done and (name != "acceptance" or _final(ctx) is not None):
                 continue
             update_runner(d, steps={name: "started"})
-            token = fn(ctx)
+            sweep = name in ("acceptance", "persistence")
+            before = _untracked(ctx) if sweep else []
+            try:
+                token = fn(ctx)
+            finally:
+                if sweep:
+                    moved, stuck = _shelve_scratch(ctx, name, before)
+                    if moved or stuck:
+                        where = d / "runner" / "scratch" / name
+                        text = f"{name} left scratch files in the tree"
+                        if moved:
+                            text += f"; moved to {where}: {', '.join(moved)}"
+                        if stuck:
+                            text += f"; could not move: {', '.join(stuck)}"
+                        _note(ctx, "warning", text)
             if key:
                 _note(ctx, key, token)
             # A child may write phase6 itself; resume must not trust it.
