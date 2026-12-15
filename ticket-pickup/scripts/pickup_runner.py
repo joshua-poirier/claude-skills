@@ -1184,14 +1184,39 @@ def _shelve_scratch(
     for rel in fresh:
         dest = ctx.run_dir / "runner" / "scratch" / step / rel
         try:
-            if dest.exists():
-                raise FileExistsError(dest)
+            n = 1
+            while dest.exists():
+                dest = dest.with_name(f"{Path(rel).name}.{n}")
+                n += 1
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(ctx.cwd / rel, dest)
             moved.append(rel)
         except OSError:
             stuck.append(rel)
     return moved, stuck
+
+
+def _snapshot(ctx: Ctx) -> list[str] | None:
+    try:
+        return _untracked(ctx)
+    except Halt:
+        return None
+
+
+def _sweep_scratch(ctx: Ctx, name: str, before: list[str]) -> None:
+    # Runs in a finally: it must not replace the exception being propagated.
+    try:
+        moved, stuck = _shelve_scratch(ctx, name, before)
+        if moved or stuck:
+            where = ctx.run_dir / "runner" / "scratch" / name
+            text = f"{name} left scratch files in the tree"
+            if moved:
+                text += f"; moved to {where}: {', '.join(moved)}"
+            if stuck:
+                text += f"; could not move: {', '.join(stuck)}"
+            _note(ctx, "warning", text)
+    except Exception as exc:  # noqa: BLE001
+        print(f"pickup_runner: scratch sweep failed: {exc}", file=sys.stderr)
 
 
 _TREE_ADVICE = re.compile(
@@ -1918,20 +1943,12 @@ def _phase6(ctx: Ctx) -> None:
                 continue
             update_runner(d, steps={name: "started"})
             sweep = name in ("acceptance", "persistence")
-            before = _untracked(ctx) if sweep else []
+            before = _snapshot(ctx) if sweep else None
             try:
                 token = fn(ctx)
             finally:
-                if sweep:
-                    moved, stuck = _shelve_scratch(ctx, name, before)
-                    if moved or stuck:
-                        where = d / "runner" / "scratch" / name
-                        text = f"{name} left scratch files in the tree"
-                        if moved:
-                            text += f"; moved to {where}: {', '.join(moved)}"
-                        if stuck:
-                            text += f"; could not move: {', '.join(stuck)}"
-                        _note(ctx, "warning", text)
+                if before is not None:
+                    _sweep_scratch(ctx, name, before)
             if key:
                 _note(ctx, key, token)
             # A child may write phase6 itself; resume must not trust it.
