@@ -1195,7 +1195,7 @@ def _shelve_scratch(
 def _snapshot(ctx: Ctx) -> list[str] | None:
     try:
         return _untracked(ctx)
-    except Halt:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -1623,7 +1623,8 @@ def _auto_commit(ctx: Ctx, msg: Path) -> subprocess.CompletedProcess[str]:
 def _persistence_failed(ctx: Ctx, timed_out_path: Any = None) -> str:
     text = (
         "acceptance test persistence failed; review and delete any"
-        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file"
+        f" test_issue_{ctx.inputs['ticket']}_acceptance.* file in the tree or"
+        f" under {ctx.run_dir / 'runner' / 'scratch' / 'persistence'}"
     )
     if timed_out_path is not None:
         text += (

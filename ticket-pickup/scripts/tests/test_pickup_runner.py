@@ -3950,15 +3950,14 @@ def test_shelve_scratch_survives_a_failed_move(
 def test_shelve_scratch_suffixes_on_rerun_collision(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    tmp_path = repo
     shell = partial(pickup_runner.default_run_shell, cwd=str(repo))
-    run_dir = repo.parent / "run"
-    ctx: Any = SimpleNamespace(run_shell=shell, cwd=tmp_path, run_dir=run_dir)
+    run_dir = tmp_path / "run"
+    ctx: Any = SimpleNamespace(run_shell=shell, cwd=repo, run_dir=run_dir)
     shell(["git", "init", "-q"])
     dest = run_dir / "runner" / "scratch" / "acceptance"
     dest.mkdir(parents=True)
     (dest / "a.txt").write_text("old")
-    (tmp_path / "a.txt").write_text("new")
+    (repo / "a.txt").write_text("new")
     moved, stuck = pickup_runner._shelve_scratch(  # pyright: ignore[reportPrivateUsage]
         ctx, "acceptance", []
     )
@@ -4031,6 +4030,43 @@ def test_phase6_shelves_scratch_from_both_acceptance_children(
     for step in ("acceptance", "persistence"):
         key = "acceptance" if step == "acceptance" else "acceptance_persistence"
         assert str(scratch / step) in prompts[key]
+
+
+def test_shelve_scratch_keeps_staged_test_file(tmp_path: Path) -> None:
+    shell = partial(pickup_runner.default_run_shell, cwd=str(tmp_path))
+    ctx: Any = SimpleNamespace(run_shell=shell, cwd=tmp_path, run_dir=tmp_path / "run")
+    shell(["git", "init", "-q"])
+    before = pickup_runner._untracked(ctx)  # pyright: ignore[reportPrivateUsage]
+    kept = tmp_path / "test_issue_625_acceptance.py"
+    kept.write_text("x")
+    shell(["git", "add", kept.name])
+    (tmp_path / "junk.tmp").write_text("j")
+    moved, stuck = pickup_runner._shelve_scratch(  # pyright: ignore[reportPrivateUsage]
+        ctx, "persistence", before
+    )
+    assert (moved, stuck) == (["junk.tmp"], [])
+    assert kept.read_text() == "x"
+
+
+def test_acceptance_halt_still_sweeps_and_sets_failure(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+
+    def leave() -> None:
+        (tmp_path / "one.tmp").write_text("one")
+        shell.answers[("git", "ls-files", "--others")] = (0, "one.tmp\0")
+
+    shell = FakeShell()
+    result, code, _, _ = go6(
+        tmp_path,
+        shell,
+        acceptance={"output": {"rows": "x"}, "check": leave},
+    )
+    assert (code, result["halt_reason"]) == (1, "invalid-output:acceptance")
+    assert (run_dir / "runner" / "scratch" / "acceptance" / "one.tmp").exists()
+    assert not (tmp_path / "one.tmp").exists()
+    r = rec(run_dir)
+    assert r["phase_state"]["phase6"] == "failure"
+    assert r["runner"]["steps"]["acceptance"] == "failure"
 
 
 @pytest.mark.parametrize("name", ["phase-6.md", "phase-6b.md"])
