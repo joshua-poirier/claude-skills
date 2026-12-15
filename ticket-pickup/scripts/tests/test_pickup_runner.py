@@ -2147,8 +2147,17 @@ def test_implement_output_rejected(tmp_path: Path, arm: str) -> None:
     assert rec(run_dir)["phase_state"]["phase3"] == "failure"
 
 
+def test_implement_ancestry_uses_base_sha(tmp_path: Path) -> None:
+    make_run(tmp_path, P2, base_sha="b" * 40)
+    shell = FakeShell()
+    go(tmp_path, shell, FakeLaunch(shell))
+    ancestry = [c for c in shell.calls if "--is-ancestor" in c]
+    assert ["git", "merge-base", "--is-ancestor", "b" * 40, "HEAD"] in ancestry
+    assert not any("origin/main" in c for c in ancestry)
+
+
 P4 = {**P3, "phase4": "success"}
-MED = {"severity": "medium", "file": "a.py", "summary": "bug"}
+MED ={"severity": "medium", "file": "a.py", "summary": "bug"}
 ESCALATION = loop_tier.decide_escalation("sonnet")["trigger"]
 
 
@@ -3361,6 +3370,7 @@ def test_denied_list_is_capped() -> None:
         ({}, {"pr_state": "CLOSED"}, "no open PR"),
         ({"pr_url": "https://github.com/o/r/pull/1"}, {}, "PR URL"),
         ({}, {"stale_base": True}, "git merge origin/main && git push"),
+        ({}, {"stale_base": True}, "--phase phase3 --status started"),
     ],
 )
 @pytest.mark.parametrize("child", [False, True])
