@@ -209,3 +209,26 @@ def test_implement_resumed_past_denial(tmp_path: pathlib.Path) -> None:
     result = _go(tmp_path, 2, child)
     assert len(child.calls) == 2
     assert result["halt_reason"] == "launch-failed:adversarial_review"
+
+
+def test_denial_before_clean_resume_is_noted(tmp_path: pathlib.Path) -> None:
+    curl = {"tool_name": "Bash", "tool_input": {"command": "curl x"}}
+    denied = {**OK, "permission_denials": [curl]}
+    child = Child("implement.json", [(denied, None, False), (OK, _impl(), False)])
+    _go(tmp_path, 2, child)
+    run_dir = tmp_path / ".context" / "runs" / RUN_ID
+    record = json.loads((run_dir / "run.json").read_text())
+    note = next(w for w in record["notes"]["warning"] if "curl" in w)
+    assert "continued past denied commands" in note
+    assert "resume" in note
+    assert child.calls[1]["resume"] is True
+    assert (run_dir / "runner" / "implement.json").exists()
+
+
+def test_denial_before_failed_resume_halts_with_denial(tmp_path: pathlib.Path) -> None:
+    curl = {"tool_name": "Bash", "tool_input": {"command": "curl x"}}
+    denied = {**OK, "permission_denials": [curl]}
+    child = Child("implement.json", [(denied, None, False), (OK, None, False)])
+    result = _go(tmp_path, 2, child)
+    assert result["halt_reason"] == "permission-denied:implement"
+    assert "curl" in result["hint"]

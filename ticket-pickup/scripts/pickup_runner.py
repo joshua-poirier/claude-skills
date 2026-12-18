@@ -442,6 +442,7 @@ def run_child(
         log = _step_log(ctx.run_dir, step)
         session_id: str | None = None
         retry_note = ""
+        denials: list[Any] = []
         for attempt in range(2):
             started_at = _now()
             extra: dict[str, Any] = {}
@@ -499,7 +500,7 @@ def run_child(
             if parsed["remaining"]:
                 fields["remaining"] = parsed["remaining"]
             update_runner(ctx.run_dir, **fields)
-            denials = parsed["permission_denials"]
+            denials += parsed["permission_denials"]
             denied = _denied(denials) if denials else None
             blocked = (
                 None
@@ -525,10 +526,7 @@ def run_child(
             problem = valid if isinstance(valid, str) else None
             if valid and not problem:
                 break
-            if attempt == 0 and (
-                parsed["auth_expired"]
-                or (step in RESUMABLE and (not denied or step in CONTINUE_PAST_DENIAL))
-            ):
+            if attempt == 0 and (parsed["auth_expired"] or step in RESUMABLE):
                 trigger = "auth-expired" if parsed["auth_expired"] else "invalid-output"
                 print(
                     f"{_now()} step {step} resuming session {session_id}"
@@ -552,7 +550,8 @@ def run_child(
                 hint,
             )
         if denied:
-            _note(ctx, "warning", f"{step}: continued past denied commands: {denied}")
+            note = "; ".join(x for x in (denied, retry_note) if x)
+            _note(ctx, "warning", f"{step}: continued past denied commands: {note}")
         mark("success")
     except Halt as halt:
         outcome = halt.reason
