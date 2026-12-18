@@ -808,3 +808,130 @@ def test_confirm_without_split_variant_is_node_failed(tmp_path, notes):
     out = split_confirm(tmp_path, sh, {"notes": notes, "phase_state": {}})
     assert out["reason"] == "node-failed"
     assert sh.calls == []
+
+
+B = "576-good"
+BEHIND = ("git", "rev-list", "--count", "HEAD..origin/main")
+REMOTE_REF = ("git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{B}")
+OWN = (
+    *("git", "rev-list", "--count", B, f"origin/{B}", "--not"),
+    *(f"--exclude={B}", "--branches", f"--exclude=origin/{B}", "--remotes"),
+)
+OWN_LOCAL_ONLY = (
+    *("git", "rev-list", "--count", B, "--not"),
+    *(f"--exclude={B}", "--branches", "--remotes"),
+)
+OPEN_PRS = (
+    *("gh", "pr", "list", "--repo", R, "--head", B, "--state", "open"),
+    *("--json", "number", "-q", "length"),
+)
+LS_REMOTE = ("git", "ls-remote", "--heads", "origin", B)
+TIP = ("git", "rev-parse", B)
+PUSH_DEL = ("git", "push", "origin", "--delete", B)
+BRANCH_D = ("git", "branch", "-D", B)
+
+
+def stale() -> FakeShell:
+    return FakeShell(
+        {
+            LIST: f"{B}\thttps://y\n",
+            SHOW: f"{B}\n",
+            BEHIND: "3\n",
+            OWN: "0\n",
+            OPEN_PRS: "0\n",
+            LS_REMOTE: f"abc\trefs/heads/{B}\n",
+            TIP: "abc123\n",
+        }
+    )
+
+
+def shell_with(extra: dict[tuple[str, ...], str | Exception]) -> FakeShell:
+    shell = stale()
+    shell.responses.update(extra)
+    return shell
+
+
+def called(shell: FakeShell) -> set[tuple[str, ...]]:
+    return {tuple(c) for c in shell.calls}
+
+
+def test_stale_branch_without_own_commits_is_rebuilt():
+    shell = stale()
+    result = run(shell)
+    assert shell.called("git", "checkout", "--detach", "origin/main")
+    assert shell.calls.index(list(PUSH_DEL)) < shell.calls.index(list(BRANCH_D))
+    assert list(DEVELOP) in shell.calls
+    assert result["status"] == "ready"
+    assert result["rebuilt"]["tip"] == "abc123"
+    assert "abc123" in result["rebuilt"]["restore"]
+
+
+def test_stale_branch_with_own_commits_is_kept():
+    shell = shell_with({OWN: "2\n"})
+    result = run(shell)
+    assert result["status"] == "ready"
+    assert result["branch"] == B
+    assert not {BRANCH_D, PUSH_DEL} & called(shell)
+    assert "rebuilt" not in result
+
+
+def test_stale_branch_with_remote_only_commits_is_kept():
+    shell = shell_with({OWN: "1\n"})
+    assert run(shell)["status"] == "ready"
+    assert not {BRANCH_D, PUSH_DEL} & called(shell)
+
+
+def test_resumed_branch_behind_main_with_own_commits_is_ready():
+    shell = shell_with({BEHIND: "5\n", OWN: "3\n"})
+    assert run(shell)["status"] == "ready"
+    assert BRANCH_D not in called(shell)
+
+
+def test_stale_branch_with_open_pr_halts():
+    shell = shell_with({OPEN_PRS: "1\n"})
+    assert run(shell)["reason"] == "stale-branch-has-pr"
+    assert not {BRANCH_D, PUSH_DEL} & called(shell)
+
+
+def test_stale_branch_remote_absent_still_rebuilt():
+    shell = shell_with({LS_REMOTE: "", REMOTE_REF: fail(), OWN_LOCAL_ONLY: "0\n"})
+    result = run(shell)
+    assert PUSH_DEL not in called(shell)
+    assert BRANCH_D in called(shell)
+    assert result["status"] == "ready"
+
+
+def test_stale_branch_remote_delete_failure_halts_local_intact():
+    shell = shell_with({PUSH_DEL: fail()})
+    result = run(shell)
+    assert result["reason"] == "stale-branch-delete-failed"
+    assert BRANCH_D not in called(shell)
+    assert "abc123" in result["detail"]
+
+
+def test_stale_branch_local_delete_failure_halts():
+    result = run(shell_with({BRANCH_D: fail()}))
+    assert result["reason"] == "stale-branch-delete-failed"
+    assert "abc123" in result["detail"]
+    assert "git branch" in result["detail"]
+
+
+def test_develop_failure_after_rebuild_names_tip():
+    result = run(shell_with({DEVELOP: fail()}))
+    assert result["reason"] == "develop-failed"
+    assert "abc123" in result["message"]
+    assert "git push origin" in result["message"]
+
+
+def test_current_branch_not_touched():
+    shell = shell_with({BEHIND: "0\n"})
+    result = run(shell)
+    assert result["branch"] == B
+    assert OWN not in called(shell)
+    assert BRANCH_D not in called(shell)
+
+
+def test_stale_check_failure_keeps_branch():
+    shell = shell_with({BEHIND: fail()})
+    assert run(shell)["branch"] == B
+    assert BRANCH_D not in called(shell)
