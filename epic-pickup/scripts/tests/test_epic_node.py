@@ -923,6 +923,24 @@ def test_develop_failure_after_rebuild_names_tip():
     assert "git push origin" in result["message"]
 
 
+def test_stale_branch_pr_check_failure_halts_without_delete():
+    shell = shell_with({OPEN_PRS: fail()})
+    assert run(shell)["reason"] == "stale-branch-has-pr"
+    assert not {BRANCH_D, PUSH_DEL} & called(shell)
+
+
+def test_stale_branch_own_count_failure_keeps_branch():
+    shell = shell_with({OWN: fail()})
+    assert run(shell)["branch"] == B
+    assert not {BRANCH_D, PUSH_DEL} & called(shell)
+
+
+def test_stale_branch_fetch_failure_with_remote_present_keeps_branch():
+    shell = shell_with({("git", "fetch", "origin", B): fail()})
+    assert run(shell)["branch"] == B
+    assert not {BRANCH_D, PUSH_DEL} & called(shell)
+
+
 def test_current_branch_not_touched():
     shell = shell_with({BEHIND: "0\n"})
     result = run(shell)

@@ -114,6 +114,8 @@ def _count(run_shell: _Shell, cmd: list[str]) -> int | None:
 def _rebuild_if_stale(
     picked: str, base_ref: str, repo: str, run_shell: _Shell
 ) -> dict[str, Any] | None:
+    if ALLOWLIST.fullmatch(picked) is None:
+        return None
     if _count(run_shell, ["git", "rev-list", "--count", f"HEAD..{base_ref}"]) in (
         None,
         0,
@@ -122,7 +124,11 @@ def _rebuild_if_stale(
     try:
         run_shell(["git", "fetch", "origin", picked])
     except RuntimeError:
-        pass
+        try:
+            if run_shell(["git", "ls-remote", "--heads", "origin", picked]).strip():
+                return None
+        except RuntimeError:
+            return None
     tips = [picked]
     try:
         run_shell(
