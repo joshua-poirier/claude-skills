@@ -382,3 +382,9 @@ def test_cli_report_converged(tmp_path: pathlib.Path) -> None:
     )
     assert res.returncode == 0
     assert json.loads(res.stdout)["rounds"] == 3
+
+
+def test_report_records_open_blocking_on_stop(tmp_path: pathlib.Path) -> None:
+    _seed(tmp_path)
+    report(str(tmp_path), ESCALATED_TIER, "cap-reached", "5", open_blocking=0)
+    assert _read(tmp_path)["loop_review"]["open_blocking"] == 0

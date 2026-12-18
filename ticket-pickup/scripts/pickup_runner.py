@@ -1438,6 +1438,9 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                     )
                 _comment(ctx, n, "failure", body)
                 outcome = "aborted"
+                loop["open_blocking"] = sum(
+                    i["severity"] in BLOCKING for i in issues or []
+                )
         if outcome is None:
             blocking = [i for i in issues or [] if i["severity"] in BLOCKING]
             loop["fixed"] += len(blocking)
@@ -1461,6 +1464,7 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                     " re-reviewed.\n",
                 )
                 outcome = "cap-reached"
+                loop["open_blocking"] = 0
             else:
                 loop.update(round=n + 1, step="review", head_sha=None)
     return outcome
@@ -1500,7 +1504,15 @@ def _phase5(ctx: Ctx) -> None:
             _locked(d, run_state.update_phase, "phase5", "started")
             raise
         tier, n = loop["tier"], loop["round"]
-        res = _locked(d, loop_tier.report, tier, outcome, n, loop["trigger"])
+        res = _locked(
+            d,
+            loop_tier.report,
+            tier,
+            outcome,
+            n,
+            loop["trigger"],
+            loop.get("open_blocking"),
+        )
         if res["action"] != "dispatch":
             update_runner(d, loop=None)
             return

@@ -47,6 +47,8 @@ class FakeShell:
             if self.rev_list is None:
                 raise RuntimeError("no base ref")
             return self.rev_list
+        if cmd[:2] in (["git", "fetch"], ["git", "rev-parse"]):
+            return ""
         if cmd[:2] == ["git", "checkout"]:
             self.current = cmd[2]
             self.checkouts.append(cmd[2])

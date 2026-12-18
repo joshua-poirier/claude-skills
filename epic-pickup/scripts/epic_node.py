@@ -22,6 +22,12 @@ _SHELL_TIMEOUT_SECONDS = 60
 _Shell = Callable[[list[str]], str]
 _PR_URL = re.compile(r"https://github\.com/.+/pull/[0-9]+")
 _OK = {"ready", "locked", "unlocked", "ok", "written", "complete"}
+_STOP_WARNINGS = {
+    "cap-reached": "loop review stopped at the round cap; the last round's "
+    "medium+ fixes were committed but not re-reviewed",
+    "aborted": "loop review aborted with no medium+ item left open; the last "
+    "round was not re-reviewed",
+}
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -97,6 +103,86 @@ def _recreate(
     )
 
 
+def _count(run_shell: _Shell, cmd: list[str]) -> int | None:
+    try:
+        out = run_shell(cmd).strip()
+    except RuntimeError:
+        return None
+    return int(out) if out.isdigit() else None
+
+
+def _rebuild_if_stale(
+    picked: str, base_ref: str, repo: str, run_shell: _Shell
+) -> dict[str, Any] | None:
+    if ALLOWLIST.fullmatch(picked) is None:
+        return None
+    if _count(run_shell, ["git", "rev-list", "--count", f"HEAD..{base_ref}"]) in (
+        None,
+        0,
+    ):
+        return None
+    try:
+        run_shell(["git", "fetch", "origin", picked])
+    except RuntimeError:
+        try:
+            if run_shell(["git", "ls-remote", "--heads", "origin", picked]).strip():
+                return None
+        except RuntimeError:
+            return None
+    tips = [picked]
+    try:
+        run_shell(
+            ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{picked}"]
+        )
+        tips.append(f"origin/{picked}")
+    except RuntimeError:
+        pass
+    own = _count(
+        run_shell,
+        ["git", "rev-list", "--count", *tips, "--not"]
+        + [f"--exclude={t}" for t in tips[:1]]
+        + ["--branches"]
+        + [f"--exclude={t}" for t in tips[1:]]
+        + ["--remotes"],
+    )
+    if own != 0:
+        return None
+    open_prs = _count(
+        run_shell,
+        ["gh", "pr", "list", "--repo", repo, "--head", picked, "--state", "open"]
+        + ["--json", "number", "-q", "length"],
+    )
+    if open_prs != 0:
+        return _halt(
+            "stale-branch-has-pr",
+            f"Halt: branch {picked} is behind {base_ref} and has an open PR (or the "
+            "PR check failed), so it was not deleted; deleting a PR's head branch "
+            "closes the PR. Rebase it or close the PR, then retry.",
+        )
+    try:
+        tip = run_shell(["git", "rev-parse", picked]).strip()
+    except RuntimeError as exc:
+        return _halt(
+            "stale-branch-delete-failed",
+            f"Halt: could not read the tip of stale branch {picked}.",
+            str(exc),
+        )
+    restore = f"git branch {picked} {tip} && git push origin {tip}:refs/heads/{picked}"
+    try:
+        run_shell(["git", "checkout", "--detach", base_ref])
+        if run_shell(["git", "ls-remote", "--heads", "origin", picked]).strip():
+            run_shell(["git", "push", "origin", "--delete", picked])
+        run_shell(["git", "branch", "-D", picked])
+    except RuntimeError as exc:
+        return _halt(
+            "stale-branch-delete-failed",
+            f"Halt: could not delete stale branch {picked}. Tip {tip}; restore "
+            f"with: {restore}",
+            f"{exc}; tip {tip}; restore: {restore}",
+        )
+    return {"status": "deleted", "branch": picked, "tip": tip, "restore": restore}
+
+
 def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, Any]:
     porcelain = run_shell(["git", "status", "--porcelain"])
     if porcelain.strip():
@@ -135,6 +221,7 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
     if picked is None and candidates:
         picked = candidates[0]
 
+    rebuilt = None
     if picked is not None:
         try:
             if picked.startswith("-"):
@@ -150,17 +237,28 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
                 f"then retry.",
                 str(exc),
             )
-    else:
+        rebuilt = _rebuild_if_stale(picked, base_ref, repo, run_shell)
+        if rebuilt is not None and rebuilt["status"] == "halt":
+            return rebuilt
+        if rebuilt is not None:
+            picked = None
+    if picked is None:
         try:
             run_shell(
                 ["gh", "issue", "develop", str(ticket), "--repo", repo]
                 + ["--base", base, "--checkout"]
             )
         except RuntimeError as exc:
+            note = (
+                f" Deleted stale branch tip {rebuilt['tip']}; restore with: "
+                f"{rebuilt['restore']}"
+                if rebuilt
+                else ""
+            )
             return _halt(
                 "develop-failed",
                 f"Halt: could not create/checkout a branch for node #{ticket} "
-                f"off {base} (`gh issue develop` failed).",
+                f"off {base} (`gh issue develop` failed).{note}",
                 str(exc),
             )
 
@@ -194,12 +292,15 @@ def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, A
             return recreated
         recreated_from, branch = branch, recreated["name"]
 
-    return {
+    result = {
         "status": "ready",
         "branch": branch,
         "ticket_base": base_ref,
         "recreated_from": recreated_from,
     }
+    if rebuilt:
+        result["rebuilt"] = rebuilt
+    return result
 
 
 def _lock_dir(context_dir: str, epic: int) -> str:
@@ -364,7 +465,12 @@ def confirm(
 
     phase6 = _field(run.get("phase_state"), "phase6")
     outcome = _field(run.get("loop_review"), "outcome")
-    if not (phase6 == "success" and outcome == "converged"):
+    open_blocking = _field(run.get("loop_review"), "open_blocking")
+    warning = None
+    if phase6 == "success" and outcome != "converged":
+        if type(open_blocking) is int and open_blocking == 0:
+            warning = _STOP_WARNINGS.get(outcome)
+    if not (phase6 == "success" and (outcome == "converged" or warning)):
         return _confirm_halt("node-failed", phase6=phase6, loop_outcome=outcome)
     seen_values = {"phase6": phase6, "loop_outcome": outcome}
 
@@ -393,7 +499,8 @@ def confirm(
         return _confirm_halt(
             "mark-complete-failed", **seen_values, branch=branch, pr_url=pr_url
         )
-    return {"status": "complete", "branch": branch, "pr_url": pr_url}
+    done = {"status": "complete", "branch": branch, "pr_url": pr_url}
+    return {**done, "warning": warning} if warning else done
 
 
 def _repo_arg(value: str) -> str:

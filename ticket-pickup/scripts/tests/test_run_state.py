@@ -1174,3 +1174,14 @@ def test_init_cli_records_pr_base_repo_and_flags(tmp_path: pathlib.Path) -> None
     assert run["pr_base"] == "origin/main"
     assert run["github_repo"] == "o/r"
     assert run["flags"] == ["allow-large", "skip-web-check"]
+
+
+def test_record_loop_decision_stores_open_blocking(tmp_path: pathlib.Path) -> None:
+    run_dir = str(tmp_path / "run")
+    init_run(run_dir, "ticket-pickup", 429, None, "abc123")
+    record = record_loop_decision(
+        run_dir, "sonnet", None, 1, "aborted", open_blocking=0
+    )
+    assert record["loop_review"]["open_blocking"] == 0
+    record = record_loop_decision(run_dir, "sonnet", None, 1, "aborted")
+    assert "open_blocking" not in record["loop_review"]
