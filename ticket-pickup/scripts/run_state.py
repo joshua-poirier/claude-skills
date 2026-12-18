@@ -196,6 +196,7 @@ def record_loop_decision(
     trigger: str | None,
     rounds: int,
     outcome: str,
+    open_blocking: int | None = None,
 ) -> dict[str, Any]:
     """Record Phase 5's final loop-review tier decision under the
     `loop_review` key: which tier the loop ultimately ran at, why (None if it
@@ -217,6 +218,8 @@ def record_loop_decision(
         "rounds": rounds,
         "outcome": outcome,
     }
+    if open_blocking is not None:
+        record["loop_review"]["open_blocking"] = open_blocking
     _write_run(run_dir, record)
     return record
 

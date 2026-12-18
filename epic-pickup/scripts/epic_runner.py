@@ -599,6 +599,13 @@ def _loop(
             prep = epic_node.prepare(node, repo, base, deps.run_shell)
             if prep["status"] != "ready":
                 return halt("prepare", prep["message"])
+            if prep.get("rebuilt"):
+                r = prep["rebuilt"]
+                print(
+                    f"note: rebuilt stale branch {r['branch']} (deleted tip "
+                    f"{r['tip']}; restore: {r['restore']})",
+                    file=sys.stderr,
+                )
             if not (Path(cd) / f"baseline-{node}").exists():
                 epic_node.baseline(node, cd, runs)
             argv = [
@@ -674,6 +681,8 @@ def _loop(
             f"[{m}/{len(order)}] #{node} -> {c['branch']} ({c['pr_url']})",
             file=sys.stderr,
         )
+        if c.get("warning"):
+            print(f"warning: {c['warning']}", file=sys.stderr)
         if argv is not None:
             prev_run_id = os.path.basename(epic_node._run_dirs(runs, node)[-1])
         reloaded = epic_state.load(cd, epic)

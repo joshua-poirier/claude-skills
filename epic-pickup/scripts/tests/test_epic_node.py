@@ -935,3 +935,40 @@ def test_stale_check_failure_keeps_branch():
     shell = shell_with({BEHIND: fail()})
     assert run(shell)["branch"] == B
     assert BRANCH_D not in called(shell)
+
+
+def stopped(outcome, open_blocking=None):
+    loop = {"outcome": outcome}
+    if open_blocking is not None:
+        loop["open_blocking"] = open_blocking
+    return {"phase_state": {"phase6": "success"}, "loop_review": loop}
+
+
+def test_confirm_cap_reached_zero_open_accepts_with_warning(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", stopped("cap-reached", 0))
+    seed(tmp_path)
+    out = do_confirm(tmp_path, shell())
+    assert out["status"] == "complete"
+    assert "re-reviewed" in out["warning"]
+    assert "577" in epic_state.load(str(tmp_path / "ctx"), 553)["completed"]
+
+
+def test_confirm_aborted_zero_open_accepts_with_warning(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", stopped("aborted", 0))
+    seed(tmp_path)
+    out = do_confirm(tmp_path, shell())
+    assert out["status"] == "complete"
+    assert out["warning"] != epic_node._STOP_WARNINGS["cap-reached"]
+
+
+@pytest.mark.parametrize(
+    "run", [stopped("aborted", 2), stopped("other", 0), stopped("cap-reached", True)]
+)
+def test_confirm_open_or_unknown_outcome_halts(tmp_path, run):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", run)
+    assert do_confirm(tmp_path, shell())["reason"] == "node-failed"
+
+
+def test_confirm_accepted_without_pr_halts(tmp_path):
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", stopped("cap-reached", 0))
+    assert do_confirm(tmp_path, shell(url=""))["reason"] == "unresolved-branch-or-pr"

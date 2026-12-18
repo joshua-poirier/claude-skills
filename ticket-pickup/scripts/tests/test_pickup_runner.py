@@ -2305,6 +2305,7 @@ def test_phase5_cap_at_sonnet_then_opus_fails(tmp_path: Path) -> None:
         "rounds": 2 * ROUND_CAP,
         "outcome": "cap-reached",
         "trigger": ESCALATION,
+        "open_blocking": 0,
     }
     assert r["phase_state"]["phase5"] == "failure"
     assert [k for k, _ in shell.comments].count("cap") == 2
@@ -2326,6 +2327,7 @@ def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> No
         "trigger": None,
         "rounds": 1,
         "outcome": "aborted",
+        "open_blocking": 1,
     }
     assert r["phase_state"]["phase5"] == "failure"
     [failure] = [body for k, body in shell.comments if k == "failure"]
@@ -4235,3 +4237,18 @@ def test_phase4_step_text_allows_review_log_commit(tmp_path: Path) -> None:
     text = launch.calls[1][1]
     assert "never committing `.adversarial-review/`" in text
     assert "never committing review" not in text
+
+
+def test_step_aborted_sets_open_blocking(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    shell = FakeShell()
+    shell.commits = [{"status": "noop"}]
+    go5(tmp_path, [[MED, MED]], shell)
+    assert rec(run_dir)["loop_review"]["open_blocking"] == 2
+
+
+def test_step_cap_sets_open_blocking_zero(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path, profile="data-security")
+    go5(tmp_path, [[MED]] * ROUND_CAP)
+    r = rec(run_dir)["loop_review"]
+    assert (r["outcome"], r["open_blocking"]) == ("cap-reached", 0)

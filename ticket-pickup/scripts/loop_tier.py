@@ -142,6 +142,7 @@ def report(
     outcome: str,
     rounds: str | int,
     trigger: str | None = None,
+    open_blocking: int | None = None,
 ) -> dict[str, Any]:
     import run_state  # circular: run_state imports loop_tier at module top
 
@@ -164,7 +165,9 @@ def report(
     else:
         try:
             if not escalate:
-                run_state.record_loop_decision(run_dir, tier, trigger, total, final)
+                run_state.record_loop_decision(
+                    run_dir, tier, trigger, total, final, open_blocking
+                )
                 run_state.update_phase(
                     run_dir, "phase5", "success" if final == "converged" else "failure"
                 )

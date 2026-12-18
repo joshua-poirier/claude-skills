@@ -1511,3 +1511,28 @@ def test_second_finish_issues_no_second_edit(env):
     state = epic_state.load(CTX, 621)
     epic_runner._finish(epic_runner.load_plan("plan.json"), state, deps(fake))
     assert len(fake.edits()) == 1
+
+
+def test_warning_and_rebuilt_are_printed(env, monkeypatch, capsys):
+    real_confirm, real_prepare = (
+        epic_runner.epic_node.confirm,
+        epic_runner.epic_node.prepare,
+    )
+
+    def confirm(*a, **k):
+        out = real_confirm(*a, **k)
+        return (
+            {**out, "warning": "stopped early"} if out["status"] == "complete" else out
+        )
+
+    def prepare(*a, **k):
+        out = real_prepare(*a, **k)
+        rebuilt = {"branch": "631-slug", "tip": "abc123", "restore": "git branch x"}
+        return {**out, "rebuilt": rebuilt}
+
+    monkeypatch.setattr(epic_runner.epic_node, "confirm", confirm)
+    monkeypatch.setattr(epic_runner.epic_node, "prepare", prepare)
+    go(Fake())
+    err = capsys.readouterr().err
+    assert "warning: stopped early" in err
+    assert "abc123" in err

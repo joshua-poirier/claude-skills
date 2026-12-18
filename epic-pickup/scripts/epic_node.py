@@ -22,6 +22,12 @@ _SHELL_TIMEOUT_SECONDS = 60
 _Shell = Callable[[list[str]], str]
 _PR_URL = re.compile(r"https://github\.com/.+/pull/[0-9]+")
 _OK = {"ready", "locked", "unlocked", "ok", "written", "complete"}
+_STOP_WARNINGS = {
+    "cap-reached": "loop review stopped at the round cap; the last round's "
+    "medium+ fixes were committed but not re-reviewed",
+    "aborted": "loop review aborted with no medium+ item left open; the last "
+    "round was not re-reviewed",
+}
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -453,7 +459,12 @@ def confirm(
 
     phase6 = _field(run.get("phase_state"), "phase6")
     outcome = _field(run.get("loop_review"), "outcome")
-    if not (phase6 == "success" and outcome == "converged"):
+    open_blocking = _field(run.get("loop_review"), "open_blocking")
+    warning = None
+    if phase6 == "success" and outcome != "converged":
+        if type(open_blocking) is int and open_blocking == 0:
+            warning = _STOP_WARNINGS.get(outcome)
+    if not (phase6 == "success" and (outcome == "converged" or warning)):
         return _confirm_halt("node-failed", phase6=phase6, loop_outcome=outcome)
     seen_values = {"phase6": phase6, "loop_outcome": outcome}
 
@@ -482,7 +493,8 @@ def confirm(
         return _confirm_halt(
             "mark-complete-failed", **seen_values, branch=branch, pr_url=pr_url
         )
-    return {"status": "complete", "branch": branch, "pr_url": pr_url}
+    done = {"status": "complete", "branch": branch, "pr_url": pr_url}
+    return {**done, "warning": warning} if warning else done
 
 
 def _repo_arg(value: str) -> str:
