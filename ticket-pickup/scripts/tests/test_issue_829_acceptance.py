@@ -140,6 +140,20 @@ def test_auth_expired_resumed_on_other_step(tmp_path: pathlib.Path) -> None:
     assert child.calls[1]["resume"] is True
 
 
+def test_resume_prompt_says_json_only_for_json_output(tmp_path: pathlib.Path) -> None:
+    run_dir = _make_run(tmp_path, 0)
+    child = Child("other.json", [(EXPIRED, None, False), (OK, None, False)])
+    ctx = pickup_runner.Ctx(
+        run_dir, tmp_path, {}, {"other": 1}, child, _shell, None, None, None
+    )
+    table = run_dir / "web-check-table.md"
+    valid = lambda: len(child.calls) > 1  # noqa: E731
+    pickup_runner.run_child(ctx, "other", "phase1", None, "p", table, valid, None)
+    text = (run_dir / "runner" / "other-resume-prompt.md").read_text()
+    assert f"write it to {table}." in text
+    assert "as JSON" not in text
+
+
 def test_auth_expired_with_valid_output_is_not_resumed(tmp_path: pathlib.Path) -> None:
     run_dir = _make_run(tmp_path, 0)
     child = Child("other.json", [(EXPIRED, None, False)])

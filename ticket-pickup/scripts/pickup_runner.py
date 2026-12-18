@@ -448,12 +448,13 @@ def run_child(
             if attempt:
                 prompt_file = runner_dir / f"{step}-resume-prompt.md"
                 target = f"{output}" if output is not None else "the step output"
+                as_json = " as JSON" if target.endswith(".json") else ""
                 with _private_log(prompt_file) as fh:
                     fh.write(
                         (
                             f"The previous turn ended before {target} was valid."
                             " Continue from the last completed step without redoing"
-                            f" finished work, and write it as JSON to {target}."
+                            f" finished work, and write it{as_json} to {target}."
                             " Before any commit,"
                             " push, PR or comment, check `git log` and the existing"
                             " PR and comments, and do not repeat what already"
