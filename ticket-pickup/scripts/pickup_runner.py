@@ -522,7 +522,7 @@ def run_child(
                 mark("failure")
                 raise
             problem = valid if isinstance(valid, str) else None
-            if valid and not problem and not parsed["auth_expired"]:
+            if valid and not problem:
                 break
             if attempt == 0 and (
                 parsed["auth_expired"] or (step in RESUMABLE and not denied)
@@ -1570,7 +1570,13 @@ def _note(ctx: Ctx, key: str, value: str) -> None:
 
 def _best_effort(halt: Halt) -> bool:
     return not halt.denied and halt.reason.startswith(
-        ("timeout:", "invalid-output:", "launch-failed:", "blocked:")
+        (
+            "timeout:",
+            "invalid-output:",
+            "launch-failed:",
+            "blocked:",
+            "child-auth-expired:",
+        )
     )
 
 

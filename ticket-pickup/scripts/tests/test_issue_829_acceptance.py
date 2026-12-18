@@ -134,9 +134,24 @@ def test_auth_expired_resumed_on_other_step(tmp_path: pathlib.Path) -> None:
     ctx = pickup_runner.Ctx(
         run_dir, tmp_path, {}, {"other": 1}, child, _shell, None, None, None
     )
-    pickup_runner.run_child(ctx, "other", "phase1", None, "p", None, lambda: True, None)
+    valid = lambda: len(child.calls) > 1  # noqa: E731
+    pickup_runner.run_child(ctx, "other", "phase1", None, "p", None, valid, None)
     assert len(child.calls) == 2
     assert child.calls[1]["resume"] is True
+
+
+def test_auth_expired_with_valid_output_is_not_resumed(tmp_path: pathlib.Path) -> None:
+    run_dir = _make_run(tmp_path, 0)
+    child = Child("other.json", [(EXPIRED, None, False)])
+    ctx = pickup_runner.Ctx(
+        run_dir, tmp_path, {}, {"other": 1}, child, _shell, None, None, None
+    )
+    pickup_runner.run_child(ctx, "other", "phase1", None, "p", None, lambda: True, None)
+    assert len(child.calls) == 1
+
+
+def test_auth_expired_is_best_effort() -> None:
+    assert pickup_runner._best_effort(pickup_runner.Halt("child-auth-expired:siblings"))
 
 
 def test_double_401_halts_without_third_launch(tmp_path: pathlib.Path) -> None:
