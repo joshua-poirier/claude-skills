@@ -441,7 +441,6 @@ def run_child(
         update_runner(ctx.run_dir, step=step, step_started_at=_now())
         log = _step_log(ctx.run_dir, step)
         session_id: str | None = None
-        auth_expired = False
         retry_note = ""
         for attempt in range(2):
             started_at = _now()
@@ -499,7 +498,6 @@ def run_child(
             if parsed["remaining"]:
                 fields["remaining"] = parsed["remaining"]
             update_runner(ctx.run_dir, **fields)
-            auth_expired = auth_expired or bool(parsed["auth_expired"])
             denials = parsed["permission_denials"]
             denied = _denied(denials) if denials else None
             blocked = (
@@ -547,7 +545,10 @@ def run_child(
             hint = "; ".join(x for x in (problem, denied, retry_note) if x) or None
             if denied:
                 raise fail("permission-denied", hint)
-            raise fail("child-auth-expired" if auth_expired else "invalid-output", hint)
+            raise fail(
+                "child-auth-expired" if parsed["auth_expired"] else "invalid-output",
+                hint,
+            )
         if denied:
             _note(ctx, "warning", f"{step}: continued past denied commands: {denied}")
         mark("success")

@@ -89,6 +89,7 @@ def test_plan_resumed_after_early_end(tmp_path: pathlib.Path) -> None:
     child = Child("plan.json", [(OK, None, False), (OK, _plan(), False)])
     result = _go(tmp_path, 1, child)
     assert result.get("halt_reason") != "invalid-output:plan"
+    assert (tmp_path / ".context" / "runs" / RUN_ID / "runner" / "plan.json").exists()
     assert len(child.calls) == 2
     assert child.calls[1]["resume"] is True
     assert child.calls[1]["session_id"] == "s1"
@@ -143,6 +144,12 @@ def test_double_401_halts_without_third_launch(tmp_path: pathlib.Path) -> None:
     result = _go(tmp_path, 2, child)
     assert result["halt_reason"] == "child-auth-expired:implement"
     assert len(child.calls) == 2
+
+
+def test_stale_401_does_not_mislabel_invalid_output(tmp_path: pathlib.Path) -> None:
+    child = Child("implement.json", [(EXPIRED, None, False), (OK, None, False)])
+    result = _go(tmp_path, 2, child)
+    assert result["halt_reason"] == "invalid-output:implement"
 
 
 def test_timeout_is_not_retried(tmp_path: pathlib.Path) -> None:
