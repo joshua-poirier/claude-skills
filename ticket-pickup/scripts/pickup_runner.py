@@ -526,7 +526,8 @@ def run_child(
             if valid and not problem:
                 break
             if attempt == 0 and (
-                parsed["auth_expired"] or (step in RESUMABLE and not denied)
+                parsed["auth_expired"]
+                or (step in RESUMABLE and (not denied or step in CONTINUE_PAST_DENIAL))
             ):
                 trigger = "auth-expired" if parsed["auth_expired"] else "invalid-output"
                 print(

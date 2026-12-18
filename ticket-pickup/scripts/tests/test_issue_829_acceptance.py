@@ -201,3 +201,11 @@ def test_denial_is_not_retried(tmp_path: pathlib.Path) -> None:
     result = _go(tmp_path, 1, child)
     assert result["halt_reason"] == "permission-denied:plan"
     assert len(child.calls) == 1
+
+
+def test_implement_resumed_past_denial(tmp_path: pathlib.Path) -> None:
+    denied = {**OK, "permission_denials": [{"tool_name": "Bash", "tool_input": {}}]}
+    child = Child("implement.json", [(denied, None, False), (OK, _impl(), False)])
+    result = _go(tmp_path, 2, child)
+    assert len(child.calls) == 2
+    assert result["halt_reason"] == "launch-failed:adversarial_review"
