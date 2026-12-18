@@ -986,3 +986,29 @@ def test_last_activity_tool_use_without_string_input(tmp_path: Path) -> None:
     todo = {"type": "tool_use", "name": "TodoWrite", "input": {"todos": [1]}}
     log.write_text(_assistant(todo) + "\n")
     assert last_activity(log) == "TodoWrite"
+
+
+def test_parse_stream_flags_expired_token(tmp_path: Path) -> None:
+    expired = {**_RESULT, "is_error": True, "api_error_status": 401}
+    assert parse_stream(_write_log(tmp_path, [_INIT, expired]))["auth_expired"] is True
+    assert parse_stream(_write_log(tmp_path, [_INIT, _RESULT]))["auth_expired"] is False
+
+
+def test_launch_resume_uses_resume_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    record = tmp_path / "rec.json"
+    monkeypatch.setenv("FAKE_CLAUDE_RECORD", str(record))
+    _run(tmp_path, fake, timeout_s=30, session_id="abc", resume=True)
+    argv = json.loads(record.read_text())["argv"]
+    assert argv[argv.index("--resume") + 1] == "abc"
+    assert "--session-id" not in argv
+
+
+def test_launch_resume_requires_session_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = fake_claude(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        _run(tmp_path, fake, timeout_s=30, resume=True)
