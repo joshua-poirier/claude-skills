@@ -454,8 +454,8 @@ def run_child(
                         (
                             f"The previous turn ended before {target} was valid."
                             " Continue from the last completed step without redoing"
-                            f" finished work, and write it as JSON to {target}. Before any"
-                            " commit,"
+                            f" finished work, and write it as JSON to {target}."
+                            " Before any commit,"
                             " push, PR or comment, check `git log` and the existing"
                             " PR and comments, and do not repeat what already"
                             " landed.\n"
