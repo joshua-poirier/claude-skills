@@ -322,7 +322,7 @@ def decompose(
     created by input the function was going to reject anyway."""
     sections: list[str] = []
     for i, task in enumerate(tasks, start=1):
-        num_match = re.match(r"Task (\d+):", task["task"])
+        num_match = re.match(r"Task (\d+):", _HEADING_PREFIX_RE.sub("", task["task"]))
         if not num_match:
             return {
                 "status": "partial-failure",
