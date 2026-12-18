@@ -235,6 +235,7 @@ class FakeLaunch:
         binary: str | None = None,
         on_start: Callable[[int], None] | None = None,
         unattended: bool = False,
+        resume: bool = False,
     ) -> dict[str, Any]:
         log = Path(log_path)
         step = log.stem
@@ -1203,7 +1204,9 @@ def test_rejected_plan_output_hint_names_reason(tmp_path: Path) -> None:
     result, code, run_dir = go_new(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
     assert "no outcome in plan-review log pr1" in result["hint"]
-    assert rec(run_dir)["runner"]["halt_hint"] == "no outcome in plan-review log pr1"
+    assert rec(run_dir)["runner"]["halt_hint"].startswith(
+        "no outcome in plan-review log pr1"
+    )
 
 
 def test_skipped_plan_review_needs_skip_allowed(tmp_path: Path) -> None:
@@ -1312,7 +1315,7 @@ def test_invalid_phase2_output_halts(tmp_path: Path, behaviour: dict[str, Any]) 
     assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
     r = rec(run_dir)
     assert r["phase_state"]["phase2"] == "failure"
-    assert launch.steps == ["plan"]
+    assert launch.steps == ["plan", "plan"]
     assert "variant" not in r.get("notes", {})
     assert r["notes"]["warning"][-1].startswith("phase 2 output rejected: ")
 
@@ -3448,7 +3451,7 @@ def test_run_start_clears_halt_hint(tmp_path: Path) -> None:
         "check": lambda: seen.append(rec(run_dir)["runner"].get("halt_hint")),
     }
     go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))
-    assert seen == [None]
+    assert seen == [None, None]
 
 
 @pytest.mark.parametrize(

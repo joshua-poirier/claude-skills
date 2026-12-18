@@ -347,6 +347,7 @@ def _now() -> str:
 #   acceptance_persistence, web_check, sibling_2a, sibling_2b: shape-only checks.
 # Emptying the set restores halt-on-any-denial.
 CONTINUE_PAST_DENIAL = frozenset({"implement"})
+RESUMABLE = frozenset({"plan", "implement"})
 DENIALS_SHOWN = 5
 _POLL_S = 15
 # Applied before quoting, so the quoted text can be longer.
@@ -439,71 +440,118 @@ def run_child(
             fh.write(prompt.encode())
         update_runner(ctx.run_dir, step=step, step_started_at=_now())
         log = _step_log(ctx.run_dir, step)
-        started_at = _now()
-        try:
-            launched = ctx.launch(
-                prompt_file,
-                ctx.cwd,
-                log,
-                ctx.caps[cap or step] * 60,
-                model,
-                binary=ctx.binary,
-                on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
-                unattended=step == "adversarial_review",
+        session_id: str | None = None
+        retry_note = ""
+        denials: list[Any] = []
+        for attempt in range(2):
+            started_at = _now()
+            extra: dict[str, Any] = {}
+            if attempt:
+                prompt_file = runner_dir / f"{step}-resume-prompt.md"
+                target = f"{output}" if output is not None else "the step output"
+                as_json = " as JSON" if target.endswith(".json") else ""
+                with _private_log(prompt_file) as fh:
+                    fh.write(
+                        (
+                            f"The previous turn ended before {target} was valid."
+                            " Continue from the last completed step without redoing"
+                            f" finished work, and write it{as_json} to {target}."
+                            " Before any commit,"
+                            " push, PR or comment, check `git log` and the existing"
+                            " PR and comments, and do not repeat what already"
+                            " landed.\n"
+                        ).encode()
+                    )
+                extra = {"resume": True, "session_id": session_id}
+            try:
+                launched = ctx.launch(
+                    prompt_file,
+                    ctx.cwd,
+                    log,
+                    ctx.caps[cap or step] * 60,
+                    model,
+                    binary=ctx.binary,
+                    on_start=lambda pgid: update_runner(ctx.run_dir, child_pgid=pgid),
+                    unattended=step == "adversarial_review",
+                    **extra,
+                )
+            except Exception as exc:
+                raise fail("launch-failed") from exc
+            ended_at = _now()
+            try:
+                telemetry.record_child(
+                    str(ctx.run_dir),
+                    phase,
+                    step,
+                    model or "default",
+                    str(log),
+                    started_at,
+                    ended_at,
+                    launched["session_id"],
+                )
+            except Exception as exc:  # noqa: BLE001 — telemetry never halts a run
+                print(f"pickup_runner: record_child failed: {exc}", file=sys.stderr)
+            parsed = headless.parse_stream(log)
+            session_id = launched["session_id"]
+            fields: dict[str, Any] = {
+                "last_session_id": session_id,
+                "child_pgid": None,
+            }
+            if parsed["remaining"]:
+                fields["remaining"] = parsed["remaining"]
+            update_runner(ctx.run_dir, **fields)
+            denials += parsed["permission_denials"]
+            denied = _denied(denials) if denials else None
+            blocked = (
+                None
+                if launched["timed_out"] or parsed["usage_exhausted"]
+                else _blocked(output)
             )
-        except Exception as exc:
-            raise fail("launch-failed") from exc
-        ended_at = _now()
-        try:
-            telemetry.record_child(
-                str(ctx.run_dir),
-                phase,
-                step,
-                model or "default",
-                str(log),
-                started_at,
-                ended_at,
-                launched["session_id"],
+            if denied and step not in CONTINUE_PAST_DENIAL and not blocked:
+                raise fail("permission-denied", denied)
+            if launched["timed_out"]:
+                raise fail("timeout")
+            if parsed["usage_exhausted"]:
+                mark("started")
+                raise Halt("usage-exhausted", 3)
+            if blocked:
+                hint = "; ".join(x for x in (blocked, denied) if x)
+                _note(ctx, "warning", f"{step} stopped: {hint}")
+                raise fail("blocked", hint, denied=bool(denied))
+            try:
+                valid = validate()
+            except Halt:
+                mark("failure")
+                raise
+            problem = valid if isinstance(valid, str) else None
+            if valid and not problem:
+                break
+            if attempt == 0 and (parsed["auth_expired"] or step in RESUMABLE):
+                trigger = "auth-expired" if parsed["auth_expired"] else "invalid-output"
+                print(
+                    f"{_now()} step {step} resuming session {session_id}"
+                    f" trigger={trigger}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                os.replace(log, runner_dir / f"{step}.1.log")
+                if output is not None:
+                    output.unlink(missing_ok=True)
+                retry_note = (
+                    f"a resume was attempted after {trigger}; first attempt log:"
+                    f" {runner_dir / f'{step}.1.log'}, second attempt log: {log}"
+                )
+                continue
+            hint = "; ".join(x for x in (problem, denied, retry_note) if x) or None
+            if denied:
+                raise fail("permission-denied", hint)
+            raise fail(
+                "child-auth-expired" if parsed["auth_expired"] else "invalid-output",
+                hint,
             )
-        except Exception as exc:  # noqa: BLE001 — telemetry never halts a run
-            print(f"pickup_runner: record_child failed: {exc}", file=sys.stderr)
-        parsed = headless.parse_stream(log)
-        fields: dict[str, Any] = {
-            "last_session_id": launched["session_id"],
-            "child_pgid": None,
-        }
-        if parsed["remaining"]:
-            fields["remaining"] = parsed["remaining"]
-        update_runner(ctx.run_dir, **fields)
-        denials = parsed["permission_denials"]
-        denied = _denied(denials) if denials else None
-        blocked = (
-            None
-            if launched["timed_out"] or parsed["usage_exhausted"]
-            else _blocked(output)
-        )
-        if denied and step not in CONTINUE_PAST_DENIAL and not blocked:
-            raise fail("permission-denied", denied)
-        if launched["timed_out"]:
-            raise fail("timeout")
-        if parsed["usage_exhausted"]:
-            mark("started")
-            raise Halt("usage-exhausted", 3)
-        if blocked:
-            hint = "; ".join(x for x in (blocked, denied) if x)
-            _note(ctx, "warning", f"{step} stopped: {hint}")
-            raise fail("blocked", hint, denied=bool(denied))
-        try:
-            valid = validate()
-        except Halt:
-            mark("failure")
-            raise
-        problem = valid if isinstance(valid, str) else None
-        if problem or not valid:
-            hint = "; ".join(x for x in (problem, denied) if x) or None
-            raise fail("permission-denied" if denied else "invalid-output", hint)
         if denied:
-            _note(ctx, "warning", f"{step}: continued past denied commands: {denied}")
+            note = "; ".join(x for x in (denied, retry_note) if x)
+            _note(ctx, "warning", f"{step}: continued past denied commands: {note}")
         mark("success")
     except Halt as halt:
         outcome = halt.reason
@@ -1535,7 +1583,13 @@ def _note(ctx: Ctx, key: str, value: str) -> None:
 
 def _best_effort(halt: Halt) -> bool:
     return not halt.denied and halt.reason.startswith(
-        ("timeout:", "invalid-output:", "launch-failed:", "blocked:")
+        (
+            "timeout:",
+            "invalid-output:",
+            "launch-failed:",
+            "blocked:",
+            "child-auth-expired:",
+        )
     )
 
 

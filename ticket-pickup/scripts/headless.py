@@ -81,6 +81,7 @@ def parse_stream(log: str | os.PathLike[str]) -> dict[str, Any]:
         "total_cost_usd": res.get("total_cost_usd"),
         "remaining": _remaining(rate),
         "usage_exhausted": rejected or res.get("api_error_status") == 429,
+        "auth_expired": res.get("api_error_status") == 401,
     }
 
 
@@ -194,7 +195,10 @@ def launch(
     grace_s: float = 10.0,
     on_start: Callable[[int], None] | None = None,
     unattended: bool = False,
+    resume: bool = False,
 ) -> dict[str, Any]:
+    if resume and not session_id:
+        raise ValueError("resume requires a session_id")
     if binary is None:
         found = resolve_binary()
         if found is None:
@@ -207,7 +211,7 @@ def launch(
         "--output-format",
         "stream-json",
         "--verbose",
-        "--session-id",
+        "--resume" if resume else "--session-id",
         session_id,
     ]
     if model:

@@ -1047,3 +1047,33 @@ def test_load_gate_rejects_invalid(tmp_path, content):
 def test_help_exits_zero(capsys):
     assert breakdown.main(["--help"]) == 0
     assert "--gate-file" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("prefix", ["## ", "### ", "#### "])
+def test_decompose_heading_prefix_accepted(tmp_path, prefix):
+    tasks = [
+        {"task": f"{prefix}Task 1: Plugin scaffold", "estimated_loc": 1, "files": []}
+    ]
+    result = decompose(
+        tasks=tasks,
+        plan_text="### Task 1: Plugin scaffold\nbody\n",
+        repo="acme/repo",
+        parent=466,
+        tmp_dir=str(tmp_path),
+        run_shell=_fake_run_shell(_TASK1_GH),
+    )
+    assert "could not parse task number" not in str(result.get("error", ""))
+
+
+def test_decompose_non_task_heading_still_rejected(tmp_path):
+    tasks = [{"task": "### Step 1: Plugin scaffold", "estimated_loc": 1, "files": []}]
+    result = decompose(
+        tasks=tasks,
+        plan_text="x",
+        repo="acme/repo",
+        parent=466,
+        tmp_dir=str(tmp_path),
+        run_shell=_fake_run_shell([]),
+    )
+    assert result["status"] == "partial-failure"
+    assert "could not parse task number" in result["error"]
