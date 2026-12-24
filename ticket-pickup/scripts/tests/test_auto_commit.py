@@ -244,21 +244,29 @@ def test_auto_commit_no_push_flag_skips_push():
     }
 
 
+@pytest.fixture
+def git_repo(tmp_path: pathlib.Path) -> pathlib.Path:
+    for args in (
+        ["init", "-q"],
+        ["config", "user.name", "t"],
+        ["config", "user.email", "t@example.com"],
+        ["commit", "-q", "--allow-empty", "-m", "init"],
+    ):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+    return tmp_path
+
+
 def test_main_exits_0_and_prints_committed_status_on_success(
-    tmp_path: pathlib.Path,
+    git_repo: pathlib.Path,
 ) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=tmp_path, check=True
-    )
-    (tmp_path / "foo.txt").write_text("hello\n")
-    subprocess.run(["git", "add", "foo.txt"], cwd=tmp_path, check=True)
-    (tmp_path / "msg.txt").write_text("test: smoke\n")
+    (git_repo / "foo.txt").write_text("hello\n")
+    subprocess.run(["git", "add", "foo.txt"], cwd=git_repo, check=True)
+    (git_repo / "msg.txt").write_text("test: smoke\n")
     script = pathlib.Path(__file__).parent.parent / "auto_commit.py"
 
     result = subprocess.run(
         [sys.executable, str(script), "-F", "msg.txt", "--no-push"],
-        cwd=tmp_path,
+        cwd=git_repo,
         capture_output=True,
         text=True,
     )
@@ -268,24 +276,20 @@ def test_main_exits_0_and_prints_committed_status_on_success(
 
 
 def test_main_exits_1_and_prints_failed_status_on_rejected_commit(
-    tmp_path: pathlib.Path,
+    git_repo: pathlib.Path,
 ) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=tmp_path, check=True
-    )
-    hooks_dir = tmp_path / ".git" / "hooks"
+    hooks_dir = git_repo / ".git" / "hooks"
     hook = hooks_dir / "pre-commit"
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
-    (tmp_path / "foo.txt").write_text("hello\n")
-    subprocess.run(["git", "add", "foo.txt"], cwd=tmp_path, check=True)
-    (tmp_path / "msg.txt").write_text("test: smoke\n")
+    (git_repo / "foo.txt").write_text("hello\n")
+    subprocess.run(["git", "add", "foo.txt"], cwd=git_repo, check=True)
+    (git_repo / "msg.txt").write_text("test: smoke\n")
     script = pathlib.Path(__file__).parent.parent / "auto_commit.py"
 
     result = subprocess.run(
         [sys.executable, str(script), "-F", "msg.txt", "--no-push"],
-        cwd=tmp_path,
+        cwd=git_repo,
         capture_output=True,
         text=True,
     )
@@ -297,15 +301,11 @@ def test_main_exits_1_and_prints_failed_status_on_rejected_commit(
 
 
 def test_main_retry_commits_hook_fix_for_non_ascii_filename(
-    tmp_path: pathlib.Path,
+    git_repo: pathlib.Path,
 ) -> None:
     """Regression: quote-escaped paths from `--name-only` (core.quotepath)
     used to break the re-stage of non-ASCII filenames after a hook rejection."""
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(
-        ["git", "commit", "-q", "--allow-empty", "-m", "init"], cwd=tmp_path, check=True
-    )
-    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
     # First run: rewrite the staged file in place and reject; second run: pass.
     hook.write_text(
         "#!/bin/sh\n"
@@ -317,14 +317,14 @@ def test_main_retry_commits_hook_fix_for_non_ascii_filename(
         "exit 0\n"
     )
     hook.chmod(0o755)
-    (tmp_path / "café.txt").write_text("hello\n")
-    subprocess.run(["git", "add", "café.txt"], cwd=tmp_path, check=True)
-    (tmp_path / "msg.txt").write_text("test: retry\n")
+    (git_repo / "café.txt").write_text("hello\n")
+    subprocess.run(["git", "add", "café.txt"], cwd=git_repo, check=True)
+    (git_repo / "msg.txt").write_text("test: retry\n")
     script = pathlib.Path(__file__).parent.parent / "auto_commit.py"
 
     result = subprocess.run(
         [sys.executable, str(script), "-F", "msg.txt", "--no-push"],
-        cwd=tmp_path,
+        cwd=git_repo,
         capture_output=True,
         text=True,
     )
@@ -335,7 +335,7 @@ def test_main_retry_commits_hook_fix_for_non_ascii_filename(
     assert outcome["retried"] is True
     committed = subprocess.run(
         ["git", "show", "HEAD:café.txt"],
-        cwd=tmp_path,
+        cwd=git_repo,
         capture_output=True,
         text=True,
         check=True,
