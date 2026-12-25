@@ -1,0 +1,69 @@
+{
+  "schema_version": "1",
+  "run_id": "20261224T223207",
+  "ts": "2026-12-24T22:35:47Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 8,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 6,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 3,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 2,
+      "modified": 3,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261224T223207-004",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "pickup_runner.py already has a top-level `import contextlib` at line 5, so no NameError is possible and no pre-step is needed.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 17,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

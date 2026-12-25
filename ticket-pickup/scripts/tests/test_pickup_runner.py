@@ -4011,6 +4011,27 @@ def test_sweep_scratch_reports_failed_listing_and_never_raises(
     assert "failed" in notes[1]
 
 
+def test_sweep_scratch_survives_a_raising_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def broken_note(_ctx: Any, level: str, text: str) -> None:
+        calls.append((level, text))
+        raise OSError("lock unavailable")
+
+    def broken_shelve(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(pickup_runner, "_note", broken_note)
+    monkeypatch.setattr(pickup_runner, "_shelve_scratch", broken_shelve)
+    ctx: Any = SimpleNamespace(cwd=tmp_path, run_dir=tmp_path / "run")
+    pickup_runner._sweep_scratch(ctx, "acceptance", [])  # pyright: ignore[reportPrivateUsage]
+    assert len(calls) == 1
+    assert calls[0][0] == "warning"
+    assert "scratch sweep failed" in calls[0][1]
+
+
 def test_phase6_shelves_scratch_from_both_acceptance_children(
     tmp_path: Path,
 ) -> None:

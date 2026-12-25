@@ -1326,10 +1326,8 @@ def _sweep_scratch(ctx: Ctx, name: str, before: list[str] | None) -> None:
                 )
     except Exception as exc:  # noqa: BLE001
         print(f"pickup_runner: scratch sweep failed: {exc!r}", file=sys.stderr)
-        try:
+        with contextlib.suppress(Exception):
             _note(ctx, "warning", f"{name} scratch sweep failed: {exc!r}")
-        except Exception:  # noqa: BLE001
-            pass
 
 
 _TREE_ADVICE = re.compile(
