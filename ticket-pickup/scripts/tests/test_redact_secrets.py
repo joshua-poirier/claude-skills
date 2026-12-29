@@ -271,6 +271,7 @@ def test_long_value_containing_a_label_is_still_redacted(value: str) -> None:
         "token=" + "token" * 50_000,
         "token=token" + " " * 100_000,
     ],
+    ids=lambda probe: f"{len(probe)}-chars",
 )
 def test_labeled_value_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
     f = tmp_path / "probe.txt"
@@ -314,7 +315,9 @@ def test_leaves_url_without_password(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "probe", ["https://" + "a:" * 100_000, "://a:b" * 50_000, "://u:" + "@" * 100_000]
+    "probe",
+    ["https://" + "a:" * 100_000, "://a:b" * 50_000, "://u:" + "@" * 100_000],
+    ids=lambda probe: f"{len(probe)}-chars",
 )
 def test_url_userinfo_pattern_stays_linear(tmp_path: pathlib.Path, probe: str) -> None:
     f = tmp_path / "probe.txt"
