@@ -24,7 +24,7 @@ REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
 ID_RE = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - |$)", re.M)
 LINT_RE = re.compile(r"^\s*(?:--> )?([\w./-]+\.\w+):\d+", re.M)
 NOT_FOUND_RE = re.compile(r"not found: (\S+)")
-STRIPPED_ENV =("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
+STRIPPED_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
 SECRET_ENV_RE = re.compile(
     r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|^AWS_|^ANTHROPIC_", re.I
 )
@@ -250,13 +250,13 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
             base_code, base_out = step(
                 "lint-baseline", ["make", "lint"], base_wt, limits["lint"]
             )
-            baseline_locs = set(LINT_RE.findall(base_out))
+            baseline_locs = set(LINT_RE.findall(base_out)) if base_code else set()
             for loc in locations:
                 owners = [n for n in order if loc in touched[n]]
-                if loc in baseline_locs:
-                    entry = {"location": loc, "baseline": True}
-                elif owners:
+                if owners:
                     entry = {"location": loc, "prs": urls(owners)}
+                elif loc in baseline_locs:
+                    entry = {"location": loc, "baseline": True}
                 else:
                     entry = {"location": loc, "interaction": True}
                 report["lint"]["failures"].append(entry)
@@ -291,7 +291,7 @@ def _status(code) -> str:
 
 def _attribute(report, ids, order, heads, add_worktree, step, limits, repo) -> None:
     uv = (repo / "uv.lock").exists()
-    prefix = ["uv", "run", "--frozen", "--no-sync", "pytest"] if uv else ["pytest"]
+    prefix = ["uv", "run", "--frozen", "pytest"] if uv else ["pytest"]
     batch = ids[:MAX_IDS]
 
     timed_out: list[str] = []

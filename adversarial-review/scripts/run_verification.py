@@ -28,7 +28,9 @@ command rather than an exception.
 """
 
 import fnmatch
+import os
 import re
+import signal
 import subprocess  # nosec B404
 import time
 from pathlib import Path
@@ -375,13 +377,24 @@ def _version_mismatch_reason(cmd_desc: dict, version_probe) -> str | None:
 
 
 def _default_runner(cmd: list[str], cwd: str, timeout: int):
-    return subprocess.run(  # nosec B603 B607
+    proc = subprocess.Popen(  # nosec B603 B607
         cmd,
         cwd=cwd,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
+        start_new_session=True,
     )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, err = proc.communicate()
+        raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err) from None
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def _output_tail(stdout: str, stderr: str) -> str:
@@ -550,6 +563,8 @@ def _targeted_fallback(cmd_desc, timeout_result, repo_root, timeout, runner, bas
     if targeted is None:
         return timeout_result
     result, _ = _run_one(cmd_desc, targeted, repo_root, timeout, runner)
+    if result.get("returncode") in (4, 5):
+        return timeout_result
     count = len(targeted) - targeted.index("--") - 1
     if result["status"] == "failed":
         result["scope"] = "targeted"

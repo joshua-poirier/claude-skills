@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -170,27 +171,85 @@ def test_lint_failures_present_on_default_are_baseline(clone):
     lint = "b.py:1:1: E1 bad\nother.py:3:1: E2 bad\n"
     make = {
         "lint": (1, lint),
-        "lint-baseline": (1, "b.py:1:1: E1 bad\n"),
+        "lint-baseline": (1, "other.py:3:1: E2 bad\n"),
         "test": (0, ""),
     }
     rep = integrate("main", [1, 2], Fake(clone, prs, make), clone)
     assert rep["lint"]["failures"] == [
-        {"location": "b.py", "baseline": True},
-        {"location": "other.py", "interaction": True},
+        {"location": "b.py", "prs": ["https://x/pull/2"]},
+        {"location": "other.py", "baseline": True},
     ]
+
+
+def test_lint_in_file_a_pr_touches_is_blamed_even_if_baseline_fails_there(clone):
+    prs = {2: _pr(clone, 2, "pr2")}
+    make = {
+        "lint": (1, "b.py:1:1: E1 bad\n"),
+        "lint-baseline": (1, "b.py:9:1: E9 old\n"),
+        "test": (0, ""),
+    }
+    rep = integrate("main", [2], Fake(clone, prs, make), clone)
+    assert rep["lint"]["failures"] == [
+        {"location": "b.py", "prs": ["https://x/pull/2"]}
+    ]
+
+
+def test_timed_out_baseline_lint_blames_no_file_as_baseline(clone):
+    prs = {2: _pr(clone, 2, "pr2")}
+    make = {
+        "lint": (1, "other.py:1:1: E1 bad\n"),
+        "lint-baseline": subprocess.TimeoutExpired("make", 1),
+        "test": (0, ""),
+    }
+    rep = integrate("main", [2], Fake(clone, prs, make), clone)
+    assert rep["lint"]["failures"] == [{"location": "other.py", "interaction": True}]
 
 
 def test_timeout_kills_process_group(tmp_path):
     from integrate_batch import _run
 
-    marker = tmp_path / "survived"
-    cmd = ["sh", "-c", f"(sleep 2; touch {marker}) & sleep 30"]
+    pidfile = tmp_path / "pid"
+    cmd = ["sh", "-c", f"sleep 30 & echo $! > {pidfile}; wait"]
     with pytest.raises(subprocess.TimeoutExpired):
-        _run(cmd, tmp_path, None, 0.5)
-    import time
+        _run(cmd, tmp_path, None, 1)
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError("grandchild survived")
 
-    time.sleep(2.5)
-    assert not marker.exists()
+
+def test_sigterm_kills_active_groups_and_exits_143(tmp_path):
+    import integrate_batch
+
+    proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    integrate_batch._ACTIVE.add(proc)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            integrate_batch._on_sigterm()
+        assert exc.value.code == 143
+        assert proc.wait(timeout=5) == -9
+    finally:
+        integrate_batch._ACTIVE.discard(proc)
+
+
+def test_run_discards_finished_process_from_active(tmp_path):
+    import integrate_batch
+
+    integrate_batch._run(["true"], tmp_path, None, 5)
+    assert not integrate_batch._ACTIVE
+
+
+def test_worktrees_removed_when_step_raises_oserror(clone):
+    prs = {1: _pr(clone, 1, "pr1")}
+    fake = Fake(clone, prs, {"lint": OSError("no make"), "test": (0, "")})
+    with pytest.raises(OSError):
+        integrate("main", [1], fake, clone)
+    assert not list((clone / ".context/tmp").glob("integration-*/merged"))
 
 
 def test_test_attribution_order(clone):
