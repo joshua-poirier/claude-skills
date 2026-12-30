@@ -1333,7 +1333,8 @@ def _sweep_scratch(ctx: Ctx, name: str, before: list[str] | None) -> None:
 
 @contextlib.contextmanager
 def _swept(ctx: Ctx, name: str) -> Iterator[None]:
-    # No finally: a halted implement is resumed and needs its partial files.
+    # No finally: a halted implement is resumed and needs its partial files;
+    # any other exception also leaves them in place.
     before = _snapshot(ctx)
     try:
         yield

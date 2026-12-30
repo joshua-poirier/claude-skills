@@ -45,12 +45,31 @@ def test_swept_keeps_file_untracked_before_block(tmp_path):
     assert (ctx.cwd / "old.txt").exists()
 
 
-def test_swept_keeps_file_staged_inside_block(tmp_path):
+def test_swept_keeps_file_not_listed_untracked(tmp_path):
     untracked: list[str] = []
     ctx, _ = _ctx(tmp_path, untracked)
     with pickup_runner._swept(ctx, "phase5_fixer"):
         (ctx.cwd / "new.py").write_text("x")
     assert (ctx.cwd / "new.py").exists()
+
+
+def test_swept_appends_note_to_existing_hint(tmp_path):
+    untracked: list[str] = []
+    ctx, _ = _ctx(tmp_path, untracked)
+    with pytest.raises(pickup_runner.Halt) as exc:
+        with pickup_runner._swept(ctx, "implement"):
+            untracked.append("t.py-E")
+            raise pickup_runner.Halt("x", hint="prior")
+    assert exc.value.hint.startswith("prior; ")
+    assert "t.py-E" in exc.value.hint
+
+
+def test_swept_halt_without_new_files_keeps_hint(tmp_path):
+    ctx, _ = _ctx(tmp_path, [])
+    with pytest.raises(pickup_runner.Halt) as exc:
+        with pickup_runner._swept(ctx, "implement"):
+            raise pickup_runner.Halt("x", hint="prior")
+    assert exc.value.hint == "prior"
 
 
 def test_swept_leaves_files_when_block_raises(tmp_path):
