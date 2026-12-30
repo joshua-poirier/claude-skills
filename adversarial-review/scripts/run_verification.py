@@ -453,7 +453,8 @@ def targeted_test_command(repo_root, base) -> list[str] | None:
     Changed files are everything differing from ``merge-base(base, HEAD)``
     including uncommitted and untracked edits. A test file matches strongly when
     it is changed or names a changed file's repo path (or that path minus its top
-    directory), weakly when it names only a bare file name or module stem. Weak
+    directory), weakly when it names only a bare file name, module stem, or (for
+    non-Python files) the changed file's parent directory. Weak
     matches are dropped when they push the total over 50. None when ``base`` is
     not a plain ref name, git fails, or no strong-only selection fits in 50.
     """
@@ -488,6 +489,9 @@ def targeted_test_command(repo_root, base) -> list[str] | None:
         if stem in _STEM_DENYLIST or (stem is not None and len(stem) < _STEM_MIN_LEN):
             continue
         names.add(base_name)
+        if stem is None and "/" in path:
+            # Tests that glob a directory (e.g. .github/workflows/*.yml) name only it.
+            names.add(path.rsplit("/", 1)[0])
         if stem is not None:
             stem_res.append(re.compile(rf"\b{re.escape(stem)}\b"))
     strong, weak = [], []

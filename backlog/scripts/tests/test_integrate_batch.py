@@ -194,6 +194,17 @@ def test_lint_in_file_a_pr_touches_is_blamed_even_if_baseline_fails_there(clone)
     ]
 
 
+def test_lint_already_on_default_in_touched_file_is_baseline(clone):
+    prs = {2: _pr(clone, 2, "pr2")}
+    make = {
+        "lint": (1, "b.py:12:1: E9 old\n"),
+        "lint-baseline": (1, "b.py:9:1: E9 old\n"),
+        "test": (0, ""),
+    }
+    rep = integrate("main", [2], Fake(clone, prs, make), clone)
+    assert rep["lint"]["failures"] == [{"location": "b.py", "baseline": True}]
+
+
 def test_timed_out_baseline_lint_blames_no_file_as_baseline(clone):
     prs = {2: _pr(clone, 2, "pr2")}
     make = {
@@ -380,7 +391,9 @@ def test_lint_paths_normalised_and_lint_failure_keeps_attribution(clone):
     class AbsLint(Fake):
         def __call__(self, cmd, cwd, env, timeout):
             if cmd[-1] == "lint":
-                out = f"  {cwd}/b.py:1:5 - error: x\n./other.py:2:1: typo\n"
+                out = "./other.py:2:1: typo\n"
+                if Path(cwd).name != "baseline-lint":
+                    out = f"  {cwd}/b.py:1:5 - error: x\n" + out
                 return subprocess.CompletedProcess(cmd, 1, out, "")
             return super().__call__(cmd, cwd, env, timeout)
 

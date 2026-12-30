@@ -562,6 +562,15 @@ def test_targeted_selects_by_basename_and_stem(repo):
     assert cmd[:2] == ["pytest", "-q"]
 
 
+def test_targeted_selects_tests_that_glob_the_parent_directory(repo):
+    _write(repo / "tests/test_wf.py", "glob('.github/workflows/*.yml')\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    (repo / ".github/workflows").mkdir(parents=True)
+    _write(repo / ".github/workflows/release.yml", "a: 1\n")
+    assert _files(targeted_test_command(repo, "main")) == ["tests/test_wf.py"]
+
+
 def test_targeted_uses_uv_when_locked_and_counts_committed_changes(repo):
     _write(repo / "uv.lock", "")
     _git(repo, "checkout", "-q", "-b", "feat")

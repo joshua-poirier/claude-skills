@@ -27,3 +27,10 @@ def test_gate_reads_base_ref_in_python_without_shell_interpolation():
     assert "base_ref" in block
     assert "BASE_REF=" not in block
     assert "base=base" in block
+
+
+def test_gate_runs_in_background_with_room_for_the_targeted_fallback():
+    text = GATE.read_text(encoding="utf-8")
+    before = text[text.index("**Step 2-bash") : text.index("```bash")]
+    assert "run_in_background: true" in before
+    assert "timeout: 3600000" in before

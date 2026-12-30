@@ -104,7 +104,13 @@ repository other than claude-skills (the gate then reports inconclusive and neve
 runs), and would execute whatever file the reviewed repository keeps at that path.
 Substitute `<skill_base_dir>` with the "Base directory for this skill" path from
 your runtime context header and `REPO_ROOT` with the output of
-`git rev-parse --show-toplevel`:
+`git rev-parse --show-toplevel`.
+
+Each command can take up to 600s, and a timed-out test suite then runs a
+targeted fallback with another 600s, so the call can outlast a foreground Bash
+call's 600s cap, which would kill it before the fallback runs. Run it with the
+Bash tool's `run_in_background: true` and `timeout: 3600000`, and wait for its
+completion notification before parsing stdout:
 
 ```bash
 REPO_ROOT="$(git rev-parse --show-toplevel)" python3 -c "

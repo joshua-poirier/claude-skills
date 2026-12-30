@@ -22,7 +22,7 @@ from pathlib import Path
 
 REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
 ID_RE = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - |$)", re.M)
-LINT_RE = re.compile(r"^\s*(?:--> )?([\w./-]+\.\w+):\d+", re.M)
+LINT_RE = re.compile(r"^\s*(?:--> )?([\w./-]+\.\w+):\d+(?::\d+)?(.*)$", re.M)
 NOT_FOUND_RE = re.compile(r"not found: (\S+)")
 STRIPPED_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
 SECRET_ENV_RE = re.compile(
@@ -110,14 +110,15 @@ def _ids(output: str) -> list[str]:
     return list(seen)
 
 
-def _locations(output: str, root: Path) -> list[str]:
+def _locations(output: str, root: Path) -> dict[str, set[str]]:
+    """Lint messages per file, line numbers dropped so shifted lines still match."""
     prefixes = {f"{root}/", f"{root.resolve()}/", "./"}
-    found: dict[str, None] = {}
-    for loc in LINT_RE.findall(output):
+    found: dict[str, set[str]] = {}
+    for loc, message in LINT_RE.findall(output):
         for prefix in prefixes:
             loc = loc.removeprefix(prefix)
-        found.setdefault(loc)
-    return list(found)
+        found.setdefault(loc, set()).add(message.strip())
+    return found
 
 
 def integrate(
@@ -280,13 +281,13 @@ def integrate(
             base_code, base_out = step(
                 "lint-baseline", lint_cmd, base_wt, limits["lint"]
             )
-            baseline_locs = set(_locations(base_out, base_wt)) if base_code else set()
-            for loc in locations:
+            baseline = _locations(base_out, base_wt) if base_code else {}
+            for loc, messages in locations.items():
                 owners = [n for n in order if loc in touched[n]]
-                if owners:
-                    entry = {"location": loc, "prs": urls(owners)}
-                elif loc in baseline_locs:
+                if loc in baseline and (not owners or messages <= baseline[loc]):
                     entry = {"location": loc, "baseline": True}
+                elif owners:
+                    entry = {"location": loc, "prs": urls(owners)}
                 else:
                     entry = {"location": loc, "interaction": True}
                 report["lint"]["failures"].append(entry)
