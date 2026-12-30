@@ -1466,6 +1466,8 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
             state=None,
         )
         issues = _review_valid(review, bool(limits)) or []
+        if limits:
+            review.write_text(json.dumps({"issues": issues}))
         blocking = [i for i in issues if i["severity"] in BLOCKING]
         _comment(
             ctx,

@@ -13,7 +13,8 @@ _FENCE = re.compile(r"\s{0,3}(```|~~~)")
 _SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
 _LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
 _OPENS = re.compile(
-    r"(?:^|[;:,])\W{0,20}(?:(?:and|but|then|so|please)\s+)?(?:do not|don[’']t|never)\b",
+    r"(?:^|[;:,])\W{0,20}(?:(?:and|but|then|so|please)\s+)?(?:do not|don[’']t|never)\b"
+    r"|\b(?:we|you|must|should|shall|will)\s+(?:do not|don[’']t|never)\b",
     re.IGNORECASE,
 )
 _MUST_NOT = re.compile(r"\bmust not\b", re.IGNORECASE)

@@ -112,3 +112,9 @@ def test_oversized_first_item_truncated() -> None:
 )
 def test_do_not_openers(s: str) -> None:
     assert s in extract_limits(s)
+
+
+def test_mid_sentence_limits_extracted() -> None:
+    out = extract_limits("We never change Y. The tool must never touch X.\n")
+    assert "We never change Y." in out
+    assert "The tool must never touch X." in out
