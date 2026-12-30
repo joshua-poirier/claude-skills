@@ -146,7 +146,7 @@ def test_fixer_step_sweeps_stray_file(tmp_path, monkeypatch):
     ctx, _ = _ctx(tmp_path, untracked)
     ctx.inputs = {"pr_base": "origin/main"}
     (ctx.run_dir / "runner").mkdir()
-    monkeypatch.setattr(pickup_runner, "_review_valid", lambda p: [{"x": 1}])
+    monkeypatch.setattr(pickup_runner, "_review_valid", lambda p, *_: [{"x": 1}])
     monkeypatch.setattr(pickup_runner, "_head", lambda c: "sha")
     monkeypatch.setattr(pickup_runner, "_prompt", lambda *a: "p")
     monkeypatch.setattr(pickup_runner, "_note", lambda *a: None)
