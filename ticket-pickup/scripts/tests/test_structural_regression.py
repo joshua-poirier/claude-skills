@@ -247,6 +247,9 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
         "web_check",
         "split_estimate_loc",
         "split_threshold",
+        "plan_estimate_loc",
+        "final_diff_loc",
+        "size_over",
     }
     assert all(f'"{k}"' in RUNNER_PY for k in runner_keys)
     assert keys <= run_state.NOTE_KEYS, keys - run_state.NOTE_KEYS

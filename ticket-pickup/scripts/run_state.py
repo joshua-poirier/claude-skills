@@ -275,6 +275,9 @@ NOTE_KEYS = frozenset(
         "split_estimate_loc",
         "split_threshold",
         "warning",
+        "plan_estimate_loc",
+        "final_diff_loc",
+        "size_over",
     }
 )
 _VALID_VARIANTS = {"complete", "handed-off", "decomposed-no-handoff"}
