@@ -32,6 +32,22 @@ STALE_SECONDS = 86400
 TIMEOUTS = {"lint": 1800, "test": 5400, "attribution": 1800}
 
 
+_ACTIVE: set[subprocess.Popen] = set()
+
+
+def _kill_group(proc) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _on_sigterm(*_) -> None:
+    for proc in list(_ACTIVE):
+        _kill_group(proc)
+    sys.exit(143)
+
+
 def _run(cmd, cwd, env, timeout):
     proc = subprocess.Popen(  # nosec B603 B607
         cmd,
@@ -42,12 +58,15 @@ def _run(cmd, cwd, env, timeout):
         text=True,
         start_new_session=True,
     )
+    _ACTIVE.add(proc)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        _kill_group(proc)
         out, err = proc.communicate()
         raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err) from None
+    finally:
+        _ACTIVE.discard(proc)
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
@@ -271,29 +290,36 @@ def _status(code) -> str:
 
 def _attribute(report, ids, order, heads, add_worktree, step, limits, repo) -> None:
     uv = (repo / "uv.lock").exists()
-    prefix = ["uv", "run", "--frozen", "pytest"] if uv else ["pytest"]
+    prefix = ["uv", "run", "--frozen", "--no-sync", "pytest"] if uv else ["pytest"]
     batch = ids[:MAX_IDS]
 
     timed_out: list[str] = []
+    crashed: list[str] = []
 
+    # Each PR is run alone against the default branch, so a test that fails only
+    # because it needs another PR in the batch is blamed on the PR that runs it.
     def failing(name: str, ref: str) -> set[str]:
         path = add_worktree(name, ref)
         code, out = step(
             name, [*prefix, "-q", "--", *batch], path, limits["attribution"]
         )
+        found = set(_ids(out))
         if code is None:
             timed_out.append(name)
-        return set(_ids(out))
+        elif code != 0 and not found:
+            crashed.append(name)
+        return found
 
     baseline = failing("baseline", "refs/integration/default")
     per_pr = {}
     for n in order:
-        if timed_out:
+        if timed_out or crashed:
             break
         per_pr[n] = failing(f"pr-{n}", heads[n]["headRefOid"])
-    if timed_out:
+    if timed_out or crashed:
+        reason = "timed out" if timed_out else "pytest failed without test ids"
         report["test"]["note"] = (
-            f"attribution skipped: timed out ({', '.join(timed_out)})"
+            f"attribution skipped: {reason} ({', '.join(timed_out or crashed)})"
         )
         return
     for test in batch:
@@ -326,7 +352,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if not REF_RE.fullmatch(args.default):
         parser.error(f"invalid --default {args.default!r}")
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         report = integrate(args.default, args.prs)
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
