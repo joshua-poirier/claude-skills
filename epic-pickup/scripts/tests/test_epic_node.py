@@ -825,7 +825,7 @@ OPEN_PRS = (
     *("gh", "pr", "list", "--repo", R, "--head", B, "--state", "open"),
     *("--json", "number", "-q", "length"),
 )
-LS_REMOTE = ("git", "ls-remote", "--heads", "origin", B)
+LS_REMOTE = ("git", "ls-remote", "--heads", "origin", f"refs/heads/{B}")
 TIP = ("git", "rev-parse", B)
 PUSH_DEL = ("git", "push", "origin", "--delete", B)
 BRANCH_D = ("git", "branch", "-D", B)
@@ -996,7 +996,7 @@ NOPR = {"notes": {"variant": "no-pr"}}
 DIFF_OK = ("git", "diff", "--quiet", "origin/main...577-foo")
 COUNT = ("git", "rev-list", "--count", "origin/main..577-foo")
 NP_TIP = ("git", "rev-parse", "577-foo")
-LSREM = ("git", "ls-remote", "--heads", "origin", "577-foo")
+LSREM = ("git", "ls-remote", "--heads", "origin", "refs/heads/577-foo")
 
 
 def no_pr_shell(over=None):

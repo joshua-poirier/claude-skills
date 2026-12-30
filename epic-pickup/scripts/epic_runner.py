@@ -833,6 +833,10 @@ def _close_split_parents(
             uncovered.add(parent)
             continue
         url = done.get(str(last), {}).get("pr_url", "")
+        if url == "" and str(last) in done:
+            _err(f"Split #{parent}: #{last} done (no PR); close #{parent} by hand.")
+            uncovered.add(parent)
+            continue
         if not isinstance(url, str) or not _PR_URL.fullmatch(url):
             _err(
                 f"Split #{parent}: #{last} has no valid PR URL; "

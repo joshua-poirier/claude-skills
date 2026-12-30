@@ -125,7 +125,9 @@ def _rebuild_if_stale(
         run_shell(["git", "fetch", "origin", picked])
     except RuntimeError:
         try:
-            if run_shell(["git", "ls-remote", "--heads", "origin", picked]).strip():
+            if run_shell(
+                ["git", "ls-remote", "--heads", "origin", f"refs/heads/{picked}"]
+            ).strip():
                 return None
         except RuntimeError:
             return None
@@ -170,7 +172,9 @@ def _rebuild_if_stale(
     restore = f"git branch {picked} {tip} && git push origin {tip}:refs/heads/{picked}"
     try:
         run_shell(["git", "checkout", "--detach", base_ref])
-        if run_shell(["git", "ls-remote", "--heads", "origin", picked]).strip():
+        if run_shell(
+            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{picked}"]
+        ).strip():
             run_shell(["git", "push", "origin", "--delete", picked])
         run_shell(["git", "branch", "-D", picked])
     except RuntimeError as exc:
@@ -432,7 +436,9 @@ def _cleanup_no_pr(branch: str, base_ref: str, run_shell: _Shell) -> str | None:
         return f"could not clean up branch {branch} (tip {tip}): {exc}"
     problems = []
     try:
-        if run_shell(["git", "ls-remote", "--heads", "origin", branch]).strip():
+        if run_shell(
+            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"]
+        ).strip():
             run_shell(["git", "fetch", "origin", branch])
             ahead = run_shell(
                 ["git", "rev-list", "--count", f"{base_ref}..origin/{branch}"]
@@ -440,7 +446,7 @@ def _cleanup_no_pr(branch: str, base_ref: str, run_shell: _Shell) -> str | None:
             if ahead != "0":
                 return (
                     f"branch {branch} (tip {tip}): origin/{branch} has commits"
-                    " but no diff; left in place"
+                    " but no diff; local and remote branches left in place"
                 )
             run_shell(["git", "push", "origin", "--delete", branch])
     except RuntimeError as exc:

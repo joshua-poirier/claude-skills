@@ -9,6 +9,7 @@ This phase runs in the current session.
 
 1. Read `.context/ticket.md`.
 2. Invoke the `superpowers:writing-plans` skill, providing the ticket content as context.
+   If the ticket needs no tracked repo change (it only asks for work done outside the repo, such as posting a result), the plan must say so in one sentence containing the words "no tracked repo change"; /ticket-pickup quotes it as the `no_pr_reason`.
 3. After `writing-plans` completes, locate the produced plan file:
    - If `.context/implementation-plan.md` was written, use it.
    - Otherwise, if `docs/plans/` exists, find the most recently modified `.md` file under it and copy it:
