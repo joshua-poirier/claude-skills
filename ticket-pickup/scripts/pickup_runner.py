@@ -812,7 +812,9 @@ def _no_pr_problem(ctx: Ctx, reason: Any) -> str | None:
     base = ctx.inputs["pr_base"]
     if ctx.run_shell(["git", "diff", "--quiet", f"{base}...HEAD"]).returncode:
         return f"implement.json sets no_pr, but git diff {_q(base)}...HEAD is not empty"
-    if ctx.run_shell(["git", "status", "--porcelain"]).stdout.strip():
+    if ctx.run_shell(
+        ["git", "status", "--porcelain", "--untracked-files=no"]
+    ).stdout.strip():
         return "implement.json sets no_pr, but the working tree has changes"
     return None
 
@@ -2240,7 +2242,8 @@ def run(
                     raise Halt(
                         f"decomposed: run /epic-pickup --epic {inputs['ticket']}"
                     )
-                _commit_review_logs(ctx)
+                if _read(run_dir).get("notes", {}).get("variant") != "no-pr":
+                    _commit_review_logs(ctx)
             except SystemExit:
                 update_runner(run_dir, state="halted", halt_reason="runner-interrupted")
                 raise

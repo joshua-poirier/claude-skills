@@ -2180,6 +2180,19 @@ def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
     assert ["git", "diff", "--quiet", "origin/main...HEAD"] in shell.calls
 
 
+def test_no_pr_ignores_untracked_files_and_skips_log_commit(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    _write_plan(tmp_path)
+    shell = FakeShell()
+    shell.answers[("git", "status", "--porcelain")] = (0, "?? adversarial-review-log/b.json\n")
+    shell.answers[("git", "status", "--porcelain", "--untracked-files=no")] = (0, "")
+    shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
+    launch = FakeLaunch(shell, {"implement": {"output": NO_PR_OUT}})
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert not _git_calls(shell, "commit")
+    assert not _git_calls(shell, "push")
+
+
 @pytest.mark.parametrize("arm", ["diff", "dirty", "branch"])
 def test_no_pr_implement_with_changes_stays_blocked(tmp_path: Path, arm: str) -> None:
     run_dir = make_run(tmp_path, P2)
@@ -2189,7 +2202,10 @@ def test_no_pr_implement_with_changes_stays_blocked(tmp_path: Path, arm: str) ->
     if arm == "diff":
         shell.answers[("git", "diff", "--quiet")] = (1, "")
     elif arm == "dirty":
-        shell.answers[("git", "status", "--porcelain")] = (0, " M a.py\n")
+        shell.answers[("git", "status", "--porcelain", "--untracked-files=no")] = (
+            0,
+            " M a.py\n",
+        )
     else:
         out = {**NO_PR_OUT, "branch": "other"}
     launch = FakeLaunch(shell, {"implement": {"output": out}})
