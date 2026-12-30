@@ -172,3 +172,20 @@ def test_pickup_runs_integration_batch() -> None:
     ).read_text()
     assert "integrate_batch.py" in text
     assert "Integration run:" in text
+
+
+def test_pickup_flags_pr_without_runner_as_unreviewed() -> None:
+    text = PICKUP.read_text(encoding="utf-8")
+    launch = " ".join(text.split("## Step 3")[1].split("## Step 4")[0].split())
+    assert "must run `/ticket-pickup`" in launch
+    assert "not open the PR by hand" in launch
+    step5 = " ".join(text.split("## Step 5")[1].split("\n## ")[0].split())
+    row = (
+        "| open PR closes `<N>` (first lookup), status read and `state` null, "
+        "or no run dir "
+        "| `pr-unreviewed` | keep |"
+    )
+    assert row in step5
+    assert step5.index(row) < step5.index("| open PR for `<N>`")
+    summary = " ".join(text.split("## Step 6")[1].split("\n## ")[0].split())
+    assert "<pr-unreviewed> PRs unreviewed" in summary

@@ -277,7 +277,7 @@ NOTE_KEYS = frozenset(
         "warning",
     }
 )
-_VALID_VARIANTS = {"complete", "handed-off", "decomposed-no-handoff"}
+_VALID_VARIANTS = {"complete", "handed-off", "decomposed-no-handoff", "no-pr"}
 
 
 _NOTE_MAX_CHARS = 500
@@ -320,7 +320,7 @@ _PHASE_ORDER = (
 # failed acceptance dispatch still prints the summary; a phase1/phase2
 # failure means the run stopped there.
 _CONTINUES_AFTER_FAILURE = {"phase3archive", "phase5", "phase6"}
-_STOPPED_VARIANTS = {"handed-off", "decomposed-no-handoff"}
+_STOPPED_VARIANTS = {"handed-off", "decomposed-no-handoff", "no-pr"}
 
 
 def current_phase(run_dir: str) -> dict[str, Any]:

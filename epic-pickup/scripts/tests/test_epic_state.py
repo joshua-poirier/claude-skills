@@ -311,3 +311,12 @@ def test_replace_node_rejects_a_previously_split_ticket_as_sub(
 def test_replace_node_without_state_raises(tmp_path: pathlib.Path) -> None:
     with pytest.raises(RuntimeError, match="no epic-pickup state"):
         replace_node(str(tmp_path), 778, 20, [21])
+
+
+def test_no_pr_node_round_trips_and_advances(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 9, [1, 2, 3])
+    mark_complete(str(tmp_path), 9, 1, "main", "")
+    state = load(str(tmp_path), 9)
+    assert state["completed"]["1"] == {"branch": "main", "pr_url": ""}
+    assert next_node(state) == 2
+    assert resume_base(state, 2) == "main"

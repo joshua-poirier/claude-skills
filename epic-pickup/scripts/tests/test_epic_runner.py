@@ -486,6 +486,23 @@ def test_precheck_heals_plan_left_behind_by_a_crashed_split(env, capsys):
     assert "plan order healed from split state" in capsys.readouterr().err
 
 
+def test_precheck_heals_when_dag_dropped_a_completed_node(env):
+    orphaned_split((632, [641, 642]))
+    write_plan(order=[632, 633], tickets=[632, 633])
+    plan = epic_runner.load_plan("plan.json")
+    assert epic_runner._precheck(CTX, plan, "plan.json") is None
+    assert plan_order() == [631, 641, 642, 633]
+
+
+def test_precheck_still_halts_when_a_pending_node_is_missing(env):
+    orphaned_split((632, [641, 642]))
+    write_plan(order=[631, 632], tickets=[631, 632])
+    plan = epic_runner.load_plan("plan.json")
+    halt = epic_runner._precheck(CTX, plan, "plan.json")
+    assert halt is not None
+    assert halt[0]["reason"] == "order-changed"
+
+
 def test_nested_split_heals(env):
     orphaned_split((632, [641, 642]), (641, [651, 652]))
     plan = epic_runner.load_plan("plan.json")
@@ -1536,3 +1553,21 @@ def test_warning_and_rebuilt_are_printed(env, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "warning: stopped early" in err
     assert "abc123" in err
+
+
+def test_no_pr_node_mid_stack_passes_previous_branch_as_base(env):
+    write_plan(order=[631, 632, 633])
+    epic_state.init(CTX, 621, [631, 632, 633])
+    epic_state.mark_complete(CTX, 621, 631, "631-slug", "https://x/pull/631")
+    epic_state.mark_complete(CTX, 621, 632, "631-slug", "")
+    fake = Fake()
+    go(fake)
+    (only,) = fake.runs()
+    assert only[only.index("--base") + 1] == "631-slug"
+
+
+def test_watch_says_no_pr(env, capsys):
+    epic_state.init(CTX, 621, [631])
+    epic_state.mark_complete(CTX, 621, 631, "b", "")
+    epic_runner._watch(621, deps(Fake()), lambda s: None)
+    assert "node #631 done (no PR)" in capsys.readouterr().out

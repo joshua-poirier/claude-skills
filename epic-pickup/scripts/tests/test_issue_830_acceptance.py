@@ -31,7 +31,7 @@ def stale_shell(own="0\n"):
             *("gh", "pr", "list", "--repo", REPO, "--head", BRANCH),
             *("--state", "open", "--json", "number", "-q", "length"),
         ): "0\n",
-        ("git", "ls-remote", "--heads", "origin", BRANCH): (
+        ("git", "ls-remote", "--heads", "origin", f"refs/heads/{BRANCH}"): (
             f"abc\trefs/heads/{BRANCH}\n"
         ),
         ("git", "rev-parse", BRANCH): "abc123\n",

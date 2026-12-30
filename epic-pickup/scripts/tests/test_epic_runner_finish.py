@@ -519,3 +519,113 @@ def test_runner_state_done_and_unlocked():
     assert result["completed"] == [631, 632] and result["total"] == 2
     assert epic_state.load(CTX, 621)["runner"] == {"state": "done"}
     assert not LOCK.exists()
+
+
+def no_pr_urls(*nodes):
+    return dict.fromkeys(nodes, "")
+
+
+def test_last_node_no_pr_is_done_and_top_is_last_pr():
+    ready(order=[631, 632, 633], urls=no_pr_urls(633), branches={633: "632-slug"})
+    sh = FinishShell()
+    result, code = finish(sh)
+    assert (result["status"], code) == ("done", 0)
+    text = SUMMARY.read_text()
+    assert "#633 → done (no PR); close #633 by hand" in text
+    assert "merge the top PR (https://github.com/o/r/pull/632)" in text
+    assert (
+        "for pr in https://github.com/o/r/pull/631 https://github.com/o/r/pull/632;"
+        in text
+    )
+    stack = [c for c in sh.calls if c[:2] == ["gh", "stack"]]
+    assert stack[0][-2:] == [URL.format(631), URL.format(632)]
+    assert "632-slug" in sh.checkouts()
+
+
+def test_all_no_pr_finishes_without_link_or_web_check():
+    ready(order=[631, 632], urls=no_pr_urls(631, 632))
+    sh = FinishShell()
+    wc = fake_web_check()
+    result, code = finish(sh, wc)
+    assert (result["status"], code) == ("done", 0)
+    assert not any(c[:2] == ["gh", "stack"] for c in sh.calls)
+    assert wc.seen == []
+    assert result["web_check"] == "skipped: no PRs in stack"
+    assert "done (no PR)" in SUMMARY.read_text()
+
+
+def test_one_pr_and_one_no_pr_skips_link_and_checks_pr_tip():
+    ready(order=[631, 632], urls=no_pr_urls(632))
+    sh = FinishShell()
+    wc = fake_web_check()
+    result, _ = finish(sh, wc)
+    assert result["stack_link"] == "Stack link: skipped — single PR"
+    assert "631-slug" in sh.checkouts()
+    assert len(wc.seen) == 1
+
+
+def halted_run(completed, order=(631, 632, 633), urls=None):
+    write_plan(order=list(order))
+    epic_state.init(CTX, 621, list(order))
+    for t in completed:
+        epic_state.mark_complete(
+            CTX, 621, t, f"{t}-slug", (urls or {}).get(t, URL.format(t))
+        )
+    sh = FinishShell()
+    sh.porcelain = " M dirty\n"
+    return sh
+
+
+def test_halt_writes_summary():
+    sh = halted_run([631, 632])
+    wc = fake_web_check()
+    result, code = finish(sh, wc)
+    assert (result["status"], code) == ("halted", 1)
+    assert result["summary"] == str(SUMMARY)
+    text = SUMMARY.read_text()
+    assert "#631" in text and "#632" in text and "#633" not in text
+    assert "Closing keywords" in text and "Drift:" in text
+    assert not any(c[:2] == ["gh", "stack"] for c in sh.calls)
+    assert wc.seen == []
+    assert epic_state.load(CTX, 621).get("runner", {}).get("state") != "done"
+
+
+def test_halt_with_no_completed_nodes_writes_nothing():
+    sh = halted_run([])
+    result, _ = finish(sh)
+    assert result["status"] == "halted" and "summary" not in result
+    assert not SUMMARY.exists()
+
+
+def test_halt_summary_failure_returns_original_halt(monkeypatch, capsys):
+    sh = halted_run([631])
+
+    def boom(*a, **k):
+        raise ValueError("bad")
+
+    monkeypatch.setattr(epic_runner, "_summary_text", boom)
+    result, code = finish(sh)
+    assert (result["status"], result["reason"], code) == (
+        "halted",
+        "prepare",
+        1,
+    )
+    assert "summary" not in result
+    assert "could not write halt summary" in capsys.readouterr().err
+
+
+def test_finish_overwrites_halt_summary():
+    sh = halted_run([631, 632])
+    finish(sh)
+    assert "#633" not in SUMMARY.read_text()
+    epic_state.mark_complete(CTX, 621, 633, "633-slug", URL.format(633))
+    sh.porcelain = ""
+    result, _ = finish(sh)
+    assert result["status"] == "done"
+    assert "#633" in SUMMARY.read_text()
+
+
+def test_skill_md_documents_no_pr_nodes_and_halt_summary():
+    flat = " ".join(SKILL_MD.split())
+    assert "done (no PR)" in flat
+    assert "halt" in flat and "summary" in flat.split("no PR")[-1]
