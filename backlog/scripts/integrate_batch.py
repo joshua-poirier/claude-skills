@@ -205,8 +205,11 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
                 "user.name=integrate",
                 "-c",
                 "user.email=integrate@localhost",
+                "-c",
+                "commit.gpgsign=false",
                 "merge",
                 "--no-edit",
+                "--no-verify",
                 info["headRefOid"],
                 cwd=merged_wt,
             )
@@ -280,9 +283,15 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
         return report
     finally:
         for path in worktrees:
-            git("worktree", "remove", "--force", str(path))
+            try:
+                git("worktree", "remove", "--force", str(path))
+            except subprocess.TimeoutExpired:
+                pass
             shutil.rmtree(path, ignore_errors=True)
-        git("worktree", "prune")
+        try:
+            git("worktree", "prune")
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _status(code) -> str:
