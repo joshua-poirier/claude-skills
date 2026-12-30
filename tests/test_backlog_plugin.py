@@ -164,3 +164,20 @@ def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
     assert step5.index("issues/<N>/sub_issues") < step5.index(
         "Classify it with the first matching row"
     )
+
+
+def test_pickup_flags_pr_without_runner_as_unreviewed() -> None:
+    text = PICKUP.read_text(encoding="utf-8")
+    launch = " ".join(text.split("## Step 3")[1].split("## Step 4")[0].split())
+    assert "must run `/ticket-pickup`" in launch
+    assert "not open the PR by hand" in launch
+    step5 = " ".join(text.split("## Step 5")[1].split("\n## ")[0].split())
+    row = (
+        "| open PR closes `<N>` (first lookup), status read and `state` null, "
+        "or no run dir "
+        "| `pr-unreviewed` | keep |"
+    )
+    assert row in step5
+    assert step5.index(row) < step5.index("| open PR for `<N>`")
+    summary = " ".join(text.split("## Step 6")[1].split("\n## ")[0].split())
+    assert "<pr-unreviewed> PRs unreviewed" in summary
