@@ -76,8 +76,8 @@ class Fake:
         if cmd[0] == "make":
             self.envs.append(env)
             self.worktrees.append(Path(cwd))
-            result = self.make[cmd[1]]
-            if cmd[1] == "lint" and Path(cwd).name == "baseline-lint":
+            result = self.make[cmd[-1]]
+            if cmd[-1] == "lint" and Path(cwd).name == "baseline-lint":
                 result = self.make.get("lint-baseline", (0, ""))
             if isinstance(result, Exception):
                 raise result
@@ -372,3 +372,43 @@ def test_main_reports_error_without_traceback(monkeypatch, capsys):
     monkeypatch.setattr("integrate_batch.integrate", boom)
     assert main(["--default", "main", "--prs", "1"]) == 1
     assert "fetch failed" in capsys.readouterr().err
+
+
+def test_lint_paths_normalised_and_lint_failure_keeps_attribution(clone):
+    prs = {2: _pr(clone, 2, "pr2")}
+
+    class AbsLint(Fake):
+        def __call__(self, cmd, cwd, env, timeout):
+            if cmd[-1] == "lint":
+                out = f"  {cwd}/b.py:1:5 - error: x\n./other.py:2:1: typo\n"
+                return subprocess.CompletedProcess(cmd, 1, out, "")
+            return super().__call__(cmd, cwd, env, timeout)
+
+    pytest_out = lambda cwd: (1, "FAILED t.py::x\n") if cwd.name == "pr-2" else (0, "")  # noqa: E731
+    fake = AbsLint(clone, prs, {"test": (1, "FAILED t.py::x\n")}, pytest_out)
+    rep = integrate("main", [2], fake, clone)
+    assert rep["lint"]["failures"] == [
+        {"location": "b.py", "prs": ["https://x/pull/2"]},
+        {"location": "other.py", "baseline": True},
+    ]
+    assert rep["test"]["failures"] == [{"test": "t.py::x", "prs": ["https://x/pull/2"]}]
+
+
+def test_budget_caps_step_timeouts(clone):
+    fake = Fake(clone, {1: _pr(clone, 1, "pr1")}, {"lint": (0, ""), "test": (0, "")})
+    rep = integrate("main", [1], fake, clone, budget=0)
+    assert rep["lint"]["status"] == "timed out" and rep["test"]["status"] == "timed out"
+    assert "budget" in rep["budget"]
+
+
+def test_sigterm_prints_partial_report(capsys):
+    import integrate_batch
+
+    integrate_batch._REPORT = {"merged": ["u"], "lint": None}
+    try:
+        with pytest.raises(SystemExit):
+            integrate_batch._on_sigterm()
+    finally:
+        integrate_batch._REPORT = {}
+    out = json.loads(capsys.readouterr().out)
+    assert out["merged"] == ["u"] and "partial" in out["note"]

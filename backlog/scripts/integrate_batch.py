@@ -31,9 +31,12 @@ SECRET_ENV_RE = re.compile(
 MAX_IDS = 50
 STALE_SECONDS = 86400
 TIMEOUTS = {"lint": 1800, "test": 5400, "attribution": 1800}
+# Under the 7200s Bash background limit the skill runs this with, leaving cleanup time.
+BUDGET_SECONDS = 6600
 
 
 _ACTIVE: set[subprocess.Popen] = set()
+_REPORT: dict = {}
 
 
 def _kill_group(proc) -> None:
@@ -46,6 +49,8 @@ def _kill_group(proc) -> None:
 def _on_sigterm(*_) -> None:
     for proc in list(_ACTIVE):
         _kill_group(proc)
+    if _REPORT:
+        print(json.dumps({**_REPORT, "note": "terminated (partial report)"}, indent=2))
     sys.exit(143)
 
 
@@ -105,8 +110,21 @@ def _ids(output: str) -> list[str]:
     return list(seen)
 
 
-def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
+def _locations(output: str, root: Path) -> list[str]:
+    prefixes = {f"{root}/", f"{root.resolve()}/", "./"}
+    found: dict[str, None] = {}
+    for loc in LINT_RE.findall(output):
+        for prefix in prefixes:
+            loc = loc.removeprefix(prefix)
+        found.setdefault(loc)
+    return list(found)
+
+
+def integrate(
+    default, prs, runner=None, repo=None, timeouts=None, budget=BUDGET_SECONDS
+) -> dict:
     runner = runner or _run
+    end = time.monotonic() + budget
     repo = Path(repo or Path.cwd())
     limits = {**TIMEOUTS, **(timeouts or {})}
     if not REF_RE.fullmatch(default):
@@ -128,6 +146,8 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
         "test": None,
         "logs": str(logs),
     }
+    global _REPORT
+    _REPORT = report
 
     def git(*args, cwd=repo, timeout=300):
         return runner(["git", *args], cwd, None, timeout)
@@ -141,9 +161,14 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
         return path
 
     def step(name: str, cmd: list[str], cwd: Path, timeout: int):
+        remaining = int(end - time.monotonic())
         try:
-            proc = runner(cmd, cwd, env, timeout)
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, 0)
+            proc = runner(cmd, cwd, env, min(timeout, remaining))
         except subprocess.TimeoutExpired as exc:
+            if remaining < timeout:
+                report["budget"] = f"{budget}s run budget spent; {name} cut short"
             (logs / f"{name}.log").write_text(
                 _text(exc.stdout) + _text(exc.stderr), encoding="utf-8"
             )
@@ -245,15 +270,17 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
         def urls(numbers) -> list[str]:
             return [heads[n]["url"] for n in numbers]
 
-        code, out = step("lint", ["make", "lint"], merged_wt, limits["lint"])
+        # -k so every lint prerequisite runs, not just those before the first failure.
+        lint_cmd = ["make", "-k", "lint"]
+        code, out = step("lint", lint_cmd, merged_wt, limits["lint"])
         report["lint"] = {"status": _status(code), "failures": []}
         if code not in (0, None):
-            locations = dict.fromkeys(LINT_RE.findall(out))
+            locations = _locations(out, merged_wt)
             base_wt = add_worktree("baseline-lint", "refs/integration/default")
             base_code, base_out = step(
-                "lint-baseline", ["make", "lint"], base_wt, limits["lint"]
+                "lint-baseline", lint_cmd, base_wt, limits["lint"]
             )
-            baseline_locs = set(LINT_RE.findall(base_out)) if base_code else set()
+            baseline_locs = set(_locations(base_out, base_wt)) if base_code else set()
             for loc in locations:
                 owners = [n for n in order if loc in touched[n]]
                 if owners:
@@ -274,8 +301,6 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
         if not ids:
             report["test"]["note"] = "no test ids parsed"
             report["test"]["tail"] = "\n".join(out.splitlines()[-40:])
-        elif report["lint"]["status"] == "fail":
-            report["test"]["note"] = "attribution skipped: lint failed"
         elif any("::" not in i for i in ids):
             report["test"]["note"] = "attribution skipped: collection error"
         else:

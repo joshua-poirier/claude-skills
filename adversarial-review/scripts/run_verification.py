@@ -451,8 +451,11 @@ def targeted_test_command(repo_root, base) -> list[str] | None:
     """Pytest command for the test files that read the changed files, or None.
 
     Changed files are everything differing from ``merge-base(base, HEAD)``
-    including uncommitted and untracked edits. None when ``base`` is not a plain
-    ref name, git fails, nothing matches, or more than 50 files match.
+    including uncommitted and untracked edits. A test file matches strongly when
+    it is changed or names a changed file's repo path (or that path minus its top
+    directory), weakly when it names only a bare file name or module stem. Weak
+    matches are dropped when they push the total over 50. None when ``base`` is
+    not a plain ref name, git fails, or no strong-only selection fits in 50.
     """
     repo_root = Path(repo_root)
     if not isinstance(base, str) or not _BASE_RE.match(base):
@@ -473,25 +476,33 @@ def targeted_test_command(repo_root, base) -> list[str] | None:
 
     candidates = [p for p in sorted(set(tracked) | set(untracked)) if is_test(p)]
     candidates = [p for p in candidates if (repo_root / p).is_file()]
-    needles: list[str] = []
+    paths: set[str] = set()
+    names: set[str] = set()
     stem_res: list[re.Pattern] = []
     for path in changed:
+        paths.add(path)
+        if path.count("/") > 1:
+            paths.add(path.split("/", 1)[1])
         base_name = path.rsplit("/", 1)[-1]
         stem = base_name[:-3] if base_name.endswith(".py") else None
         if stem in _STEM_DENYLIST or (stem is not None and len(stem) < _STEM_MIN_LEN):
-            needles.append(path)
             continue
-        needles.extend((path, base_name))
+        names.add(base_name)
         if stem is not None:
             stem_res.append(re.compile(rf"\b{re.escape(stem)}\b"))
-    selected = []
+    strong, weak = [], []
     for cand in candidates:
         if cand in changed:
-            selected.append(cand)
+            strong.append(cand)
             continue
         text = _read_text(repo_root / cand) or ""
-        if any(n in text for n in needles) or any(r.search(text) for r in stem_res):
-            selected.append(cand)
+        if any(n in text for n in paths):
+            strong.append(cand)
+        elif any(n in text for n in names) or any(r.search(text) for r in stem_res):
+            weak.append(cand)
+    selected = sorted(strong + weak)
+    if len(selected) > _TARGETED_MAX_FILES:
+        selected = strong
     if not selected or len(selected) > _TARGETED_MAX_FILES:
         return None
     prefix = (

@@ -216,9 +216,9 @@ tickets, or `stop_launching`).
 
 When at least one `pr-open` PR exists (Step 5's classification, including the
 PRs found for a decomposed ticket's sub-issues), run the combined-batch check
-first. Run it with Bash `run_in_background` (the script enforces its own
-per-step timeouts, so set no Bash `timeout`), over those PR numbers, and wait
-for it:
+first. Run it with Bash `run_in_background` and `timeout` 7200000 (the default
+background limit of 600000 kills it mid-suite; the script caps itself at 6600s),
+over those PR numbers, and wait for it:
 
 ```bash
 python3 "<base_dir>/../../scripts/integrate_batch.py" --default '<default branch>' --prs '<N,N,...>'
@@ -232,7 +232,9 @@ test `note` when present (for example attribution skipped), then one
 line per failure with the PR URL(s), `baseline`, or `interaction between PRs`.
 Also list each URL in `conflicts` as `not integrated: merge conflict` and each
 entry in `skipped` as `not integrated: <reason>`, so no PR is left out silently.
-On a script error print `Integration run: unavailable (<error>)` and continue.
+When the report has a `budget` field, print it after the `Integration run:`
+line; a `terminated (partial report)` note means the run was killed, so treat
+`null` sections as not run. On a script error print `Integration run: unavailable (<error>)` and continue.
 Then print:
 
 ```
