@@ -267,6 +267,31 @@ def test_attribution_skipped_when_pytest_times_out(clone):
     assert "timed out" in rep["test"]["note"]
 
 
+def test_ids_absent_at_a_ref_are_dropped_and_rerun(clone):
+    out = "FAILED t.py::old\nFAILED t.py::new\n"
+    calls = []
+
+    def pytest_out(cwd):
+        calls.append(cwd.name)
+        if cwd.name == "baseline":
+            if calls.count("baseline") == 1:
+                return 4, "ERROR: not found: /w/baseline/t.py::new\n(no match)\n"
+            return 1, "FAILED t.py::old\n"
+        return 1, out
+
+    fake = Fake(
+        clone,
+        {1: _pr(clone, 1, "pr1")},
+        {"lint": (0, ""), "test": (1, out)},
+        pytest_out,
+    )
+    rep = integrate("main", [1], fake, clone)
+    assert rep["test"]["failures"] == [
+        {"test": "t.py::old", "baseline": True},
+        {"test": "t.py::new", "prs": ["https://x/pull/1"]},
+    ]
+
+
 def test_parametrized_ids_keep_spaces(clone):
     out = "FAILED t.py::test[a b] - AssertionError\n"
     fake = Fake(

@@ -23,7 +23,8 @@ from pathlib import Path
 REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
 ID_RE = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - |$)", re.M)
 LINT_RE = re.compile(r"^\s*(?:--> )?([\w./-]+\.\w+):\d+", re.M)
-STRIPPED_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
+NOT_FOUND_RE = re.compile(r"not found: (\S+)")
+STRIPPED_ENV =("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
 SECRET_ENV_RE = re.compile(
     r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|^AWS_|^ANTHROPIC_", re.I
 )
@@ -300,9 +301,20 @@ def _attribute(report, ids, order, heads, add_worktree, step, limits, repo) -> N
     # because it needs another PR in the batch is blamed on the PR that runs it.
     def failing(name: str, ref: str) -> set[str]:
         path = add_worktree(name, ref)
-        code, out = step(
-            name, [*prefix, "-q", "--", *batch], path, limits["attribution"]
-        )
+        remaining = list(batch)
+        while True:
+            code, out = step(
+                name, [*prefix, "-q", "--", *remaining], path, limits["attribution"]
+            )
+            # pytest exits 4 on the first id absent at this ref, running nothing;
+            # an absent test cannot fail there, so drop it and rerun the rest.
+            missing = NOT_FOUND_RE.search(out) if code == 4 else None
+            dropped = [i for i in remaining if missing and missing[1].endswith(i)]
+            if not dropped:
+                break
+            remaining = [i for i in remaining if i not in dropped]
+            if not remaining:
+                return set()
         found = set(_ids(out))
         if code is None:
             timed_out.append(name)
