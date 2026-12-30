@@ -418,6 +418,76 @@ def _split_children(ticket: int, repo: str, run_shell: _Shell) -> list[int]:
     return dag.topo_order(graph)
 
 
+def _cleanup_no_pr(branch: str, base_ref: str, run_shell: _Shell) -> str | None:
+    tip = "unknown"
+    try:
+        tip = run_shell(["git", "rev-parse", branch]).strip()
+        if (
+            run_shell(["git", "rev-list", "--count", f"{base_ref}..{branch}"]).strip()
+            != "0"
+        ):
+            return f"branch {branch} (tip {tip}) has commits but no diff; left in place"
+        run_shell(["git", "checkout", "--detach", base_ref])
+    except RuntimeError as exc:
+        return f"could not clean up branch {branch} (tip {tip}): {exc}"
+    problems = []
+    try:
+        if run_shell(["git", "ls-remote", "--heads", "origin", branch]).strip():
+            run_shell(["git", "push", "origin", "--delete", branch])
+    except RuntimeError as exc:
+        problems.append(
+            f"remote delete failed ({exc}); run: git push origin --delete {branch}"
+        )
+    try:
+        run_shell(["git", "branch", "-D", branch])
+    except RuntimeError as exc:
+        problems.append(f"local delete failed ({exc})")
+    if not problems:
+        return None
+    return f"branch {branch} (tip {tip}): " + "; ".join(problems)
+
+
+def _confirm_no_pr(
+    context_dir: str, epic: int, ticket: int, run_shell: _Shell
+) -> dict[str, Any]:
+    branch = ""
+    try:
+        branch = run_shell(["git", "branch", "--show-current"]).strip()
+    except RuntimeError:
+        pass
+    if not (
+        branch != "HEAD"
+        and branch.startswith(f"{ticket}-")
+        and ALLOWLIST.fullmatch(branch)
+    ):
+        return _confirm_halt("unresolved-branch-or-pr", branch=branch)
+
+    base = None
+    try:
+        state = epic_state.load(context_dir, epic)
+        if state is not None:
+            base = epic_state.resume_base(state, ticket)
+    except (RuntimeError, ValueError, KeyError, TypeError):
+        pass
+    if not isinstance(base, str) or (base != "main" and not ALLOWLIST.fullmatch(base)):
+        return {**_confirm_halt("node-failed", branch=branch), "base": base}
+    base_ref = "origin/main" if base == "main" else base
+
+    try:
+        run_shell(["git", "diff", "--quiet", f"{base_ref}...{branch}"])
+    except RuntimeError:
+        return {**_confirm_halt("node-failed", branch=branch), "base": base}
+
+    try:
+        epic_state.mark_complete(context_dir, epic, ticket, base, "")
+    except Exception:  # noqa: BLE001
+        return _confirm_halt("mark-complete-failed", branch=branch)
+
+    done = {"status": "complete", "branch": base, "pr_url": "", "no_pr": True}
+    warning = _cleanup_no_pr(branch, base_ref, run_shell)
+    return {**done, "warning": warning} if warning else done
+
+
 def confirm(
     context_dir: str,
     epic: int,
@@ -462,6 +532,9 @@ def confirm(
             "estimate_loc": est,
             "threshold": limit,
         }
+
+    if _field(run.get("notes"), "variant") == "no-pr":
+        return _confirm_no_pr(context_dir, epic, ticket, run_shell)
 
     phase6 = _field(run.get("phase_state"), "phase6")
     outcome = _field(run.get("loop_review"), "outcome")
