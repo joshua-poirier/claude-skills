@@ -2,6 +2,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ticket_limits import extract_limits  # noqa: E402
@@ -87,3 +89,26 @@ def test_multiple_out_of_scope_sections_concatenated() -> None:
 def test_fenced_hash_line_does_not_end_section() -> None:
     r = extract_limits("## Out of scope\n```\n# comment\n```\n- after\n")
     assert "- after" in r
+
+
+def test_out_of_scope_hyphenated_heading_extracted() -> None:
+    assert "- x" in extract_limits("## Out-of-scope\n- x\n")
+
+
+def test_do_not_regex_bounded_time() -> None:
+    for t in (";" * 60000, ", " * 30000):
+        start = time.perf_counter()
+        extract_limits(t)
+        assert time.perf_counter() - start < 2
+
+
+def test_oversized_first_item_truncated() -> None:
+    r = extract_limits("## Out of scope\n" + "x" * 5000 + "\n")
+    assert r.endswith("[truncated]\n")
+
+
+@pytest.mark.parametrize(
+    "s", ["Fine, but do not touch x.", "Fine; don’t touch x.", "Fine: never touch x."]
+)
+def test_do_not_openers(s: str) -> None:
+    assert s in extract_limits(s)

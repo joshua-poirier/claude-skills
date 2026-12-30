@@ -4,15 +4,16 @@ import re
 
 OOS_BUDGET = 1800
 DONOT_BUDGET = 1000
+MAX_SENTENCE = 500
 MARKER = "[truncated]"
 
-_OOS_HEADING = re.compile(r"(#{1,6})[^\w\n]*out of scope\b", re.IGNORECASE)
+_OOS_HEADING = re.compile(r"(#{1,6})[^\w\n]*out[\s-]+of[\s-]+scope\b", re.IGNORECASE)
 _HEADING = re.compile(r"(#{1,6})\s")
 _FENCE = re.compile(r"\s{0,3}(```|~~~)")
 _SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
 _LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
 _OPENS = re.compile(
-    r"(?:^|[;:,])\W*(?:(?:and|but|then|so|please)\s+)?(?:do not|don[’']t|never)\b",
+    r"(?:^|[;:,])\W{0,20}(?:(?:and|but|then|so|please)\s+)?(?:do not|don[’']t|never)\b",
     re.IGNORECASE,
 )
 _MUST_NOT = re.compile(r"\bmust not\b", re.IGNORECASE)
@@ -44,7 +45,8 @@ def _do_not_sentences(text: str) -> list[str]:
         s = raw.strip()
         if m := _LIST_ITEM.match(s):
             s = s[m.end() :]
-        if s and (_OPENS.search(s) or _MUST_NOT.search(s)):
+        head = s[:MAX_SENTENCE]
+        if s and (_OPENS.search(head) or _MUST_NOT.search(head)):
             seen.setdefault(s)
     return list(seen)
 

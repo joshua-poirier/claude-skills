@@ -4333,3 +4333,28 @@ def test_phase5_prompts_owner_item_finding_starts_no_fix_round(tmp_path: Path) -
     _, code, _, launch = go5(tmp_path, [[low]])
     assert code == 0
     assert "phase5_fixer" not in launch.steps
+
+
+def test_phase5_medium_owner_item_finding_starts_no_fix_round(tmp_path: Path) -> None:
+    make5(tmp_path)
+    med = {"severity": "medium", "file": "a.py", "summary": "Owner item: raise limit"}
+    _, code, _, launch = go5(tmp_path, [[med]])
+    assert code == 0
+    assert "phase5_fixer" not in launch.steps
+
+
+def test_phase5_high_owner_item_finding_stays_blocking(tmp_path: Path) -> None:
+    make5(tmp_path)
+    high = {"severity": "high", "file": "a.py", "summary": "owner item: auth bypass"}
+    _, _, _, launch = go5(tmp_path, [[high], []])
+    assert "phase5_fixer" in launch.steps
+
+
+def test_phase5_unreadable_ticket_warns_and_omits_limits(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make5(tmp_path)
+    (tmp_path / ".context" / "ticket.md").mkdir(parents=True)
+    _, _, _, launch = go5(tmp_path, [[MED], []])
+    assert "ticket-limits" not in {s: p for s, p, _ in launch.calls}["phase5_fixer"]
+    assert "cannot read" in capsys.readouterr().err

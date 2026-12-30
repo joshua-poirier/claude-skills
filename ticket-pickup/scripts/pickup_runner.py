@@ -1222,7 +1222,15 @@ def _review_valid(path: Path) -> list[dict[str, Any]] | None:
         and isinstance(i.get("summary"), str)
         for i in cast("list[Any]", issues)
     )
-    return cast("list[dict[str, Any]]", issues) if ok else None
+    if not ok:
+        return None
+    return [
+        {**i, "severity": "low"}
+        if i["severity"] == "medium"
+        and i["summary"].lstrip().lower().startswith("owner item:")
+        else i
+        for i in cast("list[dict[str, Any]]", issues)
+    ]
 
 
 def _commit_file(ctx: Ctx, path: Path) -> Path | None:
@@ -1393,7 +1401,10 @@ def _fixer_committed(ctx: Ctx, n: int, pre: str) -> Halt:
 def _limits(ctx: Ctx) -> str:
     try:
         text = (ctx.cwd / TICKET).read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        print(f"warning: cannot read {TICKET}: {exc}", file=sys.stderr)
         return ""
     limits = ticket_limits.extract_limits(text)
     if not limits:
