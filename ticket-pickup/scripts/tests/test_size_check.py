@@ -19,6 +19,13 @@ def test_plan_estimate_reads_total(tmp_path):
     assert plan_estimate(_gate(tmp_path, {"estimated_loc_total": 130})) == 130
 
 
+def test_plan_estimate_reads_nested_run_log(tmp_path):
+    gate = {"estimator_failed": False, "estimated_loc_total": 90}
+    assert plan_estimate(_gate(tmp_path, {"detail": {"gate": gate}})) == 90
+    failed = {"estimator_failed": True, "estimated_loc_total": 90}
+    assert plan_estimate(_gate(tmp_path, {"detail": {"gate": failed}})) is None
+
+
 def test_plan_estimate_none_when_failed_missing_or_zero(tmp_path):
     cases = [
         {"estimator_failed": True, "estimated_loc_total": 130},

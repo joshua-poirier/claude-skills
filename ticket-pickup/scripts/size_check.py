@@ -9,7 +9,13 @@ def plan_estimate(gate_path: Path) -> int | None:
         data = json.loads(Path(gate_path).read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("estimator_failed"):
+    if not isinstance(data, dict):
+        return None
+    detail = data.get("detail")
+    gate = detail.get("gate") if isinstance(detail, dict) else None
+    if isinstance(gate, dict):
+        data = gate
+    if data.get("estimator_failed"):
         return None
     total = data.get("estimated_loc_total")
     if isinstance(total, int) and not isinstance(total, bool) and total > 0:
