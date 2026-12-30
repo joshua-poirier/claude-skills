@@ -1493,13 +1493,14 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
             blocking = [i for i in issues or [] if i["severity"] in BLOCKING]
             noop = status == "noop"
             if noop:
-                _comment(
-                    ctx,
-                    n,
-                    "noop",
-                    f"Loop review round {n}: the fixer changed nothing, so"
-                    " nothing was committed; re-reviewing.\n",
-                )
+                if n < ROUND_CAP:
+                    _comment(
+                        ctx,
+                        n,
+                        "noop",
+                        f"Loop review round {n}: the fixer changed nothing, so"
+                        " nothing was committed; re-reviewing.\n",
+                    )
             else:
                 loop["fixed"] += len(blocking)
                 _comment(

@@ -2314,9 +2314,7 @@ def test_phase5_cap_at_sonnet_then_opus_fails(tmp_path: Path) -> None:
     assert [k for k, _ in shell.comments].count("cap") == 2
 
 
-@pytest.mark.parametrize(
-    "out", [{"status": "failed", "stage": "push"}, "not json"]
-)
+@pytest.mark.parametrize("out", [{"status": "failed", "stage": "push"}, "not json"])
 def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> None:
     run_dir = make5(tmp_path)
     shell = FakeShell()
@@ -4297,6 +4295,7 @@ def test_phase5_noop_at_round_cap_keeps_items_open(tmp_path: Path) -> None:
     assert (r["outcome"], r["open_blocking"]) == ("cap-reached", 1)
     [cap] = [b for k, b in shell.comments if k == "cap"]
     assert "changed nothing; it was not re-reviewed" in cap
+    assert [k for k, _ in shell.comments].count("noop") == ROUND_CAP - 1
 
 
 def test_step_cap_sets_open_blocking_zero(tmp_path: Path) -> None:
