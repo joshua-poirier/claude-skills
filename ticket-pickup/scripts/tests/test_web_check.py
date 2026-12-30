@@ -565,6 +565,15 @@ def test_record_skip_line(tmp_path):
     assert shell.calls == []
 
 
+@pytest.mark.parametrize(
+    "line", ["`SKIP: no UI`", "**SKIP:** no UI", "skip: no UI", "`SKIP:` no UI"]
+)
+def test_record_skip_line_tolerates_markdown(tmp_path, line):
+    out = record(write_table(tmp_path, line + "\n"), make_shell({}))
+    assert out["token"] == "SKIP"
+    assert out["reason"] == "no UI"
+
+
 def test_record_skip_with_table_keeps_table_token(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     shell = make_shell({VIEW: "desc\n", EDIT: ""})

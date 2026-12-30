@@ -15,7 +15,8 @@ from ticket_read import _default_run_shell  # pyright: ignore[reportPrivateUsage
 # ponytail: these substra paths are hard-coded because the ticket names them; move them into the project skill (e.g. a paths file it owns) if a second repo adopts web-check.  # noqa: E501
 UI_PREFIXES = ("frontend/apps/web/src/", "frontend/packages/ui/")
 _TEST_FILE = re.compile(r"\.(?:test|spec)\.[cm]?[jt]sx?$|/__(?:tests|snapshots)__/")
-_SKIP = re.compile(r"SKIP:[ \t]*(\S[^\n]*)")
+# Tolerates the markdown the prompt itself uses: `SKIP: x`, **SKIP:** x, skip: x.
+_SKIP = re.compile(r"[`*_ \t]*skip[`*_ \t]*:[`*_ \t]*([^\n]*?)[`*_ \t]*", re.IGNORECASE)
 
 BODY_FILE = ".context/pr-body.md"
 _HEADING = "## Web check"
