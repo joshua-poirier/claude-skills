@@ -634,6 +634,24 @@ def test_targeted_over_limit_keeps_path_matches(repo):
     ]
 
 
+def test_targeted_over_limit_keeps_github_file_matches(repo):
+    (repo / "plug/skills/x").mkdir(parents=True)
+    (repo / ".github/workflows").mkdir(parents=True)
+    _write(repo / "plug/skills/x/SKILL.md", "a\n")
+    _write(repo / ".github/workflows/pull-request.yml", "a: 1\n")
+    for i in range(51):
+        _write(repo / f"tests/test_n{i}.py", "open('SKILL.md')\n")
+    _write(
+        repo / "tests/test_wf.py",
+        "p = ROOT / '.github' / 'workflows' / 'pull-request.yml'\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    _write(repo / "plug/skills/x/SKILL.md", "b\n")
+    _write(repo / ".github/workflows/pull-request.yml", "a: 2\n")
+    assert _files(targeted_test_command(repo, "main")) == ["tests/test_wf.py"]
+
+
 def _timeout_runner(targeted):
     calls = []
 

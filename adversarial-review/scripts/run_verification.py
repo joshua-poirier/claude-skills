@@ -452,9 +452,10 @@ def targeted_test_command(repo_root, base) -> list[str] | None:
 
     Changed files are everything differing from ``merge-base(base, HEAD)``
     including uncommitted and untracked edits. A test file matches strongly when
-    it is changed or names a changed file's repo path (or that path minus its top
-    directory), weakly when it names only a bare file name, module stem, or (for
-    non-Python files) the changed file's parent directory. Weak
+    it is changed or names a changed file's repo path (that path minus its top
+    directory, or a non-Python ``.github/`` file's name or directory), weakly
+    when it names only a bare file name, module stem, or (for non-Python files)
+    the changed file's parent directory. Weak
     matches are dropped when they push the total over 50. None when ``base`` is
     not a plain ref name, git fails, or no strong-only selection fits in 50.
     """
@@ -486,6 +487,9 @@ def targeted_test_command(repo_root, base) -> list[str] | None:
             paths.add(path.split("/", 1)[1])
         base_name = path.rsplit("/", 1)[-1]
         stem = base_name[:-3] if base_name.endswith(".py") else None
+        if stem is None and path.startswith(".github/"):
+            # CI tests build these paths from parts, so the full path never appears.
+            paths.update({base_name, path.rsplit("/", 1)[0]})
         if stem in _STEM_DENYLIST or (stem is not None and len(stem) < _STEM_MIN_LEN):
             continue
         names.add(base_name)

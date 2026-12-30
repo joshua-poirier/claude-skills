@@ -291,8 +291,8 @@ def integrate(
                 else:
                     entry = {"location": loc, "interaction": True}
                 report["lint"]["failures"].append(entry)
-            if not locations:
-                report["lint"]["tail"] = "\n".join(out.splitlines()[-40:])
+            # Always kept: bandit and ruff-format failures have no path:line.
+            report["lint"]["tail"] = "\n".join(out.splitlines()[-40:])
 
         code, out = step("test", ["make", "test"], merged_wt, limits["test"])
         report["test"] = {"status": _status(code), "failures": []}

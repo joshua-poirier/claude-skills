@@ -166,6 +166,15 @@ def test_lint_failures_map_to_touching_prs(clone):
     ]
 
 
+def test_lint_tail_kept_when_some_failures_have_no_location(clone):
+    prs = {2: _pr(clone, 2, "pr2")}
+    lint = "b.py:1:1: E1 bad\nWould reformat: c.py\n"
+    rep = integrate(
+        "main", [2], Fake(clone, prs, {"lint": (1, lint), "test": (0, "")}), clone
+    )
+    assert "Would reformat: c.py" in rep["lint"]["tail"]
+
+
 def test_lint_failures_present_on_default_are_baseline(clone):
     prs = {1: _pr(clone, 1, "pr1"), 2: _pr(clone, 2, "pr2")}
     lint = "b.py:1:1: E1 bad\nother.py:3:1: E2 bad\n"
