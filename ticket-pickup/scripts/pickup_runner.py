@@ -1794,7 +1794,10 @@ def _render_report(ctx: Ctx, final: dict[str, Any], n: int, m: int) -> None:
 
 def _record_size(ctx: Ctx, base: str) -> None:
     ran = False
+    err = ""
     try:
+        if base.startswith("-"):
+            raise ValueError(f"pr_base looks like an option: {base!r}")
         est = size_check.plan_estimate(
             ctx.cwd / ".adversarial-plan-review" / "gate.json"
         )
@@ -1820,10 +1823,15 @@ def _record_size(ctx: Ctx, base: str) -> None:
             _note(ctx, "final_diff_loc", str(diff))
             _note(ctx, "size_over", "true" if over else "false")
             ran = True
-    except Exception:  # noqa: BLE001 — size check is best-effort
-        pass
+    except Exception as exc:  # noqa: BLE001 — size check is best-effort
+        err = f"size check failed: {exc}"
     if not ran:
-        _note(ctx, "size_over", "skipped")
+        try:
+            _note(ctx, "size_over", "skipped")
+            if err:
+                _note(ctx, "warning", err)
+        except Exception:  # noqa: BLE001  # nosec B110 — a note failure must not fail the phase
+            pass
 
 
 def _acceptance(ctx: Ctx) -> str:
