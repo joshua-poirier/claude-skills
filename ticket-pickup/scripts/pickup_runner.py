@@ -1583,12 +1583,14 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                 raise _fixer_committed(ctx, n, pre)
             loop["step"] = "commit"
     else:
+        status = None
         if _head(ctx) == loop["head_sha"]:
             msg = _commit_file(ctx, fix)
             if msg is None:
                 raise Halt("invalid-output:phase5_fixer")
             proc = _auto_commit(ctx, msg)
-            if _json(proc.stdout).get("status") != "committed":
+            status = _json(proc.stdout).get("status")
+            if status not in ("committed", "noop"):
                 if proc.returncode == TIMEOUT_RC:
                     body = (
                         f"Loop review round {n}: auto_commit.py timed out after"
@@ -1608,14 +1610,25 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                 )
         if outcome is None:
             blocking = [i for i in issues or [] if i["severity"] in BLOCKING]
-            loop["fixed"] += len(blocking)
-            _comment(
-                ctx,
-                n,
-                "resolved",
-                f"Loop review round {n}: resolved {len(blocking)} medium+"
-                f" issue(s) in {_head(ctx)[:7]}.\n",
-            )
+            noop = status == "noop"
+            if noop:
+                if n < ROUND_CAP:
+                    _comment(
+                        ctx,
+                        n,
+                        "noop",
+                        f"Loop review round {n}: the fixer changed nothing, so"
+                        " nothing was committed; re-reviewing.\n",
+                    )
+            else:
+                loop["fixed"] += len(blocking)
+                _comment(
+                    ctx,
+                    n,
+                    "resolved",
+                    f"Loop review round {n}: resolved {len(blocking)} medium+"
+                    f" issue(s) in {_head(ctx)[:7]}.\n",
+                )
             if n == ROUND_CAP:
                 _comment(
                     ctx,
@@ -1625,11 +1638,15 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                     f" {tier}: {n} round(s), {loop['fixed']} issue(s) fixed."
                     " Outstanding from the last review:\n"
                     + _issue_lines(blocking)
-                    + f"Round {ROUND_CAP}'s fixes were committed but not"
-                    " re-reviewed.\n",
+                    + (
+                        f"Round {ROUND_CAP} changed nothing; it was not re-reviewed.\n"
+                        if noop
+                        else f"Round {ROUND_CAP}'s fixes were committed but not"
+                        " re-reviewed.\n"
+                    ),
                 )
                 outcome = "cap-reached"
-                loop["open_blocking"] = 0
+                loop["open_blocking"] = len(blocking) if noop else 0
             else:
                 loop.update(round=n + 1, step="review", head_sha=None)
     return outcome

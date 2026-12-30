@@ -2446,9 +2446,7 @@ def test_phase5_cap_at_sonnet_then_opus_fails(tmp_path: Path) -> None:
     assert [k for k, _ in shell.comments].count("cap") == 2
 
 
-@pytest.mark.parametrize(
-    "out", [{"status": "noop"}, {"status": "failed", "stage": "push"}, "not json"]
-)
+@pytest.mark.parametrize("out", [{"status": "failed", "stage": "push"}, "not json"])
 def test_phase5_auto_commit_not_committed_aborts(tmp_path: Path, out: Any) -> None:
     run_dir = make5(tmp_path)
     shell = FakeShell()
@@ -2640,7 +2638,7 @@ def test_phase5_resume_at_fix_without_review_file_reruns_reviewer(
 
 
 @pytest.mark.parametrize(
-    ("status", "outcome"), [("committed", "converged"), ("noop", "aborted")]
+    ("status", "outcome"), [("committed", "converged"), ("noop", "converged")]
 )
 def test_phase5_resume_after_fix_reruns_auto_commit(
     tmp_path: Path, status: str, outcome: str
@@ -2659,10 +2657,7 @@ def test_phase5_resume_after_fix_reruns_auto_commit(
     _, code, shell, launch = go5(tmp_path, [[]], shell)
     assert code == 0
     assert shell.ran("auto_commit.py") == 1
-    assert launch.steps == [
-        *(["phase5_reviewer"] if status == "committed" else []),
-        "acceptance",
-    ]
+    assert launch.steps == ["phase5_reviewer", "acceptance"]
     assert rec(run_dir)["loop_review"]["outcome"] == outcome
 
 
@@ -4485,9 +4480,41 @@ def test_phase4_step_text_allows_review_log_commit(tmp_path: Path) -> None:
 def test_step_aborted_sets_open_blocking(tmp_path: Path) -> None:
     run_dir = make5(tmp_path)
     shell = FakeShell()
-    shell.commits = [{"status": "noop"}]
+    shell.commits = [{"status": "failed", "stage": "push"}]
     go5(tmp_path, [[MED, MED]], shell)
     assert rec(run_dir)["loop_review"]["open_blocking"] == 2
+
+
+def test_phase5_noop_fix_round_rereviews(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path)
+    shell = FakeShell()
+    shell.commits = [{"status": "noop"}]
+    _, code, shell, launch = go5(tmp_path, [[MED], []], shell)
+    assert code == 0
+    assert launch.steps == [
+        "phase5_reviewer",
+        "phase5_fixer",
+        "phase5_reviewer",
+        "acceptance",
+    ]
+    r = rec(run_dir)["loop_review"]
+    assert (r["outcome"], r["rounds"]) == ("converged", 2)
+    kinds = [k for k, _ in shell.comments]
+    assert kinds.count("noop") == 1
+    assert "resolved" not in kinds
+    assert "failure" not in kinds
+
+
+def test_phase5_noop_at_round_cap_keeps_items_open(tmp_path: Path) -> None:
+    run_dir = make5(tmp_path, profile="data-security")
+    shell = FakeShell()
+    shell.commits = [{"status": "noop"}] * ROUND_CAP
+    go5(tmp_path, [[MED]] * ROUND_CAP, shell)
+    r = rec(run_dir)["loop_review"]
+    assert (r["outcome"], r["open_blocking"]) == ("cap-reached", 1)
+    [cap] = [b for k, b in shell.comments if k == "cap"]
+    assert "changed nothing; it was not re-reviewed" in cap
+    assert [k for k, _ in shell.comments].count("noop") == ROUND_CAP - 1
 
 
 def test_step_cap_sets_open_blocking_zero(tmp_path: Path) -> None:
