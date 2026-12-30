@@ -334,21 +334,10 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat(timespec="milliseconds")
 
 
-# Steps whose validator can tell finished work from work a denial cut short, so
-# valid output plus a denial records a warning instead of halting. Every other
-# step halts on any denial:
-#   plan: _plan_valid checks shape, not that the child could read what it needed.
-#   implement: continues. _implement_problem needs a matching open PR on an ancestor
-#     base, and Phases 4-6 review the code (the #754 case).
-#   adversarial_review: _review_ok checks for a run-metrics record and a clean,
-#     pushed tree, not what the review could read.
-#   phase5_reviewer: an empty issue list is also what a reviewer denied the diff
-#     writes, and it ends the loop.
-#   phase5_fixer: at ROUND_CAP its fixes are committed without a re-review.
-#   acceptance: probes re-check Met rows only, not Not met/Partial ones.
-#   acceptance_persistence, web_check, sibling_2a, sibling_2b: shape-only checks.
-# Emptying the set restores halt-on-any-denial.
-CONTINUE_PAST_DENIAL = frozenset({"implement"})
+# Only steps whose validator can tell finished work from work a denial cut short
+# continue past a denial with a warning; every other step halts. Emptying the set
+# restores halt-on-any-denial.
+CONTINUE_PAST_DENIAL = frozenset({"implement", "adversarial_review"})
 RESUMABLE = frozenset({"plan", "implement"})
 DENIALS_SHOWN = 5
 _POLL_S = 15
@@ -522,8 +511,11 @@ def run_child(
                 raise fail("blocked", hint, denied=bool(denied))
             try:
                 valid = validate()
-            except Halt:
+            except Halt as halt:
                 mark("failure")
+                if denied:
+                    halt.denied = True
+                    halt.hint = "; ".join(x for x in (halt.hint, denied) if x)
                 raise
             problem = valid if isinstance(valid, str) else None
             if valid and not problem:

@@ -3478,13 +3478,54 @@ def test_denial_with_invalid_output_halts_with_hint(tmp_path: Path) -> None:
 def test_denial_on_halt_step_halts_before_validation(
     tmp_path: Path, denial: Any
 ) -> None:
-    make_run(tmp_path, P3)
+    make_run(tmp_path, {**P3, "phase4": "success"})
     shell = FakeShell()
-    launch = FakeLaunch(shell, {"adversarial_review": {"denials": [denial]}})
+    launch = FakeLaunch(shell, {"phase5_reviewer": {"denials": [denial]}})
     result, code = go(tmp_path, shell, launch)
-    assert (code, result["halt_reason"]) == (1, "permission-denied:adversarial_review")
+    assert (code, result["halt_reason"]) == (1, "permission-denied:phase5_reviewer")
     want = "<unrenderable denial>" if denial == "not-a-dict" else "Bash: curl -H"
     assert result["hint"].startswith(want)
+
+
+def test_denial_with_valid_review_continues(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P3)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"denials": [SECRET_DENIAL]}})
+    _, code = go(tmp_path, shell, launch)
+    assert code == 0
+    r = rec(run_dir)
+    assert r["phase_state"]["phase4"] == "success"
+    note = next(
+        w
+        for w in r["notes"]["warning"]
+        if "adversarial_review" in w and "continued past denied commands" in w
+    )
+    assert "a" * 36 not in note
+
+
+def test_denial_with_invalid_review_halts(tmp_path: Path, config_dir: Path) -> None:
+    make_run(tmp_path, P3)
+    other = config_dir / "plugins/cache/mkt/adversarial-review/adversarial-review-log"
+    other.mkdir(parents=True)
+    (other / "new.json").write_text('{"outcome":"converged-with-unresolved-issues"}')
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"adversarial_review": {"denials": [SECRET_DENIAL]}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "permission-denied:adversarial_review")
+    assert result["hint"].startswith("Bash: curl -H")
+    assert "a" * 36 not in result["hint"]
+
+
+def test_denial_with_review_halt_flags_denied(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    behaviour = {"run_id": "early", "denials": [SECRET_DENIAL]}
+    launch = FakeLaunch(shell, {"adversarial_review": behaviour})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
+    assert result["denied"] is True
+    assert "Bash: curl -H" in result["hint"]
+    assert "a" * 36 not in result["hint"]
 
 
 def test_timeout_wins_over_tolerated_denial(tmp_path: Path) -> None:

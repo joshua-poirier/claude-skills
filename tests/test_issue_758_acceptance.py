@@ -81,10 +81,8 @@ def test_denial_with_invalid_output_halts_permission_denied(
 def test_step_without_continue_decision_halts_on_denial(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Each step has a stated decision on whether its validator is strong
-    enough to continue past a denial."""
-    assert "implement" in pickup_runner.CONTINUE_PAST_DENIAL
-    assert "adversarial_review" not in pickup_runner.CONTINUE_PAST_DENIAL
+    """Only implement and adversarial_review continue past a denial; plan halts."""
+    assert pickup_runner.CONTINUE_PAST_DENIAL == {"implement", "adversarial_review"}
     ctx = _ctx(tmp_path, DENIAL)
     with pytest.raises(pickup_runner.Halt) as exc:
         _run(ctx, "plan", valid=True)
