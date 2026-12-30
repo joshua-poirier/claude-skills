@@ -825,7 +825,7 @@ OPEN_PRS = (
     *("gh", "pr", "list", "--repo", R, "--head", B, "--state", "open"),
     *("--json", "number", "-q", "length"),
 )
-LS_REMOTE = ("git", "ls-remote", "--heads", "origin", B)
+LS_REMOTE = ("git", "ls-remote", "--heads", "origin", f"refs/heads/{B}")
 TIP = ("git", "rev-parse", B)
 PUSH_DEL = ("git", "push", "origin", "--delete", B)
 BRANCH_D = ("git", "branch", "-D", B)
@@ -1021,3 +1021,130 @@ def test_confirm_size_absent_or_malformed_records_none(tmp_path, notes):
     assert do_confirm(tmp_path, shell())["status"] == "complete"
     done = epic_state.load(str(tmp_path / "ctx"), 553)["completed"]["577"]
     assert "size" not in done
+
+
+NOPR = {"notes": {"variant": "no-pr"}}
+DIFF_OK = ("git", "diff", "--quiet", "origin/main...577-foo")
+COUNT = ("git", "rev-list", "--count", "origin/main..577-foo")
+NP_TIP = ("git", "rev-parse", "577-foo")
+LSREM = ("git", "ls-remote", "--heads", "origin", "refs/heads/577-foo")
+
+
+def no_pr_shell(over=None):
+    base = {
+        SHOW: "577-foo",
+        COUNT: "0\n",
+        NP_TIP: "abc123\n",
+        LSREM: "x\trefs/heads/577-foo\n",
+        ("git", "rev-list", "--count", "origin/main..origin/577-foo"): "0\n",
+    }
+    return FakeShell({**base, **(over or {})})
+
+
+def no_pr_confirm(tmp_path, sh, order=(577, 578), completed=None):
+    ctx = str(tmp_path / "ctx")
+    epic_state.init(ctx, 553, list(order))
+    for t, b in (completed or {}).items():
+        epic_state.mark_complete(ctx, 553, t, b, "u")
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", NOPR)
+    return do_confirm(tmp_path, sh)
+
+
+def test_no_pr_first_node_complete_and_cleaned(tmp_path):
+    sh = no_pr_shell()
+    out = no_pr_confirm(tmp_path, sh)
+    assert out == {"status": "complete", "branch": "main", "pr_url": "", "no_pr": True}
+    state = epic_state.load(str(tmp_path / "ctx"), 553)
+    assert state["completed"]["577"] == {"branch": "main", "pr_url": ""}
+    assert epic_state.resume_base(state, 578) == "main"
+    assert sh.called("git", "checkout", "--detach", "origin/main")
+    assert sh.called("git", "push", "origin", "--delete", "577-foo")
+    assert sh.called("git", "branch", "-D", "577-foo")
+    pushes = [c for c in sh.calls if c[:2] == ["git", "push"]]
+    assert pushes == [["git", "push", "origin", "--delete", "577-foo"]]
+
+
+def test_no_pr_remote_with_commits_is_left_in_place(tmp_path):
+    ahead = ("git", "rev-list", "--count", "origin/main..origin/577-foo")
+    sh = no_pr_shell({ahead: "2\n"})
+    no_pr_confirm(tmp_path, sh)
+    assert not sh.called("git", "push", "origin", "--delete", "577-foo")
+
+
+def test_no_pr_mid_stack_keeps_base(tmp_path):
+    sh = no_pr_shell()
+    sh.responses[("git", "rev-list", "--count", "6014-t21-x..577-foo")] = "0"
+    sh.responses[("git", "rev-list", "--count", "6014-t21-x..origin/577-foo")] = "0"
+    out = no_pr_confirm(tmp_path, sh, order=(1, 577, 578), completed={1: "6014-t21-x"})
+    assert out["branch"] == "6014-t21-x"
+    assert sh.called("git", "diff", "--quiet", "6014-t21-x...577-foo")
+    assert sh.called("git", "push", "origin", "--delete", "577-foo")
+    state = epic_state.load(str(tmp_path / "ctx"), 553)
+    assert epic_state.resume_base(state, 578) == "6014-t21-x"
+
+
+def test_no_pr_nonempty_diff_halts(tmp_path):
+    sh = no_pr_shell({DIFF_OK: RuntimeError("exit 1")})
+    out = no_pr_confirm(tmp_path, sh)
+    assert out["reason"] == "node-failed"
+    assert not any(
+        c[:2] == ["git", "push"] or c[:3] == ["git", "branch", "-D"] for c in sh.calls
+    )
+    assert not sh.called("git", "checkout", "--detach", "origin/main")
+    assert epic_state.load(str(tmp_path / "ctx"), 553)["completed"] == {}
+
+
+@pytest.mark.parametrize("branch", ["main", "999-foo", "577-a b", "HEAD", ""])
+def test_no_pr_bad_branch_unresolved(tmp_path, branch):
+    sh = no_pr_shell({SHOW: branch})
+    out = no_pr_confirm(tmp_path, sh)
+    assert out["reason"] == "unresolved-branch-or-pr"
+    assert not any(c[:2] in (["git", "diff"], ["git", "push"]) for c in sh.calls)
+
+
+def test_no_pr_unresolvable_base_halts(tmp_path):
+    sh = no_pr_shell()
+    (tmp_path / "ctx").mkdir()
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", NOPR)
+    out = do_confirm(tmp_path, sh)
+    assert out["reason"] == "node-failed"
+    assert not any(c[:2] == ["git", "push"] for c in sh.calls)
+
+
+def test_no_pr_bad_base_halts(tmp_path):
+    sh = no_pr_shell()
+    out = no_pr_confirm(tmp_path, sh, order=(1, 577), completed={1: "--force"})
+    assert out["reason"] == "node-failed"
+    assert "--force" in json.dumps(out)
+    assert not any(c[:2] in (["git", "diff"], ["git", "push"]) for c in sh.calls)
+
+
+def test_no_pr_branch_with_commits_not_deleted(tmp_path):
+    sh = no_pr_shell({COUNT: "2\n"})
+    out = no_pr_confirm(tmp_path, sh)
+    assert out["status"] == "complete"
+    assert "577-foo" in out["warning"] and "abc123" in out["warning"]
+    assert not any(
+        c[:2] == ["git", "push"] or c[:3] == ["git", "branch", "-D"] for c in sh.calls
+    )
+
+
+def test_no_pr_remote_already_gone(tmp_path):
+    sh = no_pr_shell({LSREM: ""})
+    out = no_pr_confirm(tmp_path, sh)
+    assert "warning" not in out
+    assert not any(c[:2] == ["git", "push"] for c in sh.calls)
+    assert sh.called("git", "branch", "-D", "577-foo")
+
+
+def test_no_pr_delete_failure_warns_with_tip(tmp_path):
+    sh = no_pr_shell(
+        {("git", "push", "origin", "--delete", "577-foo"): RuntimeError("denied")}
+    )
+    out = no_pr_confirm(tmp_path, sh)
+    assert out["status"] == "complete"
+    assert "abc123" in out["warning"]
+    assert "git push origin --delete 577-foo" in out["warning"]
+    assert (
+        epic_state.load(str(tmp_path / "ctx"), 553)["completed"]["577"]["pr_url"] == ""
+    )

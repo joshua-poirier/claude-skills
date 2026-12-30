@@ -119,6 +119,20 @@ def test_decomposed_no_handoff_variant() -> None:
     )
 
 
+def test_no_pr_variant() -> None:
+    out = render({"notes": {"variant": "no-pr"}}, None, 7, None, False)
+    assert out == (
+        "Ticket pickup complete — no tracked change, no PR.\n"
+        "\n"
+        "Ticket:  #7\n"
+        "Phases:\n"
+        "  Phase 1 — tickets read\n"
+        "  Phases 2-3 — run; the ticket needed no tracked change\n"
+        "  Phases 4-6 — not run (no PR)\n"
+    )
+    assert "decomposed" not in out
+
+
 def test_decomposed_epic_na() -> None:
     notes = {"variant": "decomposed-no-handoff", "sub_issue_count": "3"}
     out = render({"notes": notes}, None, 7, None, False)
