@@ -857,15 +857,16 @@ def _implement(ctx: Ctx) -> None:
         f" as JSON to {output}."
     )
     prompt = _prompt(ctx, "phase-3.md", step_text, output_line)
-    run_child(
-        ctx,
-        "implement",
-        "phase3",
-        "sonnet",
-        prompt,
-        output,
-        lambda: _implement_problem(ctx) or True,
-    )
+    with _swept(ctx, "implement"):
+        run_child(
+            ctx,
+            "implement",
+            "phase3",
+            "sonnet",
+            prompt,
+            output,
+            lambda: _implement_problem(ctx) or True,
+        )
 
 
 def _archive_status(ctx: Ctx, proc: subprocess.CompletedProcess[str]) -> str:
@@ -1322,12 +1323,27 @@ def _sweep_scratch(ctx: Ctx, name: str, before: list[str] | None) -> None:
                 _note(
                     ctx,
                     "warning",
-                    f"{name} moved {len(moved)} scratch file(s) to {where}",
+                    f"{name} moved {', '.join(moved)} to {where}",
                 )
     except Exception as exc:  # noqa: BLE001
         print(f"pickup_runner: scratch sweep failed: {exc!r}", file=sys.stderr)
         with contextlib.suppress(Exception):
             _note(ctx, "warning", f"{name} scratch sweep failed: {exc!r}")
+
+
+@contextlib.contextmanager
+def _swept(ctx: Ctx, name: str) -> Iterator[None]:
+    # No finally: a halted implement is resumed and needs its partial files.
+    before = _snapshot(ctx)
+    try:
+        yield
+    except Halt as halt:
+        fresh = sorted(set(_snapshot(ctx) or []) - set(before or []))
+        if fresh:
+            note = f"Untracked files created during {name}: {', '.join(map(_q, fresh))}"
+            halt.hint = f"{halt.hint}; {note}" if halt.hint else note
+        raise
+    _sweep_scratch(ctx, name, before)
 
 
 _TREE_ADVICE = re.compile(
@@ -1450,16 +1466,17 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
                 f" as JSON to {fix}."
             )
             prompt = _prompt(ctx, "phase-5.md", step_text, output_line)
-            run_child(
-                ctx,
-                "phase5_fixer",
-                "phase5",
-                tier,
-                prompt,
-                fix,
-                lambda f=fix: _commit_file(ctx, f) is not None,
-                state=None,
-            )
+            with _swept(ctx, "phase5_fixer"):
+                run_child(
+                    ctx,
+                    "phase5_fixer",
+                    "phase5",
+                    tier,
+                    prompt,
+                    fix,
+                    lambda f=fix: _commit_file(ctx, f) is not None,
+                    state=None,
+                )
             if _head(ctx) != pre:
                 raise _fixer_committed(ctx, n, pre)
             loop["step"] = "commit"
