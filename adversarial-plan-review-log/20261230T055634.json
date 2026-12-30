@@ -1,0 +1,68 @@
+{
+  "schema_version": "1",
+  "run_id": "20261230T055634",
+  "ts": "2026-12-30T06:01:13Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 5,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 1,
+        "medium": 5,
+        "low": 1,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 4,
+      "modified": 2,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261230T055634-002",
+        "verdict": "rejected",
+        "root_cause_category": "risk-data-loss",
+        "justification": "The reused code already handles both concerns. _shelve_scratch loops while dest.exists() and picks a numbered suffix, so a later round never overwrites an earlier shelved copy. _sweep_scratch converts a failed listing (before is None), a failed move (stuck list) and any other exception into\u2026",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 120,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
