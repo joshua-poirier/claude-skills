@@ -2237,6 +2237,17 @@ def test_no_pr_reason_must_be_quoted_from_plan(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase3"] == "failure"
 
 
+def test_no_pr_reason_must_say_no_tracked_repo_change(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    _write_plan(tmp_path, "plan: change a.py\n")
+    shell = FakeShell()
+    out = {**NO_PR_OUT, "no_pr_reason": "plan:"}
+    launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+    assert rec(run_dir)["phase_state"]["phase3"] == "failure"
+
+
 def test_no_pr_implement_rejects_a_pr_url(tmp_path: Path) -> None:
     make_run(tmp_path, P2)
     shell = FakeShell()
