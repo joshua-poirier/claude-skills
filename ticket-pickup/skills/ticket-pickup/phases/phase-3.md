@@ -16,6 +16,14 @@ present that skill's options menu and do not wait for a reply — skip
 straight to executing "2. Push and Create Pull Request" as a pre-made
 choice, exactly as if the user had already answered.
 
+Only when the Phase 2 plan states the ticket makes no tracked repo change: do
+the ticket's work (post the result where the ticket asks), do not push or
+open a PR, and write `{"branch": "<current branch>", "pr_url": null,
+"no_pr": true, "no_pr_reason": "<quote the plan statement>"}` as the output
+JSON. The empty `--stat` check does not apply to this path. Keep writing
+`error` for any real failure, including work that was skipped or did not
+complete; `no_pr` is never a fallback for failed work.
+
 Pass `finishing-a-development-branch` the PR body requirement up front (or
 apply it afterwards with `gh pr edit --body-file`): the body must carry
 `Closes #<ticket>` for the ticket the PR fully implements — never `Refs`,

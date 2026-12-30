@@ -88,6 +88,8 @@ You are running unattended, started by /backlog-pickup. Take GitHub issue #<N> t
    If that fails, stop and report the error.
 2. Run /ticket-pickup --ticket <N> --base origin/<default> --detach
 
+You must run `/ticket-pickup`; do not open the PR by hand.
+
 If a decision is needed, consult /advisor opus instead of waiting for a human. Stop when the PR is open, or when only a human can unblock you, and say which in your last message.
 ```
 
@@ -179,12 +181,19 @@ The run is `pr-open` only when that prints URLs. Printing nothing, because the
 open sub-issue list is empty or some open sub-issue has no open PR, means there
 is no open PR for `<N>`.
 
+A PR that closes `<N>` directly, found by the first lookup, while the runner
+`state` is null (status read fine) or there is no run dir, was opened without a
+ticket-pickup runner and was never reviewed: `pr-unreviewed`. An unreadable
+status keeps `kept: runner status unknown` and is never `pr-unreviewed`. A
+sub-issue stack stays `pr-open`, because the parent never starts a runner.
+
 Classify it with the first matching row, and archive only where the row says so:
 
 | Session | Outcome | Workspace |
 |---|---|---|
 | in `missingIds` | `workspace-gone` | nothing to do |
 | `waiting_for_user` | `needs-you` | keep |
+| open PR closes `<N>` (first lookup), status read and `state` null, or no run dir | `pr-unreviewed` | keep |
 | open PR for `<N>` or for all its open sub-issues (`idle` or `error`) | `pr-open` | archive if clean (below) |
 | no open PR | `no-pr` | keep |
 
@@ -212,15 +221,41 @@ The slot is free whatever the outcome; return to Step 3.
 ## Step 6 — End
 
 The run ends when `running` is empty and Step 3 launched nothing (no ready
-tickets, or `stop_launching`). Print:
+tickets, or `stop_launching`).
+
+When at least one `pr-open` PR exists (Step 5's classification, including the
+PRs found for a decomposed ticket's sub-issues), run the combined-batch check
+first. Run it with Bash `run_in_background` and `timeout` 7200000 (the default
+background limit of 600000 kills it mid-suite; the script caps itself at 6600s),
+over those PR numbers, and wait for it:
+
+```bash
+python3 "<base_dir>/../../scripts/integrate_batch.py" --default '<default branch>' --prs '<N,N,...>'
+```
+
+It merges each PR head into a throwaway worktree, runs `make lint` and
+`make test`, and prints a JSON report. When `lint` and `test` are null, print
+`Integration run: <merged> merged, <note>`. Otherwise print
+`Integration run: <merged> merged, lint <pass|fail|timed out>, test <pass|fail|timed out>`, then the
+test `note` when present (for example attribution skipped), then one
+line per failure with the PR URL(s), `baseline`, or `interaction between PRs`
+(for a test failure: `interaction between PRs or test-order dependence`, since
+attribution reruns only the failing test ids, which hides a polluting test).
+Also list each URL in `conflicts` as `not integrated: merge conflict` and each
+entry in `skipped` as `not integrated: <reason>`, so no PR is left out silently.
+When the report has a `budget` field, print it after the `Integration run:`
+line; a `terminated (partial report)` note means the run was killed, so treat
+`null` sections as not run. On a script error print `Integration run: unavailable (<error>)` and continue.
+Then print:
 
 ```
-Backlog pickup: <launched> launched, <pr-open> PRs open, <needs-you> need you, <no-pr> without a PR.
+Backlog pickup: <launched> launched, <pr-open> PRs open, <pr-unreviewed> PRs unreviewed, <needs-you> need you, <no-pr> without a PR.
 Stopped: <reason>
 ```
 
 Then the `results` table (ticket, outcome, PR URL, workspace `appUrl` for every
 kept workspace) so the user can open the ones that need them.
+Print the same `Integration run:` line under it.
 
 ---
 
@@ -237,5 +272,5 @@ kept workspace) so the user can open the ones that need them.
 - **No overall timeout.** A run that never settles holds its slot; cancel its
   chat in Conductor to free it. A runner that never goes non-live holds its slot
   the same way.
-- **Kept workspaces use disk.** A `needs-you` or `no-pr` workspace stays until
+- **Kept workspaces use disk.** A `needs-you`, `pr-unreviewed` or `no-pr` workspace stays until
   the user archives it.

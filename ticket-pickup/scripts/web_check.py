@@ -14,6 +14,9 @@ from ticket_read import _default_run_shell  # pyright: ignore[reportPrivateUsage
 
 # ponytail: these substra paths are hard-coded because the ticket names them; move them into the project skill (e.g. a paths file it owns) if a second repo adopts web-check.  # noqa: E501
 UI_PREFIXES = ("frontend/apps/web/src/", "frontend/packages/ui/")
+_TEST_FILE = re.compile(r"\.(?:test|spec)\.[cm]?[jt]sx?$|/__(?:tests|snapshots)__/")
+# Tolerates the markdown the prompt itself uses: `SKIP: x`, **SKIP:** x, skip: x.
+_SKIP = re.compile(r"[`*_ \t]*skip[`*_ \t]*:[`*_ \t]*([^\n]*?)[`*_ \t]*", re.IGNORECASE)
 
 BODY_FILE = ".context/pr-body.md"
 _HEADING = "## Web check"
@@ -66,7 +69,10 @@ def gate(
         )
     except RuntimeError:
         return result(False, None, " ".join(filter(None, [warning, _FAILED_WARNING])))
-    if not any(f.startswith(UI_PREFIXES) for f in files.split("\0")):
+    if not any(
+        f.startswith(UI_PREFIXES) and not _TEST_FILE.search(f)
+        for f in files.split("\0")
+    ):
         return result(False, "no UI files in the diff", warning)
     return result(True, None, warning)
 
@@ -206,7 +212,16 @@ def record(
     table_file: str,
     run_shell: Callable[[list[str]], str] = _default_run_shell,
 ) -> dict[str, object]:
-    token, section, failed = _section(Path(table_file).read_text())
+    text = Path(table_file).read_text()
+    if _last_result_table(text) is None and (m := _SKIP.fullmatch(text.strip())):
+        reason = _neutralise(_sanitise(m[1]))[:200].strip()
+        return {
+            "token": "SKIP",  # nosec B105
+            "reason": reason or "no reason given",
+            "pr_body_updated": False,
+            "failed_rows": [],
+        }
+    token, section, failed = _section(text)
     out: dict[str, object] = {
         "token": token,
         "pr_body_updated": False,

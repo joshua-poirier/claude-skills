@@ -1131,7 +1131,7 @@ def test_current_phase_phase5_failure_continues_to_phase6(
     assert current_phase(str(tmp_path))["next"] == "phase6"
 
 
-@pytest.mark.parametrize("variant", ["handed-off", "decomposed-no-handoff"])
+@pytest.mark.parametrize("variant", ["handed-off", "decomposed-no-handoff", "no-pr"])
 def test_current_phase_decompose_variant_is_summary(
     tmp_path: pathlib.Path, variant: str
 ) -> None:
@@ -1139,6 +1139,14 @@ def test_current_phase_decompose_variant_is_summary(
     update_phase(str(tmp_path), "phase1", "success")
     update_phase(str(tmp_path), "phase2", "success")
     record_note(str(tmp_path), "variant", variant)
+    assert current_phase(str(tmp_path))["next"] == "summary"
+
+
+def test_current_phase_no_pr_after_archive_is_summary(tmp_path: pathlib.Path) -> None:
+    init_run(str(tmp_path), "ticket-pickup", 1, None, "sha")
+    for p in ("phase1", "phase2", "phase3archive"):
+        update_phase(str(tmp_path), p, "success")
+    record_note(str(tmp_path), "variant", "no-pr")
     assert current_phase(str(tmp_path))["next"] == "summary"
 
 

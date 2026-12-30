@@ -159,6 +159,18 @@ def render(
             record.get("attempt"),
         )
         return "\n".join(lines) + "\n"
+    if variant == "no-pr":
+        lines = [
+            "Ticket pickup complete — no tracked change, no PR.",
+            "",
+            f"Ticket:  #{ticket}",
+            "Phases:",
+            "  Phase 1 — tickets read",
+            "  Phases 2-3 — run; the ticket needed no tracked change",
+            "  Phases 4-6 — not run (no PR)",
+            *_warnings_block(notes, record.get("attempt")),
+        ]
+        return "\n".join(lines) + "\n"
 
     loop = _dict(record.get("loop_review"))
     drift = _dict(record.get("scope_drift"))

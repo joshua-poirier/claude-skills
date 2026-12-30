@@ -104,7 +104,13 @@ repository other than claude-skills (the gate then reports inconclusive and neve
 runs), and would execute whatever file the reviewed repository keeps at that path.
 Substitute `<skill_base_dir>` with the "Base directory for this skill" path from
 your runtime context header and `REPO_ROOT` with the output of
-`git rev-parse --show-toplevel`:
+`git rev-parse --show-toplevel`.
+
+Each command can take up to 600s, and a timed-out test suite then runs a
+targeted fallback with another 600s, so the call can outlast a foreground Bash
+call's 600s cap, which would kill it before the fallback runs. Run it with the
+Bash tool's `run_in_background: true` and `timeout: 3600000`, and wait for its
+completion notification before parsing stdout:
 
 ```bash
 REPO_ROOT="$(git rev-parse --show-toplevel)" python3 -c "
@@ -112,19 +118,25 @@ import json, os, sys
 repo_root = os.environ['REPO_ROOT']
 sys.path.insert(0, '<skill_base_dir>/../../scripts')
 from run_verification import verify
-commands, results = verify(repo_root, timeout=600)
+try:
+    with open(os.path.join(repo_root, '.adversarial-review', 'run.json')) as f:
+        base = json.load(f).get('base_ref')
+except (OSError, ValueError, AttributeError):
+    base = None
+commands, results = verify(repo_root, timeout=600, base=base)
 for r, c in zip(results, commands):
     r['cmd_signature'] = c['kind'] + '|' + ' '.join(c['cmd'])
 print(json.dumps(results))
 "
 ```
 
-`repo_root` is passed via the `REPO_ROOT` environment variable rather than substituted as a literal into the inline Python string: a raw substitution would break (and could execute injected Python) if the path ever contained a quote character — the env-var form is injection-safe.
+`base_ref` is read inside Python from `run.json` (written by `init_run.py`); a missing file or key means no `base`, so no targeted fallback. Nothing from it is interpolated into shell text. `repo_root` is passed via the `REPO_ROOT` environment variable rather than substituted as a literal into the inline Python string: a raw substitution would break (and could execute injected Python) if the path ever contained a quote character — the env-var form is injection-safe.
 
 **Verification gate (ticket #234) semantics and guarantees:**
 
 - The verification gate runs **inside** the `converged` branch, **before** the new-code gate, and only in apply mode. It and the new-code gate are mutually exclusive within a round: if verification routes findings through Phase D, the new-code gate is not evaluated that round.
 - Only a `failed` (ran-to-completion, non-zero, not attributable to a missing venv) command blocks. `inconclusive` (binary missing / timeout / missing venv / toolchain version mismatch) and "no commands detected" never block — they are reported inline (no silent skip) — so the loop can always terminate. A version mismatch is reported as `inconclusive` with the detected vs required versions so the operator can install the correct toolchain; the gate never runs the wrong CLI and trusts its result.
+- A `test` command that times out with a `base` set runs the test files that read the changed files (`targeted_test_command`). A targeted failure is `failed` and blocks; a targeted pass stays `inconclusive` with `scope: "targeted"`, so the report never presents a partial run as a full pass.
 - Failures are curated by the standard meta-critic + ledger-integration path (the same machinery Phase D's D5/D6 use, in `controller-phase-d.md`), presented as the issues of a synthetic `verification-gate` reviewer. No bespoke `canonical_key` formula or ledger write is introduced: `ledger.py reconcile --add-only` computes `id`/`canonical_key`/`snippet_fingerprint` on the anchor location, so a recurring failure dedups to a single ledger issue via the standard key.
 - The consecutive-block guard fires an early `cap-hit` STOP after 2 consecutive blocks by the same `cmd_signature`, preventing an unfixable command from burning every remaining round through full reviewer fan-outs. A deferred/rejected implementer verdict does not suppress the gate: the next convergence attempt re-evaluates the command and re-injects a finding if it still fails.
 - `max_rounds` remains the outer hard backstop.

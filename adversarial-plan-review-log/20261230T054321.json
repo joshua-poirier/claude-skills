@@ -1,0 +1,69 @@
+{
+  "schema_version": "1",
+  "run_id": "20261230T054321",
+  "ts": "2026-12-30T05:48:15Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 6,
+    "agent_dispatches": 8,
+    "issue_counts": {
+      "total": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 3,
+        "low": 2,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 2,
+      "modified": 4,
+      "rejected": 1,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261230T054321-007",
+        "verdict": "rejected",
+        "root_cause_category": "risk-no-monitoring",
+        "justification": "The existing path already records a warning naming the redacted denied commands, rendered in the terminal summary; the ticket asks for exactly that. A cross-run count is a new feature beyond the ticket.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 41,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

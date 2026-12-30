@@ -334,3 +334,12 @@ def test_mark_complete_without_size_is_unchanged(tmp_path: pathlib.Path) -> None
     init(str(tmp_path), 427, [10, 11])
     state = mark_complete(str(tmp_path), 427, 10, branch="b", pr_url="u")
     assert state["completed"]["10"] == {"branch": "b", "pr_url": "u"}
+
+
+def test_no_pr_node_round_trips_and_advances(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 9, [1, 2, 3])
+    mark_complete(str(tmp_path), 9, 1, "main", "")
+    state = load(str(tmp_path), 9)
+    assert state["completed"]["1"] == {"branch": "main", "pr_url": ""}
+    assert next_node(state) == 2
+    assert resume_base(state, 2) == "main"

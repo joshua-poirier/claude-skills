@@ -428,8 +428,12 @@ def _order_halt(
         f"the plan's order {order} differs from the recorded order "
         f"{state['order']} in {epic_state.state_path(context_dir, epic)}"
     )
-    splits = state.get("splits")
-    if splits and _expand_splits(order, splits) == state["order"]:
+    expanded = _expand_splits(order, state.get("splits") or {})
+    # dag.py drops closed children, so a completed node can be absent from the plan.
+    kept = [
+        t for t in state["order"] if t in expanded or str(t) not in state["completed"]
+    ]
+    if kept == expanded:
         try:
             _write_order(plan_file, {**plan, "order": state["order"]})
         except OSError as exc:
@@ -532,13 +536,26 @@ def _loop(
     order = plan["order"]
 
     def halt(reason: str, text: str) -> tuple[dict[str, Any], int]:
-        return _halt(reason, text, order, state["completed"])
+        result, code = _halt(reason, text, order, state["completed"])
+        if state["completed"]:
+            try:
+                link = "Stack link: skipped — stack incomplete"
+                summary_text = _summary_text(plan, state, deps, link, halted=True)
+                _err(summary_text)
+                result["summary"] = str(_save_summary(plan, deps, summary_text))
+            except Exception as exc:  # noqa: BLE001 — the summary must not mask the halt
+                _err(f"Warning: could not write halt summary ({exc}); continuing.")
+        return result, code
 
     if epic_state.next_node(state) is None:
         return _finish(plan, state, deps), 0
     done = state["completed"]
     if done:
-        branches = [done[str(t)]["branch"] for t in order if str(t) in done]
+        branches = [
+            done[str(t)]["branch"]
+            for t in order
+            if str(t) in done and done[str(t)]["pr_url"]
+        ]
         lines, _ = drift_check.check(branches, deps.drift_run)
         for line in lines:
             print(line, file=sys.stderr)
@@ -677,10 +694,12 @@ def _loop(
                 )
             return halt(f"confirm:{c['reason']}", text)
         m = len(state["completed"]) + 1
-        print(
-            f"[{m}/{len(order)}] #{node} -> {c['branch']} ({c['pr_url']})",
-            file=sys.stderr,
+        where = (
+            f"-> {c['branch']} ({c['pr_url']})"
+            if c["pr_url"]
+            else f"done (no PR; stack base {c['branch']})"
         )
+        print(f"[{m}/{len(order)}] #{node} {where}", file=sys.stderr)
         if c.get("warning"):
             print(f"warning: {c['warning']}", file=sys.stderr)
         if argv is not None:
@@ -694,8 +713,8 @@ def _loop(
 
 def _link(urls: list[str], run_shell: Callable[[list[str]], str]) -> str:
     n = len(urls)
-    if n == 1:
-        return "Stack link: skipped — single PR"
+    if n < 2:
+        return "Stack link: skipped — " + ("single PR" if n else "no PRs")
     if not all(map(_PR_URL.fullmatch, urls)):
         return "Stack link: skipped — invalid PR URL"
     is_open = 0
@@ -755,7 +774,10 @@ def _stack_tip_check(plan: dict[str, Any], state: dict[str, Any], deps: Deps) ->
     if any(str(t) not in done for t in order):
         return skip("stack incomplete")
 
-    tip = done[str(order[-1])]["branch"]
+    pr_nodes = [done[str(t)] for t in order if done[str(t)]["pr_url"]]
+    if not pr_nodes:
+        return skip("no PRs in stack")
+    tip = pr_nodes[-1]["branch"]
     runner = _pickup_runner(deps.skill_glob)
     try:
         if (
@@ -815,6 +837,10 @@ def _close_split_parents(
             uncovered.add(parent)
             continue
         url = done.get(str(last), {}).get("pr_url", "")
+        if url == "" and str(last) in done:
+            _err(f"Split #{parent}: #{last} done (no PR); close #{parent} by hand.")
+            uncovered.add(parent)
+            continue
         if not isinstance(url, str) or not _PR_URL.fullmatch(url):
             _err(
                 f"Split #{parent}: #{last} has no valid PR URL; "
@@ -850,29 +876,50 @@ def _close_split_parents(
     return leaves, uncovered
 
 
-def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str, Any]:
-    epic, order, cd = plan["epic"], plan["order"], deps.context_dir
+def _summary_text(
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    deps: Deps,
+    link: str,
+    halted: bool = False,
+) -> str:
+    epic, order = plan["epic"], plan["order"]
     done = state["completed"]
     nodes = [
         (t, done[str(t)]["branch"], done[str(t)]["pr_url"])
         for t in order
         if str(t) in done
     ]
-    urls = [url for *_, url in nodes]
-    link = _link(urls, deps.run_shell)
-    _err(link)
+    prs = [n for n in nodes if n[2]]
+    urls = [url for *_, url in prs]
     valid = all(map(_PR_URL.fullmatch, urls))
 
     def shown(url: str) -> str:
         return url if _PR_URL.fullmatch(url) else "<invalid PR URL>"
 
+    def item(t: int, b: str, u: str) -> str:
+        if not u:
+            return f"- #{t} → done (no PR); close #{t} by hand once accepted\n"
+        return f"- #{t} → {b} ({shown(u)})\n"
+
     para = _LINKED if link == "Stack link: linked" else _NOT_LINKED
+    heading = "complete" if len(nodes) == len(order) else "incomplete"
     parts = [
-        f"## Epic #{epic} stack complete\n\n{len(nodes)} node(s) landed:\n"
-        + "".join(f"- #{t} → {b} ({shown(u)})\n" for t, b, u in nodes),
-        para.format(first=order[0], top=urls[-1], epic=epic),
+        f"## Epic #{epic} stack {heading}\n\n{len(nodes)} node(s) landed:\n"
+        + "".join(item(*n) for n in nodes)
     ]
-    if splits := state.get("splits"):
+    if prs:
+        parts.append(para.format(first=prs[0][0], top=urls[-1], epic=epic))
+    if (splits := state.get("splits")) and halted:
+        parts.append(
+            "Split nodes (pending, PRs not edited on halt):\n"
+            + "".join(
+                f"- #{t} split into {_refs(subs)}; close #{t} by hand if the "
+                "stack does not finish.\n"
+                for t, subs in splits.items()
+            )
+        )
+    elif splits:
         leaves, uncovered = _close_split_parents(splits, done, deps.run_shell)
         parts.append(
             "Split nodes:\n"
@@ -906,23 +953,38 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
             )
         )
     try:
-        drift, counts = drift_check.check([b for _, b, _ in nodes], deps.drift_run)
+        drift, counts = drift_check.check([b for _, b, _ in prs], deps.drift_run)
     except Exception as exc:  # noqa: BLE001 — drift is advisory, never a halt
         _err(f"Warning: drift check failed ({exc}); continuing.")
         drift, counts = ["Drift: unknown — drift_check.py did not run"], {}
     parts.append("\n".join(drift) + "\n")
     if counts.get("conflicts"):
         parts.append(_CASCADE)
-    if valid:
+    if urls and valid:
         snippet = _RECONCILE.format(prs=" ".join(urls))
         parts.append(_RECONCILE_INTRO + "\n" + snippet + "\n" + _RECONCILE_NOTE)
-    else:
+    elif urls:
         parts.append("Reconcile snippet omitted: a PR URL failed validation.\n")
-    text = "\n".join(parts)
+    return "\n".join(parts)
+
+
+def _save_summary(plan: dict[str, Any], deps: Deps, text: str) -> Path:
+    summary = Path(deps.context_dir) / f"epic-{plan['epic']}.summary.txt"
+    summary.write_text(text)
+    return summary
+
+
+def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str, Any]:
+    epic, order, cd = plan["epic"], plan["order"], deps.context_dir
+    done = state["completed"]
+    urls = [done[str(t)]["pr_url"] for t in order if done.get(str(t), {}).get("pr_url")]
+    link = _link(urls, deps.run_shell)
+    _err(link)
+    text = _summary_text(plan, state, deps, link)
     _err(text)
     summary = Path(cd) / f"epic-{epic}.summary.txt"
     try:
-        summary.write_text(text)
+        _save_summary(plan, deps, text)
     except OSError as exc:
         _err(f"Warning: could not write {summary}: {exc}")
     web = _stack_tip_check(plan, state, deps)
@@ -1077,7 +1139,12 @@ def _watch(epic: int, deps: Deps, sleep: Callable[[float], None]) -> int:
                 order, completed = state["order"], state["completed"]
                 for t in order:
                     if str(t) in completed:
-                        once(f"node #{t} done: {completed[str(t)]['pr_url']}")
+                        url = completed[str(t)]["pr_url"]
+                        once(
+                            f"node #{t} done: {url}"
+                            if url
+                            else f"node #{t} done (no PR)"
+                        )
                 node = epic_state.next_node(state)
                 if node and lock["alive"]:
                     once(f"node #{node} started ({order.index(node) + 1}/{len(order)})")
