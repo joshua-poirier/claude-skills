@@ -338,15 +338,17 @@ def _now() -> str:
 #   plan: _plan_valid checks shape, not that the child could read what it needed.
 #   implement: continues. _implement_problem needs a matching open PR on an ancestor
 #     base, and Phases 4-6 review the code (the #754 case).
-#   adversarial_review: _review_ok checks for a run-metrics record and a clean,
-#     pushed tree, not what the review could read.
+#   adversarial_review: continues. _review_ok needs one run-metrics record with a
+#     valid outcome and a clean, pushed tree, but not proof of what the review could
+#     read, so a denial can leave a thinner review. Accepted for the #838 case: the
+#     warning names the denied commands.
 #   phase5_reviewer: an empty issue list is also what a reviewer denied the diff
 #     writes, and it ends the loop.
 #   phase5_fixer: at ROUND_CAP its fixes are committed without a re-review.
 #   acceptance: probes re-check Met rows only, not Not met/Partial ones.
 #   acceptance_persistence, web_check, sibling_2a, sibling_2b: shape-only checks.
 # Emptying the set restores halt-on-any-denial.
-CONTINUE_PAST_DENIAL = frozenset({"implement"})
+CONTINUE_PAST_DENIAL = frozenset({"implement", "adversarial_review"})
 RESUMABLE = frozenset({"plan", "implement"})
 DENIALS_SHOWN = 5
 _POLL_S = 15

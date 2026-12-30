@@ -84,7 +84,7 @@ def test_step_without_continue_decision_halts_on_denial(
     """Each step has a stated decision on whether its validator is strong
     enough to continue past a denial."""
     assert "implement" in pickup_runner.CONTINUE_PAST_DENIAL
-    assert "adversarial_review" not in pickup_runner.CONTINUE_PAST_DENIAL
+    assert "adversarial_review" in pickup_runner.CONTINUE_PAST_DENIAL
     ctx = _ctx(tmp_path, DENIAL)
     with pytest.raises(pickup_runner.Halt) as exc:
         _run(ctx, "plan", valid=True)
