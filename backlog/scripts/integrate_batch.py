@@ -1,0 +1,293 @@
+"""Merge a batch of PR heads into a throwaway worktree and run lint and tests.
+
+Prints one JSON report attributing failures to the PRs that cause them. Run from
+the repository root with `gh` authenticated:
+
+    integrate_batch.py --default main --prs 12,15
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess  # nosec B404
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
+ID_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
+LINT_RE = re.compile(r"^\s*(?:--> )?([\w./-]+\.\w+):\d+", re.M)
+STRIPPED_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
+MAX_IDS = 50
+STALE_SECONDS = 86400
+TIMEOUTS = {"lint": 1800, "test": 5400, "attribution": 1800}
+
+
+def _run(cmd, cwd, env, timeout):
+    return subprocess.run(  # nosec B603 B607
+        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout
+    )
+
+
+def _text(value) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value or ""
+
+
+def _child_env(cache_dir: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+    env.setdefault("UV_CACHE_DIR", str(cache_dir))
+    return env
+
+
+def _prune(base: Path, repo: Path, runner) -> None:
+    runner(["git", "worktree", "prune"], repo, None, 120)
+    for old in base.glob("integration-*"):
+        try:
+            if time.time() - old.stat().st_mtime > STALE_SECONDS:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _ids(output: str) -> list[str]:
+    seen: dict[str, None] = {}
+    for found in ID_RE.findall(output):
+        if not found.startswith("-"):
+            seen.setdefault(found)
+    return list(seen)
+
+
+def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
+    runner = runner or _run
+    repo = Path(repo or Path.cwd())
+    limits = {**TIMEOUTS, **(timeouts or {})}
+    if not REF_RE.match(default):
+        raise ValueError(f"invalid default branch {default!r}")
+
+    base = repo / ".context" / "tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    _prune(base, repo, runner)
+    tmp = Path(tempfile.mkdtemp(prefix="integration-", dir=base))
+    logs = tmp / "logs"
+    logs.mkdir()
+    env = _child_env(base / "uv-cache")
+    worktrees: list[Path] = []
+    report: dict = {
+        "merged": [],
+        "conflicts": [],
+        "skipped": [],
+        "lint": None,
+        "test": None,
+        "logs": str(logs),
+    }
+
+    def git(*args, cwd=repo, timeout=300):
+        return runner(["git", *args], cwd, None, timeout)
+
+    def add_worktree(name: str, ref: str) -> Path:
+        path = tmp / name
+        proc = git("worktree", "add", "--detach", str(path), ref)
+        if proc.returncode != 0:
+            raise RuntimeError(f"worktree add failed: {_text(proc.stderr).strip()}")
+        worktrees.append(path)
+        return path
+
+    def step(name: str, cmd: list[str], cwd: Path, timeout: int):
+        try:
+            proc = runner(cmd, cwd, env, timeout)
+        except subprocess.TimeoutExpired as exc:
+            (logs / f"{name}.log").write_text(
+                _text(exc.stdout) + _text(exc.stderr), encoding="utf-8"
+            )
+            return None, ""
+        out = _text(proc.stdout) + _text(proc.stderr)
+        (logs / f"{name}.log").write_text(out, encoding="utf-8")
+        return proc.returncode, out
+
+    try:
+        fetched = git("fetch", "origin", f"+{default}:refs/integration/default")
+        if fetched.returncode != 0:
+            raise RuntimeError(f"fetch failed: {_text(fetched.stderr).strip()}")
+
+        heads: dict[int, dict] = {}
+        for number in prs:
+            skip = report["skipped"]
+            proc = runner(
+                [
+                    "gh",
+                    "pr",
+                    "view",
+                    str(number),
+                    "--json",
+                    "headRefName,headRefOid,url,isCrossRepository",
+                ],
+                repo,
+                None,
+                120,
+            )
+            if proc.returncode != 0:
+                skip.append(f"{number}: skipped ({_text(proc.stderr).strip()})")
+                continue
+            try:
+                info = json.loads(proc.stdout)
+            except ValueError:
+                skip.append(f"{number}: skipped (unparsable gh output)")
+                continue
+            if info.get("isCrossRepository"):
+                skip.append(f"{number}: skipped (fork)")
+            elif not REF_RE.match(info.get("headRefName", "")):
+                skip.append(f"{number}: skipped (invalid branch name)")
+            else:
+                heads[number] = info
+
+        merged_wt = None
+        order: list[int] = []
+        for number, info in heads.items():
+            ref = f"refs/integration/pr-{number}"
+            fetched = git("fetch", "origin", f"+{info['headRefName']}:{ref}")
+            if fetched.returncode != 0:
+                report["skipped"].append(
+                    f"{number}: skipped (fetch failed: {_text(fetched.stderr).strip()})"
+                )
+                continue
+            if merged_wt is None:
+                merged_wt = add_worktree("merged", "refs/integration/default")
+            proc = git(
+                "-c",
+                "user.name=integrate",
+                "-c",
+                "user.email=integrate@localhost",
+                "merge",
+                "--no-edit",
+                info["headRefOid"],
+                cwd=merged_wt,
+            )
+            if proc.returncode == 0:
+                report["merged"].append(info["url"])
+                order.append(number)
+                continue
+            unmerged = git("diff", "--name-only", "--diff-filter=U", cwd=merged_wt)
+            conflicted = (
+                "CONFLICT" in _text(proc.stdout) or _text(unmerged.stdout).strip()
+            )
+            git("merge", "--abort", cwd=merged_wt)
+            if conflicted:
+                report["conflicts"].append(info["url"])
+            else:
+                report["skipped"].append(
+                    f"{number}: error: {_text(proc.stderr).strip()}"
+                )
+
+        if not order or merged_wt is None:
+            report["note"] = "nothing to integrate"
+            return report
+
+        touched: dict[int, set[str]] = {}
+        for number in order:
+            diff = git(
+                "diff",
+                "--name-only",
+                f"refs/integration/default...{heads[number]['headRefOid']}",
+            )
+            touched[number] = set(_text(diff.stdout).split())
+
+        def urls(numbers) -> list[str]:
+            return [heads[n]["url"] for n in numbers]
+
+        code, out = step("lint", ["make", "lint"], merged_wt, limits["lint"])
+        report["lint"] = {"status": _status(code), "failures": []}
+        if code not in (0, None):
+            locations = dict.fromkeys(LINT_RE.findall(out))
+            for loc in locations:
+                owners = [n for n in order if loc in touched[n]]
+                report["lint"]["failures"].append(
+                    {"location": loc, "prs": urls(owners)}
+                    if owners
+                    else {"location": loc, "interaction": True}
+                )
+            if not locations:
+                report["lint"]["tail"] = "\n".join(out.splitlines()[-40:])
+
+        code, out = step("test", ["make", "test"], merged_wt, limits["test"])
+        report["test"] = {"status": _status(code), "failures": []}
+        if code in (0, None):
+            return report
+        ids = _ids(out)
+        if not ids:
+            report["test"]["note"] = "no test ids parsed"
+            report["test"]["tail"] = "\n".join(out.splitlines()[-40:])
+        elif report["lint"]["status"] == "fail":
+            report["test"]["note"] = "attribution skipped: lint failed"
+        elif any("::" not in i for i in ids):
+            report["test"]["note"] = "attribution skipped: collection error"
+        else:
+            _attribute(report, ids, order, heads, add_worktree, step, limits, repo)
+        return report
+    finally:
+        for path in worktrees:
+            git("worktree", "remove", "--force", str(path))
+            shutil.rmtree(path, ignore_errors=True)
+        git("worktree", "prune")
+
+
+def _status(code) -> str:
+    return "timed out" if code is None else "pass" if code == 0 else "fail"
+
+
+def _attribute(report, ids, order, heads, add_worktree, step, limits, repo) -> None:
+    uv = (repo / "uv.lock").exists()
+    prefix = ["uv", "run", "--frozen", "pytest"] if uv else ["pytest"]
+    batch = ids[:MAX_IDS]
+
+    def failing(name: str, ref: str) -> set[str]:
+        path = add_worktree(name, ref)
+        _, out = step(name, [*prefix, "-q", "--", *batch], path, limits["attribution"])
+        return set(_ids(out))
+
+    baseline = failing("baseline", "refs/integration/default")
+    per_pr = {n: failing(f"pr-{n}", heads[n]["headRefOid"]) for n in order}
+    for test in batch:
+        if test in baseline:
+            entry = {"test": test, "baseline": True}
+        else:
+            owners = [heads[n]["url"] for n in order if test in per_pr[n]]
+            entry = (
+                {"test": test, "prs": owners}
+                if owners
+                else {"test": test, "interaction": True}
+            )
+        report["test"]["failures"].append(entry)
+    report["test"]["failures"] += [
+        {"test": t, "not attributed": True} for t in ids[MAX_IDS:]
+    ]
+
+
+def _numbers(text: str) -> list[int]:
+    parts = [p for p in text.split(",") if p]
+    if not parts or not all(p.isdecimal() and int(p) > 0 for p in parts):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a list of PR numbers")
+    return [int(p) for p in parts]
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="integrate_batch.py")
+    parser.add_argument("--default", required=True)
+    parser.add_argument("--prs", type=_numbers, required=True)
+    args = parser.parse_args(argv)
+    if not REF_RE.match(args.default):
+        parser.error(f"invalid --default {args.default!r}")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    print(json.dumps(integrate(args.default, args.prs), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

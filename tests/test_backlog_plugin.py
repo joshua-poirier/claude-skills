@@ -164,3 +164,11 @@ def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
     assert step5.index("issues/<N>/sub_issues") < step5.index(
         "Classify it with the first matching row"
     )
+
+
+def test_pickup_runs_integration_batch() -> None:
+    text = (
+        REPO_ROOT / "backlog" / "skills" / "backlog-pickup" / "SKILL.md"
+    ).read_text()
+    assert "integrate_batch.py" in text
+    assert "Integration run:" in text

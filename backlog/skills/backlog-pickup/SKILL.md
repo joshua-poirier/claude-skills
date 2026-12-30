@@ -212,7 +212,23 @@ The slot is free whatever the outcome; return to Step 3.
 ## Step 6 — End
 
 The run ends when `running` is empty and Step 3 launched nothing (no ready
-tickets, or `stop_launching`). Print:
+tickets, or `stop_launching`).
+
+When at least one `pr-open` PR exists (Step 5's classification, including the
+PRs found for a decomposed ticket's sub-issues), run the combined-batch check
+first. Run it with Bash `run_in_background` and `timeout` 7200000, over those PR
+numbers, and wait for it:
+
+```bash
+python3 "<base_dir>/../../scripts/integrate_batch.py" --default "<default branch>" --prs "<N,N,...>"
+```
+
+It merges each PR head into a throwaway worktree, runs `make lint` and
+`make test`, and prints a JSON report. Print
+`Integration run: <merged> merged, lint <pass|fail>, test <pass|fail>`, then one
+line per failure with the PR URL(s), `baseline`, or `interaction between PRs`.
+On a script error print `Integration run: unavailable (<error>)` and continue.
+Then print:
 
 ```
 Backlog pickup: <launched> launched, <pr-open> PRs open, <needs-you> need you, <no-pr> without a PR.
@@ -221,6 +237,7 @@ Stopped: <reason>
 
 Then the `results` table (ticket, outcome, PR URL, workspace `appUrl` for every
 kept workspace) so the user can open the ones that need them.
+Print the same `Integration run:` line under it.
 
 ---
 
