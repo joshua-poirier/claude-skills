@@ -173,7 +173,8 @@ def test_pickup_flags_pr_without_runner_as_unreviewed() -> None:
     assert "not open the PR by hand" in launch
     step5 = " ".join(text.split("## Step 5")[1].split("\n## ")[0].split())
     row = (
-        "| open PR closes `<N>`, runner `state` null or no run dir "
+        "| open PR closes `<N>` (first lookup), status read and `state` null, "
+        "or no run dir "
         "| `pr-unreviewed` | keep |"
     )
     assert row in step5

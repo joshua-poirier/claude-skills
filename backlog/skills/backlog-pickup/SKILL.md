@@ -193,7 +193,7 @@ Classify it with the first matching row, and archive only where the row says so:
 |---|---|---|
 | in `missingIds` | `workspace-gone` | nothing to do |
 | `waiting_for_user` | `needs-you` | keep |
-| open PR closes `<N>`, runner `state` null or no run dir | `pr-unreviewed` | keep |
+| open PR closes `<N>` (first lookup), status read and `state` null, or no run dir | `pr-unreviewed` | keep |
 | open PR for `<N>` or for all its open sub-issues (`idle` or `error`) | `pr-open` | archive if clean (below) |
 | no open PR | `no-pr` | keep |
 
