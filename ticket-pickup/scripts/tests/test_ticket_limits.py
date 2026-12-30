@@ -115,9 +115,22 @@ def test_do_not_openers(s: str) -> None:
 
 
 def test_mid_sentence_limits_extracted() -> None:
-    out = extract_limits("We never change Y. The tool must never touch X.\n")
-    assert "We never change Y." in out
-    assert "The tool must never touch X." in out
+    assert "The tool must never touch X." in extract_limits(
+        "The tool must never touch X.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "s",
+    [
+        "The runner will never retry a failed push.",
+        "We never retry a failed push.",
+        "It retries and never gives up.",
+        "If the push fails, the runner never retries.",
+    ],
+)
+def test_descriptive_never_sentences_ignored(s: str) -> None:
+    assert extract_limits(s + "\n") == ""
 
 
 @pytest.mark.parametrize(

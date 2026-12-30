@@ -17,9 +17,10 @@ _LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
 _OPENS = re.compile(
     r"(?:^|[;:,(\-–—])\W{0,20}(?:(?:and|but|then|so|please|also|just|always)\s+)*"
     r"(?:do\s+not|don[’']t|never)\b"
-    r"|\b(?:we|you|must|should|shall|will|also|please|and|but|or|then|so)\s+"
-    r"(?:do\s+not|don[’']t|never)\b"
-    r"|^\W{0,20}if\b[^.!?]*?\b(?:do\s+not|don[’']t|never)\b",
+    r"|\b(?:must|should|shall)\s+never\b"
+    # bare "never" after a joiner or in an if-clause is usually descriptive
+    r"|\b(?:also|please|and|but|or|then|so)\s+(?:do\s+not|don[’']t)\b"
+    r"|^\W{0,20}if\b[^.!?]*?\b(?:do\s+not|don[’']t)\b",
     re.IGNORECASE,
 )
 _MUST_NOT = re.compile(r"\bmust not\b", re.IGNORECASE)
