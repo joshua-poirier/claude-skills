@@ -2184,7 +2184,10 @@ def test_no_pr_ignores_untracked_files_and_skips_log_commit(tmp_path: Path) -> N
     make_run(tmp_path, P2)
     _write_plan(tmp_path)
     shell = FakeShell()
-    shell.answers[("git", "status", "--porcelain")] = (0, "?? adversarial-review-log/b.json\n")
+    shell.answers[("git", "status", "--porcelain")] = (
+        0,
+        "?? adversarial-review-log/b.json\n",
+    )
     shell.answers[("git", "status", "--porcelain", "--untracked-files=no")] = (0, "")
     shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
     launch = FakeLaunch(shell, {"implement": {"output": NO_PR_OUT}})
