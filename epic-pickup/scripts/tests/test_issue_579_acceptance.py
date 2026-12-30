@@ -81,4 +81,4 @@ def test_skill_md_has_no_merge_tree_and_names_script() -> None:
 def test_drift_section_at_most_15_lines() -> None:
     # The section is gone from SKILL.md; the runner's finish runs the check
     assert "## Drift check against main" not in SKILL_MD
-    assert "drift_check.check(" in inspect.getsource(epic_runner._finish)
+    assert "drift_check.check(" in inspect.getsource(epic_runner._summary_text)
