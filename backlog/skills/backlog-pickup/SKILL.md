@@ -88,6 +88,8 @@ You are running unattended, started by /backlog-pickup. Take GitHub issue #<N> t
    If that fails, stop and report the error.
 2. Run /ticket-pickup --ticket <N> --base origin/<default> --detach
 
+You must run `/ticket-pickup`; do not open the PR by hand.
+
 If a decision is needed, consult /advisor opus instead of waiting for a human. Stop when the PR is open, or when only a human can unblock you, and say which in your last message.
 ```
 
@@ -179,12 +181,19 @@ The run is `pr-open` only when that prints URLs. Printing nothing, because the
 open sub-issue list is empty or some open sub-issue has no open PR, means there
 is no open PR for `<N>`.
 
+A PR that closes `<N>` directly, found by the first lookup, while the runner
+`state` is null (status read fine) or there is no run dir, was opened without a
+ticket-pickup runner and was never reviewed: `pr-unreviewed`. An unreadable
+status keeps `kept: runner status unknown` and is never `pr-unreviewed`. A
+sub-issue stack stays `pr-open`, because the parent never starts a runner.
+
 Classify it with the first matching row, and archive only where the row says so:
 
 | Session | Outcome | Workspace |
 |---|---|---|
 | in `missingIds` | `workspace-gone` | nothing to do |
 | `waiting_for_user` | `needs-you` | keep |
+| open PR closes `<N>` (first lookup), status read and `state` null, or no run dir | `pr-unreviewed` | keep |
 | open PR for `<N>` or for all its open sub-issues (`idle` or `error`) | `pr-open` | archive if clean (below) |
 | no open PR | `no-pr` | keep |
 
@@ -215,7 +224,7 @@ The run ends when `running` is empty and Step 3 launched nothing (no ready
 tickets, or `stop_launching`). Print:
 
 ```
-Backlog pickup: <launched> launched, <pr-open> PRs open, <needs-you> need you, <no-pr> without a PR.
+Backlog pickup: <launched> launched, <pr-open> PRs open, <pr-unreviewed> PRs unreviewed, <needs-you> need you, <no-pr> without a PR.
 Stopped: <reason>
 ```
 
@@ -237,5 +246,5 @@ kept workspace) so the user can open the ones that need them.
 - **No overall timeout.** A run that never settles holds its slot; cancel its
   chat in Conductor to free it. A runner that never goes non-live holds its slot
   the same way.
-- **Kept workspaces use disk.** A `needs-you` or `no-pr` workspace stays until
+- **Kept workspaces use disk.** A `needs-you`, `pr-unreviewed` or `no-pr` workspace stays until
   the user archives it.
