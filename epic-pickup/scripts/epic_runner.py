@@ -536,7 +536,7 @@ def _loop(
         if state["completed"]:
             try:
                 link = "Stack link: skipped — stack incomplete"
-                summary_text = _summary_text(plan, state, deps, link)
+                summary_text = _summary_text(plan, state, deps, link, halted=True)
                 _err(summary_text)
                 result["summary"] = str(_save_summary(plan, deps, summary_text))
             except Exception as exc:  # noqa: BLE001 — the summary must not mask the halt
@@ -869,7 +869,11 @@ def _close_split_parents(
 
 
 def _summary_text(
-    plan: dict[str, Any], state: dict[str, Any], deps: Deps, link: str
+    plan: dict[str, Any],
+    state: dict[str, Any],
+    deps: Deps,
+    link: str,
+    halted: bool = False,
 ) -> str:
     epic, order = plan["epic"], plan["order"]
     done = state["completed"]
@@ -898,7 +902,16 @@ def _summary_text(
     ]
     if prs:
         parts.append(para.format(first=prs[0][0], top=urls[-1], epic=epic))
-    if splits := state.get("splits"):
+    if (splits := state.get("splits")) and halted:
+        parts.append(
+            "Split nodes (pending, PRs not edited on halt):\n"
+            + "".join(
+                f"- #{t} split into {_refs(subs)}; close #{t} by hand if the "
+                "stack does not finish.\n"
+                for t, subs in splits.items()
+            )
+        )
+    elif splits:
         leaves, uncovered = _close_split_parents(splits, done, deps.run_shell)
         parts.append(
             "Split nodes:\n"
