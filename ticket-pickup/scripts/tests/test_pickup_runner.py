@@ -28,6 +28,7 @@ from pickup_runner import (
     TIMEOUT_RC,
     Ctx,
     Halt,
+    _limits,
     _phase4,
     _shelve_review_edits,
     default_run_shell,
@@ -4294,6 +4295,15 @@ def test_phase5_prompts_carry_ticket_limits(tmp_path: Path) -> None:
         assert "Do not raise the limit" in prompts[step]
     assert "owner item:" in prompts["phase5_reviewer"]
     assert "leave such an issue unfixed" in prompts["phase5_fixer"]
+
+
+def test_phase5_limits_frozen_after_first_read(tmp_path: Path) -> None:
+    ctx = real_ctx(tmp_path)
+    _ticket(tmp_path, "Do not raise the limit.\n")
+    first = _limits(ctx)
+    _ticket(tmp_path, "Nothing here.\n")
+    assert "Do not raise the limit" in first
+    assert _limits(ctx) == first
 
 
 @pytest.mark.parametrize("body", [b"ticket\n", b"\xff\xfe\nplain\n", None])

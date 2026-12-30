@@ -1401,6 +1401,9 @@ def _fixer_committed(ctx: Ctx, n: int, pre: str) -> Halt:
 
 
 def _limits(ctx: Ctx) -> str:
+    frozen = ctx.run_dir / "runner" / "limits.txt"
+    with contextlib.suppress(OSError):
+        return frozen.read_text(encoding="utf-8")
     try:
         text = (ctx.cwd / TICKET).read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
@@ -1408,11 +1411,22 @@ def _limits(ctx: Ctx) -> str:
     except OSError as exc:
         print(f"warning: cannot read {TICKET}: {exc}", file=sys.stderr)
         return ""
-    limits = ticket_limits.extract_limits(text)
+    result = _render_limits(ticket_limits.extract_limits(text))
+    frozen.parent.mkdir(exist_ok=True)
+    tmp = frozen.with_suffix(".tmp")
+    tmp.write_text(result, encoding="utf-8")
+    os.replace(tmp, frozen)
+    return result
+
+
+def _render_limits(limits: str) -> str:
     if not limits:
         return ""
     cleaned = re.sub(
-        r"[\u200b-\u200f\u2060\ufeff]", "", unicodedata.normalize("NFKC", limits)
+        r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064"
+        r"\u2066-\u2069\ufeff]",
+        "",
+        unicodedata.normalize("NFKC", limits),
     )
     safe = re.sub(
         r"<[^<>]*ticket-limits[^<>]*>",
@@ -1467,7 +1481,9 @@ def _step(ctx: Ctx, loop: dict[str, Any]) -> str | None:
         )
         issues = _review_valid(review, bool(limits)) or []
         if limits:
-            review.write_text(json.dumps({"issues": issues}))
+            tmp = review.with_suffix(".tmp")
+            tmp.write_text(json.dumps({**_load(review), "issues": issues}))
+            os.replace(tmp, review)
         blocking = [i for i in issues if i["severity"] in BLOCKING]
         _comment(
             ctx,
