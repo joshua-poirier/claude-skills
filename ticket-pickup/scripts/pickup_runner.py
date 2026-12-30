@@ -509,8 +509,11 @@ def run_child(
                 raise fail("blocked", hint, denied=bool(denied))
             try:
                 valid = validate()
-            except Halt:
+            except Halt as halt:
                 mark("failure")
+                if denied:
+                    halt.denied = True
+                    halt.hint = "; ".join(x for x in (halt.hint, denied) if x)
                 raise
             problem = valid if isinstance(valid, str) else None
             if valid and not problem:

@@ -3384,6 +3384,18 @@ def test_denial_with_invalid_review_halts(tmp_path: Path, config_dir: Path) -> N
     assert "a" * 36 not in result["hint"]
 
 
+def test_denial_with_review_halt_flags_denied(tmp_path: Path) -> None:
+    make_run(tmp_path, P3)
+    shell = FakeShell()
+    behaviour = {"run_id": "early", "denials": [SECRET_DENIAL]}
+    launch = FakeLaunch(shell, {"adversarial_review": behaviour})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "review-incomplete:no-record")
+    assert result["denied"] is True
+    assert "Bash: curl -H" in result["hint"]
+    assert "a" * 36 not in result["hint"]
+
+
 def test_timeout_wins_over_tolerated_denial(tmp_path: Path) -> None:
     make_run(tmp_path, P2)
     shell = FakeShell()
