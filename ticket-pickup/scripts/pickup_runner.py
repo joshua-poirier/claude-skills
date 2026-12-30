@@ -1228,7 +1228,7 @@ def _review_valid(path: Path, demote: bool) -> list[dict[str, Any]] | None:
     return [
         {**i, "severity": "low"}
         if demote
-        and i["severity"] == "medium"
+        and i["severity"] in ("high", "medium")
         and i["summary"].lstrip().lower().startswith("owner item:")
         else i
         for i in cast("list[dict[str, Any]]", issues)
@@ -1412,10 +1412,13 @@ def _limits(ctx: Ctx) -> str:
         print(f"warning: cannot read {TICKET}: {exc}", file=sys.stderr)
         return ""
     result = _render_limits(ticket_limits.extract_limits(text))
-    frozen.parent.mkdir(exist_ok=True)
     tmp = frozen.with_suffix(".tmp")
-    tmp.write_text(result, encoding="utf-8")
-    os.replace(tmp, frozen)
+    try:
+        frozen.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(result, encoding="utf-8")
+        os.replace(tmp, frozen)
+    except OSError as exc:
+        print(f"warning: cannot freeze limits: {exc}", file=sys.stderr)
     return result
 
 

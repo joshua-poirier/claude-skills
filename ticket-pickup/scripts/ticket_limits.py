@@ -7,14 +7,15 @@ DONOT_BUDGET = 1000
 MAX_SENTENCE = 500
 MARKER = "[truncated]"
 
-_OOS_HEADING = re.compile(r"(#{1,6})[^\w\n]*out[\s-]+of[\s-]+scope\b", re.IGNORECASE)
-_HEADING = re.compile(r"(#{1,6})\s")
-_FENCE = re.compile(r"\s{0,3}(```|~~~)")
+_OOS_HEADING = re.compile(r" {0,3}(#{1,6})(?!#)[^\w\n]*out[\s-]+of[\s-]+scope\b", re.IGNORECASE)
+_HEADING = re.compile(r" {0,3}(#{1,6})\s")
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
 _LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
 _OPENS = re.compile(
-    r"(?:^|[;:,])\W{0,20}(?:(?:and|but|then|so|please)\s+)?(?:do not|don[’']t|never)\b"
-    r"|\b(?:we|you|must|should|shall|will)\s+(?:do not|don[’']t|never)\b",
+    r"(?:^|[;:,(\-–—])\W{0,20}(?:(?:and|but|then|so|please|also|just|always)\s+)*"
+    r"(?:do\s+not|don[’']t|never)\b"
+    r"|\b(?:we|you|must|should|shall|will|also|please)\s+(?:do\s+not|don[’']t|never)\b",
     re.IGNORECASE,
 )
 _MUST_NOT = re.compile(r"\bmust not\b", re.IGNORECASE)
@@ -23,11 +24,15 @@ _MUST_NOT = re.compile(r"\bmust not\b", re.IGNORECASE)
 def _out_of_scope_lines(text: str) -> list[str]:
     out: list[str] = []
     level = 0
-    in_fence = False
+    fence = ""
     for line in text.splitlines():
-        if _FENCE.match(line):
-            in_fence = not in_fence
-        elif not in_fence:
+        if m := _FENCE.match(line):
+            mark = m.group(1)
+            if not fence:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence) and not line.strip(mark):
+                fence = ""
+        elif not fence:
             heading = _HEADING.match(line)
             if heading and level and len(heading.group(1)) <= level:
                 level = 0
