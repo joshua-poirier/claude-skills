@@ -2771,6 +2771,33 @@ def test_acceptance_size_skipped_without_estimate_or_diff(
     assert "**Size:**" not in (run_dir / "acceptance-report.md").read_text()
 
 
+def test_acceptance_size_failure_recorded_as_warning(tmp_path: Path) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 10)
+    shell.answers[NUMSTAT] = OSError("boom")
+    go6(tmp_path, shell)
+    notes = rec(run_dir)["notes"]
+    assert notes["size_over"] == "skipped"
+    assert any("size check failed" in w for w in notes["warning"])
+
+
+def test_acceptance_survives_note_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 10)
+
+    real = pickup_runner._note  # pyright: ignore[reportPrivateUsage]
+
+    def boom(ctx: Any, key: str, value: str) -> None:
+        if key in ("size_over", "warning", "plan_estimate_loc", "final_diff_loc"):
+            raise OSError("disk full")
+        real(ctx, key, value)
+
+    monkeypatch.setattr(pickup_runner, "_note", boom)
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    assert (run_dir / "acceptance-report.md").exists()
+
+
 @pytest.mark.parametrize(
     "notes",
     [
