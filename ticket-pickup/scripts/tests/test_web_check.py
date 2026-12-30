@@ -79,6 +79,28 @@ def test_gate_no_ui_files(tmp_path, monkeypatch):
     assert out["reason"] == "no UI files in the diff"
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "frontend/apps/web/src/pages/ChatPage.test.tsx",
+        "frontend/apps/web/src/a.spec.ts",
+        "frontend/apps/web/src/__tests__/x.tsx",
+        "frontend/apps/web/src/__snapshots__/a.test.tsx.snap",
+    ],
+)
+def test_gate_ignores_test_files(tmp_path, monkeypatch, path):
+    skill(tmp_path, monkeypatch)
+    out = run_gate(make_shell({LABELS: "", DIFF: path + "\n"}))
+    assert out["run"] is False
+    assert out["reason"] == "no UI files in the diff"
+
+
+def test_gate_test_file_plus_ui_file_runs(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    diff = "frontend/apps/web/src/a.spec.ts\0frontend/packages/ui/button.tsx\0"
+    assert run_gate(make_shell({LABELS: "", DIFF: diff}))["run"] is True
+
+
 def test_gate_git_failure(tmp_path, monkeypatch):
     skill(tmp_path, monkeypatch)
     out = run_gate(make_shell({LABELS: "", DIFF: RuntimeError("bad")}))
@@ -532,3 +554,26 @@ def test_main_token_makes_no_shell_call(tmp_path, monkeypatch, capsys):
 def test_main_token_missing_file_errors(tmp_path, capsys):
     assert web_check.main(["token", "--table-file", str(tmp_path / "nope.md")]) == 1
     assert "token" not in json.loads(capsys.readouterr().out)
+
+
+def test_record_skip_line(tmp_path):
+    shell = make_shell({})
+    out = record(write_table(tmp_path, "SKIP: no UI source changed\n"), shell)
+    assert out["token"] == "SKIP"
+    assert out["reason"] == "no UI source changed"
+    assert out["pr_body_updated"] is False
+    assert shell.calls == []
+
+
+def test_record_skip_with_table_keeps_table_token(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shell = make_shell({VIEW: "desc\n", EDIT: ""})
+    text = "SKIP: x\n" + table("| a | PASS |")
+    assert record(write_table(tmp_path, text), shell)["token"] == "PASS"
+
+
+def test_record_skip_must_be_whole_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shell = make_shell({VIEW: "desc\n", EDIT: ""})
+    out = record(write_table(tmp_path, "intro\nSKIP: x\nmore\n"), shell)
+    assert out["token"] != "SKIP"
