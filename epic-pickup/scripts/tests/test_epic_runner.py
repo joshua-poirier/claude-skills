@@ -1536,3 +1536,21 @@ def test_warning_and_rebuilt_are_printed(env, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "warning: stopped early" in err
     assert "abc123" in err
+
+
+def test_no_pr_node_mid_stack_passes_previous_branch_as_base(env):
+    write_plan(order=[631, 632, 633])
+    epic_state.init(CTX, 621, [631, 632, 633])
+    epic_state.mark_complete(CTX, 621, 631, "631-slug", "https://x/pull/631")
+    epic_state.mark_complete(CTX, 621, 632, "631-slug", "")
+    fake = Fake()
+    go(fake)
+    (only,) = fake.runs()
+    assert only[only.index("--base") + 1] == "631-slug"
+
+
+def test_watch_says_no_pr(env, capsys):
+    epic_state.init(CTX, 621, [631])
+    epic_state.mark_complete(CTX, 621, 631, "b", "")
+    epic_runner._watch(621, deps(Fake()), lambda s: None)
+    assert "node #631 done (no PR)" in capsys.readouterr().out

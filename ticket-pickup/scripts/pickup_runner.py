@@ -801,10 +801,38 @@ def _q(value: Any) -> str:
     return shlex.quote(_clean(value))
 
 
+def _no_pr_problem(ctx: Ctx, reason: Any) -> str | None:
+    if not (isinstance(reason, str) and reason.strip()):
+        return "implement.json sets no_pr without a non-empty string no_pr_reason"
+    plan = ctx.cwd / PLAN
+    quoted = " ".join(reason.split())
+    if (
+        "no tracked repo change" not in quoted.lower()
+        or not plan.is_file()
+        or quoted not in " ".join(plan.read_text().split())
+    ):
+        return (
+            f"implement.json no_pr_reason is not quoted from {PLAN} or lacks"
+            " the words 'no tracked repo change'"
+        )
+    base = ctx.inputs["pr_base"]
+    diff = ctx.run_shell(["git", "diff", "--quiet", f"{base}...HEAD"]).returncode
+    if diff == 1:
+        return f"implement.json sets no_pr, but git diff {_q(base)}...HEAD is not empty"
+    if diff:
+        return f"git diff {_q(base)}...HEAD failed with exit code {diff}"
+    if ctx.run_shell(
+        ["git", "status", "--porcelain", "--untracked-files=no"]
+    ).stdout.strip():
+        return "implement.json sets no_pr, but the working tree has changes"
+    return None
+
+
 def _implement_problem(ctx: Ctx) -> str | None:
     out = _load(_implement_output(ctx))
     branch, url = out.get("branch"), out.get("pr_url")
-    if not (isinstance(branch, str) and isinstance(url, str)):
+    no_pr = out.get("no_pr") is True
+    if not (isinstance(branch, str) and (no_pr or isinstance(url, str))):
         return "implement.json lacks a string branch or pr_url"
     current = _current_branch(ctx)
     if branch != current:
@@ -812,6 +840,10 @@ def _implement_problem(ctx: Ctx) -> str | None:
             f"implement.json names branch {_q(branch)}, but HEAD is on"
             f" {_q(current)}; check out {_q(branch)}"
         )
+    if no_pr:
+        if url is not None:
+            return "implement.json sets no_pr with a non-null pr_url"
+        return _no_pr_problem(ctx, out.get("no_pr_reason"))
     pr = _pr(ctx, branch)
     if pr is None or pr.get("headRefName") != branch:
         return f"no open PR for {_q(branch)}"
@@ -903,6 +935,8 @@ def _phase3(ctx: Ctx) -> None:
             archive = pool.submit(ctx.run_shell, argv)
         try:
             _implement(ctx)
+            if _load(_implement_output(ctx)).get("no_pr") is True:
+                _locked(d, run_state.record_note, "variant", "no-pr")
         except BaseException:
             # A child can still run run_state.py despite the prompt; a leftover
             # success/failure would let resume skip Phase 3.
@@ -2217,7 +2251,8 @@ def run(
                     raise Halt(
                         f"decomposed: run /epic-pickup --epic {inputs['ticket']}"
                     )
-                _commit_review_logs(ctx)
+                if _read(run_dir).get("notes", {}).get("variant") != "no-pr":
+                    _commit_review_logs(ctx)
             except SystemExit:
                 update_runner(run_dir, state="halted", halt_reason="runner-interrupted")
                 raise

@@ -17,7 +17,7 @@ AFTER = SKILL_MD[SKILL_MD.index("## After the runner finishes") :]
 
 def test_section_wired_into_step4_and_step6() -> None:
     assert "drift_check.check(" in inspect.getsource(epic_runner._loop)
-    assert "drift_check.check(" in inspect.getsource(epic_runner._finish)
+    assert "drift_check.check(" in inspect.getsource(epic_runner._summary_text)
 
 
 def test_section_calls_script() -> None:

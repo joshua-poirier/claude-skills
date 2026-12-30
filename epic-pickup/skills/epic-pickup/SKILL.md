@@ -131,7 +131,7 @@ Parse the single printed JSON line.
 
 ## After the runner finishes
 
-The runner writes the summary to its log (`.context/epic-pickup/epic-<epic>.log`, as `start` returns it) and to `.context/epic-pickup/epic-<epic>.summary.txt`. Treat a clean stack as provisional: a node counts as done when its acceptance report was returned, not when every criterion passed, and a clean drift result covers textual conflicts only. After the node list it prints one of two merge-order paragraphs. If the stack was linked (`Stack link: linked`; `<top_pr_url>` is the last node's PR):
+The runner writes the summary to its log (`.context/epic-pickup/epic-<epic>.log`, as `start` returns it) and to `.context/epic-pickup/epic-<epic>.summary.txt`. A node whose ticket produced no tracked change is listed as `done (no PR)` with a note to close its ticket by hand once the result is accepted; it is left out of the stack link, the merge order, the drift check and the reconcile snippet, and "the last node's PR" means the last node that has one. When the runner halts with at least one node completed, it writes the same summary at halt time (stack link skipped as incomplete) and returns its path as `summary` in the halt result. Treat a clean stack as provisional: a node counts as done when its acceptance report was returned, not when every criterion passed, and a clean drift result covers textual conflicts only. After the node list it prints one of two merge-order paragraphs. If the stack was linked (`Stack link: linked`; `<top_pr_url>` is the last node's PR):
 
 ```
 Review in order starting at #<N1>. The PRs are linked as a GitHub stack. To
