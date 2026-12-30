@@ -1005,6 +1005,7 @@ def no_pr_shell(over=None):
         COUNT: "0\n",
         NP_TIP: "abc123\n",
         LSREM: "x\trefs/heads/577-foo\n",
+        ("git", "rev-list", "--count", "origin/main..origin/577-foo"): "0\n",
     }
     return FakeShell({**base, **(over or {})})
 
@@ -1032,12 +1033,21 @@ def test_no_pr_first_node_complete_and_cleaned(tmp_path):
     assert pushes == [["git", "push", "origin", "--delete", "577-foo"]]
 
 
+def test_no_pr_remote_with_commits_is_left_in_place(tmp_path):
+    ahead = ("git", "rev-list", "--count", "origin/main..origin/577-foo")
+    sh = no_pr_shell({ahead: "2\n"})
+    no_pr_confirm(tmp_path, sh)
+    assert not sh.called("git", "push", "origin", "--delete", "577-foo")
+
+
 def test_no_pr_mid_stack_keeps_base(tmp_path):
     sh = no_pr_shell()
     sh.responses[("git", "rev-list", "--count", "6014-t21-x..577-foo")] = "0"
+    sh.responses[("git", "rev-list", "--count", "6014-t21-x..origin/577-foo")] = "0"
     out = no_pr_confirm(tmp_path, sh, order=(1, 577, 578), completed={1: "6014-t21-x"})
     assert out["branch"] == "6014-t21-x"
     assert sh.called("git", "diff", "--quiet", "6014-t21-x...577-foo")
+    assert sh.called("git", "push", "origin", "--delete", "577-foo")
     state = epic_state.load(str(tmp_path / "ctx"), 553)
     assert epic_state.resume_base(state, 578) == "6014-t21-x"
 

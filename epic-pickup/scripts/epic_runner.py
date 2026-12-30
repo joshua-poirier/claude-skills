@@ -536,9 +536,9 @@ def _loop(
         if state["completed"]:
             try:
                 link = "Stack link: skipped — stack incomplete"
-                text = _summary_text(plan, state, deps, link)
-                _err(text)
-                result["summary"] = str(_save_summary(plan, deps, text))
+                summary_text = _summary_text(plan, state, deps, link)
+                _err(summary_text)
+                result["summary"] = str(_save_summary(plan, deps, summary_text))
             except Exception as exc:  # noqa: BLE001 — the summary must not mask the halt
                 _err(f"Warning: could not write halt summary ({exc}); continuing.")
         return result, code
@@ -690,10 +690,12 @@ def _loop(
                 )
             return halt(f"confirm:{c['reason']}", text)
         m = len(state["completed"]) + 1
-        print(
-            f"[{m}/{len(order)}] #{node} -> {c['branch']} ({c['pr_url'] or 'no PR'})",
-            file=sys.stderr,
+        where = (
+            f"-> {c['branch']} ({c['pr_url']})"
+            if c["pr_url"]
+            else f"done (no PR; stack base {c['branch']})"
         )
+        print(f"[{m}/{len(order)}] #{node} {where}", file=sys.stderr)
         if c.get("warning"):
             print(f"warning: {c['warning']}", file=sys.stderr)
         if argv is not None:

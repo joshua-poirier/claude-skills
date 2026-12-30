@@ -2203,6 +2203,15 @@ def test_no_pr_implement_needs_a_reason(tmp_path: Path, reason: Any) -> None:
     assert rec(run_dir)["phase_state"]["phase3"] == "failure"
 
 
+def test_no_pr_implement_rejects_a_pr_url(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {**NO_PR_OUT, "pr_url": "https://github.com/o/r/pull/9"}
+    launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+
+
 def test_no_pr_false_still_needs_pr_url(tmp_path: Path) -> None:
     make_run(tmp_path, P2)
     shell = FakeShell()

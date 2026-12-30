@@ -433,6 +433,14 @@ def _cleanup_no_pr(branch: str, base_ref: str, run_shell: _Shell) -> str | None:
     problems = []
     try:
         if run_shell(["git", "ls-remote", "--heads", "origin", branch]).strip():
+            ahead = run_shell(
+                ["git", "rev-list", "--count", f"{base_ref}..origin/{branch}"]
+            ).strip()
+            if ahead != "0":
+                return (
+                    f"branch {branch} (tip {tip}): origin/{branch} has commits"
+                    " but no diff; left in place"
+                )
             run_shell(["git", "push", "origin", "--delete", branch])
     except RuntimeError as exc:
         problems.append(

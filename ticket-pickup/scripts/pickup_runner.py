@@ -825,6 +825,8 @@ def _implement_problem(ctx: Ctx) -> str | None:
             f" {_q(current)}; check out {_q(branch)}"
         )
     if no_pr:
+        if url is not None:
+            return "implement.json sets no_pr with a non-null pr_url"
         return _no_pr_problem(ctx, out.get("no_pr_reason"))
     pr = _pr(ctx, branch)
     if pr is None or pr.get("headRefName") != branch:
