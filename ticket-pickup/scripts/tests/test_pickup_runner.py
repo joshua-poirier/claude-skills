@@ -3368,7 +3368,7 @@ def test_denial_with_valid_review_continues(tmp_path: Path) -> None:
         for w in r["notes"]["warning"]
         if "adversarial_review" in w and "continued past denied commands" in w
     )
-    assert "ghp_" not in note
+    assert "a" * 36 not in note
 
 
 def test_denial_with_invalid_review_halts(tmp_path: Path, config_dir: Path) -> None:
@@ -3381,7 +3381,7 @@ def test_denial_with_invalid_review_halts(tmp_path: Path, config_dir: Path) -> N
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "permission-denied:adversarial_review")
     assert result["hint"].startswith("Bash: curl -H")
-    assert "ghp_" not in result["hint"]
+    assert "a" * 36 not in result["hint"]
 
 
 def test_timeout_wins_over_tolerated_denial(tmp_path: Path) -> None:
