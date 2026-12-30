@@ -311,3 +311,26 @@ def test_replace_node_rejects_a_previously_split_ticket_as_sub(
 def test_replace_node_without_state_raises(tmp_path: pathlib.Path) -> None:
     with pytest.raises(RuntimeError, match="no epic-pickup state"):
         replace_node(str(tmp_path), 778, 20, [21])
+
+
+def test_mark_complete_stores_size(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11])
+    state = mark_complete(
+        str(tmp_path),
+        427,
+        10,
+        branch="b",
+        pr_url="u",
+        size={"estimate_loc": 130, "diff_loc": 338},
+    )
+    assert state["completed"]["10"] == {
+        "branch": "b",
+        "pr_url": "u",
+        "size": {"estimate_loc": 130, "diff_loc": 338},
+    }
+
+
+def test_mark_complete_without_size_is_unchanged(tmp_path: pathlib.Path) -> None:
+    init(str(tmp_path), 427, [10, 11])
+    state = mark_complete(str(tmp_path), 427, 10, branch="b", pr_url="u")
+    assert state["completed"]["10"] == {"branch": "b", "pr_url": "u"}

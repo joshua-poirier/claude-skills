@@ -990,3 +990,34 @@ def test_confirm_open_or_unknown_outcome_halts(tmp_path, run):
 def test_confirm_accepted_without_pr_halts(tmp_path):
     new_run(tmp_path, "20260101T000000Z-ticket-577-1", stopped("cap-reached", 0))
     assert do_confirm(tmp_path, shell(url=""))["reason"] == "unresolved-branch-or-pr"
+
+
+SIZE = {"size_over": "true", "plan_estimate_loc": "130", "final_diff_loc": "338"}
+
+
+def test_confirm_records_size_when_over(tmp_path):
+    seed(tmp_path)
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", {**GOOD, "notes": SIZE})
+    assert do_confirm(tmp_path, shell())["status"] == "complete"
+    done = epic_state.load(str(tmp_path / "ctx"), 553)["completed"]["577"]
+    assert done["size"] == {"estimate_loc": 130, "diff_loc": 338}
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        {},
+        {**SIZE, "size_over": "false"},
+        {k: v for k, v in SIZE.items() if k != "size_over"},
+        {**SIZE, "plan_estimate_loc": "x"},
+        {**SIZE, "final_diff_loc": "-1"},
+        {**SIZE, "plan_estimate_loc": "0"},
+        {k: v for k, v in SIZE.items() if k != "final_diff_loc"},
+    ],
+)
+def test_confirm_size_absent_or_malformed_records_none(tmp_path, notes):
+    seed(tmp_path)
+    new_run(tmp_path, "20260101T000000Z-ticket-577-1", {**GOOD, "notes": notes})
+    assert do_confirm(tmp_path, shell())["status"] == "complete"
+    done = epic_state.load(str(tmp_path / "ctx"), 553)["completed"]["577"]
+    assert "size" not in done

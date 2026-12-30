@@ -493,8 +493,16 @@ def confirm(
             "unresolved-branch-or-pr", **seen_values, branch=branch, pr_url=pr_url
         )
 
+    notes = run.get("notes")
+    est = _note_int(notes, "plan_estimate_loc")
+    diff = _note_int(notes, "final_diff_loc")
+    size = (
+        {"estimate_loc": est, "diff_loc": diff}
+        if _field(notes, "size_over") == "true" and est and diff is not None
+        else None
+    )
     try:
-        epic_state.mark_complete(context_dir, epic, ticket, branch, pr_url)
+        epic_state.mark_complete(context_dir, epic, ticket, branch, pr_url, size=size)
     except Exception:  # noqa: BLE001
         return _confirm_halt(
             "mark-complete-failed", **seen_values, branch=branch, pr_url=pr_url
