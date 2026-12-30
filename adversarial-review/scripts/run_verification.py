@@ -27,6 +27,7 @@ Stdlib only. Enrichment discipline: a missing/unreadable config file yields no
 command rather than an exception.
 """
 
+import fnmatch
 import re
 import subprocess  # nosec B404
 import time
@@ -411,8 +412,167 @@ def _result(cmd_desc: dict, **overrides) -> dict:
     return base
 
 
+_BASE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
+_TARGETED_MAX_FILES = 50
+_STEM_MIN_LEN = 4
+_STEM_DENYLIST = {"__init__", "utils", "config", "main"}
+
+
+def _git_lines(repo_root: Path, *args: str) -> list[str] | None:
+    try:
+        proc = subprocess.run(  # nosec B603 B607
+            ["git", *args],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    return [ln for ln in proc.stdout.splitlines() if ln]
+
+
+def targeted_test_command(repo_root, base) -> list[str] | None:
+    """Pytest command for the test files that read the changed files, or None.
+
+    Changed files are everything differing from ``merge-base(base, HEAD)``
+    including uncommitted and untracked edits. None when ``base`` is not a plain
+    ref name, git fails, nothing matches, or more than 50 files match.
+    """
+    repo_root = Path(repo_root)
+    if not isinstance(base, str) or not _BASE_RE.match(base):
+        return None
+    mb = _git_lines(repo_root, "merge-base", base, "HEAD")
+    if not mb:
+        return None
+    diffed = _git_lines(repo_root, "diff", "--name-only", mb[0])
+    untracked = _git_lines(repo_root, "ls-files", "-o", "--exclude-standard")
+    tracked = _git_lines(repo_root, "ls-files")
+    if diffed is None or untracked is None or tracked is None:
+        return None
+    changed = sorted(set(diffed) | set(untracked))
+
+    def is_test(path: str) -> bool:
+        name = path.rsplit("/", 1)[-1]
+        return fnmatch.fnmatch(name, "test_*.py") or fnmatch.fnmatch(name, "*_test.py")
+
+    candidates = [p for p in sorted(set(tracked) | set(untracked)) if is_test(p)]
+    candidates = [p for p in candidates if (repo_root / p).is_file()]
+    needles: list[str] = []
+    stem_res: list[re.Pattern] = []
+    for path in changed:
+        base_name = path.rsplit("/", 1)[-1]
+        stem = base_name[:-3] if base_name.endswith(".py") else None
+        if stem in _STEM_DENYLIST or (stem is not None and len(stem) < _STEM_MIN_LEN):
+            needles.append(path)
+            continue
+        needles.extend((path, base_name))
+        if stem is not None:
+            stem_res.append(re.compile(rf"\b{re.escape(stem)}\b"))
+    selected = []
+    for cand in candidates:
+        if cand in changed:
+            selected.append(cand)
+            continue
+        text = _read_text(repo_root / cand) or ""
+        if any(n in text for n in needles) or any(r.search(text) for r in stem_res):
+            selected.append(cand)
+    if not selected or len(selected) > _TARGETED_MAX_FILES:
+        return None
+    prefix = (
+        ["uv", "run", "--frozen", "--no-sync", "pytest"]
+        if (repo_root / "uv.lock").exists()
+        else ["pytest"]
+    )
+    return [*prefix, "-q", "--", *selected]
+
+
+def _run_one(cmd_desc, cmd, repo_root, timeout, runner):
+    """Run ``cmd`` and classify it. Returns ``(result, timed_out)``; never raises."""
+    start = time.monotonic()
+    try:
+        proc = runner(cmd, str(repo_root), timeout)
+    except (FileNotFoundError, OSError):
+        return (
+            _result(
+                cmd_desc,
+                cmd=cmd,
+                status="inconclusive",
+                reason=f"binary not found: {cmd[0]}",
+            ),
+            False,
+        )
+    except subprocess.TimeoutExpired:
+        return (
+            _result(
+                cmd_desc,
+                cmd=cmd,
+                status="inconclusive",
+                reason=f"timed out after {timeout}s",
+                duration_seconds=round(time.monotonic() - start, 3),
+            ),
+            True,
+        )
+
+    duration = round(time.monotonic() - start, 3)
+    tail = _output_tail(proc.stdout, proc.stderr)
+    combined_lower = ((proc.stdout or "") + (proc.stderr or "")).lower()
+
+    if proc.returncode == 0:
+        status, reason = "passed", None
+    elif any(marker in combined_lower for marker in _MISSING_VENV_MARKERS):
+        status = "inconclusive"
+        reason = "missing venv — run 'make install' or 'uv sync --dev' first"
+    elif cmd[:2] == ["uv", "run"] and _UV_SPAWN_FAILURE_RE.search(proc.stderr or ""):
+        status = "inconclusive"
+        reason = f"binary not found via uv run: {' '.join(cmd)}"
+    else:
+        status, reason = "failed", None
+    return (
+        _result(
+            cmd_desc,
+            cmd=cmd,
+            status=status,
+            returncode=proc.returncode,
+            reason=reason,
+            output_tail=tail,
+            duration_seconds=duration,
+        ),
+        False,
+    )
+
+
+def _targeted_fallback(cmd_desc, timeout_result, repo_root, timeout, runner, base):
+    """Replace a timed-out full ``test`` result with a targeted-run result."""
+    targeted = targeted_test_command(repo_root, base)
+    if targeted is None:
+        return timeout_result
+    result, _ = _run_one(cmd_desc, targeted, repo_root, timeout, runner)
+    count = len(targeted) - targeted.index("--") - 1
+    if result["status"] == "failed":
+        result["scope"] = "targeted"
+        return result
+    if result["status"] == "passed":
+        result["status"] = "inconclusive"
+        result["scope"] = "targeted"
+        result["targeted_status"] = "passed"
+        result["reason"] = (
+            f"full suite timed out after {timeout}s; {count} targeted test "
+            "file(s) passed (partial run, not a full pass)"
+        )
+        return result
+    return timeout_result
+
+
 def run_verification(
-    repo_root, commands, timeout=_DEFAULT_TIMEOUT, runner=None, version_probe=None
+    repo_root,
+    commands,
+    timeout=_DEFAULT_TIMEOUT,
+    runner=None,
+    version_probe=None,
+    base=None,
 ):
     """Execute each detected command and classify the outcome.
 
@@ -429,6 +589,11 @@ def run_verification(
 
     Each result carries ``duration_seconds`` (wall time; ``0.0`` when the command
     was not executed).
+
+    With ``base`` set, a ``test`` command that times out is retried as a targeted
+    pytest run (see ``targeted_test_command``). A targeted failure is ``failed``;
+    a targeted pass stays ``inconclusive`` with ``scope="targeted"`` so a partial
+    run never counts as a full pass.
     """
     runner = runner or _default_runner
     version_probe = version_probe or _default_version_probe
@@ -440,67 +605,23 @@ def run_verification(
         if mismatch is not None:
             results.append(_result(cmd_desc, status="inconclusive", reason=mismatch))
             continue
-        start = time.monotonic()
-        try:
-            proc = runner(cmd, str(repo_root), timeout)
-        except (FileNotFoundError, OSError):
-            results.append(
-                _result(
-                    cmd_desc,
-                    status="inconclusive",
-                    reason=f"binary not found: {cmd[0]}",
-                )
+        result, timed_out = _run_one(cmd_desc, cmd, repo_root, timeout, runner)
+        if timed_out and cmd_desc["kind"] == "test" and base is not None:
+            result = _targeted_fallback(
+                cmd_desc, result, repo_root, timeout, runner, base
             )
-            continue
-        except subprocess.TimeoutExpired:
-            results.append(
-                _result(
-                    cmd_desc,
-                    status="inconclusive",
-                    reason=f"timed out after {timeout}s",
-                    duration_seconds=round(time.monotonic() - start, 3),
-                )
-            )
-            continue
-
-        duration = round(time.monotonic() - start, 3)
-        tail = _output_tail(proc.stdout, proc.stderr)
-        combined_lower = ((proc.stdout or "") + (proc.stderr or "")).lower()
-
-        if proc.returncode == 0:
-            status, reason = "passed", None
-        elif any(marker in combined_lower for marker in _MISSING_VENV_MARKERS):
-            status = "inconclusive"
-            reason = "missing venv — run 'make install' or 'uv sync --dev' first"
-        elif cmd[:2] == ["uv", "run"] and _UV_SPAWN_FAILURE_RE.search(
-            proc.stderr or ""
-        ):
-            status = "inconclusive"
-            reason = f"binary not found via uv run: {' '.join(cmd)}"
-        else:
-            status, reason = "failed", None
-
-        results.append(
-            _result(
-                cmd_desc,
-                status=status,
-                returncode=proc.returncode,
-                reason=reason,
-                output_tail=tail,
-                duration_seconds=duration,
-            )
-        )
+        results.append(result)
     return results
 
 
-def verify(repo_root, timeout=_DEFAULT_TIMEOUT):
+def verify(repo_root, timeout=_DEFAULT_TIMEOUT, base=None):
     """Detect then run the repo's verification commands.
 
     Returns ``(commands, results)``. Convenience wrapper for the controller's
     one-liner.
     """
     commands = detect_verification_commands(Path(repo_root))
-    results = run_verification(repo_root, commands, timeout=timeout)
+    results = run_verification(repo_root, commands, timeout=timeout, base=base)
     return commands, results
 
 

@@ -20,3 +20,10 @@ def test_gate_imports_run_verification_from_the_installed_plugin():
 
 def test_gate_never_imports_from_the_reviewed_repository():
     assert "'adversarial-review' / 'scripts'" not in _step_2_bash_block()
+
+
+def test_gate_reads_base_ref_in_python_without_shell_interpolation():
+    block = _step_2_bash_block()
+    assert "base_ref" in block
+    assert "BASE_REF=" not in block
+    assert "base=base" in block
