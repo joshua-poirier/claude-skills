@@ -1180,6 +1180,21 @@ def test_phase2_deletes_stale_plan_review_record(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase2"] == "failure"
 
 
+def test_phase2_deletes_stale_gate_file(tmp_path: Path) -> None:
+    apr = tmp_path / ".adversarial-plan-review"
+    apr.mkdir()
+    (apr / "gate.json").write_text('{"estimated_loc_total": 5}')
+
+    def check() -> None:
+        assert not (apr / "gate.json").exists()
+
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"plan": {"review": None, "check": check}})
+    result, code, run_dir = go_new(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:plan")
+    assert rec(run_dir)["phase_state"]["phase2"] == "failure"
+
+
 def test_skipped_plan_review_without_record_is_valid(tmp_path: Path) -> None:
     shell = FakeShell()
     out = {**PLAN_OUT, "plan_review_skipped": True}
@@ -2802,6 +2817,149 @@ def test_phase6_without_improve_review_never_launches_siblings(
     assert Path(result["summary"]).read_text() == summary
     assert r["runner"]["state"] == "done"
     assert result["next"] == "summary"
+
+
+NUMSTAT = ("git", "diff", "--numstat")
+
+
+def _gate(tmp_path: Path, total: int) -> None:
+    apr = tmp_path / ".adversarial-plan-review"
+    apr.mkdir(exist_ok=True)
+    (apr / "gate.json").write_text(
+        json.dumps({"estimator_failed": False, "estimated_loc_total": total})
+    )
+
+
+def _size_run(tmp_path: Path, estimate: int, added: int) -> tuple[Path, FakeShell]:
+    run_dir = make_run(tmp_path, P5)
+    _gate(tmp_path, estimate)
+    shell = FakeShell()
+    shell.answers[NUMSTAT] = (0, f"{added}\t0\tf.py\n")
+    return run_dir, shell
+
+
+def test_acceptance_flags_diff_over_twice_estimate(tmp_path: Path) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 250)
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    notes = rec(run_dir)["notes"]
+    assert notes["plan_estimate_loc"] == "100"
+    assert notes["final_diff_loc"] == "250"
+    assert notes["size_over"] == "true"
+    report = (run_dir / "acceptance-report.md").read_text()
+    size = "**Size:** +250 LOC vs plan estimate 100 (2.5x"
+    assert size in report
+    assert report.index(size) < report.index("**Overall:**")
+
+
+def test_acceptance_at_twice_estimate_not_flagged(tmp_path: Path) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 200)
+    go6(tmp_path, shell)
+    notes = rec(run_dir)["notes"]
+    assert (notes["plan_estimate_loc"], notes["final_diff_loc"]) == ("100", "200")
+    assert notes["size_over"] == "false"
+    assert "**Size:**" not in (run_dir / "acceptance-report.md").read_text()
+
+
+def test_acceptance_size_numstat_excludes_logs_and_lock(tmp_path: Path) -> None:
+    _, shell = _size_run(tmp_path, 100, 10)
+    go6(tmp_path, shell)
+    [call] = [c for c in shell.calls if c[:3] == list(NUMSTAT)]
+    assert "origin/main...HEAD" in call
+    for ex in ("uv.lock", "adversarial-review-log", "adversarial-plan-review-log"):
+        assert f":(exclude){ex}" in call
+
+
+@pytest.mark.parametrize("case", ["no-gate", "diff-fails", "bad-json", "raises"])
+def test_acceptance_size_skipped_without_estimate_or_diff(
+    tmp_path: Path, case: str
+) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    if case != "no-gate":
+        _gate(tmp_path, 100)
+    if case == "bad-json":
+        (tmp_path / ".adversarial-plan-review" / "gate.json").write_text("{")
+    if case == "diff-fails":
+        shell.answers[NUMSTAT] = (1, "")
+    if case == "raises":
+        shell.answers[NUMSTAT] = OSError("boom")
+    for k, v in (
+        ("size_over", "true"),
+        ("plan_estimate_loc", "100"),
+        ("final_diff_loc", "250"),
+    ):
+        run_state.record_note(run_dir, k, v)
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    r = rec(run_dir)
+    assert r["notes"]["size_over"] == "skipped"
+    assert r["phase_state"]["phase6"] == "success"
+    assert "**Size:**" not in (run_dir / "acceptance-report.md").read_text()
+
+
+def test_acceptance_size_failure_recorded_as_warning(tmp_path: Path) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 10)
+    shell.answers[NUMSTAT] = OSError("boom")
+    go6(tmp_path, shell)
+    notes = rec(run_dir)["notes"]
+    assert notes["size_over"] == "skipped"
+    assert any("size check failed" in w for w in notes["warning"])
+
+
+def test_acceptance_survives_note_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 10)
+
+    real = pickup_runner._note  # pyright: ignore[reportPrivateUsage]
+
+    def boom(ctx: Any, key: str, value: str) -> None:
+        if key in ("size_over", "warning", "plan_estimate_loc", "final_diff_loc"):
+            raise OSError("disk full")
+        real(ctx, key, value)
+
+    monkeypatch.setattr(pickup_runner, "_note", boom)
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    assert (run_dir / "acceptance-report.md").exists()
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        {"size_over": "true", "plan_estimate_loc": "100"},
+        {"size_over": "true", "plan_estimate_loc": "x", "final_diff_loc": "5"},
+        {"size_over": "true", "plan_estimate_loc": "0", "final_diff_loc": "5"},
+    ],
+)
+def test_render_report_size_line_guarded(tmp_path: Path, notes: dict[str, str]) -> None:
+    run_dir = make_run(tmp_path, P5)
+    (run_dir / "runner").mkdir()
+    for k, v in notes.items():
+        run_state.record_note(run_dir, k, v)
+    ctx = SimpleNamespace(run_dir=run_dir, inputs={"ticket": 1})
+    pickup_runner._render_report(  # pyright: ignore[reportPrivateUsage]
+        ctx, {"rows": [], "overall": "ok"}, 0, 0
+    )
+    assert "**Size:**" not in (run_dir / "acceptance-report.md").read_text()
+
+
+def test_web_check_rerender_keeps_size_line(tmp_path: Path) -> None:
+    run_dir, shell = _size_run(tmp_path, 100, 250)
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    shell.answer(
+        RECORD,
+        {
+            "token": "FAIL",
+            "pr_body_updated": True,
+            "failed_rows": ["| crit A | FAIL |"],
+        },
+    )
+    go6(tmp_path, shell, acceptance={"output": met(tmp_path, "crit A")})
+    report = (run_dir / "acceptance-report.md").read_text()
+    assert "**Size:** +250 LOC" in report
+    assert "web check FAIL" in report
 
 
 def test_phase6_builder_skipped_skips_siblings_and_records_note(
