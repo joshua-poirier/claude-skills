@@ -428,8 +428,12 @@ def _order_halt(
         f"the plan's order {order} differs from the recorded order "
         f"{state['order']} in {epic_state.state_path(context_dir, epic)}"
     )
-    splits = state.get("splits")
-    if splits and _expand_splits(order, splits) == state["order"]:
+    expanded = _expand_splits(order, state.get("splits") or {})
+    # dag.py drops closed children, so a completed node can be absent from the plan.
+    kept = [
+        t for t in state["order"] if t in expanded or str(t) not in state["completed"]
+    ]
+    if kept == expanded:
         try:
             _write_order(plan_file, {**plan, "order": state["order"]})
         except OSError as exc:
