@@ -90,7 +90,7 @@ def test_gate_no_ui_files(tmp_path, monkeypatch):
 )
 def test_gate_ignores_test_files(tmp_path, monkeypatch, path):
     skill(tmp_path, monkeypatch)
-    out = run_gate(make_shell({LABELS: "", DIFF: path + "\n"}))
+    out = run_gate(make_shell({LABELS: "", DIFF: path + "\0"}))
     assert out["run"] is False
     assert out["reason"] == "no UI files in the diff"
 
