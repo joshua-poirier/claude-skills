@@ -1,0 +1,72 @@
+"""Extract a ticket's binding limits (Out of scope sections, do-not sentences)."""
+
+import re
+
+OOS_BUDGET = 1800
+DONOT_BUDGET = 1000
+MARKER = "[truncated]"
+
+_OOS_HEADING = re.compile(r"(#{1,6})[^\w\n]*out of scope\b", re.IGNORECASE)
+_HEADING = re.compile(r"(#{1,6})\s")
+_FENCE = re.compile(r"\s{0,3}(```|~~~)")
+_SPLIT = re.compile(r"(?<=[.!?])\s+|\n")
+_LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
+_OPENS = re.compile(
+    r"(?:^|[;:,])\W*(?:(?:and|but|then|so|please)\s+)?(?:do not|don[’']t|never)\b",
+    re.IGNORECASE,
+)
+_MUST_NOT = re.compile(r"\bmust not\b", re.IGNORECASE)
+
+
+def _out_of_scope_lines(text: str) -> list[str]:
+    out: list[str] = []
+    level = 0
+    in_fence = False
+    for line in text.splitlines():
+        if _FENCE.match(line):
+            in_fence = not in_fence
+        elif not in_fence:
+            heading = _HEADING.match(line)
+            if heading and level and len(heading.group(1)) <= level:
+                level = 0
+            oos = _OOS_HEADING.match(line)
+            if oos:
+                level = len(oos.group(1))
+                continue
+        if level and line.strip():
+            out.append(line.rstrip())
+    return out
+
+
+def _do_not_sentences(text: str) -> list[str]:
+    seen: dict[str, None] = {}
+    for raw in _SPLIT.split(text):
+        s = raw.strip()
+        if m := _LIST_ITEM.match(s):
+            s = s[m.end() :]
+        if s and (_OPENS.search(s) or _MUST_NOT.search(s)):
+            seen.setdefault(s)
+    return list(seen)
+
+
+def _fill(items: list[str], budget: int, prefix: str) -> str:
+    out: list[str] = []
+    used = 0
+    for item in items:
+        cost = len(prefix) + len(item) + 1
+        if used + cost > budget:
+            if not out:
+                out.append(prefix + item[: max(budget - len(prefix) - 1, 0)])
+            out.append(MARKER)
+            break
+        out.append(prefix + item)
+        used += cost
+    return "\n".join(out) + "\n" if out else ""
+
+
+def extract_limits(ticket_text: str) -> str:
+    oos = _fill(_out_of_scope_lines(ticket_text), OOS_BUDGET, "")
+    do_not = _fill(_do_not_sentences(ticket_text), DONOT_BUDGET, "- ")
+    return (f"Out of scope:\n{oos}" if oos else "") + (
+        f"Do-not sentences:\n{do_not}" if do_not else ""
+    )
