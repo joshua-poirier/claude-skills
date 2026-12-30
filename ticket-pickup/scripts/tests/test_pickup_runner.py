@@ -4371,6 +4371,7 @@ def test_phase5_medium_owner_item_without_limits_stays_blocking(
 
 def test_phase5_high_owner_item_finding_stays_blocking(tmp_path: Path) -> None:
     make5(tmp_path)
+    _ticket(tmp_path, "## Out of scope\n- 2.5D timing\n")
     high = {"severity": "high", "file": "a.py", "summary": "owner item: auth bypass"}
     _, _, _, launch = go5(tmp_path, [[high], []])
     assert "phase5_fixer" in launch.steps

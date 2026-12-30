@@ -1228,7 +1228,7 @@ def _review_valid(path: Path, demote: bool) -> list[dict[str, Any]] | None:
     return [
         {**i, "severity": "low"}
         if demote
-        and i["severity"] in ("high", "medium")
+        and i["severity"] == "medium"
         and i["summary"].lstrip().lower().startswith("owner item:")
         else i
         for i in cast("list[dict[str, Any]]", issues)
