@@ -157,6 +157,8 @@ class FakeShell:
             ("git", "--literal-pathspecs", "commit"): (0, ""),
             ("git", "push"): (0, ""),
             ("git", "reset", "-q", "HEAD~1"): (0, ""),
+            ("git", "diff", "--quiet"): (0, ""),
+            ("git", "status", "--porcelain"): (0, ""),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -2152,6 +2154,78 @@ def test_implement_output_rejected(tmp_path: Path, arm: str) -> None:
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
     assert rec(run_dir)["phase_state"]["phase3"] == "failure"
+
+
+NO_PR_OUT = {
+    "branch": "625-x",
+    "pr_url": None,
+    "no_pr": True,
+    "no_pr_reason": "plan: no tracked repo change",
+}
+
+
+def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"implement": {"output": NO_PR_OUT}})
+    assert go(tmp_path, shell, launch)[1] == 0
+    assert rec(run_dir)["phase_state"]["phase3"] == "success"
+    assert rec(run_dir)["notes"]["variant"] == "no-pr"
+    assert ["git", "diff", "--quiet", "origin/main...HEAD"] in shell.calls
+
+
+@pytest.mark.parametrize("arm", ["diff", "dirty", "branch"])
+def test_no_pr_implement_with_changes_stays_blocked(tmp_path: Path, arm: str) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = NO_PR_OUT
+    if arm == "diff":
+        shell.answers[("git", "diff", "--quiet")] = (1, "")
+    elif arm == "dirty":
+        shell.answers[("git", "status", "--porcelain")] = (0, " M a.py\n")
+    else:
+        out = {**NO_PR_OUT, "branch": "other"}
+    launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+    assert rec(run_dir)["phase_state"]["phase3"] == "failure"
+    assert "variant" not in rec(run_dir).get("notes", {})
+
+
+@pytest.mark.parametrize("reason", [None, "", "  ", 5, ["x"]])
+def test_no_pr_implement_needs_a_reason(tmp_path: Path, reason: Any) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {**NO_PR_OUT, "no_pr_reason": reason}
+    launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+    assert rec(run_dir)["phase_state"]["phase3"] == "failure"
+
+
+def test_no_pr_false_still_needs_pr_url(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {**NO_PR_OUT, "no_pr": False}
+    launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+
+
+def test_implement_error_halts_blocked(tmp_path: Path) -> None:
+    make_run(tmp_path, P2)
+    shell = FakeShell()
+    out = {**NO_PR_OUT, "error": "work did not complete"}
+    launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert code == 1
+    assert result["halt_reason"].startswith("blocked:implement")
+
+
+def test_phase3_doc_describes_no_pr_result() -> None:
+    text = (pickup_runner.PHASE_DIR / "phase-3.md").read_text()
+    for needle in ("no_pr", "no_pr_reason", "do not push", "`error`"):
+        assert needle in text
 
 
 def test_implement_ancestry_uses_base_sha(tmp_path: Path) -> None:
