@@ -118,3 +118,10 @@ def test_mid_sentence_limits_extracted() -> None:
     out = extract_limits("We never change Y. The tool must never touch X.\n")
     assert "We never change Y." in out
     assert "The tool must never touch X." in out
+
+
+@pytest.mark.parametrize(
+    "s", ["Leave X alone and do not touch Y.", "If X fails do not raise Y."]
+)
+def test_conjunction_and_conditional_limits_extracted(s: str) -> None:
+    assert s in extract_limits(s + "\n")
