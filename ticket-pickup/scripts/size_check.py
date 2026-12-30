@@ -18,11 +18,12 @@ def plan_estimate(gate_path: Path) -> int | None:
 
 
 def added_lines(numstat: str) -> int:
-    # shortcut: insertions only, matching the issue's +N figures; count deletions if under-flagging shows up
+    # shortcut: insertions only, matching the issue's +N figures;
+    # count deletions if under-flagging shows up
     total = 0
     for line in numstat.splitlines():
         first = line.split("\t", 1)[0]
-        if "\t" in line and first.isdigit():
+        if "\t" in line and first.isascii() and first.isdigit():
             total += int(first)
     return total
 

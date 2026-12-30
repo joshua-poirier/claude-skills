@@ -10,7 +10,12 @@ def _gate(tmp_path, content):
 
 
 def test_plan_estimate_reads_total(tmp_path):
-    assert plan_estimate(_gate(tmp_path, {"estimator_failed": False, "estimated_loc_total": 130})) == 130
+    assert (
+        plan_estimate(
+            _gate(tmp_path, {"estimator_failed": False, "estimated_loc_total": 130})
+        )
+        == 130
+    )
     assert plan_estimate(_gate(tmp_path, {"estimated_loc_total": 130})) == 130
 
 
