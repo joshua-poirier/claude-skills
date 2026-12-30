@@ -935,6 +935,23 @@ def _summary_text(
                 for t, subs in splits.items()
             )
         )
+    over = [
+        (t, s)
+        for t in order
+        if isinstance(entry := done.get(str(t)), dict)
+        and isinstance(s := entry.get("size"), dict)
+        and all(type(s.get(k)) is int for k in ("estimate_loc", "diff_loc"))
+        and s["estimate_loc"] > 0
+        and s["diff_loc"] > 2 * s["estimate_loc"]
+    ]
+    if over:
+        parts.append(
+            "Oversized nodes (final diff > 2x plan estimate):\n"
+            + "".join(
+                f"- #{t}: +{s['diff_loc']} LOC vs plan estimate {s['estimate_loc']}\n"
+                for t, s in over
+            )
+        )
     try:
         drift, counts = drift_check.check([b for _, b, _ in prs], deps.drift_run)
     except Exception as exc:  # noqa: BLE001 — drift is advisory, never a halt

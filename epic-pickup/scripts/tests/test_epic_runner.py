@@ -1445,9 +1445,9 @@ def test_uncovered_cases_keep_the_by_hand_line(env, case, monkeypatch):
     else:
         real = epic_state.mark_complete
 
-        def mark(cd, epic, t, branch, url):
+        def mark(cd, epic, t, branch, url, size=None):
             bad = "" if case == "no-url" else "bad"
-            real(cd, epic, t, branch, bad if t == 642 else url)
+            real(cd, epic, t, branch, bad if t == 642 else url, size=size)
 
         monkeypatch.setattr(epic_state, "mark_complete", mark)
     result, _ = go(fake)

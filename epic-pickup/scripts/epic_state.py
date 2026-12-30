@@ -57,7 +57,12 @@ def init(context_dir: str, epic: int, order: list[int]) -> dict[str, Any]:
 
 
 def mark_complete(
-    context_dir: str, epic: int, ticket: int, branch: str, pr_url: str
+    context_dir: str,
+    epic: int,
+    ticket: int,
+    branch: str,
+    pr_url: str,
+    size: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     # ponytail: read-modify-write, single-writer assumed (one /epic-pickup
     # run per epic at a time); two concurrent invocations for the same epic
@@ -70,7 +75,10 @@ def mark_complete(
         raise ValueError(
             f"ticket #{ticket} is not in epic #{epic}'s order {state['order']}"
         )
-    state["completed"][str(ticket)] = {"branch": branch, "pr_url": pr_url}
+    entry: dict[str, Any] = {"branch": branch, "pr_url": pr_url}
+    if size:
+        entry["size"] = size
+    state["completed"][str(ticket)] = entry
     save(context_dir, epic, state)
     return state
 

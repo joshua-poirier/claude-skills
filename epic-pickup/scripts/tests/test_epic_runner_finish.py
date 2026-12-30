@@ -521,6 +521,49 @@ def test_runner_state_done_and_unlocked():
     assert not LOCK.exists()
 
 
+def test_finish_lists_oversized_nodes_in_order():
+    ready(order=(631, 632))
+    state = epic_state.load(CTX, 621)
+    done = state["completed"]
+    for t in ("631", "632"):
+        done[t]["size"] = {"estimate_loc": 130, "diff_loc": 338 + int(t) - 631}
+    state["completed"] = dict(reversed(done.items()))
+    epic_state.save(CTX, 621, state)
+    finish(FinishShell())
+    text = SUMMARY.read_text()
+    assert "Oversized nodes (final diff > 2x plan estimate):\n" in text
+    assert text.index("- #631: +338 LOC vs plan estimate 130\n") < text.index(
+        "- #632: +339 LOC vs plan estimate 130\n"
+    )
+
+
+def test_finish_without_size_has_no_oversized_text():
+    ready()
+    finish(FinishShell())
+    assert "Oversized" not in SUMMARY.read_text()
+
+
+@pytest.mark.parametrize(
+    "size",
+    [
+        "x",
+        [1],
+        {"estimate_loc": True, "diff_loc": 338},
+        {"estimate_loc": "130", "diff_loc": None},
+        {"estimate_loc": 0, "diff_loc": 338},
+        {"estimate_loc": 130, "diff_loc": -1},
+        {"estimate_loc": 130, "diff_loc": 260},
+    ],
+)
+def test_finish_skips_malformed_size(size):
+    ready(order=(631,))
+    state = epic_state.load(CTX, 621)
+    state["completed"]["631"]["size"] = size
+    epic_state.save(CTX, 621, state)
+    result, code = finish(FinishShell())
+    assert code == 0 and "Oversized" not in SUMMARY.read_text()
+
+
 def no_pr_urls(*nodes):
     return dict.fromkeys(nodes, "")
 
