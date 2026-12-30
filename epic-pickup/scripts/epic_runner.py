@@ -895,7 +895,7 @@ def _finish(plan: dict[str, Any], state: dict[str, Any], deps: Deps) -> dict[str
         and isinstance(s := entry.get("size"), dict)
         and all(type(s.get(k)) is int for k in ("estimate_loc", "diff_loc"))
         and s["estimate_loc"] > 0
-        and s["diff_loc"] >= 0
+        and s["diff_loc"] > 2 * s["estimate_loc"]
     ]
     if over:
         parts.append(

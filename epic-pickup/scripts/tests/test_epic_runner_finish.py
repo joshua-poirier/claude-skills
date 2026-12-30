@@ -552,6 +552,7 @@ def test_finish_without_size_has_no_oversized_text():
         {"estimate_loc": "130", "diff_loc": None},
         {"estimate_loc": 0, "diff_loc": 338},
         {"estimate_loc": 130, "diff_loc": -1},
+        {"estimate_loc": 130, "diff_loc": 260},
     ],
 )
 def test_finish_skips_malformed_size(size):
