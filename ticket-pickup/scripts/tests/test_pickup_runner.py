@@ -2898,6 +2898,52 @@ def test_skip_web_check_launches_no_web_check_child(tmp_path: Path) -> None:
     assert rec(run_dir)["notes"]["web_check"] == "skipped: --skip-web-check"
 
 
+def test_web_check_gate_no_ui_files_is_skipped(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": False, "reason": "no UI files in the diff"})
+    _, code, _, launch = go6(tmp_path, shell)
+    assert code == 0
+    assert "web_check" not in launch.steps
+    assert rec(run_dir)["notes"]["web_check"] == "skipped: no UI files in the diff"
+
+
+def test_web_check_child_skip(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    shell.answer(RECORD, {"token": "SKIP", "reason": "no UI source changed"})
+    go6(tmp_path, shell, web_check={"table": "SKIP: no UI source changed\n"})
+    notes = rec(run_dir)["notes"]
+    assert notes["web_check"] == "skipped: no UI source changed"
+    assert "web check: child reported skip: no UI source changed" in str(notes)
+
+
+def test_web_check_child_writes_nothing_is_failed(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    go6(tmp_path, shell, web_check={"table": ""})
+    assert rec(run_dir)["notes"]["web_check"] == "warning: failed"
+
+
+def test_web_check_skip_reason_not_str_is_failed(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    shell.answer(RECORD, {"token": "SKIP", "reason": None})
+    go6(tmp_path, shell)
+    assert rec(run_dir)["notes"]["web_check"] == "warning: failed"
+
+
+def test_web_check_prompt_mentions_skip(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answer(GATE, {"run": True, "reason": None, "warning": None})
+    _, _, _, launch = go6(tmp_path, shell)
+    assert "SKIP:" in {s: p for s, p, _ in launch.calls}["web_check"]
+
+
 @pytest.mark.parametrize(
     "out",
     [
