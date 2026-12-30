@@ -7,6 +7,7 @@ from run_verification import (
     build_verification_finding,
     detect_verification_commands,
     run_verification,
+    targeted_test_command,
 )
 
 
@@ -521,3 +522,189 @@ def test_distinct_commands_get_distinct_signatures():
         {**base, "kind": "lint", "cmd": ["make", "lint"]}, anchor
     )
     assert test_f["cmd_signature"] != lint_f["cmd_signature"]
+
+
+# --- targeted-test fallback (#843) ---------------------------------------
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def repo(tmp_path):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "tests").mkdir()
+    _write(tmp_path / "tests/test_ci.py", "assert 'ci.yml'\n")
+    _write(tmp_path / "tests/test_other.py", "assert 1\n")
+    _write(tmp_path / "tests/test_widget.py", "from widget import x\n")
+    _write(tmp_path / "widget.py", "x = 1\n")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    return tmp_path
+
+
+def _files(cmd):
+    return cmd[cmd.index("--") + 1 :]
+
+
+def test_targeted_selects_by_basename_and_stem(repo):
+    (repo / ".github").mkdir()
+    _write(repo / ".github/ci.yml", "a: 1\n")
+    _write(repo / "widget.py", "x = 2\n")
+    cmd = targeted_test_command(repo, "main")
+    assert _files(cmd) == ["tests/test_ci.py", "tests/test_widget.py"]
+    assert cmd[:2] == ["pytest", "-q"]
+
+
+def test_targeted_selects_tests_that_glob_the_parent_directory(repo):
+    _write(repo / "tests/test_wf.py", "glob('.github/workflows/*.yml')\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    (repo / ".github/workflows").mkdir(parents=True)
+    _write(repo / ".github/workflows/release.yml", "a: 1\n")
+    assert _files(targeted_test_command(repo, "main")) == ["tests/test_wf.py"]
+
+
+def test_targeted_uses_uv_when_locked_and_counts_committed_changes(repo):
+    _write(repo / "uv.lock", "")
+    _git(repo, "checkout", "-q", "-b", "feat")
+    _write(repo / "widget.py", "x = 3\n")
+    _git(repo, "commit", "-qam", "c")
+    cmd = targeted_test_command(repo, "main")
+    assert cmd[:5] == ["uv", "run", "--frozen", "--no-sync", "pytest"]
+    assert _files(cmd) == ["tests/test_widget.py"]
+
+
+def test_targeted_changed_test_file_selected(repo):
+    _write(repo / "tests/test_other.py", "assert 2\n")
+    assert _files(targeted_test_command(repo, "main")) == ["tests/test_other.py"]
+
+
+def test_targeted_none_cases(repo):
+    assert targeted_test_command(repo, "main") is None
+    _write(repo / "widget.py", "x = 2\n")
+    assert targeted_test_command(repo, "nope") is None
+    assert targeted_test_command(repo, "--upload-pack=x") is None
+    assert targeted_test_command(repo, "main;ls") is None
+    assert targeted_test_command(repo / "missing", "main") is None
+
+
+def test_targeted_ignores_short_and_generic_stems(repo):
+    _write(repo / "tests/test_x.py", "import utils\nimport abc\nimport main\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    for name in ("utils.py", "abc.py", "main.py"):
+        _write(repo / name, "y = 1\n")
+    assert targeted_test_command(repo, "main") is None
+
+
+def test_targeted_stem_is_escaped(repo):
+    _write(repo / "tests/test_x.py", "import widXget\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    _write(repo / "wid.get.py", "y = 1\n")
+    assert targeted_test_command(repo, "main") is None
+
+
+def test_targeted_over_limit_returns_none(repo):
+    for i in range(51):
+        _write(repo / f"tests/test_n{i}.py", "pass\n")
+    assert targeted_test_command(repo, "main") is None
+
+
+def test_targeted_over_limit_keeps_path_matches(repo):
+    (repo / "plug/skills/x").mkdir(parents=True)
+    _write(repo / "plug/skills/x/SKILL.md", "a\n")
+    for i in range(51):
+        _write(repo / f"tests/test_n{i}.py", "open('SKILL.md')\n")
+    _write(repo / "tests/test_full.py", "open('plug/skills/x/SKILL.md')\n")
+    _write(repo / "tests/test_rel.py", "open('skills/x/SKILL.md')\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    _write(repo / "plug/skills/x/SKILL.md", "b\n")
+    assert _files(targeted_test_command(repo, "main")) == [
+        "tests/test_full.py",
+        "tests/test_rel.py",
+    ]
+
+
+def test_targeted_over_limit_keeps_github_file_matches(repo):
+    (repo / "plug/skills/x").mkdir(parents=True)
+    (repo / ".github/workflows").mkdir(parents=True)
+    _write(repo / "plug/skills/x/SKILL.md", "a\n")
+    _write(repo / ".github/workflows/pull-request.yml", "a: 1\n")
+    for i in range(51):
+        _write(repo / f"tests/test_n{i}.py", "open('SKILL.md')\n")
+    _write(
+        repo / "tests/test_wf.py",
+        "p = ROOT / '.github' / 'workflows' / 'pull-request.yml'\n",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "t")
+    _write(repo / "plug/skills/x/SKILL.md", "b\n")
+    _write(repo / ".github/workflows/pull-request.yml", "a: 2\n")
+    assert _files(targeted_test_command(repo, "main")) == ["tests/test_wf.py"]
+
+
+def _timeout_runner(targeted):
+    calls = []
+
+    def runner(cmd, cwd, timeout):
+        calls.append(cmd)
+        if cmd == ["make", "test"]:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if isinstance(targeted, Exception):
+            raise targeted
+        return subprocess.CompletedProcess(cmd, targeted, "", "")
+
+    runner.calls = calls
+    return runner
+
+
+_TEST_CMD = [{"kind": "test", "cmd": ["make", "test"], "source": "makefile"}]
+
+
+def test_timeout_targeted_pass_stays_inconclusive_with_scope(repo):
+    _write(repo / "widget.py", "x = 2\n")
+    r = run_verification(
+        repo, _TEST_CMD, runner=_timeout_runner(0), base="main", version_probe=None
+    )[0]
+    assert r["status"] == "inconclusive"
+    assert r["scope"] == "targeted"
+    assert r["targeted_status"] == "passed"
+    assert "1 targeted" in r["reason"]
+
+
+def test_timeout_targeted_fail_blocks(repo):
+    _write(repo / "widget.py", "x = 2\n")
+    r = run_verification(repo, _TEST_CMD, runner=_timeout_runner(1), base="main")[0]
+    assert r["status"] == "failed"
+    assert r["scope"] == "targeted"
+
+
+@pytest.mark.parametrize(
+    "targeted",
+    [subprocess.TimeoutExpired("x", 1), FileNotFoundError("pytest")],
+)
+def test_timeout_targeted_error_is_inconclusive(repo, targeted):
+    _write(repo / "widget.py", "x = 2\n")
+    r = run_verification(
+        repo, _TEST_CMD, runner=_timeout_runner(targeted), base="main"
+    )[0]
+    assert r["status"] == "inconclusive"
+    assert "scope" not in r
+    assert "timed out" in r["reason"]
+
+
+def test_timeout_without_base_or_match_is_inconclusive(repo):
+    runner = _timeout_runner(0)
+    r = run_verification(repo, _TEST_CMD, runner=runner)[0]
+    assert r["status"] == "inconclusive" and runner.calls == [["make", "test"]]
+    r = run_verification(repo, _TEST_CMD, runner=runner, base="main")[0]
+    assert r["status"] == "inconclusive" and "scope" not in r

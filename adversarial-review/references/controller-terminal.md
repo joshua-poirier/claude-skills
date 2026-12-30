@@ -71,7 +71,7 @@ Verification gate: <evaluate in order; emit the first matching branch>
      where each command renders as:
        - status "passed":       "<kind> — passed (<duration_seconds>s)"
        - status "failed":       "<kind> — FAILED (rc=<returncode>, <duration_seconds>s)"
-       - status "inconclusive": "<kind> — not executed: <reason>"
+       - status "inconclusive": "<kind> — not executed: <reason>" (append " [scope: targeted]" when scope is "targeted"; a timed-out test run falls back to targeted tests)
      Every inconclusive command is emitted individually by kind and reason — never aggregated or omitted (no silent skip; ticket #234 requirement).
 
 Post-implementation review: <evaluate these in order; emit the first that matches>

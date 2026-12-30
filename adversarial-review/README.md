@@ -51,6 +51,9 @@ actually configured.
   (binary missing, timeout, missing venv, or a toolchain version mismatch) is
   `inconclusive`: reported inline but never blocking, so the loop can always
   terminate. Every non-executed command is named with its reason — no silent skip.
+- **Timed-out `test`.** When `make test` times out, the gate runs the test files
+  that read the changed files. A targeted failure is `failed`; a targeted pass stays
+  `inconclusive` with `scope: targeted`, so it never counts as a full pass.
 - **Toolchain version mismatch.** When a tool declares a pinned version (e.g.
   `terraform { required_version = "~> 1.9" }`) and the on-PATH binary does not
   satisfy it, the command is classified `inconclusive` (reported with the detected

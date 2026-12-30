@@ -166,6 +166,14 @@ def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
     )
 
 
+def test_pickup_runs_integration_batch() -> None:
+    text = (
+        REPO_ROOT / "backlog" / "skills" / "backlog-pickup" / "SKILL.md"
+    ).read_text()
+    assert "integrate_batch.py" in text
+    assert "Integration run:" in text
+
+
 def test_pickup_flags_pr_without_runner_as_unreviewed() -> None:
     text = PICKUP.read_text(encoding="utf-8")
     launch = " ".join(text.split("## Step 3")[1].split("## Step 4")[0].split())
