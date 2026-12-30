@@ -4291,8 +4291,8 @@ def test_phase6_shelves_scratch_from_both_acceptance_children(
     assert not list(tmp_path.glob("*.tmp"))
     warnings = rec(run_dir)["notes"]["warning"]
     assert len(warnings) == 2
-    assert "acceptance" in warnings[0] and "1 scratch" in warnings[0]
-    assert "persistence" in warnings[1] and "1 scratch" in warnings[1]
+    assert "acceptance" in warnings[0] and "one.tmp" in warnings[0]
+    assert "persistence" in warnings[1] and "two.tmp" in warnings[1]
     prompts = {s: p for s, p, _ in launch.calls}
     for step in ("acceptance", "persistence"):
         key = "acceptance" if step == "acceptance" else "acceptance_persistence"
