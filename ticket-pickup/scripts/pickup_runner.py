@@ -26,6 +26,7 @@ import headless
 import loop_tier
 import redact_secrets
 import run_state
+import size_check
 import telemetry
 import ticket_limits
 import verify_probes
@@ -739,6 +740,7 @@ def _phase2(ctx: Ctx) -> None:
         return
     (ctx.cwd / PLAN).unlink(missing_ok=True)
     (ctx.cwd / ".adversarial-plan-review" / "run.json").unlink(missing_ok=True)
+    (ctx.cwd / ".adversarial-plan-review" / "gate.json").unlink(missing_ok=True)
     out = ctx.run_dir / "runner" / "plan.json"
     flags = ", ".join(f"--{f}" for f in _flags(ctx) if f in FLAGS) or "none"
     step_text = (
@@ -1760,6 +1762,16 @@ def _cell(text: Any) -> str:
 def _render_report(ctx: Ctx, final: dict[str, Any], n: int, m: int) -> None:
     d = ctx.run_dir
     (d / "runner" / "acceptance-final.json").write_text(json.dumps(final))
+    notes = _read(d).get("notes", {})
+    est, diff = str(notes.get("plan_estimate_loc")), str(notes.get("final_diff_loc"))
+    size_line = []
+    if notes.get("size_over") == "true" and est.isdigit() and diff.isdigit():
+        if int(est) > 0:
+            size_line = [
+                f"**Size:** +{diff} LOC vs plan estimate {est}"
+                f" ({int(diff) / int(est):.1f}x, over 2x)",
+                "",
+            ]
     lines = [
         "## Acceptance Criteria Check",
         f"**Ticket:** #{ctx.inputs['ticket']}",
@@ -1772,11 +1784,46 @@ def _render_report(ctx: Ctx, final: dict[str, Any], n: int, m: int) -> None:
             for r in final["rows"]
         ),
         "",
+        *size_line,
         f"**Overall:** {_cell(final.get('overall', ''))}",
     ]
     if m < n:
         lines.append(f"Probe verification: {m} of {n} Met rows verified")
     (d / "acceptance-report.md").write_text("\n".join(lines) + "\n")
+
+
+def _record_size(ctx: Ctx, base: str) -> None:
+    ran = False
+    try:
+        est = size_check.plan_estimate(
+            ctx.cwd / ".adversarial-plan-review" / "gate.json"
+        )
+        proc = None
+        if est is not None:
+            proc = ctx.run_shell(
+                [
+                    "git",
+                    "diff",
+                    "--numstat",
+                    f"{base}...HEAD",
+                    "--",
+                    ".",
+                    ":(exclude)adversarial-review-log",
+                    ":(exclude)adversarial-plan-review-log",
+                    ":(exclude)uv.lock",
+                ]
+            )
+        if est is not None and proc is not None and proc.returncode == 0:
+            diff = size_check.added_lines(proc.stdout)
+            over = size_check.is_over(est, diff)
+            _note(ctx, "plan_estimate_loc", str(est))
+            _note(ctx, "final_diff_loc", str(diff))
+            _note(ctx, "size_over", "true" if over else "false")
+            ran = True
+    except Exception:  # noqa: BLE001 — size check is best-effort
+        pass
+    if not ran:
+        _note(ctx, "size_over", "skipped")
 
 
 def _acceptance(ctx: Ctx) -> str:
@@ -1851,6 +1898,7 @@ def _acceptance(ctx: Ctx) -> str:
             for row in met:
                 row["status"] = "Partial (unverified: probe check unavailable)"
     _locked(d, run_state.record_acceptance, len(met), verified)
+    _record_size(ctx, base)
     _render_report(ctx, {"rows": rows, "overall": res["overall"]}, len(met), verified)
     return "success"
 

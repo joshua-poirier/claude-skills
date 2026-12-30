@@ -879,6 +879,13 @@ def test_record_note_allowed_key(tmp_path: pathlib.Path) -> None:
     assert record["phase_state"] == {"phase6": "success"}
 
 
+@pytest.mark.parametrize("key", ["plan_estimate_loc", "final_diff_loc", "size_over"])
+def test_record_note_size_keys(tmp_path: pathlib.Path, key: str) -> None:
+    d = _init(tmp_path)
+    record_note(d, key, "1")
+    assert _notes(d)[key] == "1"
+
+
 def test_record_note_warning_appends(tmp_path: pathlib.Path) -> None:
     d = _init(tmp_path)
     record_note(d, "warning", "a")
