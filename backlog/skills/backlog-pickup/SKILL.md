@@ -230,6 +230,8 @@ It merges each PR head into a throwaway worktree, runs `make lint` and
 `Integration run: <merged> merged, lint <pass|fail|timed out>, test <pass|fail|timed out>`, then the
 test `note` when present (for example attribution skipped), then one
 line per failure with the PR URL(s), `baseline`, or `interaction between PRs`.
+Also list each URL in `conflicts` as `not integrated: merge conflict` and each
+entry in `skipped` as `not integrated: <reason>`, so no PR is left out silently.
 On a script error print `Integration run: unavailable (<error>)` and continue.
 Then print:
 

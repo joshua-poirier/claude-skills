@@ -33,9 +33,22 @@ TIMEOUTS = {"lint": 1800, "test": 5400, "attribution": 1800}
 
 
 def _run(cmd, cwd, env, timeout):
-    return subprocess.run(  # nosec B603 B607
-        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout
+    proc = subprocess.Popen(  # nosec B603 B607
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
     )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, err = proc.communicate()
+        raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err) from None
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def _text(value) -> str:
@@ -213,13 +226,20 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
         report["lint"] = {"status": _status(code), "failures": []}
         if code not in (0, None):
             locations = dict.fromkeys(LINT_RE.findall(out))
+            base_wt = add_worktree("baseline-lint", "refs/integration/default")
+            base_code, base_out = step(
+                "lint-baseline", ["make", "lint"], base_wt, limits["lint"]
+            )
+            baseline_locs = set(LINT_RE.findall(base_out))
             for loc in locations:
                 owners = [n for n in order if loc in touched[n]]
-                report["lint"]["failures"].append(
-                    {"location": loc, "prs": urls(owners)}
-                    if owners
-                    else {"location": loc, "interaction": True}
-                )
+                if loc in baseline_locs:
+                    entry = {"location": loc, "baseline": True}
+                elif owners:
+                    entry = {"location": loc, "prs": urls(owners)}
+                else:
+                    entry = {"location": loc, "interaction": True}
+                report["lint"]["failures"].append(entry)
             if not locations:
                 report["lint"]["tail"] = "\n".join(out.splitlines()[-40:])
 

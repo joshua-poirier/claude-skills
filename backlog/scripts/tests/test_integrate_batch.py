@@ -76,6 +76,8 @@ class Fake:
             self.envs.append(env)
             self.worktrees.append(Path(cwd))
             result = self.make[cmd[1]]
+            if cmd[1] == "lint" and Path(cwd).name == "baseline-lint":
+                result = self.make.get("lint-baseline", (0, ""))
             if isinstance(result, Exception):
                 raise result
             return subprocess.CompletedProcess(cmd, result[0], result[1], "")
@@ -161,6 +163,34 @@ def test_lint_failures_map_to_touching_prs(clone):
         {"location": "b.py", "prs": ["https://x/pull/2"]},
         {"location": "other.py", "interaction": True},
     ]
+
+
+def test_lint_failures_present_on_default_are_baseline(clone):
+    prs = {1: _pr(clone, 1, "pr1"), 2: _pr(clone, 2, "pr2")}
+    lint = "b.py:1:1: E1 bad\nother.py:3:1: E2 bad\n"
+    make = {
+        "lint": (1, lint),
+        "lint-baseline": (1, "b.py:1:1: E1 bad\n"),
+        "test": (0, ""),
+    }
+    rep = integrate("main", [1, 2], Fake(clone, prs, make), clone)
+    assert rep["lint"]["failures"] == [
+        {"location": "b.py", "baseline": True},
+        {"location": "other.py", "interaction": True},
+    ]
+
+
+def test_timeout_kills_process_group(tmp_path):
+    from integrate_batch import _run
+
+    marker = tmp_path / "survived"
+    cmd = ["sh", "-c", f"(sleep 2; touch {marker}) & sleep 30"]
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run(cmd, tmp_path, None, 0.5)
+    import time
+
+    time.sleep(2.5)
+    assert not marker.exists()
 
 
 def test_test_attribution_order(clone):
