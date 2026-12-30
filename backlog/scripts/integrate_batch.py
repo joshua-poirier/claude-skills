@@ -21,9 +21,12 @@ import time
 from pathlib import Path
 
 REF_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]*$")
-ID_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
+ID_RE = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - |$)", re.M)
 LINT_RE = re.compile(r"^\s*(?:--> )?([\w./-]+\.\w+):\d+", re.M)
 STRIPPED_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
+SECRET_ENV_RE = re.compile(
+    r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|^AWS_|^ANTHROPIC_", re.I
+)
 MAX_IDS = 50
 STALE_SECONDS = 86400
 TIMEOUTS = {"lint": 1800, "test": 5400, "attribution": 1800}
@@ -42,7 +45,11 @@ def _text(value) -> str:
 
 
 def _child_env(cache_dir: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in STRIPPED_ENV and not SECRET_ENV_RE.search(k)
+    }
     env.setdefault("UV_CACHE_DIR", str(cache_dir))
     return env
 
@@ -69,7 +76,7 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
     runner = runner or _run
     repo = Path(repo or Path.cwd())
     limits = {**TIMEOUTS, **(timeouts or {})}
-    if not REF_RE.match(default):
+    if not REF_RE.fullmatch(default):
         raise ValueError(f"invalid default branch {default!r}")
 
     base = repo / ".context" / "tmp"
@@ -143,7 +150,7 @@ def integrate(default, prs, runner=None, repo=None, timeouts=None) -> dict:
                 continue
             if info.get("isCrossRepository"):
                 skip.append(f"{number}: skipped (fork)")
-            elif not REF_RE.match(info.get("headRefName", "")):
+            elif not REF_RE.fullmatch(info.get("headRefName", "")):
                 skip.append(f"{number}: skipped (invalid branch name)")
             else:
                 heads[number] = info
@@ -247,13 +254,28 @@ def _attribute(report, ids, order, heads, add_worktree, step, limits, repo) -> N
     prefix = ["uv", "run", "--frozen", "pytest"] if uv else ["pytest"]
     batch = ids[:MAX_IDS]
 
+    timed_out: list[str] = []
+
     def failing(name: str, ref: str) -> set[str]:
         path = add_worktree(name, ref)
-        _, out = step(name, [*prefix, "-q", "--", *batch], path, limits["attribution"])
+        code, out = step(
+            name, [*prefix, "-q", "--", *batch], path, limits["attribution"]
+        )
+        if code is None:
+            timed_out.append(name)
         return set(_ids(out))
 
     baseline = failing("baseline", "refs/integration/default")
-    per_pr = {n: failing(f"pr-{n}", heads[n]["headRefOid"]) for n in order}
+    per_pr = {}
+    for n in order:
+        if timed_out:
+            break
+        per_pr[n] = failing(f"pr-{n}", heads[n]["headRefOid"])
+    if timed_out:
+        report["test"]["note"] = (
+            f"attribution skipped: timed out ({', '.join(timed_out)})"
+        )
+        return
     for test in batch:
         if test in baseline:
             entry = {"test": test, "baseline": True}
@@ -282,10 +304,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--default", required=True)
     parser.add_argument("--prs", type=_numbers, required=True)
     args = parser.parse_args(argv)
-    if not REF_RE.match(args.default):
+    if not REF_RE.fullmatch(args.default):
         parser.error(f"invalid --default {args.default!r}")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    print(json.dumps(integrate(args.default, args.prs), indent=2))
+    try:
+        report = integrate(args.default, args.prs)
+    except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        print(f"integrate_batch.py: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2))
     return 0
 
 

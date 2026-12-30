@@ -216,16 +216,19 @@ tickets, or `stop_launching`).
 
 When at least one `pr-open` PR exists (Step 5's classification, including the
 PRs found for a decomposed ticket's sub-issues), run the combined-batch check
-first. Run it with Bash `run_in_background` and `timeout` 7200000, over those PR
-numbers, and wait for it:
+first. Run it with Bash `run_in_background` (the script enforces its own
+per-step timeouts, so set no Bash `timeout`), over those PR numbers, and wait
+for it:
 
 ```bash
-python3 "<base_dir>/../../scripts/integrate_batch.py" --default "<default branch>" --prs "<N,N,...>"
+python3 "<base_dir>/../../scripts/integrate_batch.py" --default '<default branch>' --prs '<N,N,...>'
 ```
 
 It merges each PR head into a throwaway worktree, runs `make lint` and
-`make test`, and prints a JSON report. Print
-`Integration run: <merged> merged, lint <pass|fail>, test <pass|fail>`, then one
+`make test`, and prints a JSON report. When `lint` and `test` are null, print
+`Integration run: <merged> merged, <note>`. Otherwise print
+`Integration run: <merged> merged, lint <pass|fail|timed out>, test <pass|fail|timed out>`, then the
+test `note` when present (for example attribution skipped), then one
 line per failure with the PR URL(s), `baseline`, or `interaction between PRs`.
 On a script error print `Integration run: unavailable (<error>)` and continue.
 Then print:

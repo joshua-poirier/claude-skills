@@ -115,7 +115,7 @@ from run_verification import verify
 try:
     with open(os.path.join(repo_root, '.adversarial-review', 'run.json')) as f:
         base = json.load(f).get('base_ref')
-except (OSError, ValueError):
+except (OSError, ValueError, AttributeError):
     base = None
 commands, results = verify(repo_root, timeout=600, base=base)
 for r, c in zip(results, commands):
@@ -130,7 +130,7 @@ print(json.dumps(results))
 
 - The verification gate runs **inside** the `converged` branch, **before** the new-code gate, and only in apply mode. It and the new-code gate are mutually exclusive within a round: if verification routes findings through Phase D, the new-code gate is not evaluated that round.
 - Only a `failed` (ran-to-completion, non-zero, not attributable to a missing venv) command blocks. `inconclusive` (binary missing / timeout / missing venv / toolchain version mismatch) and "no commands detected" never block — they are reported inline (no silent skip) — so the loop can always terminate. A version mismatch is reported as `inconclusive` with the detected vs required versions so the operator can install the correct toolchain; the gate never runs the wrong CLI and trusts its result.
-- A `test` command that times out with a `base` set runs the test files that read the changed files (`targeted_test_command`). A targeted failure is `failed` and blocks; a targeted pass stays `inconclusive` with `scope: "targeted"`, so a partial run never satisfies a full-pass requirement.
+- A `test` command that times out with a `base` set runs the test files that read the changed files (`targeted_test_command`). A targeted failure is `failed` and blocks; a targeted pass stays `inconclusive` with `scope: "targeted"`, so the report never presents a partial run as a full pass.
 - Failures are curated by the standard meta-critic + ledger-integration path (the same machinery Phase D's D5/D6 use, in `controller-phase-d.md`), presented as the issues of a synthetic `verification-gate` reviewer. No bespoke `canonical_key` formula or ledger write is introduced: `ledger.py reconcile --add-only` computes `id`/`canonical_key`/`snippet_fingerprint` on the anchor location, so a recurring failure dedups to a single ledger issue via the standard key.
 - The consecutive-block guard fires an early `cap-hit` STOP after 2 consecutive blocks by the same `cmd_signature`, preventing an unfixable command from burning every remaining round through full reviewer fan-outs. A deferred/rejected implementer verdict does not suppress the gate: the next convergence attempt re-evaluates the command and re-injects a finding if it still fails.
 - `max_rounds` remains the outer hard backstop.

@@ -212,3 +212,49 @@ def test_usage_errors():
     with pytest.raises(SystemExit) as e:
         main(["--default", "main", "--prs", "0"])
     assert e.value.code == 2
+
+
+def test_invalid_head_ref_name_skipped(clone):
+    prs = {6: _pr(clone, 6, "pr1", headRefName="--upload-pack=x")}
+    rep = integrate("main", [6], Fake(clone, prs), clone)
+    assert "6: skipped (invalid branch name)" in rep["skipped"]
+    assert rep["note"] == "nothing to integrate"
+
+
+def test_attribution_skipped_when_pytest_times_out(clone):
+    class TimingOut(Fake):
+        def __call__(self, cmd, cwd, env, timeout):
+            if "pytest" in cmd:
+                raise subprocess.TimeoutExpired(cmd, 1)
+            return super().__call__(cmd, cwd, env, timeout)
+
+    out = "FAILED t.py::one\n"
+    fake = TimingOut(
+        clone, {1: _pr(clone, 1, "pr1")}, {"lint": (0, ""), "test": (1, out)}
+    )
+    rep = integrate("main", [1], fake, clone)
+    assert rep["test"]["failures"] == []
+    assert "timed out" in rep["test"]["note"]
+
+
+def test_parametrized_ids_keep_spaces(clone):
+    out = "FAILED t.py::test[a b] - AssertionError\n"
+    fake = Fake(
+        clone,
+        {1: _pr(clone, 1, "pr1")},
+        {"lint": (0, ""), "test": (1, out)},
+        lambda cwd: (1, out) if cwd.name != "baseline" else (0, ""),
+    )
+    rep = integrate("main", [1], fake, clone)
+    assert rep["test"]["failures"] == [
+        {"test": "t.py::test[a b]", "prs": ["https://x/pull/1"]}
+    ]
+
+
+def test_main_reports_error_without_traceback(monkeypatch, capsys):
+    def boom(*_):
+        raise RuntimeError("fetch failed: x")
+
+    monkeypatch.setattr("integrate_batch.integrate", boom)
+    assert main(["--default", "main", "--prs", "1"]) == 1
+    assert "fetch failed" in capsys.readouterr().err
