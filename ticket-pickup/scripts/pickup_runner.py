@@ -804,6 +804,11 @@ def _q(value: Any) -> str:
 def _no_pr_problem(ctx: Ctx, reason: Any) -> str | None:
     if not (isinstance(reason, str) and reason.strip()):
         return "implement.json sets no_pr without a non-empty string no_pr_reason"
+    plan = ctx.cwd / PLAN
+    if not plan.is_file() or " ".join(reason.split()) not in " ".join(
+        plan.read_text().split()
+    ):
+        return f"implement.json no_pr_reason is not quoted from {PLAN}"
     base = ctx.inputs["pr_base"]
     if ctx.run_shell(["git", "diff", "--quiet", f"{base}...HEAD"]).returncode:
         return f"implement.json sets no_pr, but git diff {_q(base)}...HEAD is not empty"

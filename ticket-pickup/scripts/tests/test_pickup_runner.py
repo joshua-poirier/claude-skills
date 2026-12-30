@@ -2164,8 +2164,14 @@ NO_PR_OUT = {
 }
 
 
+def _write_plan(tmp_path: Path, text: str = "plan: no tracked repo change\n") -> None:
+    (tmp_path / ".context").mkdir(exist_ok=True)
+    (tmp_path / ".context" / "implementation-plan.md").write_text(text)
+
+
 def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P2)
+    _write_plan(tmp_path)
     shell = FakeShell()
     launch = FakeLaunch(shell, {"implement": {"output": NO_PR_OUT}})
     assert go(tmp_path, shell, launch)[1] == 0
@@ -2177,6 +2183,7 @@ def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
 @pytest.mark.parametrize("arm", ["diff", "dirty", "branch"])
 def test_no_pr_implement_with_changes_stays_blocked(tmp_path: Path, arm: str) -> None:
     run_dir = make_run(tmp_path, P2)
+    _write_plan(tmp_path)
     shell = FakeShell()
     out = NO_PR_OUT
     if arm == "diff":
@@ -2195,9 +2202,20 @@ def test_no_pr_implement_with_changes_stays_blocked(tmp_path: Path, arm: str) ->
 @pytest.mark.parametrize("reason", [None, "", "  ", 5, ["x"]])
 def test_no_pr_implement_needs_a_reason(tmp_path: Path, reason: Any) -> None:
     run_dir = make_run(tmp_path, P2)
+    _write_plan(tmp_path)
     shell = FakeShell()
     out = {**NO_PR_OUT, "no_pr_reason": reason}
     launch = FakeLaunch(shell, {"implement": {"output": out}})
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
+    assert rec(run_dir)["phase_state"]["phase3"] == "failure"
+
+
+def test_no_pr_reason_must_be_quoted_from_plan(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    _write_plan(tmp_path, "plan: change a.py\n")
+    shell = FakeShell()
+    launch = FakeLaunch(shell, {"implement": {"output": NO_PR_OUT}})
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, "invalid-output:implement")
     assert rec(run_dir)["phase_state"]["phase3"] == "failure"
