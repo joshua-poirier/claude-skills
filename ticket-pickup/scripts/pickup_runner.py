@@ -2120,7 +2120,7 @@ def _lint(ctx: Ctx) -> str:
         return "ok"
     if status == "skipped":
         return f"skipped: {reason or 'unknown'}"
-    if status == "new-errors" and isinstance(new, list):
+    if status == "new-errors" and isinstance(new, list) and new:
         lines = [str(e) for e in new[:20]]
         if len(new) > 20:
             lines.append(f"(+{len(new) - 20} more)")

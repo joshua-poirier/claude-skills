@@ -2843,7 +2843,8 @@ def test_phase6_lint_new_errors_halt(tmp_path: Path) -> None:
     run_dir, result, code, shell = _lint_run(tmp_path, errs)
     assert (code, result["halt_reason"]) == (1, "lint-failed")
     assert "pkg/fit.py: unbound" in result["hint"]
-    assert "3" in result["hint"] and "push" in result["hint"]
+    assert "3 pre-existing error(s) on base not counted" in result["hint"]
+    assert "push" in result["hint"]
     r = rec(run_dir)
     assert r["phase_state"]["phase6"] == "started"
     assert r["runner"]["steps"]["lint"] == "started"
@@ -2883,6 +2884,7 @@ def test_phase6_lint_ok_continues(tmp_path: Path) -> None:
         (0, "not json"),
         {"status": "new-errors", "new": "not a list", "preexisting": 0},
         {"status": "new-errors", "new": None, "preexisting": 0},
+        {"status": "new-errors", "new": [], "preexisting": 0},
     ],
 )
 def test_phase6_lint_unavailable_warns_and_continues(tmp_path: Path, out: Any) -> None:
