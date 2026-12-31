@@ -1,0 +1,58 @@
+{
+  "schema_version": "1",
+  "run_id": "20261231T175731",
+  "ts": "2026-12-31T18:04:20Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "854-t4-lint_gatepy-compares-head-lint-with-base-lint",
+    "head_sha": "a03f3a2fbc1beb8e98eff96f32d6e6ee4b25cce6",
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": null,
+    "issue_counts": {
+      "total": 5,
+      "open": 0,
+      "by_status": {
+        "accepted": 2,
+        "modified": 0,
+        "rejected": 3,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": true,
+          "findings": 0
+        }
+      ]
+    },
+    "head_drifted": false,
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 6,
+    "publish_status": "published",
+    "guidance_sections": {
+      "general": 5
+    }
+  }
+}

@@ -69,6 +69,7 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("other", 1),
+    ("other", 1),
     ("auto_commit", 2 * ROUND_CAP + 1),
 )
 
@@ -2116,6 +2117,32 @@ def _norm(text: str) -> str:
     return " ".join(text.split())
 
 
+def _lint(ctx: Ctx) -> str:
+    argv = ["python3", str(SCRIPTS / "lint_gate.py"), "--base", ctx.inputs["pr_base"]]
+    gate = _json(ctx.run_shell(argv, timeout=ctx.caps["other"] * 60).stdout)
+    status, reason = gate.get("status"), gate.get("reason")
+    pre, new = gate.get("preexisting"), gate.get("new")
+    if status == "ok":
+        if isinstance(pre, int) and pre > 0:
+            _note(
+                ctx,
+                "warning",
+                f"lint: {pre} pre-existing error(s) on base, not counted",
+            )
+        return "ok"
+    if status == "skipped":
+        return f"skipped: {reason or 'unknown'}"
+    if status == "new-errors" and isinstance(new, list) and new:
+        lines = [str(e) for e in new[:20]]
+        if len(new) > 20:
+            lines.append(f"(+{len(new) - 20} more)")
+        lines.append(f"{pre or 0} pre-existing error(s) on base not counted")
+        lines.append("Fix them, commit and push, then resume; the lint step re-runs.")
+        raise Halt("lint-failed", hint="\n".join(lines))
+    _note(ctx, "warning", f"lint: unavailable ({reason or 'unparseable output'})")
+    return "warning: unavailable"
+
+
 def _web_check(ctx: Ctx) -> str:
     d, n, base = ctx.run_dir, ctx.inputs["ticket"], ctx.inputs["pr_base"]
     table = ctx.cwd / ".context" / "web-check-table.md"
@@ -2274,6 +2301,7 @@ def _phase6(ctx: Ctx) -> None:
     subs: list[tuple[str, Callable[[Ctx], str], str | None]] = [
         ("acceptance", _acceptance, None),
         ("persistence", _persistence, "acceptance_test"),
+        ("lint", _lint, None),
         ("web_check", _web_check, "web_check"),
     ]
     if "improve-review" in _flags(ctx):

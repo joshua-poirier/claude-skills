@@ -125,6 +125,11 @@ class FakeShell:
                 '{"status":"skipped","path":null,"reason":"no reported path",'
                 '"changed_hash":null}',
             ),
+            ("python3", "lint_gate.py"): (
+                0,
+                '{"status":"skipped","new":[],"preexisting":0,'
+                '"reason":"no lint target"}',
+            ),
             GATE: (
                 0,
                 '{"run":false,"reason":"no web-check skill in this repo",'
@@ -374,7 +379,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 450 + 220 * ROUND_CAP
+        == 480 + 220 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -2856,6 +2861,99 @@ def test_phase6_without_improve_review_never_launches_siblings(
     assert Path(result["summary"]).read_text() == summary
     assert r["runner"]["state"] == "done"
     assert result["next"] == "summary"
+
+
+LINT = ("python3", "lint_gate.py")
+
+
+def _lint_run(tmp_path: Path, out: Any) -> tuple[Path, dict[str, Any], int, FakeShell]:
+    run_dir = make_run(tmp_path, P5, flags=[])
+    shell = FakeShell()
+    if isinstance(out, dict):
+        shell.answer(LINT, out)
+    else:
+        shell.answers[LINT] = out
+    result, code, shell, _ = go6(tmp_path, shell)
+    return run_dir, result, code, shell
+
+
+def test_phase6_lint_new_errors_halt(tmp_path: Path) -> None:
+    errs = {"status": "new-errors", "new": ["pkg/fit.py: unbound"], "preexisting": 3}
+    run_dir, result, code, shell = _lint_run(tmp_path, errs)
+    assert (code, result["halt_reason"]) == (1, "lint-failed")
+    assert "pkg/fit.py: unbound" in result["hint"]
+    assert "3 pre-existing error(s) on base not counted" in result["hint"]
+    assert "push" in result["hint"]
+    r = rec(run_dir)
+    assert r["phase_state"]["phase6"] == "started"
+    assert r["runner"]["steps"]["lint"] == "started"
+    assert shell.ran("web_check.py") == 0
+
+
+def test_phase6_lint_hint_caps_at_20(tmp_path: Path) -> None:
+    new = [f"f.py: e{i}" for i in range(25)]
+    _, result, _, _ = _lint_run(
+        tmp_path, {"status": "new-errors", "new": new, "preexisting": 0}
+    )
+    hint = result["hint"]
+    assert "e19" in hint and "e20" not in hint and "e24" not in hint
+    assert "(+5 more)" in hint
+
+
+def test_phase6_lint_ok_continues(tmp_path: Path) -> None:
+    run_dir, _, code, _ = _lint_run(
+        tmp_path, {"status": "ok", "new": [], "preexisting": 2, "reason": None}
+    )
+    r = rec(run_dir)
+    assert code == 0
+    assert r["phase_state"]["phase6"] == "success"
+    assert r["runner"]["steps"]["lint"] == "success"
+    assert "lint: 2 pre-existing error(s) on base, not counted" in r["notes"]["warning"]
+
+
+@pytest.mark.parametrize(
+    "out",
+    [
+        {
+            "status": "unavailable",
+            "new": [],
+            "preexisting": 0,
+            "reason": "lint timed out",
+        },
+        (0, "not json"),
+        {"status": "new-errors", "new": "not a list", "preexisting": 0},
+        {"status": "new-errors", "new": None, "preexisting": 0},
+        {"status": "new-errors", "new": [], "preexisting": 0},
+    ],
+)
+def test_phase6_lint_unavailable_warns_and_continues(tmp_path: Path, out: Any) -> None:
+    run_dir, _, code, _ = _lint_run(tmp_path, out)
+    r = rec(run_dir)
+    assert code == 0
+    assert r["phase_state"]["phase6"] == "success"
+    assert r["runner"]["steps"]["lint"] == "failure"
+    assert any(w.startswith("lint: unavailable") for w in r["notes"]["warning"])
+
+
+@pytest.mark.parametrize("reason", ["no lint target", None])
+def test_phase6_lint_skipped_continues(tmp_path: Path, reason: str | None) -> None:
+    run_dir, _, code, _ = _lint_run(
+        tmp_path, {"status": "skipped", "new": [], "preexisting": 0, "reason": reason}
+    )
+    r = rec(run_dir)
+    assert code == 0
+    assert r["runner"]["steps"]["lint"] == "success"
+
+
+def test_phase6_lint_runs_before_web_check_with_base(tmp_path: Path) -> None:
+    _, _, _, shell = _lint_run(
+        tmp_path, (0, '{"status":"ok","new":[],"preexisting":0}')
+    )
+    calls = [a for a in shell.calls if len(a) > 1]
+    names = [a[1].rsplit("/", 1)[-1] for a in calls]
+    i = names.index("lint_gate.py")
+    assert i < names.index("web_check.py")
+    assert calls[i][2] == "--base"
 
 
 NUMSTAT = ("git", "diff", "--numstat")
