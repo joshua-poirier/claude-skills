@@ -54,6 +54,26 @@ def test_ruff_concise_form_parsed():
     )
 
 
+RUFF_FULL = (
+    "F401 [*] `os` imported but unused\n"
+    " --> a.py:1:8\n"
+    "  |\n"
+    "1 | import os\n"
+    "  |        ^^\n"
+    "  |\n"
+    "help: Remove unused import: `os`\n"
+    "\n"
+    "Found 1 error.\n"
+    "[*] 1 fixable with the `--fix` option.\n"
+)
+
+
+def test_ruff_full_form_parsed():
+    assert parse(RUFF_FULL, "/r") == Counter(
+        {("a.py", "F401 [*] `os` imported but unused"): 1}
+    )
+
+
 def test_dot_slash_and_realpath_root_normalised(tmp_path: pathlib.Path):
     expected = Counter({("a.py", "m"): 1})
     abs_out = f"{os.path.realpath(tmp_path)}/a.py:1:1 - error: m\n"
@@ -167,6 +187,20 @@ def test_new_error_in_changed_file_reported(tmp_path, monkeypatch, capsys):
     assert res["new"] == ["a.py: E2 new"]
     assert res["preexisting"] == 1
     assert _worktrees(repo) == 1
+
+
+def test_new_ruff_full_error_reported_when_base_also_fails(
+    tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "ruff.txt").write_text(RUFF_FULL)
+    makefile = (
+        'lint:\n\t@echo "y.py:1:1: E0 old"; '
+        f"test -f a.py && cat {tmp_path / 'ruff.txt'}; exit 1\n"
+    )
+    _repo(tmp_path, monkeypatch, {"Makefile": makefile}, {"a.py": "import os\n"})
+    res = _run(capsys, "--base", "base")
+    assert res["status"] == "new-errors"
+    assert res["new"] == ["a.py: F401 [*] `os` imported but unused"]
 
 
 def test_no_makefile_lint_target_skipped(tmp_path, monkeypatch, capsys):

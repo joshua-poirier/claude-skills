@@ -16,7 +16,8 @@ from collections import Counter
 _DIAG = re.compile(
     r"^\s*(?!-->)(?P<path>[^\s:][^:]*):\d+(?::\d+)?(?P<sep>:| -) ?(?P<msg>.+)$"
 )
-_TYPOS_MSG = re.compile(r"^error: (?P<msg>.+)$")
+# Header line that a following ` --> path:line:col` belongs to (typos, ruff full).
+_LOC_HEADER = re.compile(r"^(?:error: |(?=[A-Z]+\d+ ))(?P<msg>.+)$")
 _TYPOS_LOC = re.compile(r"^\s*--> (?P<path>[^:]+):\d+:\d+")
 _SEVERITY = re.compile(r"^(?:error|warning): ")
 _MAKE_RECIPE_FAILED = re.compile(r"^\S+:\d+: recipe for target '.+' failed$")
@@ -50,8 +51,8 @@ def parse(output: str, root: str) -> Counter[Key]:
             found[(_normalise(loc.group("path"), root), pending)] += 1
             pending = None
             continue
-        typos = _TYPOS_MSG.match(line)
-        pending = typos.group("msg") if typos else None
+        header = _LOC_HEADER.match(line)
+        pending = header.group("msg") if header else None
         diag = _DIAG.match(line)
         if diag and not _MAKE_RECIPE_FAILED.match(line):
             msg = diag.group("msg")
