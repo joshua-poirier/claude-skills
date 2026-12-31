@@ -1037,7 +1037,14 @@ def status(epic: int, *, deps: Deps) -> dict[str, Any]:
         # Not nodes/<N>: launch_child truncates that dir's stdout under a live node.
         res = deps.launch([*argv, os.path.basename(pending)], 60, Path(cd) / "status")
         node_run = _last_json(res["stdout"]) or None
-    return {"state": state, "lock": lock, "next_node": node, "node_run": node_run}
+    result = _read_result(cd, epic)
+    return {
+        "state": state,
+        "lock": lock,
+        "next_node": node,
+        "node_run": node_run,
+        "result": result,
+    }
 
 
 def _say(text: str) -> None:
