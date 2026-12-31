@@ -64,6 +64,7 @@ def test_dot_slash_and_realpath_root_normalised(tmp_path: pathlib.Path):
 def test_make_noise_lines_not_parsed():
     out = (
         "make: *** [lint] Error 1\n"
+        "Makefile:12: recipe for target 'lint' failed\n"
         "1 error, 0 warnings, 0 informations\n"
         "Found 3 errors.\n"
     )

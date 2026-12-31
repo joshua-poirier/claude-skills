@@ -19,6 +19,7 @@ _DIAG = re.compile(
 _TYPOS_MSG = re.compile(r"^error: (?P<msg>.+)$")
 _TYPOS_LOC = re.compile(r"^\s*--> (?P<path>[^:]+):\d+:\d+")
 _SEVERITY = re.compile(r"^(?:error|warning): ")
+_MAKE_RECIPE_FAILED = re.compile(r"^\S+:\d+: recipe for target '.+' failed$")
 _LINT_TARGET = re.compile(r"^lint:", re.M)
 _FAILED_TARGET = re.compile(
     r"^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*?:\d+: )?(?P<target>[^\]]+)\] Error \d+",
@@ -52,7 +53,7 @@ def parse(output: str, root: str) -> Counter[Key]:
         typos = _TYPOS_MSG.match(line)
         pending = typos.group("msg") if typos else None
         diag = _DIAG.match(line)
-        if diag:
+        if diag and not _MAKE_RECIPE_FAILED.match(line):
             msg = diag.group("msg")
             if diag.group("sep") == " -":
                 msg = _SEVERITY.sub("", msg)
