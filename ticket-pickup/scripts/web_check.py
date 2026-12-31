@@ -23,9 +23,12 @@ _HEADING = "## Web check"
 _RESULTS = {"PASS", "FAIL", "UNSURE", "NOT RUN"}
 _LABEL_WARNING = "label lookup failed; checking anyway."
 _FAILED_WARNING = "web check failed; continuing."
-# shortcut: also matches negated mentions; narrow to request phrasing if it misfires.
 _TICKET_NAMES_CHECK = re.compile(
     r"(?<![\w./-])/web-check\b|headless[ -]browser check", re.IGNORECASE
+)
+_NEGATED = re.compile(
+    r"\b(?:no|not|never|without|don't|skip|skipping)\s+(?:(?:run|running|use|using|need|needed|the|a)\s+)*$",
+    re.IGNORECASE,
 )
 
 
@@ -34,7 +37,10 @@ def _ticket_names_check() -> bool:
         text = Path(".context/ticket.md").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return False
-    return bool(_TICKET_NAMES_CHECK.search(text))
+    return any(
+        not _NEGATED.search(text[max(0, m.start() - 30) : m.start()])
+        for m in _TICKET_NAMES_CHECK.finditer(text)
+    )
 
 
 def gate(
