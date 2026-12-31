@@ -20,7 +20,8 @@ def check_deletion_integrity(
     """Return paths that the diff marks as deleted but are still in the index.
 
     Args:
-        base_ref: The git ref or commit to diff against (build_context passes the merge-base SHA).
+        base_ref: The git ref or commit to diff against (build_context passes
+            the merge-base SHA).
         run_shell: Optional callable (list[str]) -> str for testing.
             Defaults to subprocess.
 

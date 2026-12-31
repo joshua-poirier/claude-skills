@@ -1,13 +1,13 @@
 """Detect files concurrently modified by both branches when this branch is
 behind its base ref (issue #256).
 
-`context-builder` diffs the working tree against the merge-base of `base_ref` and HEAD. When this branch is
-behind `base_ref` (i.e. `base_ref` has commits not in this branch's history)
-AND `base_ref` has changed a path this branch also changes since they
-diverged, merging can silently revert `base_ref`'s concurrent change with no
-textual conflict — the two branches' edits do not have to overlap
-line-for-line to produce this risk, so CI stays green and no reviewer is ever
-shown the base branch's side of the change.
+`context-builder` diffs the working tree against the merge-base of `base_ref`
+and HEAD. When this branch is behind `base_ref` (i.e. `base_ref` has commits
+not in this branch's history) AND `base_ref` has changed a path this branch
+also changes since they diverged, merging can silently revert `base_ref`'s
+concurrent change with no textual conflict — the two branches' edits do not
+have to overlap line-for-line to produce this risk, so CI stays green and no
+reviewer is ever shown the base branch's side of the change.
 
 Detection is path-level only for v1: a file changed by both branches since
 the merge-base is flagged even if the changed regions do not overlap. This is

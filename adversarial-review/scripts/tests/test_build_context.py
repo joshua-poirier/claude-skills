@@ -536,9 +536,10 @@ def test_payload_excludes_files_added_on_base_after_branch_point(
     _, context = _real_build(real_repo)
     assert _paths(context) == {"pr.py"}
     assert context is not None
-    assert context["diff_payload"]["base_ref"] == _run(
-        real_repo, "merge-base", "main", "HEAD"
-    ).strip()
+    assert (
+        context["diff_payload"]["base_ref"]
+        == _run(real_repo, "merge-base", "main", "HEAD").strip()
+    )
 
 
 def test_payload_keeps_uncommitted_changes(real_repo: Path) -> None:
