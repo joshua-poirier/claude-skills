@@ -68,6 +68,22 @@ def test_dirty_tree_halts():
     assert not any(c[:2] == ["git", "checkout"] for c in shell.calls)
 
 
+def test_untracked_review_logs_do_not_halt():
+    logs = "?? adversarial-plan-review-log/20261230T055137.json\n"
+    logs += "?? adversarial-review-log/20261230T055200.json\n"
+    assert run(FakeShell({STATUS: logs, SHOW: "576-foo\n"}))["status"] == "ready"
+
+
+def test_review_log_exemption_is_narrow():
+    status = "?? adversarial-review-log/x.json\n M adversarial-review-log/y.json\n"
+    status += "?? adversarial-review-log/sub/z.json\n?? adversarial-review-log/n.txt\n"
+    assert run(FakeShell({STATUS: status}))["detail"] == [
+        "adversarial-review-log/y.json",
+        "adversarial-review-log/sub/z.json",
+        "adversarial-review-log/n.txt",
+    ]
+
+
 def test_dirty_tree_detail_keeps_leading_space_path_and_rename():
     shell = FakeShell({STATUS: " M a.py\nR  old.py -> new.py\n"})
     assert run(shell)["detail"] == ["a.py", "old.py -> new.py"]

@@ -1571,3 +1571,12 @@ def test_watch_says_no_pr(env, capsys):
     epic_state.mark_complete(CTX, 621, 631, "b", "")
     epic_runner._watch(621, deps(Fake()), lambda s: None)
     assert "node #631 done (no PR)" in capsys.readouterr().out
+
+
+def test_status_reports_halt_result_before_any_node(env):
+    fake = Fake(porcelain=" M a.py\n")
+    result, _ = go(fake)
+    assert result["reason"] == "prepare"
+    got = epic_runner.status(621, deps=deps(fake))
+    assert got["result"]["status"] == "halted"
+    assert got["result"]["message"].startswith("Halt: working tree is not clean")

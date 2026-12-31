@@ -187,10 +187,17 @@ def _rebuild_if_stale(
     return {"status": "deleted", "branch": picked, "tip": tip, "restore": restore}
 
 
+_REVIEW_LOG = re.compile(r"\?\? (adversarial-(plan-)?review-log)/[^/]+\.json")
+
+
 def prepare(ticket: int, repo: str, base: str, run_shell: _Shell) -> dict[str, Any]:
     porcelain = run_shell(["git", "status", "--porcelain"])
-    if porcelain.strip():
-        paths = [line[3:] for line in porcelain.splitlines() if line.strip()]
+    paths = [
+        line[3:]
+        for line in porcelain.splitlines()
+        if line.strip() and not _REVIEW_LOG.fullmatch(line)
+    ]
+    if paths:
         return _halt(
             "dirty-tree",
             f"Halt: working tree is not clean (dirty paths: {', '.join(paths)}).",
