@@ -187,6 +187,23 @@ def is_blocked(repo: str, issue: dict[str, Any]) -> bool:
     )
 
 
+def parent_in_flight(
+    repo: str,
+    issue: dict[str, Any],
+    skipped: set[int],
+    prs: list[dict[str, Any]],
+    heads: list[str],
+) -> bool:
+    """True when the issue's native parent is skipped, or has an open PR or branch."""
+    url = _gh_json("api", f"repos/{repo}/issues/{issue['number']}").get(
+        "parent_issue_url"
+    )
+    if not url:
+        return False
+    parent = int(url.rsplit("/", 1)[1])
+    return parent in skipped or bool(in_flight_numbers({parent}, prs, heads))
+
+
 def select_ready(
     repo: str, skipped: set[int], count: int, filters: list[str]
 ) -> list[int]:
@@ -250,16 +267,18 @@ def select_ready(
         if len(ready) == count:
             break
         try:
-            if not is_blocked(repo, issue):
+            if not is_blocked(repo, issue) and not parent_in_flight(
+                repo, issue, skipped, prs, heads
+            ):
                 ready.append(issue["number"])
         except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
             failed += 1
             print(
-                f"warning: blocker lookup failed for #{issue['number']}: {exc}",
+                f"warning: dependency lookup failed for #{issue['number']}: {exc}",
                 file=sys.stderr,
             )
     if failed and not ready:
-        raise BlockerLookupError(f"blocker lookup failed for {failed} candidate(s)")
+        raise BlockerLookupError(f"dependency lookup failed for {failed} candidate(s)")
     return ready
 
 

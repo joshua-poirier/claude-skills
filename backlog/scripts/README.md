@@ -28,6 +28,8 @@ Open issues labelled `bug`, minus:
   branch (`ticket-510-…`, `…/510-…`)
 - tickets blocked by an open issue (native GitHub "blocked by" dependency, or a
   `Blocked by: #N` line in the body)
+- sub-issues whose parent is in `--skip`, has an open PR, or has a remote
+  branch named for it
 - tickets already attempted in this run, whether they succeeded or failed
 
 If the repo has an `independent` label, only tickets carrying it are eligible;

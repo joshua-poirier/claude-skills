@@ -123,6 +123,7 @@ def patch_gh(
     issues: list[dict[str, Any]],
     blocked: dict[int, Any],
     labels: list[str] | None = None,
+    parents: dict[int, int] | None = None,
 ) -> None:
     """Canned gh/git output; `blocked[n]` is a list of blockers, or an exception."""
 
@@ -133,6 +134,13 @@ def patch_gh(
             return [{"name": n} for n in labels or []]
         if args[:2] == ("pr", "list"):
             return []
+        if args[0] == "api" and not args[1].endswith("/blocked_by"):
+            parent = (parents or {}).get(int(args[1].split("/")[4]))
+            return (
+                {"parent_issue_url": f"https://api/o/r/issues/{parent}"}
+                if parent
+                else {}
+            )
         if args[0] == "api":
             result = blocked.get(int(args[1].split("/")[4]), [])
             if isinstance(result, Exception):
@@ -151,6 +159,23 @@ def test_select_next_skips_blocked_and_picks_best(
     patch_gh(monkeypatch, issues, {1: [{"state": "open"}], 2: [{"state": "closed"}]})
     assert select_next("o/r", set()) == 2
     assert select_next("o/r", {2}) == 3
+
+
+def test_sub_issue_skipped_when_parent_skipped_or_has_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patch_gh(
+        monkeypatch,
+        [issue(851), issue(900), issue(901)],
+        {},
+        parents={851: 842, 900: 7},
+    )
+    assert select_ready("o/r", set(), 5, []) == [851, 900, 901]
+    assert select_ready("o/r", {842}, 5, []) == [900, 901]
+    monkeypatch.setattr(
+        bug_loop, "_out", fake_out("sha\trefs/heads/backlog-pickup/842\n")
+    )
+    assert select_ready("o/r", set(), 5, []) == [900, 901]
 
 
 def test_select_ready_returns_up_to_count_and_passes_filters(
