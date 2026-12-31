@@ -216,6 +216,21 @@ def test_target_failing_only_on_head_is_new_despite_old_errors_elsewhere(
     assert res["new"] == ["make b: fails on head only"]
 
 
+def test_target_failing_only_from_untracked_file_is_not_new(
+    tmp_path, monkeypatch, capsys
+):
+    makefile = (
+        "lint: a b\n"
+        'a:\n\t@echo "y.py:1:1: E0 old"; exit 1\n'
+        'b:\n\t@test ! -f u.py || (echo "u.py:1:1: E9 junk"; exit 1)\n'
+    )
+    repo = _repo(tmp_path, monkeypatch, {"Makefile": makefile})
+    (repo / "u.py").write_text("x\n")
+    res = _run(capsys, "--base", "base")
+    assert res["status"] == "ok"
+    assert res["new"] == []
+
+
 def test_failing_run_with_no_parsed_diagnostics_is_unavailable(
     tmp_path, monkeypatch, capsys
 ):

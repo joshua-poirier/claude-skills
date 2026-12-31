@@ -190,11 +190,14 @@ def _gate(base_ref: str) -> None:
         for p in _git("diff", "--name-only", "-z", f"{sha}...HEAD").split("\0")
         if p
     }
-    # A target failing only on head is new even when its output is unparseable.
-    new = new_errors(base, head, changed) or [
-        f"make {t}: fails on head only"
-        for t in sorted(failed_targets(head_out) - failed_targets(base_out))
-    ]
+    new = new_errors(base, head, changed)
+    # A target failing only on head is new even when its output is unparseable,
+    # unless head's new diagnostics all sit in unchanged or untracked files.
+    if not new and not (head - base):
+        new = [
+            f"make {t}: fails on head only"
+            for t in sorted(failed_targets(head_out) - failed_targets(base_out))
+        ]
     preexisting = sum(min(n, base[k]) for k, n in head.items() if k[0] in changed)
     _emit("new-errors" if new else "ok", new, preexisting)
 
