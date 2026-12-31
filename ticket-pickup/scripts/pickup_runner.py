@@ -716,6 +716,9 @@ def _resume_guard(ctx: Ctx) -> bool:
             if len(gate_tasks) == tasks:
                 tasks = len(breakdown.fold_zero_loc(gate_tasks))
         except ValueError:
+            # shortcut: without a usable gate.json the heading count stands, so
+            # a folded split plan false-halts here; upgrade by recording folded
+            # counts at decompose time.
             pass
     if found != tasks:
         want = f"plan has {tasks} tasks" if tasks else "plan has no readable tasks"
