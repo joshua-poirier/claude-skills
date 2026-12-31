@@ -25,6 +25,10 @@ Report:
 
 **Overall:** Ready to merge / Needs attention — <one sentence>
 
+A criterion that needs an outward action (post a comment, tick a box on another issue) is
+`Met` only when its Notes give the URL of that action; otherwise mark it `Not met` with
+Notes starting `not done:`. In the runner's JSON output such rows carry `"outward": true`.
+
 Then, for every criterion you marked Met, add one probe. Print a line containing only
 PROBES_BEGIN, then a JSON array of objects (`criterion` copied exactly from the table),
 then a line containing only PROBES_END. Each object looks like:

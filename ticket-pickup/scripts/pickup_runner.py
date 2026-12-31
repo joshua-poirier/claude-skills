@@ -24,6 +24,7 @@ from typing import Any, cast
 import breakdown
 import headless
 import loop_tier
+import outward_actions
 import redact_secrets
 import run_state
 import size_check
@@ -1869,6 +1870,8 @@ def _acceptance(ctx: Ctx) -> str:
         ' ["uv", "run", "--frozen", "pytest"]. A skipped or xfailed test does not'
         " count as a pass. A Met row with no probe is reported as"
         " Partial (unverified: no probe)."
+        ' Add "outward": true to a row whose criterion needs an outward action'
+        " (post a comment, tick a box on another issue); see phase-6.md."
         f" Put any scratch check under {d / 'runner' / 'scratch' / 'acceptance'}"
         " or delete it before you finish; leave no new file in the repo tree."
     )
@@ -1886,6 +1889,15 @@ def _acceptance(ctx: Ctx) -> str:
     )
     res = cast("dict[str, Any]", _acceptance_valid(out))
     rows: list[dict[str, Any]] = res["rows"]
+    flagged = outward_actions.flag_not_done(rows)
+    overall: str = res["overall"]
+    if flagged:
+        msg = f"{flagged} outward-action criterion/criteria not done"
+        overall = (
+            f"{overall}; {msg}"
+            if overall.startswith("Needs attention")
+            else f"Needs attention — {msg}"
+        )
     met = [r for r in rows if r["status"] == "Met"]
     probes = res.get("probes")
     if not isinstance(probes, list):
@@ -1907,7 +1919,7 @@ def _acceptance(ctx: Ctx) -> str:
                 row["status"] = "Partial (unverified: probe check unavailable)"
     _locked(d, run_state.record_acceptance, len(met), verified)
     _record_size(ctx, base)
-    _render_report(ctx, {"rows": rows, "overall": res["overall"]}, len(met), verified)
+    _render_report(ctx, {"rows": rows, "overall": overall}, len(met), verified)
     return "success"
 
 
