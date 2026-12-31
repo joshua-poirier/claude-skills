@@ -1,7 +1,7 @@
 """Detect files concurrently modified by both branches when this branch is
 behind its base ref (issue #256).
 
-`context-builder` diffs HEAD against `base_ref` directly. When this branch is
+`context-builder` diffs the working tree against the merge-base of `base_ref` and HEAD. When this branch is
 behind `base_ref` (i.e. `base_ref` has commits not in this branch's history)
 AND `base_ref` has changed a path this branch also changes since they
 diverged, merging can silently revert `base_ref`'s concurrent change with no

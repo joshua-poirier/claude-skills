@@ -20,7 +20,7 @@ Multi-agent PR review plugin that runs parallel reviewer agents, deduplicates fi
 
 ## How it works
 
-1. The diff is computed against `<base_ref>` (default: `origin/main`).
+1. The diff is computed against the merge-base of `<base_ref>` (default: `origin/main`) and HEAD, so commits that landed on the base after the branch point are not shown. The history must be deep enough for `git merge-base <base_ref> HEAD` to resolve; deepen a shallow clone first.
 2. Three reviewer agents (generalist, security, architecture) run in parallel, each returning structured findings.
 3. A meta-critic deduplicates and normalizes findings into a curated issue ledger with stable IDs (`AR-<timestamp>-<seq>`).
 4. The implementer applies or rejects curated issues directly in the working tree.
