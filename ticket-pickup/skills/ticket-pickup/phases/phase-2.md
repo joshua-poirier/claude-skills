@@ -152,7 +152,7 @@ This phase runs in the current session.
    b. Print before doing anything else (`<N>` = length of `per_task_loc`; use
       "auto-splitting into sub-issues" for `decompose`, "auto-overriding with --allow-large" for `override`):
       ```
-      Change-size gate: <estimated_loc_total> LOC across <N> task(s) (<per-task estimated_loc, slash-joined in ascending task order>) — <auto-splitting into sub-issues|auto-overriding with --allow-large>.
+      Change-size gate: <estimated_loc_total> LOC across <N> plan task(s) (<per-task estimated_loc, slash-joined in ascending task order>) — <auto-splitting into sub-issues|auto-overriding with --allow-large>.
       ```
    c. **`override`:** re-run, then apply this same step 7 to its output:
       ```
@@ -194,7 +194,7 @@ This phase runs in the current session.
       An `error` starting `guard-unverifiable:` counts as already decomposed,
       never as safe to create. Report it, or any other error, verbatim.
       `pickup_runner.py` counts the sub-issues before re-launching an interrupted
-      Phase 2: it skips the child when the count equals the plan's task count and
+      Phase 2: it skips the child when the count equals the plan's task count after folding zero-LOC tasks and
       halts on any other non-zero count, so this guard is a backstop there.
    f. **`partial-failure`:** stop; no automatic retry, no epic-pickup. Report:
       ```

@@ -11,6 +11,7 @@ from breakdown import (
     decide,
     decompose,
     extract_task_section,
+    fold_zero_loc,
     link_issue,
 )
 
@@ -1077,3 +1078,70 @@ def test_decompose_non_task_heading_still_rejected(tmp_path):
     )
     assert result["status"] == "partial-failure"
     assert "could not parse task number" in result["error"]
+
+
+def _locs(*locs):
+    return [
+        {"task": f"Task {i}: T{i}", "estimated_loc": n, "files": []}
+        for i, n in enumerate(locs, start=1)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("locs", "groups"),
+    [
+        ([150, 150, 0], [[0], [1, 2]]),
+        ([0, 150, 150], [[0, 1], [2]]),
+        ([150, 0, 0, 150], [[0, 1, 2], [3]]),
+        ([150, 0, 150], [[0, 1], [2]]),
+        ([0, 0], [[0, 1]]),
+        ([], []),
+    ],
+)
+def test_fold_zero_loc_groups(locs, groups):
+    assert fold_zero_loc(_locs(*locs)) == groups
+
+
+def test_decide_ignores_zero_loc_tasks():
+    assert decide(_locs(150, 0), threshold=300) == "override"
+    assert decide(_locs(150, 150, 0), threshold=300) == "decompose"
+
+
+_THREE_TASK_PLAN = "".join(
+    f"### Task {i}: {d}\n\nbody {i}\n\n"
+    for i, d in enumerate(["One", "Two", "Full verification"], start=1)
+)
+
+
+def test_decompose_folds_zero_loc_task_into_previous_issue(tmp_path, capsys):
+    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
+    result = decompose(
+        tasks=_locs(150, 150, 0),
+        plan_text=_THREE_TASK_PLAN,
+        repo="acme/repo",
+        parent=1,
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    assert result["status"] == "created" and len(result["issues"]) == 2
+    creates = [c for c in run_shell.calls if c[1] == "issue"]
+    assert [c[c.index("--title") + 1] for c in creates] == ["T1 — T1", "T2 — T2"]
+    body2 = (tmp_path / "issue-body-2.md").read_text()
+    assert "### Task 2:" in body2 and "### Task 3:" in body2
+    assert "3 plan tasks folded to 2 issues: Task 3 -> T2" in capsys.readouterr().err
+
+
+def test_decompose_prepends_leading_zero_loc_task_to_next_issue(tmp_path):
+    run_shell = _fake_run_shell(_TASK1_GH + _TASK2_GH)
+    decompose(
+        tasks=_locs(0, 150, 150),
+        plan_text=_THREE_TASK_PLAN,
+        repo="acme/repo",
+        parent=1,
+        tmp_dir=str(tmp_path),
+        run_shell=run_shell,
+    )
+    body1 = (tmp_path / "issue-body-1.md").read_text()
+    assert body1.startswith("### Task 1:") and "### Task 2:" in body1
+    creates = [c for c in run_shell.calls if c[1] == "issue"]
+    assert creates[0][creates[0].index("--title") + 1] == "T1 — T2"

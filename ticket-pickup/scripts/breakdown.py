@@ -1,11 +1,13 @@
 """Decision, plan-section-slicing, and sub-issue creation for ticket-pickup's
 auto-breakdown feature (tickets #466/#467, T1/T2 of epic #465).
+Zero-LOC (verification-only) tasks never become their own issue: they fold
+into a neighbouring code task's issue (fold_zero_loc()).
 
 Decides whether a plan gated by adversarial-plan-review's Step 6 change-size
 gate should be split into per-task sub-issues ("decompose") or re-run as one
 monolithic task via --allow-large ("override"), slices a single
 `### Task N: ...` section verbatim out of an already-written implementation
-plan, and — on "decompose" — creates one GitHub issue per task, each linked
+plan, and — on "decompose" — creates one GitHub issue per task group, each linked
 to the parent ticket as a native sub-issue and chained to the previous task
 via a native "blocked by" dependency (what epic-pickup's dag.py reads).
 
@@ -52,14 +54,32 @@ class TaskEstimate(TypedDict):
     files: list[str]
 
 
+def fold_zero_loc(tasks: list[TaskEstimate]) -> list[list[int]]:
+    """0-based task indices per issue, in plan order. A zero-LOC task changes
+    no repo lines, so it joins the previous group, or the next code task's
+    group when it leads the plan; an all-zero plan is one group."""
+    groups: list[list[int]] = []
+    pending: list[int] = []
+    for i, t in enumerate(tasks):
+        if t["estimated_loc"] == 0 and groups:
+            groups[-1].append(i)
+        elif t["estimated_loc"] == 0:
+            pending.append(i)
+        else:
+            groups.append([*pending, i])
+            pending = []
+    return groups or ([pending] if pending else [])
+
+
 def decide(
     tasks: list[TaskEstimate], threshold: int
 ) -> Literal["decompose", "override"]:
-    """`decompose` only when there are >= 2 tasks and every one of them is
-    individually under threshold. A single monolithic task, an empty list, or
-    any one task already at/over threshold overrides instead — splitting
-    would just recreate the same gate problem inside a child ticket."""
-    if len(tasks) < 2:
+    """`decompose` only when there are >= 2 issues after folding zero-LOC
+    tasks into a neighbour and every task is individually under threshold. A
+    single monolithic task, an empty list, or any one task already at/over
+    threshold overrides instead — splitting would just recreate the same gate
+    problem inside a child ticket."""
+    if len(fold_zero_loc(tasks)) < 2:
         return "override"
     if any(t["estimated_loc"] >= threshold for t in tasks):
         return "override"
@@ -291,7 +311,8 @@ def decompose(
     tmp_dir: str,
     run_shell: Callable[[list[str]], str] = _default_run_shell,
 ) -> dict[str, Any]:
-    """Create one GitHub issue per task, in plan order, each linked to
+    """Create one GitHub issue per task (zero-LOC tasks fold into a
+    neighbouring task's issue), in plan order, each linked to
     #parent as a native sub-issue and blocked by the previous task's issue
     (task 1 has no blocker). Stops immediately on the first failure --
     does not create further issues -- and reports exactly which issues
@@ -344,18 +365,34 @@ def decompose(
         except ValueError as exc:
             return {"status": "partial-failure", "issues": [], "error": str(exc)}
 
+    groups = fold_zero_loc(tasks)
+    folded = [
+        f"Task {j + 1} -> T{g}"
+        for g, idxs in enumerate(groups, start=1)
+        for j in idxs
+        if tasks[j]["estimated_loc"] == 0
+    ]
+    if folded:
+        print(
+            f"{len(tasks)} plan tasks folded to {len(groups)} issues: "
+            + ", ".join(folded),
+            file=sys.stderr,
+        )
+
     created: list[dict[str, Any]] = []
     prev_id: int | None = None
-    for i, (task, section) in enumerate(zip(tasks, sections, strict=True), start=1):
+    for i, idxs in enumerate(groups, start=1):
+        anchor = next((j for j in idxs if tasks[j]["estimated_loc"] > 0), idxs[0])
+        body = "\n\n".join(sections[j].rstrip() for j in idxs) + "\n"
         # The "T<i> — " title prefix is the label dag.py resolves Waves-table
         # references against.
-        title = f"T{i} — {_task_desc(task)}"
-        print(f"creating issue for task {i}/{len(tasks)}: {title}", file=sys.stderr)
+        title = f"T{i} — {_task_desc(tasks[anchor])}"
+        print(f"creating issue for task {i}/{len(groups)}: {title}", file=sys.stderr)
         try:
             issue = create_issue(
                 repo=repo,
                 title=title,
-                body=f"{section.rstrip()}\n",
+                body=body,
                 tmp_dir=tmp_dir,
                 index=i,
                 run_shell=run_shell,

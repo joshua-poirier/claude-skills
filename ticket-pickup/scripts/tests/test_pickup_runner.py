@@ -924,6 +924,45 @@ def _resume_phase2(
     return result, code, shell, launch, run_dir
 
 
+def _write_gate(tmp_path: Path, locs: list[int]) -> None:
+    gate = tmp_path / ".adversarial-plan-review"
+    gate.mkdir(exist_ok=True)
+    (gate / "gate.json").write_text(
+        json.dumps(
+            {
+                "threshold": 300,
+                "estimated_loc_total": sum(locs),
+                "tasks": [
+                    {"task": f"Task {i}: t", "estimated_loc": n, "files": []}
+                    for i, n in enumerate(locs, start=1)
+                ],
+            }
+        )
+    )
+
+
+def test_phase2_resume_counts_folded_issues(tmp_path: Path) -> None:
+    _write_gate(tmp_path, [150, 150, 0])
+    _, code, _, launch, run_dir = _resume_phase2(
+        tmp_path, "started", plan=TASKS_3, api=(0, "2\n")
+    )
+    assert launch.steps == []
+    assert rec(run_dir)["notes"]["sub_issue_count"] == "2"
+
+
+@pytest.mark.parametrize("locs", [None, [150, 150]])
+def test_phase2_resume_without_usable_gate_uses_heading_count(
+    tmp_path: Path, locs: list[int] | None
+) -> None:
+    if locs:
+        _write_gate(tmp_path, locs)
+    result, code, _, launch, run_dir = _resume_phase2(
+        tmp_path, "started", plan=TASKS_3, api=(0, "2\n")
+    )
+    assert (code, result["halt_reason"]) == (1, "phase2-reconcile")
+    assert launch.steps == []
+
+
 @pytest.mark.parametrize("status", ["started", "failure"])
 @pytest.mark.parametrize(
     ("epic", "variant", "code", "halt"),
