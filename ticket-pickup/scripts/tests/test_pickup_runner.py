@@ -42,7 +42,7 @@ from pickup_runner import (
 PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x", "state": "OPEN"}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
 ACCEPT: dict[str, Any] = {
-    "rows": [{"criterion": "crit", "status": "Not met", "notes": "n"}],
+    "rows": [{"criterion": "crit", "status": "Partial", "notes": "n"}],
     "overall": "Needs attention — x",
     "probes": [],
 }
@@ -3288,6 +3288,65 @@ def test_acceptance_flags_unposted_comment_not_done(tmp_path: Path) -> None:
     assert "| Not met |" in (run_dir / "acceptance-report.md").read_text()
     assert final["overall"].startswith("Needs attention")
     assert rec(run_dir)["acceptance"] == {"met": 1, "verified_met": 1}
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ("Closes #882\n", "Refs #882\n"),
+        ("fixes #882 and Closes #12", "Refs #882 and Closes #12"),
+        ("Closes: #882", "Refs #882"),
+        ("Closes o/r#882", "Refs #882"),
+        ("Fixes https://github.com/o/r/issues/882", "Refs #882"),
+        ("Closes other/repo#882", "Closes other/repo#882"),
+        ("closes #8820", "closes #8820"),
+        ("Refs #882", "Refs #882"),
+    ],
+)
+def test_refs_body(body: str, want: str) -> None:
+    assert pickup_runner._refs_body(body, 882, "o/r") == want  # pyright: ignore[reportPrivateUsage]
+
+
+def not_met_run(tmp_path: Path, shell: FakeShell) -> tuple[Path, dict[str, Any], int]:
+    run_dir = make_run(tmp_path, P5)
+    out = met(tmp_path, "The times are posted as a comment on the epic.")
+    out["rows"][0]["outward"] = True
+    result, code, _, _ = go6(tmp_path, shell, acceptance={"output": out})
+    return run_dir, result, code
+
+
+def test_not_met_halts_needs_attention_with_refs_pr(tmp_path: Path) -> None:
+    shell = FakeShell(pr_exists=True)
+    shell.pr["body"] = "Closes #625\n"
+    run_dir, result, code = not_met_run(tmp_path, shell)
+    assert code != 0
+    assert result["halt_reason"] == "needs-attention"
+    assert "Not met: The times are posted" in result["hint"]
+    assert rec(run_dir)["runner"]["state"] == "halted"
+    edit = next(a for a in shell.calls if a[:3] == ["gh", "pr", "edit"])
+    assert edit[edit.index("--body") + 1] == "Refs #625\n"
+
+
+@pytest.mark.parametrize("failure", ["rc", "raise"])
+def test_not_met_still_halts_when_pr_downgrade_fails(
+    tmp_path: Path, failure: str
+) -> None:
+    shell = FakeShell(pr_exists=True)
+    shell.pr["body"] = "Closes #625\n"
+    if failure == "rc":
+        shell.answers[("gh", "pr", "edit")] = (1, "", "boom")
+    else:
+        shell.answers[("gh", "pr", "view")] = RuntimeError("boom")
+    run_dir, result, code = not_met_run(tmp_path, shell)
+    assert result["halt_reason"] == "needs-attention"
+    assert "closing keyword for #625" in result["hint"]
+    assert rec(run_dir)["notes"]["warning"]
+
+
+def test_all_met_does_not_halt(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    _, code, _, _ = go6(tmp_path, acceptance={"output": met(tmp_path, "crit A")})
+    assert code == 0
 
 
 def test_acceptance_flags_unposted_comment_without_probe(tmp_path: Path) -> None:
