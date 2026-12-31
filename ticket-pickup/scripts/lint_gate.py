@@ -192,8 +192,12 @@ def _gate(base_ref: str) -> None:
     }
     new = new_errors(base, head, changed)
     # A target failing only on head is new even when its output is unparseable,
-    # unless head's new diagnostics all sit in unchanged or untracked files.
-    if not new and not (head - base):
+    # unless head's new diagnostics all sit in untracked files.
+    untracked = {
+        os.path.normpath(p) for p in _git("ls-files", "--others", "-z").split("\0") if p
+    }
+    fresh = {path for path, _ in head - base}
+    if not new and (not fresh or fresh - untracked):
         new = [
             f"make {t}: fails on head only"
             for t in sorted(failed_targets(head_out) - failed_targets(base_out))

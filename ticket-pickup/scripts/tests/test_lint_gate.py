@@ -231,6 +231,18 @@ def test_target_failing_only_from_untracked_file_is_not_new(
     assert res["new"] == []
 
 
+def test_target_failing_only_on_head_from_tracked_unchanged_file_is_new(
+    tmp_path, monkeypatch, capsys
+):
+    makefile = (
+        'lint: a\na:\n\t@test ! -f x.py || (echo "y.py:1:1: E1 caller broke"; exit 1)\n'
+    )
+    _repo(tmp_path, monkeypatch, {"Makefile": makefile, "y.py": "y\n"}, {"x.py": "x\n"})
+    res = _run(capsys, "--base", "base")
+    assert res["status"] == "new-errors"
+    assert res["new"] == ["make a: fails on head only"]
+
+
 def test_failing_run_with_no_parsed_diagnostics_is_unavailable(
     tmp_path, monkeypatch, capsys
 ):
