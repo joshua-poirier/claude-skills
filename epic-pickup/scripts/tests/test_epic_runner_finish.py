@@ -1,5 +1,6 @@
 import dataclasses
 import importlib
+import json
 import sys
 from pathlib import Path
 
@@ -535,6 +536,36 @@ def test_finish_lists_oversized_nodes_in_order():
     assert text.index("- #631: +338 LOC vs plan estimate 130\n") < text.index(
         "- #632: +339 LOC vs plan estimate 130\n"
     )
+
+
+def test_finish_summary_flags_not_done_criteria():
+    ready(order=(631, 632))
+    d = Path(".context/runs/20260101T000000Z-ticket-632-1/runner")
+    d.mkdir(parents=True)
+    (d / "acceptance-final.json").write_text(
+        json.dumps(
+            {
+                "rows": [
+                    {
+                        "criterion": "posted on epic",
+                        "status": "Not met",
+                        "notes": "not done: no URL of the action recorded",
+                    }
+                ]
+            }
+        )
+    )
+    finish(FinishShell())
+    text = SUMMARY.read_text()
+    assert "Not done:\n- #632: posted on epic\n" in text
+    assert "These nodes are not fully done until the action is performed." in text
+    assert "#631:" not in text.split("Not done:")[1].split("\n\n")[0]
+
+
+def test_finish_summary_without_flagged_criteria_has_no_not_done_section():
+    ready()
+    finish(FinishShell())
+    assert "Not done:" not in SUMMARY.read_text()
 
 
 def test_finish_without_size_has_no_oversized_text():
