@@ -1164,3 +1164,56 @@ def test_no_pr_delete_failure_warns_with_tip(tmp_path):
     assert (
         epic_state.load(str(tmp_path / "ctx"), 553)["completed"]["577"]["pr_url"] == ""
     )
+
+
+def _final(run_dir, rows):
+    p = run_dir / "runner"
+    p.mkdir(parents=True)
+    (p / "acceptance-final.json").write_text(json.dumps({"rows": rows, "overall": "x"}))
+
+
+def test_not_done_lists_flagged_criteria(tmp_path):
+    runs = tmp_path / "runs"
+    _final(
+        runs / "20260101T000000Z-ticket-7-1",
+        [
+            {
+                "criterion": "posted on epic",
+                "status": "Not met",
+                "notes": "not done: no URL of the action recorded",
+            },
+            {"criterion": "ok", "status": "Met", "notes": ""},
+            {"criterion": "other", "status": "Not met", "notes": "failed"},
+            "junk",
+        ],
+    )
+    assert epic_node.not_done(str(runs), 7) == ["posted on epic"]
+
+
+def test_not_done_reads_newest_run(tmp_path):
+    runs = tmp_path / "runs"
+    flagged = {"criterion": "c", "status": "Not met", "notes": "not done: x"}
+    _final(runs / "20260101T000000Z-ticket-7-1", [flagged])
+    _final(runs / "20260102T000000Z-ticket-7-2", [])
+    assert epic_node.not_done(str(runs), 7) == []
+
+
+def test_not_done_skips_newest_run_without_file(tmp_path):
+    runs = tmp_path / "runs"
+    _final(
+        runs / "20260101T000000Z-ticket-7-1",
+        [{"criterion": "c", "status": "Not met", "notes": "not done: x"}],
+    )
+    (runs / "20260102T000000Z-ticket-7-2").mkdir(parents=True)
+    assert epic_node.not_done(str(runs), 7) == ["c"]
+
+
+def test_not_done_missing_or_bad_file_is_empty(tmp_path):
+    runs = tmp_path / "runs"
+    assert epic_node.not_done(str(runs), 7) == []
+    run = runs / "20260101T000000Z-ticket-7-1"
+    run.mkdir(parents=True)
+    assert epic_node.not_done(str(runs), 7) == []
+    (run / "runner").mkdir()
+    (run / "runner" / "acceptance-final.json").write_text("{")
+    assert epic_node.not_done(str(runs), 7) == []

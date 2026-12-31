@@ -12,7 +12,9 @@ def _deps() -> SimpleNamespace:
     def refuse(*_args: object, **_kwargs: object) -> str:
         raise RuntimeError("no shell")
 
-    return SimpleNamespace(run_shell=refuse, drift_run=refuse)
+    return SimpleNamespace(
+        run_shell=refuse, drift_run=refuse, runs_dir=".context/no-such-runs"
+    )
 
 
 def _state(tmp_path, order, completed):

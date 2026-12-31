@@ -11,7 +11,7 @@ import subprocess  # nosec B404
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import dag
 import epic_state
@@ -376,6 +376,33 @@ def capability(skill_glob: str | tuple[str, ...]) -> dict[str, Any]:
 def _run_dirs(runs_dir: str, ticket: int) -> list[str]:
     pattern = os.path.join(glob.escape(runs_dir), f"*-ticket-{ticket}-*")
     return sorted(d for d in glob.glob(pattern) if os.path.isdir(d))
+
+
+def not_done(runs_dir: str, ticket: int) -> list[str]:
+    data: Any = None
+    for d in reversed(_run_dirs(runs_dir, ticket)):
+        try:
+            with open(os.path.join(d, "runner", "acceptance-final.json")) as fh:
+                data = json.load(fh)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return []
+        break
+    rows: Any = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+    out: list[str] = []
+    for r in cast("list[Any]", rows):
+        if (
+            isinstance(r, dict)
+            and r.get("status") == "Not met"
+            and isinstance(c := r.get("criterion"), str)
+            and isinstance(n := r.get("notes"), str)
+            and n.startswith("not done:")
+        ):
+            out.append(c)
+    return out
 
 
 def baseline(

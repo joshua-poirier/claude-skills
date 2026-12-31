@@ -952,6 +952,18 @@ def _summary_text(
                 for t, s in over
             )
         )
+    flagged = [
+        (t, c)
+        for t in order
+        if str(t) in done
+        for c in epic_node.not_done(deps.runs_dir, t)
+    ]
+    if flagged:
+        parts.append(
+            "Not done:\n"
+            + "".join(f"- #{t}: {' '.join(c.split())}\n" for t, c in flagged)
+            + "These nodes are not fully done until the action is performed.\n"
+        )
     try:
         drift, counts = drift_check.check([b for _, b, _ in prs], deps.drift_run)
     except Exception as exc:  # noqa: BLE001 — drift is advisory, never a halt

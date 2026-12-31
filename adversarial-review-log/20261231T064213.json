@@ -1,0 +1,60 @@
+{
+  "schema_version": "1",
+  "run_id": "20261231T064213",
+  "ts": "2026-12-31T06:48:35Z",
+  "plugin": "adversarial-review",
+  "mode": "apply",
+  "outcome": "converged-with-unresolved-issues",
+  "tokens": null,
+  "detail": {
+    "base_ref": "852-t2-unposted-outward-action-criteria-are-not-done",
+    "head_sha": "6107cf91fe955edeeac6e79ba672dc5fcd7f2b83",
+    "rounds_run": 1,
+    "max_rounds": 3,
+    "reviewers_configured": null,
+    "issue_counts": {
+      "total": 3,
+      "open": 0,
+      "by_status": {
+        "accepted": 0,
+        "modified": 0,
+        "rejected": 3,
+        "deferred": 0,
+        "resolved": 0,
+        "withdrawn": 0
+      }
+    },
+    "post_implementation_review": {
+      "enabled": true,
+      "runs": [
+        {
+          "round": 1,
+          "ran": false,
+          "findings": 0,
+          "skip_reason": "no-implementer-changes"
+        }
+      ]
+    },
+    "head_drifted": false,
+    "skipped_reviewers": [
+      "architecture",
+      "iac",
+      "iac_ci"
+    ],
+    "per_reviewer_rounds": {
+      "generalist": 1,
+      "security": 1,
+      "architecture": 0,
+      "iac": 0,
+      "iac_ci": 0
+    },
+    "blocked_reviewers": [],
+    "forced_rounds": [],
+    "agent_dispatches": 5,
+    "publish_status": "published",
+    "guidance_sections": {
+      "acceptance-criteria-verification": 2,
+      "general": 1
+    }
+  }
+}
