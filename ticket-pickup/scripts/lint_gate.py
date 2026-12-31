@@ -1,6 +1,7 @@
 """Lint gate for /ticket-pickup and /epic-pickup: runs `make -k lint` on head
 and, only if head fails, on the merge-base, then reports diagnostics that are
-new in files the branch changed. Prints one JSON line and always exits 0."""
+new in files the branch changed. Prints one JSON line and exits 0 (usage
+errors exit 2)."""
 
 import argparse
 import json
@@ -167,9 +168,9 @@ def _gate(base_ref: str) -> None:
     except subprocess.CalledProcessError:
         return _emit("unavailable", reason="base ref not resolvable")
 
-    _, base_out, wt = _base_lint(sha, cwd)
+    base_code, base_out, wt = _base_lint(sha, cwd)
     base = parse(base_out, wt)
-    if not base:
+    if base_code != 0 and not base:
         return _emit(
             "unavailable",
             reason="base lint failed with no parseable diagnostics",

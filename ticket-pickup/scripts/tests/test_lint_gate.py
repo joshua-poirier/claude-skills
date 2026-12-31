@@ -206,6 +206,18 @@ def test_failing_run_with_no_parsed_diagnostics_is_unavailable(
     assert res["reason"]
 
 
+def test_clean_base_reports_head_errors_as_new(tmp_path, monkeypatch, capsys):
+    _repo(
+        tmp_path,
+        monkeypatch,
+        {"a.py": "x = 1\n", "Makefile": "lint:\n\t@true\n"},
+        {"a.py": "x = 2\n", "Makefile": FAIL_OLD},
+    )
+    res = _run(capsys, "--base", "base")
+    assert res["status"] == "new-errors"
+    assert res["new"] == ["a.py: E1 boom"]
+
+
 def test_base_run_with_no_parsed_diagnostics_is_unavailable(
     tmp_path, monkeypatch, capsys
 ):
