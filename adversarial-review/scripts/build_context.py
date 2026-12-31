@@ -455,14 +455,22 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
     config = parse_config(repo_root)
     diff_cmd = ["diff", *_DIFF_FLAGS]
 
-    raw = _git([*diff_cmd, base_ref])
+    try:
+        merge_base = _git(["merge-base", base_ref, "HEAD"]).strip()
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"cannot find merge-base of '{base_ref}' and HEAD; fetch more history "
+            f"(git fetch --deepen / --unshallow) or check base_ref ({exc})"
+        ) from exc
+
+    raw = _git([*diff_cmd, merge_base])
     if not raw.strip():
         return {
             "status": "empty",
             "message": f"Nothing to review — diff against '{base_ref}' is empty.",
         }, None
 
-    offenders = check_deletion_integrity(base_ref)
+    offenders = check_deletion_integrity(merge_base)
     if offenders:
         listed = "\n".join(f"  - {p}" for p in offenders)
         return _abort(
@@ -474,10 +482,10 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
         )
 
     def capture(text: str) -> tuple[DiffPayload, str | None, list[dict[str, Any]]]:
-        payload = parse_diff(text, base_ref, round_num)
+        payload = parse_diff(text, merge_base, round_num)
         names = [
             n
-            for n in _git([*diff_cmd, "--name-only", base_ref]).splitlines()
+            for n in _git([*diff_cmd, "--name-only", merge_base]).splitlines()
             if n.strip()
         ]
         headers = len({ln for ln in text.split("\n") if ln.startswith("diff --git ")})
@@ -495,7 +503,7 @@ def build(repo_root: str, run_dir: str) -> tuple[dict[str, Any], dict[str, Any] 
 
     payload, mismatch, divergences = capture(raw)
     if mismatch or divergences:
-        raw = _git([*diff_cmd, base_ref])
+        raw = _git([*diff_cmd, merge_base])
         payload, mismatch, divergences = capture(raw)
         if mismatch:
             return _abort("FM-17", mismatch)
