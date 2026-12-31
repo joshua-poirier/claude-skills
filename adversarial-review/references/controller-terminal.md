@@ -126,8 +126,9 @@ Issues below `min_severity` are included in the terminal summary but do not affe
 
 ## Emit run metrics (durable log)
 
-After publishing is resolved (so `publish_status` is final), emit one durable
-run-metrics record. This runs for the normal terminal-summary outcomes
+Resolve `## GitHub publishing` in full, including its `gh pr view` check, before writing
+`session.json`, so `publish_status` is final when the file is first written. Then emit one
+durable run-metrics record. This runs for the normal terminal-summary outcomes
 (`converged-clean`, `converged-with-unresolved-issues`,
 `converged-with-blocked-reviewers`, `cap-hit`, `incomplete`, `degraded`) and for the dry-run stop
 (`outcome = "dry-run"`, `publish_status = "skipped:dry-run"`). It does NOT run
@@ -150,9 +151,11 @@ Assemble the `detail` object from values already computed this run:
 - `post_implementation_review`: `{ enabled: <bool from run.json>, runs: post_impl_review_runs }`
 
 Write the detail fields above, plus `outcome`, as one JSON object to
-`.adversarial-review/session.json` with the Write tool (never a shell heredoc);
-`rounds_run`, `publish_status` and the other fields override the script's defaults. Then run the
-script from the same directory as `init_run.py`. Substitute `<skill_base_dir>` with the
+`.adversarial-review/session.json` with the Write tool (never a shell heredoc). Change `session.json` only with the Write tool:
+never edit `session.json` with `sed` or any other shell command; rewrite the whole file with Write
+instead. `rounds_run`, `publish_status` and the other fields override the script's defaults. Then run the
+script as its own Bash command, never chained with `&&` or `;` and with no `echo rc=` suffix, from
+the same directory as `init_run.py`. Substitute `<skill_base_dir>` with the
 "Base directory for this skill" path from your runtime context header; it is absolute, never
 relative. The record lands in `adversarial-review-log/` of the current directory, the reviewed
 repo; never pass `--root`. The command is deliberately flat, with no quotes, braces or heredoc:
@@ -162,10 +165,12 @@ python3 <skill_base_dir>/../../scripts/emit_metrics.py
 ```
 
 The run is not complete until this command exits 0. It rejects a `converged-*` outcome when
-`ledger.json` is missing. On a non-zero exit, do not ignore it and never run `emit_metrics.py` again:
+`ledger.json` is missing. Exit 2 with an `emit_metrics:` line on stderr is the script's own
+failure: do not ignore it and never run `emit_metrics.py` again:
 follow `## Mid-run aborts` (`abort_record.py`; an unresolvable script path counts as the same
 failure), print the terminal summary with `Outcome: incomplete` and the stderr line as the reason,
-and stop. The log is carried by the user's normal commits; the controller never auto-commits it.
+and stop. Any other exit code means something else failed and does not trigger the abort path:
+fix that, then run `emit_metrics.py` once as its own Bash command. The log is carried by the user's normal commits; the controller never auto-commits it.
 
 ---
 
@@ -185,7 +190,7 @@ python3 <skill_base_dir>/../../scripts/abort_record.py --reason <slug>
 - `meta-critic-unparseable`: meta-critic output could not be parsed
 - `ledger-failed`: ledger reconcile or update failed, including missing verdicts
 - `agent-dispatch-failed`: an agent could not be dispatched
-- `script-failed`: another script exited non-zero or returned a non-ok status
+- `script-failed`: `emit_metrics.py` failed with exit 2 and an `emit_metrics:` stderr line, or another script exited non-zero or returned a non-ok status; a failed shell edit or chained command is not `script-failed`
 - `cannot-continue`: anything else
 
 Then print the terminal summary with `Outcome: incomplete` and the reason, and
