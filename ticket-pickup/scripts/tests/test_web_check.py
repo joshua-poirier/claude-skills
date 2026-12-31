@@ -109,7 +109,12 @@ def ticket(tmp_path, text):
 
 @pytest.mark.parametrize(
     "text",
-    ["run /web-check against the chat page", "do a headless browser check"],
+    [
+        "run /web-check against the chat page",
+        "do a headless browser check",
+        "do not skip /web-check",
+        "don't skip the headless browser check",
+    ],
 )
 def test_gate_runs_when_ticket_names_check(tmp_path, monkeypatch, text):
     skill(tmp_path, monkeypatch)

@@ -27,7 +27,7 @@ _TICKET_NAMES_CHECK = re.compile(
     r"(?<![\w./-])/web-check\b|headless[ -]browser check", re.IGNORECASE
 )
 _NEGATED = re.compile(
-    r"\b(?:no|not|never|without|don't|skip|skipping)\s+(?:(?:run|running|use|using|need|needed|the|a)\s+)*$",
+    r"\b(?:no|not|never|without|don't)\s+(?:(?:run|running|use|using|need|needed|the|a)\s+)*$",
     re.IGNORECASE,
 )
 
