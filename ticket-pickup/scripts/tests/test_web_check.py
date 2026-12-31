@@ -645,3 +645,10 @@ def test_record_skip_must_be_whole_file(tmp_path, monkeypatch):
     shell = make_shell({VIEW: "desc\n", EDIT: ""})
     out = record(write_table(tmp_path, "intro\nSKIP: x\nmore\n"), shell)
     assert out["token"] != "SKIP"
+
+
+def test_gate_rejects_dash_base_even_when_ticket_names_check(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    ticket(tmp_path, "run /web-check")
+    with pytest.raises(ValueError):
+        gate(1, "o/r", "-x", run_shell=make_shell({LABELS: ""}))

@@ -798,7 +798,7 @@ def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
 
 def _refs_body(body: str, ticket: int, repo: str) -> str:
     ref = (
-        rf"(?:#|{re.escape(repo)}#|https://github\.com/{re.escape(repo)}/issues/)"
+        rf"(?:#|GH-|{re.escape(repo)}#|https://github\.com/{re.escape(repo)}/issues/)"
         rf"{ticket}(?!\d)"
     )
     keyword = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"
@@ -817,19 +817,22 @@ def _downgrade_pr(ctx: Ctx) -> str | None:
         view = ctx.run_shell(
             ["gh", "pr", "view", branch, "--repo", repo, "--json", "url,state,body"]
         )
-        pr = _json(view.stdout) if view.returncode == 0 else {}
-        if pr.get("state") != "OPEN":
-            return None
-        body = str(pr.get("body") or "")
-        new = _refs_body(body, ticket, repo)
-        if new == body:
-            return None
-        edit = ctx.run_shell(
-            ["gh", "pr", "edit", branch, "--repo", repo, "--body", new]
-        )
-        if edit.returncode == 0:
-            return None
-        why = f"gh pr edit failed: {edit.stderr.strip()[:200]}"
+        if view.returncode != 0:
+            why = f"gh pr view failed: {view.stderr.strip()[:200]}"
+        else:
+            pr = _json(view.stdout)
+            if pr.get("state") != "OPEN":
+                return None
+            body = str(pr.get("body") or "")
+            new = _refs_body(body, ticket, repo)
+            if new == body:
+                return None
+            edit = ctx.run_shell(
+                ["gh", "pr", "edit", branch, "--repo", repo, "--body", new]
+            )
+            if edit.returncode == 0:
+                return None
+            why = f"gh pr edit failed: {edit.stderr.strip()[:200]}"
     except Exception as exc:
         why = f"PR downgrade failed: {type(exc).__name__}"
     with contextlib.suppress(Exception):

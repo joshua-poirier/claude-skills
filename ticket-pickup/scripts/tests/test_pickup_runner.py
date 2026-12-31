@@ -3297,6 +3297,7 @@ def test_acceptance_flags_unposted_comment_not_done(tmp_path: Path) -> None:
         ("fixes #882 and Closes #12", "Refs #882 and Closes #12"),
         ("Closes: #882", "Refs #882"),
         ("Closes o/r#882", "Refs #882"),
+        ("Fixes GH-882", "Refs #882"),
         ("Fixes https://github.com/o/r/issues/882", "Refs #882"),
         ("Closes other/repo#882", "Closes other/repo#882"),
         ("closes #8820", "closes #8820"),
@@ -3327,7 +3328,16 @@ def test_not_met_halts_needs_attention_with_refs_pr(tmp_path: Path) -> None:
     assert edit[edit.index("--body") + 1] == "Refs #625\n"
 
 
-@pytest.mark.parametrize("failure", ["rc", "raise"])
+def test_not_met_leaves_body_without_closing_keyword_unedited(tmp_path: Path) -> None:
+    shell = FakeShell(pr_exists=True)
+    shell.pr["body"] = "Refs #625\n"
+    _, result, _ = not_met_run(tmp_path, shell)
+    assert result["halt_reason"] == "needs-attention"
+    assert "closing keyword" not in result["hint"]
+    assert not any(a[:3] == ["gh", "pr", "edit"] for a in shell.calls)
+
+
+@pytest.mark.parametrize("failure", ["rc", "view-rc", "raise"])
 def test_not_met_still_halts_when_pr_downgrade_fails(
     tmp_path: Path, failure: str
 ) -> None:
@@ -3335,6 +3345,8 @@ def test_not_met_still_halts_when_pr_downgrade_fails(
     shell.pr["body"] = "Closes #625\n"
     if failure == "rc":
         shell.answers[("gh", "pr", "edit")] = (1, "", "boom")
+    elif failure == "view-rc":
+        shell.answers[("gh", "pr", "view")] = (1, "", "boom")
     else:
         shell.answers[("gh", "pr", "view")] = RuntimeError("boom")
     run_dir, result, code = not_met_run(tmp_path, shell)

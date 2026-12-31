@@ -23,6 +23,7 @@ _HEADING = "## Web check"
 _RESULTS = {"PASS", "FAIL", "UNSURE", "NOT RUN"}
 _LABEL_WARNING = "label lookup failed; checking anyway."
 _FAILED_WARNING = "web check failed; continuing."
+# shortcut: also matches negated mentions; narrow to request phrasing if it misfires.
 _TICKET_NAMES_CHECK = re.compile(
     r"(?<![\w./-])/web-check\b|headless[ -]browser check", re.IGNORECASE
 )
@@ -71,10 +72,10 @@ def gate(
         return result(False, "ticket has needs-desktop-check", warning)
     if not os.path.isfile(".claude/skills/web-check/SKILL.md"):
         return result(False, "no web-check skill in this repo", warning)
-    if _ticket_names_check():
-        return result(True, "ticket names web check", warning)
     if base.startswith("-"):
         raise ValueError(f"base must not start with '-': {base!r}")
+    if _ticket_names_check():
+        return result(True, "ticket names web check", warning)
     try:
         files = run_shell(
             ["git", "-c", "core.quotePath=false", "diff", "--name-only", "-z"]
