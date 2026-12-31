@@ -169,7 +169,7 @@ The run is not complete until this command exits 0. It rejects a `converged-*` o
 failure: do not ignore it and never run `emit_metrics.py` again:
 follow `## Mid-run aborts` (`abort_record.py`; an unresolvable script path counts as the same
 failure), print the terminal summary with `Outcome: incomplete` and the stderr line as the reason,
-and stop. Any other exit code means something else failed and does not trigger the abort path:
+and stop. Any other exit code (an unresolvable script path excepted) means something else failed and does not trigger the abort path:
 fix that, then run `emit_metrics.py` once as its own Bash command. The log is carried by the user's normal commits; the controller never auto-commits it.
 
 ---
@@ -190,7 +190,7 @@ python3 <skill_base_dir>/../../scripts/abort_record.py --reason <slug>
 - `meta-critic-unparseable`: meta-critic output could not be parsed
 - `ledger-failed`: ledger reconcile or update failed, including missing verdicts
 - `agent-dispatch-failed`: an agent could not be dispatched
-- `script-failed`: `emit_metrics.py` failed with exit 2 and an `emit_metrics:` stderr line, or another script exited non-zero or returned a non-ok status; a failed shell edit or chained command is not `script-failed`
+- `script-failed`: `emit_metrics.py` failed with exit 2 and an `emit_metrics:` stderr line, or an unresolvable `emit_metrics.py` path; a failed shell edit or chained command is not `script-failed`
 - `cannot-continue`: anything else
 
 Then print the terminal summary with `Outcome: incomplete` and the reason, and
