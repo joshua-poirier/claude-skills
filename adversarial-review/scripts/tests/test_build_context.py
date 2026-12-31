@@ -56,6 +56,7 @@ class Env:
         self.payload: dict[str, Any] = _payload(2, 3)
         self.verify_results: list[list[dict[str, str]]] = [[]]
         self.parsed: list[str] = []
+        self.parse_bases: list[str] = []
         self.verify_calls = 0
         self.git_calls: list[list[str]] = []
         self.architecture: dict[str, list[str]] = {"docs": [], "path_globs": []}
@@ -64,6 +65,8 @@ class Env:
         self.git_calls.append(args)
         if args[0] == "rev-parse":
             return self.root + "\n"
+        if args[0] == "merge-base":
+            return "deadbeef\n"
         if "--name-only" in args:
             return self.names
         for flag in (
@@ -82,6 +85,7 @@ class Env:
 
     def parse(self, raw: str, base_ref: str, round: int) -> dict[str, Any]:
         self.parsed.append(raw)
+        self.parse_bases.append(base_ref)
         return self.payload
 
     def verify(
@@ -464,3 +468,100 @@ def test_rejected_glob_log_line_no_suffix_when_map_nonempty(env: Env) -> None:
     summary, _ = env.build()
     assert summary["log"] == [_REJECT]
     assert summary["architecture_scope_map"] == ["src/app/**"]
+
+
+def test_diff_uses_merge_base(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    gate: list[str] = []
+
+    def record(base: str) -> list[str]:
+        gate.append(base)
+        return []
+
+    monkeypatch.setattr(build_context, "check_deletion_integrity", record)
+    env.build()
+    diffs = [c for c in env.git_calls if c[0] == "diff"]
+    assert diffs
+    assert all(c[-1] == "deadbeef" for c in diffs)
+    assert gate == ["deadbeef"]
+    assert set(env.parse_bases) == {"deadbeef"}
+
+
+def _run(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # nosec B603 B607
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
+
+
+@pytest.fixture
+def real_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    _run(tmp_path, "init", "-b", "main")
+    for k, v in (
+        ("user.name", "t"),
+        ("user.email", "t@example.com"),
+        ("commit.gpgsign", "false"),
+    ):
+        _run(tmp_path, "config", k, v)
+
+    def commit(name: str) -> None:
+        (tmp_path / name).write_text("x = 1\n")
+        _run(tmp_path, "add", name)
+        _run(tmp_path, "commit", "-m", name)
+
+    commit("shared.py")
+    _run(tmp_path, "checkout", "-b", "feature")
+    commit("pr.py")
+    _run(tmp_path, "checkout", "main")
+    commit("base_only.py")
+    _run(tmp_path, "checkout", "feature")
+    run = tmp_path / ".adversarial-review"
+    run.mkdir()
+    (run / "run.json").write_text(json.dumps({"base_ref": "main", "current_round": 1}))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(vars(build_context), "_enrich", _no_enrichments)
+    return tmp_path
+
+
+def _real_build(root: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    return build_context.build(str(root), str(root / ".adversarial-review"))
+
+
+def _paths(context: dict[str, Any] | None) -> set[str]:
+    assert context is not None
+    return {f["path"] for f in context["diff_payload"]["files"]}
+
+
+def test_payload_excludes_files_added_on_base_after_branch_point(
+    real_repo: Path,
+) -> None:
+    _, context = _real_build(real_repo)
+    assert _paths(context) == {"pr.py"}
+    assert context is not None
+    assert (
+        context["diff_payload"]["base_ref"]
+        == _run(real_repo, "merge-base", "main", "HEAD").strip()
+    )
+
+
+def test_payload_keeps_uncommitted_changes(real_repo: Path) -> None:
+    (real_repo / "shared.py").write_text("x = 2\n")
+    _, context = _real_build(real_repo)
+    assert _paths(context) == {"pr.py", "shared.py"}
+
+
+def test_deletion_gate_ignores_files_added_on_base(real_repo: Path) -> None:
+    _run(real_repo, "checkout", "main", "--", "base_only.py")
+    (real_repo / "base_only.py").unlink()
+    summary, _ = _real_build(real_repo)
+    assert summary["status"] == "ok"
+
+
+def test_missing_merge_base_names_base_ref(real_repo: Path) -> None:
+    (real_repo / ".adversarial-review" / "run.json").write_text(
+        json.dumps({"base_ref": "no-such-ref", "current_round": 1})
+    )
+    with pytest.raises(RuntimeError) as exc:
+        _real_build(real_repo)
+    msg = str(exc.value)
+    assert "no-such-ref" in msg
+    assert "merge-base" in msg
+    assert "--unshallow" in msg

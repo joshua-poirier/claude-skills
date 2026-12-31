@@ -22,7 +22,7 @@ The plugin never auto-fetches. No network calls are made on the user's behalf to
 
 ## 2. Empty Diff
 
-**Condition:** `git diff <base_ref>` produces empty output — no changed files between HEAD and the base ref.
+**Condition:** `git diff $(git merge-base <base_ref> HEAD)` produces empty output — no changed files between HEAD and the merge-base.
 
 **Action:** Exit cleanly (exit code 0) with the message:
 
@@ -180,7 +180,7 @@ Implementer error: missing verdict for issue(s) <id list>.
 
 ## 14. Merge-Reintroduced Deletions
 
-**Condition:** After running `git diff <base_ref> --diff-filter=D --name-only`, one or more files that the diff marks as deleted are still present in the index (i.e., `git ls-files -- <path>` returns non-empty output). This occurs when the branch is merged with the base branch and git's modify/delete resolution silently restores files the PR intended to delete — with no conflict markers.
+**Condition:** After running `git diff $(git merge-base <base_ref> HEAD) --diff-filter=D --name-only`, one or more files that the diff marks as deleted are still present in the index (i.e., `git ls-files -- <path>` returns non-empty output). This occurs when the branch is merged with the base branch and git's modify/delete resolution silently restores files the PR intended to delete — with no conflict markers.
 
 **Action:** Abort immediately (before dispatching any reviewer) with the message:
 
@@ -231,9 +231,9 @@ Do not fall back to manual diff assembly. Do not dispatch any reviewer. Truncate
 
 **Phase:** `context-builder` Step 4a (before reviewer dispatch)
 
-**Condition:** After the diff is parsed, one or more `side: "new"` files in `diff_payload` do not match the corresponding working-tree file when `verify_diff_capture(diff_payload, repo_root=<repo_root>)` from `adversarial-review/scripts/verify_diff_capture.py` returns a non-empty list; or the file count in `diff_payload["files"]` is less than the count from `git diff --name-only <base_ref>` (silent trailing-file truncation). A large diff truncated during capture, or a transient parse/transcription error, yields *phantom* content: wrong line numbers, missing functions, or a whole file version that is not on disk. Every finding a reviewer emits against phantom content is later discarded by the meta-critic (which reads the working tree to validate locations), so the round is burned with zero net output.
+**Condition:** After the diff is parsed, one or more `side: "new"` files in `diff_payload` do not match the corresponding working-tree file when `verify_diff_capture(diff_payload, repo_root=<repo_root>)` from `adversarial-review/scripts/verify_diff_capture.py` returns a non-empty list; or the file count in `diff_payload["files"]` is less than the count from `git diff --name-only $(git merge-base <base_ref> HEAD)` (silent trailing-file truncation). A large diff truncated during capture, or a transient parse/transcription error, yields *phantom* content: wrong line numbers, missing functions, or a whole file version that is not on disk. Every finding a reviewer emits against phantom content is later discarded by the meta-critic (which reads the working tree to validate locations), so the round is burned with zero net output.
 
-**Action:** Run a file-count cross-check (`git diff --name-only <base_ref>`) and call `verify_diff_capture(diff_payload, repo_root=<repo_root>)`. If either check finds a divergence, recapture once via a fresh Bash invocation of `git diff <base_ref>`, re-run `parse_diff()`, and re-check. If the divergence clears, continue with the recaptured payload. If it persists, abort **before dispatching any reviewer**:
+**Action:** Run a file-count cross-check (`git diff --name-only $(git merge-base <base_ref> HEAD)`) and call `verify_diff_capture(diff_payload, repo_root=<repo_root>)`. If either check finds a divergence, recapture once via a fresh Bash invocation of `git diff $(git merge-base <base_ref> HEAD)`, re-run `parse_diff()`, and re-check. If the divergence clears, continue with the recaptured payload. If it persists, abort **before dispatching any reviewer**:
 
 ```
 Diff capture is unreliable: the parsed diff does not match the working tree for the following file(s):
