@@ -101,6 +101,65 @@ def test_gate_test_file_plus_ui_file_runs(tmp_path, monkeypatch):
     assert run_gate(make_shell({LABELS: "", DIFF: diff}))["run"] is True
 
 
+def ticket(tmp_path, text):
+    path = tmp_path / ".context/ticket.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["run /web-check against the chat page", "do a headless browser check"],
+)
+def test_gate_runs_when_ticket_names_check(tmp_path, monkeypatch, text):
+    skill(tmp_path, monkeypatch)
+    ticket(tmp_path, text)
+    out = run_gate(make_shell({LABELS: "", DIFF: "backend/x.py\n"}))
+    assert out["run"] is True
+    assert out["reason"] == "ticket names web check"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see .claude/skills/web-check/SKILL.md",
+        "migrate off the headless browser library",
+    ],
+)
+def test_gate_ticket_mention_that_is_not_a_request(tmp_path, monkeypatch, text):
+    skill(tmp_path, monkeypatch)
+    ticket(tmp_path, text)
+    out = run_gate(make_shell({LABELS: "", DIFF: "backend/x.py\n"}))
+    assert out["reason"] == "no UI files in the diff"
+
+
+def test_gate_missing_ticket_file_uses_diff(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    out = run_gate(make_shell({LABELS: "", DIFF: "backend/x.py\n"}))
+    assert out["reason"] == "no UI files in the diff"
+
+
+def test_gate_ticket_names_check_without_skill(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ticket(tmp_path, "run /web-check")
+    out = run_gate(make_shell({LABELS: ""}))
+    assert out["reason"] == "no web-check skill in this repo"
+
+
+def test_gate_skip_flag_beats_ticket_text(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    ticket(tmp_path, "run /web-check")
+    out = gate(1, "o/r", "b", skip=True, run_shell=make_shell({}))
+    assert out["reason"] == "--skip-web-check"
+
+
+def test_gate_desktop_label_beats_ticket_text(tmp_path, monkeypatch):
+    skill(tmp_path, monkeypatch)
+    ticket(tmp_path, "run /web-check")
+    out = run_gate(make_shell({LABELS: "needs-desktop-check\n"}))
+    assert out["reason"] == "ticket has needs-desktop-check"
+
+
 def test_gate_git_failure(tmp_path, monkeypatch):
     skill(tmp_path, monkeypatch)
     out = run_gate(make_shell({LABELS: "", DIFF: RuntimeError("bad")}))
