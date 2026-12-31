@@ -59,3 +59,4 @@ Return exactly one JSON object conforming to §7 of `adversarial-plan-review/ref
 4. **`estimated_loc_total` MUST equal the sum of `tasks[].estimated_loc`.**
 5. **Do not report on plan quality, feasibility, risk, or scope.** Those are Phase 1-4's responsibility, not yours.
 6. **If the plan has no discernible task breakdown**, return a single synthetic task named `"(whole plan)"` covering the full estimate, with `files` set from whatever file references exist in the prose.
+7. **Verification-only tasks get `estimated_loc: 0`.** A task that only runs commands, or whose only edits happen if a check fails ("Modify X only if lint or a test fails"), is 0; list its files as named in the plan. A task that names any file it always creates or modifies keeps its real estimate, never 0. The controller folds zero-LOC tasks into a neighbouring sub-issue, so do not pad the field.
