@@ -708,6 +708,15 @@ def _resume_guard(ctx: Ctx) -> bool:
         tasks = len(breakdown._task_heading_positions((ctx.cwd / PLAN).read_text()))  # pyright: ignore[reportPrivateUsage]
     except (OSError, ValueError):
         tasks = 0
+    if tasks:
+        try:
+            gate_tasks, _, _ = breakdown.load_gate(
+                str(ctx.cwd / ".adversarial-plan-review" / "gate.json")
+            )
+            if len(gate_tasks) == tasks:
+                tasks = len(breakdown.fold_zero_loc(gate_tasks))
+        except ValueError:
+            pass
     if found != tasks:
         want = f"plan has {tasks} tasks" if tasks else "plan has no readable tasks"
         raise Halt(
