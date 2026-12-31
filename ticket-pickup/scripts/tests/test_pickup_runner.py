@@ -3178,6 +3178,36 @@ def test_missing_probes_downgrades_met_rows(tmp_path: Path, probes: Any) -> None
     assert "Partial (unverified: no probe)" in report
 
 
+def test_acceptance_flags_unposted_comment_not_done(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    out = met(tmp_path, "The times are posted as a comment on the epic.", "Tests pass")
+    out["rows"][0]["outward"] = True
+    go6(tmp_path, acceptance={"output": out})
+    final = json.loads((run_dir / "runner" / "acceptance-final.json").read_text())
+    assert final["rows"][0]["status"] == "Not met"
+    assert final["rows"][0]["notes"].startswith("not done:")
+    assert final["rows"][1]["status"] == "Met"
+    assert "| Not met |" in (run_dir / "acceptance-report.md").read_text()
+    assert final["overall"].startswith("Needs attention")
+    assert rec(run_dir)["acceptance"] == {"met": 1, "verified_met": 1}
+
+
+def test_acceptance_flags_unposted_comment_without_probe(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    out = met(tmp_path, "The times are posted as a comment on the epic.", "Tests pass")
+    out["rows"][0]["outward"] = True
+    out["probes"] = out["probes"][1:]
+    out["overall"] = "Needs attention — b.py changed outside the plan"
+    go6(tmp_path, acceptance={"output": out})
+    final = json.loads((run_dir / "runner" / "acceptance-final.json").read_text())
+    assert final["rows"][0]["status"] == "Not met"
+    assert final["rows"][0]["notes"].startswith("not done:")
+    assert final["overall"] == (
+        "Needs attention — b.py changed outside the plan;"
+        " 1 outward-action criterion/criteria not done"
+    )
+
+
 def test_web_check_fail_leaves_phase6_unchanged(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P5)
     shell = FakeShell()

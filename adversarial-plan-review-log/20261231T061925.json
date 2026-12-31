@@ -1,0 +1,89 @@
+{
+  "schema_version": "1",
+  "run_id": "20261231T061925",
+  "ts": "2026-12-31T06:24:14Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 6,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 3,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 0,
+      "modified": 3,
+      "rejected": 4,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261231T061925-002",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "A verb-list warning is still a regex over criterion text, which the ticket forbids. Requiring `outward` on every row in _acceptance_valid would break every existing fixture that omits the key, and would turn a missing tag into a child retry or failure.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T061925-003",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-acceptance-criteria",
+        "justification": "The runner already handles this case. `if met:` skips aggregation, so `verified` stays 0. `record_acceptance(0, 0)` runs, and `_render_report` with `m < n` evaluating 0 < 0 writes no probe line. No plan change is needed.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T061925-006",
+        "verdict": "rejected",
+        "root_cause_category": "risk-data-loss",
+        "justification": "The ticket fixes the exact notes string for a flagged row. Appending the child's notes would deviate from the specified contract, and `not done:` is the prefix the report and tests key on.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T061925-007",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-observability",
+        "justification": "record_acceptance writes to the versioned run_state schema. Adding a field there is out of scope for this ticket. The `not done:` notes in acceptance-final.json and the `Needs attention` sentence in `overall` already serve as the audit trail.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 130,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
