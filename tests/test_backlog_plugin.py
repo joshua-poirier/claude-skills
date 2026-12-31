@@ -174,19 +174,37 @@ def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
 def test_pickup_stack_lookup_matches_body_and_branch() -> None:
     step5 = PICKUP.read_text(encoding="utf-8").split("## Step 5")[1]
     line = next(ln for ln in step5.splitlines() if "jq -r --argjson subs" in ln)
-    flt = line.split("--argjson subs \"$SUBS\" ", 1)[1].strip().strip("'")
+    flt = line.split('--argjson subs "$SUBS" ', 1)[1].strip().strip("'")
     prs = json.dumps(
         [
-            {"url": "u1", "headRefName": "x", "body": "", "closingIssuesReferences": [{"number": 861}]},
-            {"url": "u2", "headRefName": "x", "body": "Closes #862", "closingIssuesReferences": []},
-            {"url": "u3", "headRefName": "863-t3", "body": None, "closingIssuesReferences": []},
+            {
+                "url": "u1",
+                "headRefName": "x",
+                "body": "",
+                "closingIssuesReferences": [{"number": 861}],
+            },
+            {
+                "url": "u2",
+                "headRefName": "x",
+                "body": "Closes #862",
+                "closingIssuesReferences": [],
+            },
+            {
+                "url": "u3",
+                "headRefName": "863-t3",
+                "body": None,
+                "closingIssuesReferences": [],
+            },
         ]
     )
 
     def run(subs: list[int]) -> str:
         out = subprocess.run(
             ["jq", "-r", "--argjson", "subs", json.dumps(subs), flt],
-            input=prs, capture_output=True, text=True, check=True,
+            input=prs,
+            capture_output=True,
+            text=True,
+            check=True,
         )
         return out.stdout.split()
 

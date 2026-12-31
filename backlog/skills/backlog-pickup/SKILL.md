@@ -173,8 +173,8 @@ has `Closes #<sub>` or its branch starts with `<sub>-`, because
 `closingIssuesReferences` is empty for PRs that do not target the default branch:
 
 ```bash
-SUBS=$(gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues/<N>/sub_issues?per_page=100" \
-  --jq '[.[] | select(.state == "open") | .number]')
+SUBS=$(gh api --paginate "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/issues/<N>/sub_issues?per_page=100" \
+  --jq '.[] | select(.state == "open") | .number' | jq -s .)
 gh pr list --state open --limit 1000 --json url,headRefName,body,closingIssuesReferences \
   | jq -r --argjson subs "$SUBS" '[.[] | . as $p | {url, ns: [$subs[] | select(. as $s | any($p.closingIssuesReferences[]; .number == $s) or ($p.headRefName | startswith("\($s)-")) or (($p.body // "") | test("closes #\($s)\\b"; "i")))]} | select(.ns | length > 0)] as $m | select(($subs | length) > 0 and all($subs[]; . as $s | any($m[]; .ns | index($s)))) | $m | sort_by(-(.ns | max)) | .[].url'
 ```
