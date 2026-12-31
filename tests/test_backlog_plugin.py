@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL = REPO_ROOT / "backlog" / "skills" / "backlog-labels" / "SKILL.md"
@@ -164,6 +168,49 @@ def test_pickup_classifies_sub_issue_stack_as_pr_open() -> None:
     assert step5.index("issues/<N>/sub_issues") < step5.index(
         "Classify it with the first matching row"
     )
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_pickup_stack_lookup_matches_body_and_branch() -> None:
+    step5 = PICKUP.read_text(encoding="utf-8").split("## Step 5")[1]
+    line = next(ln for ln in step5.splitlines() if "jq -r --argjson subs" in ln)
+    flt = line.split('--argjson subs "$SUBS" ', 1)[1].strip().strip("'")
+    prs = json.dumps(
+        [
+            {
+                "url": "u1",
+                "headRefName": "x",
+                "body": "",
+                "closingIssuesReferences": [{"number": 861}],
+            },
+            {
+                "url": "u2",
+                "headRefName": "x",
+                "body": "Closes #862",
+                "closingIssuesReferences": [],
+            },
+            {
+                "url": "u3",
+                "headRefName": "863-t3",
+                "body": None,
+                "closingIssuesReferences": [],
+            },
+        ]
+    )
+
+    def run(subs: list[int]) -> str:
+        out = subprocess.run(
+            ["jq", "-r", "--argjson", "subs", json.dumps(subs), flt],
+            input=prs,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return out.stdout.split()
+
+    assert run([861, 862, 863]) == ["u3", "u2", "u1"]
+    assert run([861, 862, 863, 864]) == []
+    assert run([86]) == []
 
 
 def test_pickup_runs_integration_batch() -> None:
