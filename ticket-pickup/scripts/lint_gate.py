@@ -1,7 +1,7 @@
 """Lint gate for /ticket-pickup and /epic-pickup: runs `make -k lint` on head
 and, only if head fails, on the merge-base, then reports diagnostics that are
-new in files the branch changed. Prints one JSON line and exits 0 (usage
-errors exit 2)."""
+new in files the branch changed (or, failing that, make targets that fail only
+on head). Prints one JSON line and exits 0 (usage errors exit 2)."""
 
 import argparse
 import json
@@ -20,6 +20,10 @@ _TYPOS_MSG = re.compile(r"^error: (?P<msg>.+)$")
 _TYPOS_LOC = re.compile(r"^\s*--> (?P<path>[^:]+):\d+:\d+")
 _SEVERITY = re.compile(r"^(?:error|warning): ")
 _LINT_TARGET = re.compile(r"^lint:", re.M)
+_FAILED_TARGET = re.compile(
+    r"^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*?:\d+: )?(?P<target>[^\]]+)\] Error \d+",
+    re.M,
+)
 _LINT_TIMEOUT_SECONDS = 600
 _GIT_TIMEOUT_SECONDS = 60
 _TAIL_LINES = 20
@@ -63,6 +67,10 @@ def new_errors(base: Counter[Key], head: Counter[Key], changed: set[str]) -> lis
         if path in changed
         for _ in range(count)
     )
+
+
+def failed_targets(output: str) -> set[str]:
+    return set(_FAILED_TARGET.findall(output))
 
 
 def _run_lint(cwd: str, env: dict[str, str]) -> tuple[int, str]:
@@ -182,7 +190,11 @@ def _gate(base_ref: str) -> None:
         for p in _git("diff", "--name-only", "-z", f"{sha}...HEAD").split("\0")
         if p
     }
-    new = new_errors(base, head, changed)
+    # A target failing only on head is new even when its output is unparseable.
+    new = new_errors(base, head, changed) or [
+        f"make {t}: fails on head only"
+        for t in sorted(failed_targets(head_out) - failed_targets(base_out))
+    ]
     preexisting = sum(min(n, base[k]) for k, n in head.items() if k[0] in changed)
     _emit("new-errors" if new else "ok", new, preexisting)
 

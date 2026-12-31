@@ -6,7 +6,7 @@ from collections import Counter
 
 import lint_gate
 import pytest
-from lint_gate import main, new_errors, parse
+from lint_gate import failed_targets, main, new_errors, parse
 
 
 def test_new_pyright_error_in_changed_file_fails_even_when_base_fails_elsewhere():
@@ -195,6 +195,25 @@ def test_earlier_failing_target_does_not_hide_later_errors(
     res = _run(capsys, "--base", "base")
     assert res["status"] == "new-errors"
     assert res["new"] == ["x.py: E1 new"]
+
+
+def test_failed_targets_parsed_from_old_and_new_make():
+    out = "make: *** [a] Error 1\nmake[1]: *** [Makefile:5: b] Error 2\n"
+    assert failed_targets(out) == {"a", "b"}
+
+
+def test_target_failing_only_on_head_is_new_despite_old_errors_elsewhere(
+    tmp_path, monkeypatch, capsys
+):
+    makefile = (
+        "lint: a b\n"
+        'a:\n\t@echo "y.py:1:1: E0 old"; exit 1\n'
+        "b:\n\t@test ! -f x.py || (echo unparseable; exit 1)\n"
+    )
+    _repo(tmp_path, monkeypatch, {"Makefile": makefile}, {"x.py": "x\n"})
+    res = _run(capsys, "--base", "base")
+    assert res["status"] == "new-errors"
+    assert res["new"] == ["make b: fails on head only"]
 
 
 def test_failing_run_with_no_parsed_diagnostics_is_unavailable(
