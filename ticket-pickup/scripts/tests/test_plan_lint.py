@@ -99,3 +99,33 @@ def test_cli_prints_json_and_unreadable_plan_is_error(tmp_path: pathlib.Path) ->
         text=True,
     )
     assert bad.returncode == 0 and "error" in json.loads(bad.stdout)
+
+
+def _untracked(text: str) -> int:
+    by_task: dict[int, set[str]] = {}
+    for f in lint(text)["findings"]:
+        by_task.setdefault(f["task"], set()).add(f["rule"])
+    return sum(1 for rules in by_task.values() if {"files", "commit"} <= rules)
+
+
+def _bare(n: int) -> str:
+    return f"### Task {n}: thing\n\nDo it by hand.\n"
+
+
+def test_mostly_untracked_plan_exceeds_half() -> None:
+    plan = _task(1) + _task(2) + _bare(3) + _bare(4) + _bare(5)
+    assert _untracked(plan) == 3 > lint(plan)["tasks"] / 2
+
+
+def test_one_untracked_task_does_not_exceed_half() -> None:
+    plan = "".join(_task(n) for n in range(1, 5)) + _bare(5)
+    assert _untracked(plan) == 1 <= lint(plan)["tasks"] / 2
+
+
+def test_task_missing_only_files_or_only_commit_is_not_untracked() -> None:
+    assert _untracked(_task(1, files="") + _task(2, commit="")) == 0
+
+
+def test_no_tracked_change_plan_counts_one_of_one() -> None:
+    plan = "### Task 1: post it\n\nThere is no tracked repo change.\n"
+    assert (_untracked(plan), lint(plan)["tasks"]) == (1, 1)

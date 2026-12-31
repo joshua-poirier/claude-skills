@@ -80,6 +80,20 @@ This phase runs in the current session.
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" record-plan-lint --run-dir ".context/runs/$RUN_ID" \
      --findings <remaining>
    ```
+   Skip this paragraph when the lint was skipped or errored. Using the last
+   lint run's findings (after the in-session fixes; unfixable findings stay
+   in the count), count the tasks that have both a `files` finding and a
+   `commit` finding. When that count is more than half of `tasks` and the plan
+   does not contain "no tracked repo change", the plan is mostly work no
+   commit can hold. Stop: skip steps 5, 6 and 7 and Phases 3 to 6, and print
+   `Handoff: ticket #<ticket> is mostly work outside the repo (tasks <task
+   numbers, comma-separated> have no tracked change). Do it by hand or in an
+   interactive session; no PR was opened.` When run by a person, record phase2
+   `failure` with the usual `update-phase` call. When run by the runner, write
+   `{"stop": "<that line>"}` to the output file named in the prompt (the runner
+   records the failure itself). The handoff line is not posted to the ticket,
+   and no label, branch or PR changes are made. Resuming re-runs Phase 2 from
+   scratch and hands off again unless the plan changed.
 5. Cheap plan-level over-engineering pass, before the far more expensive
    `adversarial-plan-review` loop below.
    a. Dispatch a general-purpose subagent through the Agent tool. Its prompt
