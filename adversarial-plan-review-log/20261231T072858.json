@@ -1,0 +1,103 @@
+{
+  "schema_version": "1",
+  "run_id": "20261231T072858",
+  "ts": "2026-12-31T07:33:47Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 10,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 10,
+      "by_severity": {
+        "critical": 0,
+        "high": 1,
+        "medium": 5,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 2,
+      "modified": 2,
+      "rejected": 6,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261231T072858-004",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "lint_gate.py catches TimeoutExpired, CalledProcessError and any Exception, always prints JSON and exits 0, and its 600s per-run timeout (two runs max) is below the 30-minute other cap. _web_check calls ctx.run_shell and _json the same way without wrapping, and _json returns {} on non-JSON, which\u2026",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T072858-005",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-rollback",
+        "justification": "A kill-switch input is new surface the ticket does not ask for. The gate is a single-commit change and reverting that commit is the rollback; unavailable or unparseable output already degrades to a warning rather than a halt.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T072858-006",
+        "verdict": "rejected",
+        "root_cause_category": "risk-security-regression",
+        "justification": "The entries are lint diagnostics from the node's own repo, produced by the project's own linter, and the count is already capped at 20. Per-line truncation and control-character stripping would be sanitising machinery that no sibling halt hint has, and the ticket does not ask for it.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T072858-007",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-dependency",
+        "justification": "lint_gate.py from #854 already exists on this branch (recent commits fix its parsing), so a Step 0 existence check adds nothing; the contract is exercised by the Step 4 real run.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T072858-008",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-observability",
+        "justification": "skipped means there is no lint target, which is a normal outcome, and the step token itself is recorded. _web_check's skipped is equally silent. A note for every skipped run would be noise.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T072858-010",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "lint_gate.py runs the base lint in a temporary git worktree (_base_lint returns wt), so the node's tree and HEAD are never touched.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 91,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
