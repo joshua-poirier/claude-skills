@@ -1,0 +1,82 @@
+{
+  "schema_version": "1",
+  "run_id": "20261231T063629",
+  "ts": "2026-12-31T06:40:33Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 7,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 8,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 4,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 3,
+      "modified": 2,
+      "rejected": 3,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261231T063629-002",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The ticket's interface fixes the contract: not_done returns [] when the file is missing or unparseable. Adding an 'unreadable' summary line would change the specified output and exceed the ticket scope.",
+        "evidence_ok": false
+      },
+      {
+        "issue_id": "APR-20261231T063629-004",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "ready, finish, FinishShell and SUMMARY are existing helpers already used by test_finish_lists_oversized_nodes_in_order in the same file; the plan says the new tests sit next to it. Re-documenting existing helper defaults in the plan would duplicate code the executor reads anyway.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T063629-007",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The ticket specifies the literal 'not done:' prefix as the interface, and T2 is out of scope for this plan. Touching outward_actions to export a constant would change T2's code for a hypothetical rewording.",
+        "evidence_ok": false
+      }
+    ],
+    "unsupported_rejections": 2,
+    "gate": {
+      "estimated_loc_total": 90,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
