@@ -796,6 +796,50 @@ def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
     return pr if pr.get("state") == "OPEN" else None
 
 
+def _refs_body(body: str, ticket: int, repo: str) -> str:
+    ref = (
+        rf"(?:#|GH-|{re.escape(repo)}#|https://github\.com/{re.escape(repo)}/issues/)"
+        rf"{ticket}(?!\d)"
+    )
+    keyword = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"
+    return re.sub(keyword + ref, f"Refs #{ticket}", body, flags=re.IGNORECASE)
+
+
+def _downgrade_pr(ctx: Ctx) -> str | None:
+    ticket = ctx.inputs["ticket"]
+    repo = ctx.inputs["github_repo"]
+    problem = (
+        f"the PR may still contain a closing keyword for #{ticket};"
+        " edit it before merging"
+    )
+    try:
+        branch = _current_branch(ctx)
+        view = ctx.run_shell(
+            ["gh", "pr", "view", branch, "--repo", repo, "--json", "url,state,body"]
+        )
+        if view.returncode != 0:
+            why = f"gh pr view failed: {view.stderr.strip()[:200]}"
+        else:
+            pr = _json(view.stdout)
+            if pr.get("state") != "OPEN":
+                return None
+            body = str(pr.get("body") or "")
+            new = _refs_body(body, ticket, repo)
+            if new == body:
+                return None
+            edit = ctx.run_shell(
+                ["gh", "pr", "edit", branch, "--repo", repo, "--body", new]
+            )
+            if edit.returncode == 0:
+                return None
+            why = f"gh pr edit failed: {edit.stderr.strip()[:200]}"
+    except Exception as exc:
+        why = f"PR downgrade failed: {type(exc).__name__}"
+    with contextlib.suppress(Exception):
+        _note(ctx, "warning", why)
+    return problem
+
+
 def _implement_output(ctx: Ctx) -> Path:
     return ctx.run_dir / "runner" / "implement.json"
 
@@ -2469,6 +2513,24 @@ def run(
                     )
                 if _read(run_dir).get("notes", {}).get("variant") != "no-pr":
                     _commit_review_logs(ctx)
+                if open_ := [
+                    r["criterion"]
+                    for r in (_final(ctx) or {}).get("rows", [])
+                    if r.get("status") == "Not met"
+                ]:
+                    problem = _downgrade_pr(ctx)
+                    raise Halt(
+                        "needs-attention",
+                        hint=" ".join(
+                            x
+                            for x in (
+                                "Not met: " + "; ".join(open_) + ".",
+                                problem and problem + ".",
+                                "Fix the criteria by hand, then merge the PR.",
+                            )
+                            if x
+                        ),
+                    )
             except SystemExit:
                 update_runner(run_dir, state="halted", halt_reason="runner-interrupted")
                 raise
@@ -2508,9 +2570,11 @@ def run(
 def _hint(
     text: str | None, reason: str, run_id: str, root: Path, context_dir: Path
 ) -> str | None:
-    if reason in ("runner-active", "invalid-run-json") or reason.startswith(
-        "decomposed:"
-    ):
+    if reason in (
+        "runner-active",
+        "invalid-run-json",
+        "needs-attention",
+    ) or reason.startswith("decomposed:"):
         return text
     # Built at read time from this file, so a plugin upgrade cannot stale it.
     command = (

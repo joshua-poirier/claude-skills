@@ -44,4 +44,6 @@ no shell. A Met row with no valid probe is reported as unverified.
 Put any scratch check under `.context/runs/<RUN_ID>/runner/scratch/acceptance` or delete it before you finish; leave no new file in the repo tree.
 ```
 
+When any row is `Not met`, the runner ends the run `needs-attention` after the summary, lists the open criteria, and rewrites the PR's `Closes #<ticket>` to `Refs #<ticket>` so merging cannot close the ticket. In an `/epic-pickup` stack this halts the epic at that node.
+
 Next, Read `phase-6b.md` in this same directory and follow it.
