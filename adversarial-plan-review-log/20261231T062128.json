@@ -1,0 +1,82 @@
+{
+  "schema_version": "1",
+  "run_id": "20261231T062128",
+  "ts": "2026-12-31T06:27:51Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 7,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 13,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 7,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 5,
+      "modified": 5,
+      "rejected": 3,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20261231T062128-004",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The guard reads the same gate.json that decompose() consumed in the same worktree. The existing task-count equality check already filters a gate that no longer matches the plan. A same-count gate with different LOC would need the file to be rewritten between decompose and resume. A durable\u2026",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T062128-009",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "dag.py resolves only the T<i> title label, and the sub-issue bodies breakdown.py creates contain no cross-task references; dependencies are native blocked-by links created in group order. Renumbering to contiguous T1..Tk is what keeps dag.py's label lookup consistent, so there is no task-number\u2026",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20261231T062128-011",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "load_gate already rejects a missing, null, bool, non-integer or negative estimated_loc with ValueError before any fold runs, so fold_zero_loc only ever sees non-negative ints. Added a one-line Review Focus note stating this instead of new validation or tests.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 134,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
