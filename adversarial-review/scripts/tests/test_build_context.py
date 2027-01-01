@@ -569,7 +569,10 @@ def test_payload_unchanged_when_base_advances_between_rounds(real_repo: Path) ->
 
 
 def test_fm3_ignores_files_added_on_base_after_round_one(real_repo: Path) -> None:
+    _real_build(real_repo)
     _advance_main(real_repo, 101)
+    run_json = real_repo / ".adversarial-review" / "run.json"
+    run_json.write_text(json.dumps({"base_ref": "main", "current_round": 2}))
     summary, context = _real_build(real_repo)
     assert summary["status"] == "ok"
     assert _paths(context) == {"pr.py"}
