@@ -548,6 +548,36 @@ def test_payload_keeps_uncommitted_changes(real_repo: Path) -> None:
     assert _paths(context) == {"pr.py", "shared.py"}
 
 
+def _advance_main(root: Path, count: int) -> None:
+    _run(root, "checkout", "main")
+    for i in range(count):
+        (root / f"moved_{i}.py").write_text("y = 1\n")
+    _run(root, "add", *[f"moved_{i}.py" for i in range(count)])
+    _run(root, "commit", "-m", "advance main")
+    _run(root, "checkout", "feature")
+
+
+def test_payload_unchanged_when_base_advances_between_rounds(real_repo: Path) -> None:
+    _, first = _real_build(real_repo)
+    _advance_main(real_repo, 3)
+    run_json = real_repo / ".adversarial-review" / "run.json"
+    run_json.write_text(json.dumps({"base_ref": "main", "current_round": 2}))
+    _, second = _real_build(real_repo)
+    assert first is not None and second is not None
+    assert second["diff_payload"]["files"] == first["diff_payload"]["files"]
+    assert second["diff_payload"]["base_ref"] == first["diff_payload"]["base_ref"]
+
+
+def test_fm3_ignores_files_added_on_base_after_round_one(real_repo: Path) -> None:
+    _real_build(real_repo)
+    _advance_main(real_repo, 101)
+    run_json = real_repo / ".adversarial-review" / "run.json"
+    run_json.write_text(json.dumps({"base_ref": "main", "current_round": 2}))
+    summary, context = _real_build(real_repo)
+    assert summary["status"] == "ok"
+    assert _paths(context) == {"pr.py"}
+
+
 def test_deletion_gate_ignores_files_added_on_base(real_repo: Path) -> None:
     _run(real_repo, "checkout", "main", "--", "base_only.py")
     (real_repo / "base_only.py").unlink()
