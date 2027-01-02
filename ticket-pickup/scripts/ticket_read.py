@@ -48,7 +48,24 @@ def fetch_issue(
     return json.loads(output)
 
 
-def _label(number: int | str | None) -> str:
+def parse_ticket(raw: str, source: str, flag: str = "--source") -> int | str:
+    if source == "jira":
+        return jira_api.normalize_key(raw)
+    try:
+        number = int(raw)
+    except ValueError:
+        number = 0
+    if number > 0:
+        return number
+    message = f"ticket number must be a positive integer, got '{raw}'"
+    try:
+        jira_api.normalize_key(raw)
+    except ValueError:
+        raise ValueError(message) from None
+    raise ValueError(f"{message} (for a Jira ticket, pass {flag} jira)")
+
+
+def label(number: int | str | None) -> str:
     return f"#{number}" if isinstance(number, int) else str(number)
 
 
@@ -66,11 +83,11 @@ def format_ticket_md(
     if epic is not None:
         epic_body = epic["body"].rstrip("\n")
         sections.append(
-            f"# Epic: {_label(epic_number)} — {epic['title']}\n\n{epic_body}"
+            f"# Epic: {label(epic_number)} — {epic['title']}\n\n{epic_body}"
         )
     ticket_body = ticket["body"].rstrip("\n")
     sections.append(
-        f"# Ticket: {_label(ticket_number)} — {ticket['title']}\n\n{ticket_body}"
+        f"# Ticket: {label(ticket_number)} — {ticket['title']}\n\n{ticket_body}"
     )
     return "\n\n---\n\n".join(sections) + "\n"
 
