@@ -32,6 +32,7 @@ from pickup_runner import (
     _phase4,
     _shelve_review_edits,
     default_run_shell,
+    load_inputs,
     max_run_minutes,
     new_run,
     run,
@@ -1144,6 +1145,59 @@ def test_main_run_new_prints_run_id_first_and_passes_flags(
     assert pickup_runner.main(["run"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("args", "text"),
+    [
+        (["--ticket", "PROJ-123"], "--source jira"),
+        (["--ticket", "625", "--epic", "PROJ-1"], "--source jira"),
+        (["--ticket", "625", "--source", "jira"], "invalid Jira key '625'"),
+    ],
+)
+def test_main_run_new_rejects_id_of_other_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    text: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert pickup_runner.main(["run", "--new", *args]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "failed" and text in out["error"]
+    assert not (tmp_path / ".context").exists()
+
+
+def test_main_run_new_passes_normalized_jira_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_new_run(ticket: int | str, **kw: Any) -> str:
+        seen.update(kw, ticket=ticket)
+        return "rid"
+
+    def fake_run(run_id: str, **_: Any) -> tuple[dict[str, Any], int]:
+        return {"status": "done"}, 0
+
+    monkeypatch.setattr(pickup_runner, "new_run", fake_new_run)
+    monkeypatch.setattr(pickup_runner, "_exit_on_signals", lambda: None)
+    monkeypatch.setattr(pickup_runner, "run", fake_run)
+    argv = ["run", "--new", "--ticket", "proj-123", "--epic", "proj-1"]
+    assert pickup_runner.main([*argv, "--source", "jira"]) == 0
+    assert (seen["ticket"], seen["epic"], seen["source"]) == (
+        "PROJ-123",
+        "PROJ-1",
+        "jira",
+    )
+
+
+def test_new_run_records_jira_source(tmp_path: Path) -> None:
+    run_id = new_run("PROJ-123", source="jira", run_shell=FakeShell(), cwd=tmp_path)
+    assert re.fullmatch(r"\d{8}T\d{6}Z-ticket-PROJ-123-\d+", run_id)
+    r = rec(tmp_path / ".context" / "runs" / run_id)
+    assert (r["ticket"], r["ticket_source"]) == ("PROJ-123", "jira")
+
+
 def test_new_run_end_to_end_phases_1_to_6(tmp_path: Path) -> None:
     shell = FakeShell()
     launch = FakeLaunch(shell)
@@ -2180,6 +2234,42 @@ def test_invalid_inputs_halt_without_launch(
     launch = FakeLaunch(shell)
     result, code = go(tmp_path, shell, launch)
     assert (code, result["halt_reason"]) == (1, f"invalid-inputs:{field}")
+    assert launch.steps == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "source"),
+    [
+        ({}, "github"),
+        ({"ticket_source": "jira", "ticket": "PROJ-123", "epic": "PROJ-1"}, "jira"),
+    ],
+)
+def test_load_inputs_returns_source(
+    tmp_path: Path, fields: dict[str, Any], source: str
+) -> None:
+    run_dir = make_run(tmp_path, P2, **fields)
+    assert load_inputs(run_dir, FakeShell())["source"] == source
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        *[
+            ({"ticket_source": "jira", "ticket": t}, "ticket")
+            for t in (625, "proj-123", "../x")
+        ],
+        ({"ticket_source": "jira", "ticket": "PROJ-123", "epic": 7}, "epic"),
+        ({"ticket_source": "gitlab"}, "ticket_source"),
+    ],
+)
+def test_invalid_source_inputs_halt_without_launch(
+    tmp_path: Path, fields: dict[str, Any], reason: str
+) -> None:
+    make_run(tmp_path, P2, **fields)
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    result, code = go(tmp_path, shell, launch)
+    assert (code, result["halt_reason"]) == (1, f"invalid-inputs:{reason}")
     assert launch.steps == []
 
 
