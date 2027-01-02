@@ -267,6 +267,8 @@ NOTE_KEYS = frozenset(
         "plan_review_skipped",
         "acceptance_test",
         "web_check",
+        "ci",
+        "merge_state",
         "context_builder",
         "sibling_2a",
         "sibling_2b",

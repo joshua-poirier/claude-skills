@@ -27,7 +27,7 @@
 
 1. **Read** the ticket (and parent epic) into `.context/ticket.md`.
 2. **Plan** with `superpowers:writing-plans`, lint the plan for structure and over-engineering, run `/adversarial-plan-review` on it, and archive it as a ticket comment. A plan over the change-size gate is split into sub-issues.
-3. **Implement, review, verify.** `pickup_runner.py` runs these phases as headless `claude -p` children: implementation, `/adversarial-review`, a loop review that fixes findings and commits, then acceptance-criteria verification and an optional web check. It resumes from `run.json` after a crash or usage cutoff.
+3. **Implement, review, verify.** `pickup_runner.py` runs these phases as headless `claude -p` children: implementation, `/adversarial-review`, a loop review that fixes findings and commits, then acceptance-criteria verification, an optional web check, and a CI and merge-state report. It resumes from `run.json` after a crash or usage cutoff.
 
 Flags: `--epic <N>`, `--base <ref>`, `--improve-review` (file issues for reviewer coverage gaps), `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`, `--detach`.
 
