@@ -1,5 +1,9 @@
+import base64
 import json
+import urllib.error
+from email.message import Message
 
+import jira_api
 import pytest
 from ticket_read import fetch_issue, format_ticket_md
 
@@ -194,3 +198,133 @@ def test_main_reports_failure_on_shell_error(tmp_path, monkeypatch, capsys):
     assert outcome["status"] == "failed"
     assert "issue not found" in outcome["error"]
     assert not out_path.exists()
+
+
+_TOKEN = "fake-value-926"
+
+
+class _FakeOpen:
+    def __init__(self):
+        self.requests = []
+        self.error = None
+
+    def __call__(self, request):
+        self.requests.append(request)
+        if self.error:
+            raise self.error
+        fields = {"summary": "T", "description": "h2. A\n\n* one"}
+        return json.dumps({"fields": fields}).encode()
+
+
+@pytest.fixture
+def jira(monkeypatch):
+    monkeypatch.setenv("JIRA_BASE_URL", "https://example.atlassian.net")
+    monkeypatch.setenv("JIRA_EMAIL", "dev@example.com")
+    monkeypatch.setenv("JIRA_API_TOKEN", _TOKEN)
+    fake = _FakeOpen()
+    monkeypatch.setattr(jira_api, "_open", fake)
+    return fake
+
+
+def _run_jira(out_path, *args):
+    import ticket_read as mod
+
+    return mod.main(["--source", "jira", *args, "--out", str(out_path)])
+
+
+def test_main_jira_writes_ticket(jira, tmp_path, capsys):
+    out_path = tmp_path / "ticket.md"
+
+    assert _run_jira(out_path, "--ticket", "proj-123") == 0
+    assert out_path.read_text() == "# Ticket: PROJ-123 — T\n\nh2. A\n\n* one\n"
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "success",
+        "path": str(out_path),
+    }
+
+
+def test_main_jira_writes_epic(jira, tmp_path):
+    out_path = tmp_path / "ticket.md"
+
+    assert _run_jira(out_path, "--ticket", "proj-123", "--epic", "PLAT2-40") == 0
+    content = out_path.read_text()
+    assert content.startswith("# Epic: PLAT2-40 — ")
+    assert "\n\n---\n\n# Ticket: PROJ-123 — " in content
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--ticket", "AB1"], ["--ticket", "12"], ["--ticket", "AB-1", "--epic", "12"]],
+)
+def test_main_jira_rejects_bad_key(jira, tmp_path, capsys, args):
+    out_path = tmp_path / "ticket.md"
+
+    assert _run_jira(out_path, *args) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert "expected a key like PROJ-123" in error
+    assert jira.requests == []
+    assert not out_path.exists()
+
+
+def test_main_jira_missing_variables(jira, monkeypatch, tmp_path, capsys):
+    names = ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
+    for name in names:
+        monkeypatch.delenv(name)
+
+    assert _run_jira(tmp_path / "ticket.md", "--ticket", "AB-1") == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    for expected in (*names, "Create an API token"):
+        assert expected in error
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_main_jira_rejected_credentials_hide_token(jira, tmp_path, capsys, code):
+    jira.error = urllib.error.HTTPError(
+        "https://x.invalid", code, "no", Message(), None
+    )
+    out_path = tmp_path / "ticket.md"
+
+    assert _run_jira(out_path, "--ticket", "AB-1") == 1
+    captured = capsys.readouterr()
+    error = json.loads(captured.out)["error"]
+    assert "rejected" in error
+    assert "Create an API token" in error
+    basic = base64.b64encode(f"dev@example.com:{_TOKEN}".encode()).decode()
+    for secret in (_TOKEN, basic):
+        assert secret not in captured.out + captured.err
+    assert not out_path.exists()
+
+
+@pytest.mark.parametrize(
+    "args", [["--ticket", "AB-1"], ["--ticket", "1", "--epic", "AB-1"]]
+)
+def test_main_github_suggests_source_for_jira_key(capsys, args):
+    import ticket_read as mod
+
+    with pytest.raises(SystemExit) as excinfo:
+        mod.main([*args, "--repo", "org/repo"])
+
+    assert excinfo.value.code == 2
+    assert "--source jira" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--ticket", "431"], "the following arguments are required: --repo"),
+        (
+            ["--ticket", "x", "--repo", "org/repo"],
+            "argument --ticket: invalid int value: 'x'",
+        ),
+    ],
+)
+def test_main_github_still_requires_repo_and_integer(capsys, args, message):
+    import ticket_read as mod
+
+    with pytest.raises(SystemExit) as excinfo:
+        mod.main(args)
+
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert message in err
+    assert "pass --source jira" not in err

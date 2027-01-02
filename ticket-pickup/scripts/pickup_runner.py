@@ -23,6 +23,7 @@ from typing import Any, cast
 
 import breakdown
 import headless
+import jira_api
 import loop_tier
 import outward_actions
 import pr_gate
@@ -31,6 +32,7 @@ import run_state
 import size_check
 import telemetry
 import ticket_limits
+import ticket_read
 import verify_probes
 import web_check
 from headless import _private_log  # pyright: ignore[reportPrivateUsage]
@@ -190,10 +192,22 @@ def _positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def _valid_id(value: object, source: str) -> bool:
+    if source == "github":
+        return _positive_int(value)
+    if not isinstance(value, str):
+        return False
+    try:
+        return jira_api.normalize_key(value) == value
+    except ValueError:
+        return False
+
+
 def new_run(
-    ticket: int,
+    ticket: int | str,
     *,
-    epic: int | None = None,
+    epic: int | str | None = None,
+    source: str = "github",
     base: str | None = None,
     flags: list[str] | None = None,
     context_dir: str = ".context",
@@ -204,9 +218,11 @@ def new_run(
     root = Path(cwd or os.getcwd()).resolve()
     shell = run_shell or partial(default_run_shell, cwd=str(root))
     base = "origin/main" if base is None else base
-    if not _positive_int(ticket):
+    if source not in ("github", "jira"):
+        raise Halt("invalid-inputs:ticket_source")
+    if not _valid_id(ticket, source):
         raise Halt("invalid-inputs:ticket")
-    if not (epic is None or _positive_int(epic)):
+    if not (epic is None or _valid_id(epic, source)):
         raise Halt("invalid-inputs:epic")
     if not (
         _REF.fullmatch(base)
@@ -244,6 +260,7 @@ def new_run(
         repo,
         base,
         kept,
+        ticket_source=source,
     )
     (run_dir / "runner").mkdir()
     with _private_log(run_dir / "runner" / "runner.log") as fh:
@@ -258,11 +275,14 @@ def load_inputs(run_dir: Path, run_shell: RunShell) -> dict[str, Any]:
     ticket, repo, base, epic = (
         record.get(k) for k in ("ticket", "github_repo", "pr_base", "epic")
     )
-    if not _positive_int(ticket):
+    source = record.get("ticket_source", "github")
+    if source not in ("github", "jira"):
+        raise Halt("invalid-inputs:ticket_source")
+    if not _valid_id(ticket, source):
         raise Halt("invalid-inputs:ticket")
     if not (isinstance(repo, str) and _REPO.fullmatch(repo)):
         raise Halt("invalid-inputs:github_repo")
-    if not (epic is None or _positive_int(epic)):
+    if not (epic is None or _valid_id(epic, source)):
         raise Halt("invalid-inputs:epic")
     if not (
         isinstance(base, str)
@@ -275,6 +295,7 @@ def load_inputs(run_dir: Path, run_shell: RunShell) -> dict[str, Any]:
         "github_repo": repo,
         "pr_base": base,
         "epic": epic,
+        "source": source,
         "record": record,
     }
 
@@ -601,7 +622,7 @@ def _phase1(ctx: Ctx) -> None:
     d, n, repo = ctx.run_dir, str(ctx.inputs["ticket"]), ctx.inputs["github_repo"]
     _locked(d, run_state.update_phase, "phase1", "started")
     argv = ["python3", str(SCRIPTS / "ticket_read.py"), "--ticket", n, "--repo", repo]
-    argv += ["--out", TICKET]
+    argv += ["--out", TICKET, "--source", ctx.inputs["source"]]
     if ctx.inputs["epic"]:
         argv += ["--epic", str(ctx.inputs["epic"])]
     rc, out = _call(ctx, argv)
@@ -612,10 +633,14 @@ def _phase1(ctx: Ctx) -> None:
             if rc == 0 and out.get("status") == "success"
             else _error_text(rc, out)
         )
-        _note(ctx, "warning", f"could not read #{n}: {why}")
-        raise Halt("phase1-failed")
+        name = ticket_read.label(ctx.inputs["ticket"])
+        _note(ctx, "warning", f"could not read {name}: {why}")
+        raise Halt("phase1-failed", hint=why)
     _locked(d, run_state.update_phase, "phase1", "success")
     _locked(d, run_state.record_artifact_hash, "ticket.md", str(ctx.cwd / TICKET))
+    if ctx.inputs["source"] == "jira":
+        _note(ctx, "warning", "ticket claim skipped: not supported for Jira yet")
+        return
     claim = ["python3", str(SCRIPTS / "ticket_claim.py"), "--ticket", n, "--repo", repo]
     rc, out = _call(ctx, claim)
     if rc or out.get("status") != "success":
@@ -757,23 +782,36 @@ def _phase2(ctx: Ctx) -> None:
     notes = record.get("notes", {})
     if "variant" in notes or "sub_issue_count" in notes:
         raise Halt("phase2-reconcile")
-    if "phase2" in record["phase_state"] and _resume_guard(ctx):
+    jira = ctx.inputs.get("source") == "jira"
+    if not jira and "phase2" in record["phase_state"] and _resume_guard(ctx):
         return
     (ctx.cwd / PLAN).unlink(missing_ok=True)
     (ctx.cwd / ".adversarial-plan-review" / "run.json").unlink(missing_ok=True)
     (ctx.cwd / ".adversarial-plan-review" / "gate.json").unlink(missing_ok=True)
     out = ctx.run_dir / "runner" / "plan.json"
     flags = ", ".join(f"--{f}" for f in _flags(ctx) if f in FLAGS) or "none"
+    name = ticket_read.label(ctx.inputs["ticket"])
+    if jira:
+        name += " (source: jira)"
+        step_7 = (
+            " Run the plan review without --ticket and with --allow-large, do not"
+            " run breakdown.py, never invoke /epic-pickup, and do not run the"
+            " Terminal summary."
+        )
+    else:
+        step_7 = (
+            " At step 7d run breakdown.py as written, but never invoke /epic-pickup,"
+            " whether or not --epic was passed, and do not run the Terminal summary."
+        )
     step_text = (
-        f"steps 1-7 for ticket #{ctx.inputs['ticket']} in {ctx.inputs['github_repo']}"
+        f"steps 1-7 for ticket {name} in {ctx.inputs['github_repo']}"
         f" with base '{ctx.inputs['pr_base']}'. The input is {TICKET}; write the"
         f" plan to {PLAN}. This run's flags: {flags};"
         f" --epic: {ctx.inputs['epic'] or 'not passed'};"
         f" RUN_ID is {ctx.run_dir.name}."
         " If plan review ran but left no readable record, stop rather than"
         " continue: this run requires the record."
-        " At step 7d run breakdown.py as written, but never invoke /epic-pickup,"
-        " whether or not --epic was passed, and do not run the Terminal summary."
+        f"{step_7}"
         " Skip every record-note, record-plan-lint and run-state line."
         " Do not stop to ask questions or offer choices; continue through step 7."
     )
@@ -791,6 +829,14 @@ def _phase2(ctx: Ctx) -> None:
         f" to {out} instead, naming the step and any sub-issues already created."
     )
     prompt = _prompt(ctx, "phase-2.md", step_text, output_line)
+    warned = notes.get("warning", [])
+    if jira and not any(w.startswith("auto-decompose skipped") for w in warned):
+        _note(
+            ctx,
+            "warning",
+            "auto-decompose skipped: not supported for Jira yet; the plan review ran"
+            " with --allow-large and without the ticket text",
+        )
     run_child(ctx, "plan", "phase2", "opus", prompt, out, lambda: _plan_valid(ctx, out))
 
 
@@ -820,7 +866,7 @@ def _ensure_draft(ctx: Ctx) -> None:
         _note(ctx, "warning", f"could not convert the PR to a draft: {err}")
 
 
-def _refs_body(body: str, ticket: int, repo: str) -> str:
+def _refs_body(body: str, ticket: int | str, repo: str) -> str:
     ref = (
         rf"(?:#|GH-|{re.escape(repo)}#|https://github\.com/{re.escape(repo)}/issues/)"
         rf"{ticket}(?!\d)"
@@ -830,6 +876,8 @@ def _refs_body(body: str, ticket: int, repo: str) -> str:
 
 
 def _downgrade_pr(ctx: Ctx) -> str | None:
+    if ctx.inputs["source"] == "jira":
+        return None
     ticket = ctx.inputs["ticket"]
     repo = ctx.inputs["github_repo"]
     problem = (
@@ -959,7 +1007,8 @@ def _implement(ctx: Ctx) -> None:
         )
     output = _implement_output(ctx)
     step_text = (
-        f'the "Implementation" section for ticket #{ctx.inputs["ticket"]},'
+        'the "Implementation" section for ticket'
+        f" {ticket_read.label(ctx.inputs['ticket'])},"
         f" base {ctx.inputs['pr_base']} (plan: {PLAN})."
     )
     output_line = (
@@ -998,20 +1047,27 @@ def _phase3(ctx: Ctx) -> None:
     with ThreadPoolExecutor(max_workers=1) as pool:
         archive = None
         if steps.get("archive") not in ("success", "failure"):
-            update_runner(d, steps={"archive": "started"})
-            argv = [
-                "python3",
-                str(SCRIPTS / "archive_plan.py"),
-                "--ticket",
-                str(ctx.inputs["ticket"]),
-                "--repo",
-                ctx.inputs["github_repo"],
-                "--plan-file",
-                PLAN,
-                "--tmp-dir",
-                str(d),
-            ]
-            archive = pool.submit(ctx.run_shell, argv)
+            if ctx.inputs["source"] == "jira":
+                _note(
+                    ctx, "warning", "plan archive skipped: not supported for Jira yet"
+                )
+                steps["archive"] = "failure"
+                update_runner(d, steps={"archive": "failure"})
+            else:
+                update_runner(d, steps={"archive": "started"})
+                argv = [
+                    "python3",
+                    str(SCRIPTS / "archive_plan.py"),
+                    "--ticket",
+                    str(ctx.inputs["ticket"]),
+                    "--repo",
+                    ctx.inputs["github_repo"],
+                    "--plan-file",
+                    PLAN,
+                    "--tmp-dir",
+                    str(d),
+                ]
+                archive = pool.submit(ctx.run_shell, argv)
         try:
             _implement(ctx)
             if _load(_implement_output(ctx)).get("no_pr") is True:
@@ -2928,8 +2984,9 @@ def _build_parser() -> argparse.ArgumentParser:
             g = p.add_mutually_exclusive_group(required=True)
             g.add_argument("--run-id")
             g.add_argument("--new", action="store_true")
-            p.add_argument("--ticket", type=int)
-            p.add_argument("--epic", type=int)
+            p.add_argument("--ticket")
+            p.add_argument("--epic")
+            p.add_argument("--source", choices=["github", "jira"], default="github")
             p.add_argument("--base")
             for flag in FLAGS:
                 p.add_argument(f"--{flag}", action="store_true")
@@ -2978,6 +3035,14 @@ def main(argv: list[str] | None = None) -> int:
     except (SystemExit, ValueError):
         print(json.dumps({"status": "failed", "error": "invalid arguments"}))
         return 2
+    if args.command == "run" and args.new:
+        try:
+            args.ticket = ticket_read.parse_ticket(args.ticket, args.source)
+            if args.epic is not None:
+                args.epic = ticket_read.parse_ticket(args.epic, args.source)
+        except ValueError as exc:
+            print(json.dumps({"status": "failed", "error": str(exc)}))
+            return 2
     code = 0
     try:
         if args.command == "run":
@@ -2987,6 +3052,7 @@ def main(argv: list[str] | None = None) -> int:
                 run_id = new_run(
                     args.ticket,
                     epic=args.epic,
+                    source=args.source,
                     base=args.base,
                     flags=[f for f in FLAGS if getattr(args, f.replace("-", "_"))],
                     context_dir=args.context_dir,

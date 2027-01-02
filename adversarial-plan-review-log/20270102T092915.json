@@ -1,0 +1,97 @@
+{
+  "schema_version": "1",
+  "run_id": "20270102T092915",
+  "ts": "2027-01-02T09:35:43Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk",
+      "feasibility"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 7,
+    "agent_dispatches": 7,
+    "issue_counts": {
+      "total": 6,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 3,
+        "low": 3,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 0,
+      "modified": 1,
+      "rejected": 4,
+      "deferred": 1
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20270102T092915-001",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The runner-launched plan child is told not to record notes: _phase2's step_text says 'Skip every record-note, record-plan-lint and run-state line.' and the shared PROMPT says the runner records state, so the phase-2.md sentence does not add a second warning on the runner path. That sentence is\u2026",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T092915-003",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "load_inputs already reads record.get(\"ticket_source\", \"github\"), validates it, and always sets inputs[\"source\"], so a record without the key resumes as GitHub. The plan consumes that existing input and needs no new rule.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T092915-004",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "go_new already takes **new_kw and forwards it to new_run, which accepts epic and source. Only ticket is hard-coded, which is the one change the plan lists.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T092915-005",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-acceptance-criteria",
+        "justification": "The plan already states the exception under Global Constraints, including which warning must appear only once, so the definition of done for resumed runs is not ambiguous.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T092915-006",
+        "verdict": "deferred",
+        "root_cause_category": "completeness-missing-acceptance-criteria",
+        "justification": "The plan-review flags are now asserted through step_text (finding 002). What remains, the Jira PR body wording, is agent behavior that can only be observed in a live Jira run with credentials after the code exists, which belongs to execution.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 156,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": null,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

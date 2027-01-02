@@ -394,3 +394,35 @@ def test_legacy_warnings_are_earlier_once_run_has_resumed() -> None:
     notes = {**_NOTES, "warning": ["a"]}
     out = render({**_record(notes=notes), "attempt": 2}, _SUMMARY, 7, 3, False)
     assert out.endswith("Warnings:\n  - a (earlier attempt)\n")
+
+
+def test_main_renders_jira_ticket_and_warnings(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    d = str(tmp_path)
+    record = _record(notes={**_NOTES, "warning": ["ticket claim skipped: x"]})
+    (tmp_path / "run.json").write_text(json.dumps(record))
+    main(
+        ["--run-dir", d, "--context-dir", d, "--ticket", "PROJ-123", "--epic", "PROJ-1"]
+    )
+    out = capsys.readouterr().out
+    assert "Ticket:  PROJ-123\n" in out and "Epic:    PROJ-1\n" in out
+    assert "  - ticket claim skipped: x\n" in out
+
+
+def test_render_keeps_stored_jira_epic() -> None:
+    record = {**_record(), "epic": "PROJ-1"}
+    out = render(record, _SUMMARY, "PROJ-123", None, False)
+    assert "Epic:    PROJ-1\n" in out
+
+
+@pytest.mark.parametrize("ticket", ["x", "", "0"])
+def test_main_invalid_ticket_prints_fallback(
+    tmp_path: pathlib.Path, ticket: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    d = str(tmp_path)
+    assert main(["--run-dir", d, "--context-dir", d, "--ticket", ticket]) == 0
+    assert capsys.readouterr().out == "Terminal summary unavailable this run\n"

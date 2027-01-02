@@ -37,6 +37,9 @@ default branch." Merging a stacked PR into the node below it silently disables
 the keyword; see `/epic-pickup`'s "After the runner finishes" section for the
 merge order and reconcile check.
 
+For a Jira ticket (a key such as `PROJ-123`), the body names the key as plain
+text, `Ticket: PROJ-123`, with no closing keyword and no stacked-node note.
+
 **Model recommendation for implementation:** Sonnet for most plans. Upgrade to Opus when the plan requires coordinating interdependent changes across multiple files — where a change in one place constrains or invalidates changes elsewhere. Step count is not the signal; interdependency is.
 
 The runner does not set a minimum model for implementer subagents. The `superpowers:subagent-driven-development` default stands: mechanical tasks may go to a cheaper model. The controller reviews each task, and a commit signed by the wrong model is fixed with an amend.
