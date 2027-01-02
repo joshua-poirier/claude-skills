@@ -211,6 +211,8 @@ def new_run(
     root = Path(cwd or os.getcwd()).resolve()
     shell = run_shell or partial(default_run_shell, cwd=str(root))
     base = "origin/main" if base is None else base
+    if source not in ("github", "jira"):
+        raise Halt("invalid-inputs:ticket_source")
     if not _valid_id(ticket, source):
         raise Halt("invalid-inputs:ticket")
     if not (epic is None or _valid_id(epic, source)):

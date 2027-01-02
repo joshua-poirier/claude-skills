@@ -1078,6 +1078,15 @@ def test_new_run_rejects_invalid_ticket_and_epic(tmp_path: Path) -> None:
         assert shell.calls == []
 
 
+def test_new_run_rejects_unknown_source(tmp_path: Path) -> None:
+    shell = FakeShell()
+    with pytest.raises(Halt) as exc:
+        new_run("PROJ-1", source="gitlab", run_shell=shell, cwd=tmp_path)
+    assert exc.value.reason == "invalid-inputs:ticket_source"
+    assert shell.calls == []
+    assert not (tmp_path / ".context").exists()
+
+
 def test_new_run_records_inputs(tmp_path: Path) -> None:
     gitignore = tmp_path / ".gitignore"
     gitignore.write_text("node_modules")
