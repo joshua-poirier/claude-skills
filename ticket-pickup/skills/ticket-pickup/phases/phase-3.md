@@ -14,7 +14,10 @@ either check fails, abort the run with an error naming `<pr_base>` instead
 of opening a PR against a wrong base. This run is unattended: do not
 present that skill's options menu and do not wait for a reply — skip
 straight to executing "2. Push and Create Pull Request" as a pre-made
-choice, exactly as if the user had already answered.
+choice, exactly as if the user had already answered. Create the PR as a
+draft (`gh pr create --draft`); Phase 6 marks it ready. Only if `gh` reports
+that the repository does not support draft PRs, create it without `--draft`;
+the runner records the warning.
 
 Only when the Phase 2 plan states the ticket makes no tracked repo change: do
 the ticket's work (post the result where the ticket asks), do not push or

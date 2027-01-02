@@ -36,6 +36,9 @@ _NOTES = {
     "rationale": "touches scripts",
     "acceptance_test": "committed: tests/test_issue_7_acceptance.py",
     "web_check": "PASS",
+    "ci": "passed",
+    "merge_state": "up-to-date",
+    "pr_ready": "not ready: CI is failed; merge state is stale",
 }
 _LOOP = {"tier": "opus", "trigger": "security", "rounds": 2, "outcome": "converged"}
 
@@ -65,6 +68,9 @@ Plan:    .context/implementation-plan.md
 Review profile: code — touches scripts
 {loop}
 Scope drift:    {drift}
+CI: passed
+Merge state: up-to-date
+PR: not ready: CI is failed; merge state is stale
 
 Phases:
   Phase 1 — tickets read
@@ -168,6 +174,9 @@ Plan:    .context/implementation-plan.md
 Review profile: unavailable — unavailable
 Loop review:    unavailable this run
 Scope drift:    unavailable
+CI: unavailable
+Merge state: unavailable
+PR: unavailable
 
 Phases:
   Phase 1 — tickets read
