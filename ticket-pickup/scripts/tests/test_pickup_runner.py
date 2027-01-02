@@ -39,7 +39,12 @@ from pickup_runner import (
     update_runner,
 )
 
-PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x", "state": "OPEN"}
+PR = {
+    "number": 9,
+    "url": "https://github.com/o/r/pull/9",
+    "headRefName": "625-x",
+    "state": "OPEN",
+}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
 ACCEPT: dict[str, Any] = {
     "rows": [{"criterion": "crit", "status": "Partial", "notes": "n"}],
@@ -379,7 +384,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 480 + 220 * ROUND_CAP
+        == 545 + 220 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -5026,3 +5031,194 @@ def test_phase5_unreadable_ticket_warns_and_omits_limits(
     _, _, _, launch = go5(tmp_path, [[MED], []])
     assert "ticket-limits" not in {s: p for s, p, _ in launch.calls}["phase5_fixer"]
     assert "cannot read" in capsys.readouterr().err
+
+
+class CopilotShell(FakeShell):
+    def __init__(
+        self,
+        comments: list[dict[str, Any]],
+        replies: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(pr_exists=True)
+        self.review_comments = comments
+        self.replies = replies or {}
+
+    def __call__(
+        self, argv: list[str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        if argv[0] != "python3" or Path(argv[1]).name != "copilot_review.py":
+            return super().__call__(argv, timeout)
+        command = argv[2]
+        self.calls.append(argv)
+        self.timeouts.append((command, timeout))
+        if command in self.replies:
+            reply = self.replies[command]
+            if isinstance(reply, Exception):
+                raise reply
+        elif command == "request":
+            reply = {"status": "requested"}
+        elif command == "wait":
+            head = f"{self.head:040x}"
+            reply = {"status": "reviewed", "review_id": 3, "head_sha": head}
+        else:
+            out = argv[argv.index("--out") + 1]
+            Path(out).write_text(json.dumps(self.review_comments))
+            count = len(self.review_comments)
+            reply = {"status": "fetched", "count": count, "path": out}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(reply), "")
+
+
+def cmds(shell: FakeShell) -> list[str]:
+    return [
+        a[2]
+        for a in shell.calls
+        if a[0] == "python3" and Path(a[1]).name == "copilot_review.py"
+    ]
+
+
+def copilot_run(tmp_path: Path) -> Path:
+    return make_run(tmp_path, P5, flags=["copilot-review"])
+
+
+def test_copilot_not_contacted_without_flag(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    shell = CopilotShell([])
+    _, code, *_ = go6(tmp_path, shell)
+    assert code == 0
+    assert cmds(shell) == []
+
+
+def test_copilot_no_comments_runs_no_child(tmp_path: Path) -> None:
+    run_dir = copilot_run(tmp_path)
+    shell = CopilotShell([])
+    _, code, _, launch = go6(tmp_path, shell)
+    assert code == 0
+    assert cmds(shell) == ["request", "wait", "fetch"]
+    assert "copilot_triage" not in launch.steps
+    r = rec(run_dir)
+    assert r["runner"]["steps"]["copilot_review"] == "success"
+    assert "warning" not in r.get("notes", {})
+    assert r["runner"]["copilot"] == {"head_sha": "0" * 40, "step": "triage"}
+    out = run_dir / "runner" / "copilot-comments.json"
+    fetch = next(a for a in shell.calls if a[2:3] == ["fetch"])
+    assert fetch[3:] == [
+        "--pr",
+        "9",
+        "--repo",
+        "o/r",
+        "--review-id",
+        "3",
+        "--out",
+        str(out),
+    ]
+    assert json.loads(out.read_text()) == []
+
+
+@pytest.mark.parametrize(
+    ("command", "reply", "warning"),
+    [
+        (
+            "request",
+            {"status": "unavailable", "reason": "off"},
+            "copilot review: request unavailable: off",
+        ),
+        (
+            "wait",
+            {"status": "timeout", "reason": None},
+            "copilot review: wait timeout: no reason given",
+        ),
+        ("wait", {}, "copilot review: wait failed: no reason given"),
+        (
+            "fetch",
+            {"status": "failed", "reason": "boom"},
+            "copilot review: fetch failed: boom",
+        ),
+        (
+            "wait",
+            {"status": "reviewed", "review_id": 3, "head_sha": "f" * 40},
+            "copilot review: wait head mismatch:"
+            " PR head differs from the requested commit",
+        ),
+    ],
+)
+def test_copilot_problem_warns_and_continues(
+    tmp_path: Path, command: str, reply: dict[str, Any], warning: str
+) -> None:
+    run_dir = copilot_run(tmp_path)
+    shell = CopilotShell([], {command: reply})
+    _, code, _, launch = go6(tmp_path, shell)
+    assert code == 0
+    assert cmds(shell)[-1] == command
+    r = rec(run_dir)
+    assert r["notes"]["warning"] == [warning]
+    assert r["runner"]["steps"]["copilot_review"] == "failure"
+    assert "acceptance" in launch.steps
+
+
+@pytest.mark.parametrize(("caps", "seconds"), [(None, 900), ({"copilot_wait": 5}, 300)])
+def test_copilot_wait_outlives_the_shell_default_timeout(
+    tmp_path: Path, caps: dict[str, int] | None, seconds: int
+) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell([])
+    go(tmp_path, shell, FakeLaunch(shell), caps=caps)
+    argv = next(a for a in shell.calls if a[2:3] == ["wait"])
+    assert argv[-2:] == ["--timeout", str(seconds)]
+    assert ("wait", seconds + 60) in shell.timeouts
+    assert ("request", None) in shell.timeouts
+    assert ("fetch", None) in shell.timeouts
+
+
+@pytest.mark.parametrize("case", ["no-pr", "staged", "unpushed"])
+def test_copilot_skipped_when_pr_head_is_not_this_tree(
+    tmp_path: Path, case: str
+) -> None:
+    run_dir = copilot_run(tmp_path)
+    shell = CopilotShell([])
+    if case == "no-pr":
+        shell.pr_exists = False
+    elif case == "staged":
+        key = ("git", "status", "--porcelain", "--untracked-files=no")
+        shell.answers[key] = (0, "M  a.py\n")
+    else:
+        key = ("git", "rev-list", "--count", "HEAD", "--not", "--remotes")
+        shell.answers[key] = (0, "1\n")
+    go6(tmp_path, shell)
+    assert cmds(shell) == []
+    warnings = rec(run_dir)["notes"]["warning"]
+    assert any("copilot review skipped" in w for w in warnings)
+
+
+def copilot_resume(
+    tmp_path: Path, interrupted: str, head: int = 0
+) -> tuple[int, CopilotShell, CopilotShell]:
+    copilot_run(tmp_path)
+    first = CopilotShell([], {interrupted: RuntimeError("boom")})
+    _, first_code, *_ = go6(tmp_path, first)
+    second = CopilotShell([])
+    second.head = head
+    go6(tmp_path, second)
+    return first_code, first, second
+
+
+def test_copilot_resume_during_wait_does_not_request_again(tmp_path: Path) -> None:
+    first_code, first, second = copilot_resume(tmp_path, "wait")
+    assert first_code == 1
+    assert cmds(first) == ["request", "wait"]
+    assert cmds(second) == ["wait", "fetch"]
+
+
+def test_copilot_resume_when_request_was_interrupted_does_not_request_again(
+    tmp_path: Path,
+) -> None:
+    first_code, first, second = copilot_resume(tmp_path, "request")
+    assert first_code == 1
+    assert cmds(first) == ["request"]
+    assert cmds(second) == ["wait", "fetch"]
+
+
+def test_copilot_resume_on_a_new_head_requests_again(tmp_path: Path) -> None:
+    first_code, first, second = copilot_resume(tmp_path, "wait", head=1)
+    assert first_code == 1
+    assert cmds(first) == ["request", "wait"]
+    assert cmds(second) == ["request", "wait", "fetch"]

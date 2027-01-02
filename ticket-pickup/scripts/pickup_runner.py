@@ -46,6 +46,7 @@ FLAGS = (
     "no-skip-small",
     "allow-large",
     "skip-web-check",
+    "copilot-review",
 )
 
 STEP_CAPS: dict[str, int] = {
@@ -57,6 +58,7 @@ STEP_CAPS: dict[str, int] = {
     "other": 30,
     "acceptance_persistence": 10,
     "auto_commit": 20,
+    "copilot_wait": 15,
 }
 LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("plan", 1),
@@ -70,7 +72,9 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("other", 1),
-    ("auto_commit", 2 * ROUND_CAP + 1),
+    ("auto_commit", 2 * ROUND_CAP + 2),
+    ("copilot_wait", 1),
+    ("other", 1),
 )
 
 
@@ -789,7 +793,7 @@ def _phase2(ctx: Ctx) -> None:
 
 def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
     repo = ctx.inputs["github_repo"]
-    fields = "url,headRefName,state"
+    fields = "number,url,headRefName,state"
     argv = ["gh", "pr", "view", branch, "--repo", repo, "--json", fields]
     proc = ctx.run_shell(argv)
     pr = _json(proc.stdout) if proc.returncode == 0 else {}
@@ -2339,6 +2343,62 @@ def _sibling(ctx: Ctx, name: str, agent: str) -> str:
     return f"{len(_issues(out) or [])} issue(s) filed"
 
 
+def _copilot(ctx: Ctx, command: str, number: int, *extra: str) -> dict[str, Any]:
+    argv = ["python3", str(SCRIPTS / "copilot_review.py"), command]
+    argv += ["--pr", str(number), "--repo", ctx.inputs["github_repo"], *extra]
+    if command != "wait":
+        return _json(ctx.run_shell(argv).stdout)
+    seconds = ctx.caps["copilot_wait"] * 60
+    argv += ["--timeout", str(seconds)]
+    # The script must hit its own deadline before the shell kills it.
+    return _json(ctx.run_shell(argv, timeout=seconds + 60).stdout)
+
+
+def _copilot_review(ctx: Ctx) -> str:
+    def warn(text: str, token: str) -> str:
+        _note(ctx, "warning", f"copilot review{text}")
+        return token
+
+    def failed(command: str, out: dict[str, Any]) -> str:
+        status = out.get("status") or "failed"
+        reason = out.get("reason") or "no reason given"
+        return warn(f": {command} {status}: {reason}", f"warning: {command} {status}")
+
+    pr = _pr(ctx, _current_branch(ctx))
+    if pr is None:
+        return warn(" skipped: no open PR", "skipped: no open PR")
+    number = pr["number"]
+    state = _read(ctx.run_dir).get("runner", {}).get("copilot")
+    if not state or (state["step"] == "wait" and state["head_sha"] != _head(ctx)):
+        head = _head(ctx)
+        if problem := _dirty(ctx) or _unpushed(ctx):
+            return warn(f" skipped: {problem}", f"skipped: {problem}")
+        state = {"head_sha": head, "step": "wait"}
+        # Saved first so an interrupted request is not repeated.
+        update_runner(ctx.run_dir, copilot=state)
+        out = _copilot(ctx, "request", number)
+        if out.get("status") != "requested":
+            return failed("request", out)
+    if state["step"] == "wait":
+        out = _copilot(ctx, "wait", number)
+        if out.get("status") != "reviewed":
+            return failed("wait", out)
+        if out.get("head_sha") != state["head_sha"]:
+            return warn(
+                ": wait head mismatch: PR head differs from the requested commit",
+                "warning: wait head mismatch",
+            )
+        runner_dir = ctx.run_dir / "runner"
+        runner_dir.mkdir(exist_ok=True)
+        review = ["--review-id", str(out["review_id"])]
+        review += ["--out", str(runner_dir / "copilot-comments.json")]
+        out = _copilot(ctx, "fetch", number, *review)
+        if out.get("status") != "fetched":
+            return failed("fetch", out)
+        update_runner(ctx.run_dir, copilot={**state, "step": "triage"})
+    return "success"
+
+
 def _phase6(ctx: Ctx) -> None:
     d = ctx.run_dir
     _locked(d, run_state.update_phase, "phase6", "started")
@@ -2348,6 +2408,8 @@ def _phase6(ctx: Ctx) -> None:
         ("lint", _lint, None),
         ("web_check", _web_check, "web_check"),
     ]
+    if "copilot-review" in _flags(ctx):
+        subs.insert(0, ("copilot_review", _copilot_review, None))
     if "improve-review" in _flags(ctx):
         subs += [
             ("context_builder", _context_builder, "context_builder"),
