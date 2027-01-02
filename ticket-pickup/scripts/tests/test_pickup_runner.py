@@ -40,7 +40,12 @@ from pickup_runner import (
     update_runner,
 )
 
-PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x", "state": "OPEN"}
+PR = {
+    "url": "https://github.com/o/r/pull/9",
+    "headRefName": "625-x",
+    "state": "OPEN",
+    "isDraft": True,
+}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
 ACCEPT: dict[str, Any] = {
     "rows": [{"criterion": "crit", "status": "Partial", "notes": "n"}],
@@ -2355,6 +2360,38 @@ def test_phase3_doc_describes_no_pr_result() -> None:
         assert needle in text
 
 
+UNDO = ("gh", "pr", "ready", "625-x", "--repo", "o/r", "--undo")
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_phase3_converts_ready_pr_to_draft(tmp_path: Path, draft: bool) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    shell.pr["isDraft"] = draft
+    shell.answers[UNDO] = (0, "")
+    go(tmp_path, shell, FakeLaunch(shell))
+    assert (list(UNDO) in shell.calls) is not draft
+    warnings = str(rec(run_dir).get("notes", {}).get("warning"))
+    assert "not a draft" not in warnings
+    assert ("converted the PR to a draft" in warnings) is not draft
+
+
+def test_phase3_without_draft_support_warns_and_completes(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    shell.pr["isDraft"] = False
+    shell.answers[UNDO] = (1, "", "drafts not supported")
+    _, code = go(tmp_path, shell, FakeLaunch(shell))
+    assert code == 0
+    warnings = rec(run_dir)["notes"]["warning"]
+    assert "PR is not a draft: drafts not supported" in warnings
+
+
+def test_phase3_doc_creates_a_draft() -> None:
+    text = (pickup_runner.PHASE_DIR / "phase-3.md").read_text()
+    assert "gh pr create --draft" in text
+
+
 def test_implement_ancestry_uses_base_sha(tmp_path: Path) -> None:
     make_run(tmp_path, P2, base_sha="b" * 40)
     shell = FakeShell()
@@ -3027,6 +3064,26 @@ def test_phase6_passes_gate_results_to_ready(tmp_path: Path) -> None:
     want = "--ci failed --merge-state stale --open-criteria 0"
     assert _gate_args(shell) == want.split()
     assert rec(run_dir)["notes"]["pr_ready"] == "not ready: CI is failed"
+
+
+def test_phase6_not_ready_converts_ready_pr_to_draft(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    shell = FakeShell(pr_exists=True)
+    shell.pr["isDraft"] = False
+    shell.answers[UNDO] = (0, "")
+    shell.answers[READY_GATE] = (0, "not ready: CI is failed\n")
+    go6(tmp_path, shell)
+    assert list(UNDO) in shell.calls
+
+
+def test_failed_draft_lookup_is_a_warning(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[READY_GATE] = (0, "not ready: CI is failed\n")
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    warnings = rec(run_dir)["notes"]["warning"]
+    assert "could not check whether the PR is a draft" in warnings
 
 
 def test_phase6_counts_not_met_criteria(tmp_path: Path) -> None:

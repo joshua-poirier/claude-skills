@@ -792,11 +792,27 @@ def _phase2(ctx: Ctx) -> None:
 
 def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
     repo = ctx.inputs["github_repo"]
-    fields = "url,headRefName,state"
+    fields = "url,headRefName,state,isDraft"
     argv = ["gh", "pr", "view", branch, "--repo", repo, "--json", fields]
     proc = ctx.run_shell(argv)
     pr = _json(proc.stdout) if proc.returncode == 0 else {}
     return pr if pr.get("state") == "OPEN" else None
+
+
+def _ensure_draft(ctx: Ctx) -> None:
+    branch = _current_branch(ctx)
+    draft = (_pr(ctx, branch) or {}).get("isDraft")
+    if draft is True:
+        return
+    if draft is not False:
+        _note(ctx, "warning", "could not check whether the PR is a draft")
+        return
+    repo = ctx.inputs["github_repo"]
+    proc = ctx.run_shell(["gh", "pr", "ready", branch, "--repo", repo, "--undo"])
+    if proc.returncode == 0:
+        _note(ctx, "warning", "converted the PR to a draft")
+    else:
+        _note(ctx, "warning", f"PR is not a draft: {proc.stderr.strip()[:200]}")
 
 
 def _refs_body(body: str, ticket: int, repo: str) -> str:
@@ -995,6 +1011,8 @@ def _phase3(ctx: Ctx) -> None:
             _implement(ctx)
             if _load(_implement_output(ctx)).get("no_pr") is True:
                 _locked(d, run_state.record_note, "variant", "no-pr")
+            else:
+                _ensure_draft(ctx)
         except BaseException:
             # A child can still run run_state.py despite the prompt; a leftover
             # success/failure would let resume skip Phase 3.
@@ -2293,7 +2311,10 @@ def _ready(ctx: Ctx) -> str:
     if rows := (_final(ctx) or {}).get("rows"):
         open_ = sum(r.get("status") == "Not met" for r in rows)
         extra += ["--open-criteria", str(open_)]
-    return _pr_gate(ctx, "ready", *extra)
+    result = _pr_gate(ctx, "ready", *extra)
+    if result.startswith("not ready"):
+        _ensure_draft(ctx)
+    return result
 
 
 def _context_builder(ctx: Ctx) -> str:
