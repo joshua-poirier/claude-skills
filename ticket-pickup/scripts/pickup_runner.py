@@ -25,6 +25,7 @@ import breakdown
 import headless
 import loop_tier
 import outward_actions
+import pr_gate
 import redact_secrets
 import run_state
 import size_check
@@ -57,6 +58,7 @@ STEP_CAPS: dict[str, int] = {
     "other": 30,
     "acceptance_persistence": 10,
     "auto_commit": 20,
+    "pr_gate": pr_gate.CI_WAIT_MINUTES + 5,
 }
 LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("plan", 1),
@@ -71,6 +73,7 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("auto_commit", 2 * ROUND_CAP + 1),
+    ("pr_gate", 1),
 )
 
 
@@ -2266,6 +2269,23 @@ def _web_check(ctx: Ctx) -> str:
     return token
 
 
+def _pr_gate(ctx: Ctx, command: str) -> str:
+    script = ["python3", str(SCRIPTS / "pr_gate.py"), command]
+    try:
+        argv = [*script, "--repo", ctx.inputs["github_repo"]]
+        argv += ["--branch", _current_branch(ctx)]
+        result = ctx.run_shell(argv, timeout=ctx.caps["pr_gate"] * 60)
+        reason = result.stderr.strip()[:200]
+        if result.returncode == 0:
+            if reason:
+                _note(ctx, "warning", f"pr gate {command}: {reason}")
+            return result.stdout.strip()
+    except Exception as exc:
+        reason = str(exc)[:200]
+    _note(ctx, "warning", f"pr gate {command}: unavailable ({reason})")
+    return "unavailable"
+
+
 def _context_builder(ctx: Ctx) -> str:
     out = ctx.cwd / ".context" / "self-improvement.md"
     script = str(SCRIPTS / "build_self_improvement.py")
@@ -2347,6 +2367,8 @@ def _phase6(ctx: Ctx) -> None:
         ("persistence", _persistence, "acceptance_test"),
         ("lint", _lint, None),
         ("web_check", _web_check, "web_check"),
+        ("ci", partial(_pr_gate, command="ci"), "ci"),
+        ("merge_state", partial(_pr_gate, command="merge-state"), "merge_state"),
     ]
     if "improve-review" in _flags(ctx):
         subs += [

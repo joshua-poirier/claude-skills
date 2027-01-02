@@ -245,6 +245,8 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
         "sibling_2b",
         "acceptance_test",
         "web_check",
+        "ci",
+        "merge_state",
         "split_estimate_loc",
         "split_threshold",
         "plan_estimate_loc",

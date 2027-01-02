@@ -17,6 +17,7 @@ from typing import Any
 
 import loop_tier
 import pickup_runner
+import pr_gate
 import pytest
 import run_state
 import summary
@@ -165,6 +166,8 @@ class FakeShell:
             ("git", "reset", "-q", "HEAD~1"): (0, ""),
             ("git", "diff", "--quiet"): (0, ""),
             ("git", "status", "--porcelain"): (0, ""),
+            ("python3", "pr_gate.py", "ci"): (0, "none\n"),
+            ("python3", "pr_gate.py", "merge-state"): (0, "up-to-date\n"),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -195,6 +198,8 @@ class FakeShell:
                 self.head += 1
             text = out if isinstance(out, str) else json.dumps(out, indent=2)
             return subprocess.CompletedProcess(argv, 0, text, "")
+        if norm[:2] == ["python3", "pr_gate.py"]:
+            self.timeouts.append((f"pr_gate.py {norm[2]}", timeout))
         if argv[:3] == ["gh", "pr", "comment"]:
             body = Path(argv[argv.index("--body-file") + 1])
             self.comments.append((body.stem.split("-")[-1], body.read_text()))
@@ -379,7 +384,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 480 + 220 * ROUND_CAP
+        == 505 + 220 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -2238,6 +2243,7 @@ def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
     assert rec(run_dir)["phase_state"]["phase3"] == "success"
     assert rec(run_dir)["notes"]["variant"] == "no-pr"
     assert ["git", "diff", "--quiet", "origin/main...HEAD"] in shell.calls
+    assert shell.ran("pr_gate.py") == 0
 
 
 def test_no_pr_ignores_untracked_files_and_skips_log_commit(tmp_path: Path) -> None:
@@ -2943,6 +2949,58 @@ def test_phase6_lint_skipped_continues(tmp_path: Path, reason: str | None) -> No
     r = rec(run_dir)
     assert code == 0
     assert r["runner"]["steps"]["lint"] == "success"
+
+
+CI_GATE = ("python3", "pr_gate.py", "ci")
+MERGE_GATE = ("python3", "pr_gate.py", "merge-state")
+
+
+def test_phase6_records_ci_and_merge_state(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = (0, "failed\n")
+    shell.answers[MERGE_GATE] = (0, "stale\n")
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    notes = rec(run_dir)["notes"]
+    assert (notes["ci"], notes["merge_state"]) == ("failed", "stale")
+    names = [a[1].rsplit("/", 1)[-1] for a in shell.calls if len(a) > 1]
+    assert names.index("web_check.py") < names.index("pr_gate.py")
+    calls = [a for a in shell.calls if a[1].endswith("pr_gate.py")]
+    assert [a[2:] for a in calls] == [
+        [command, "--repo", "o/r", "--branch", "625-x"]
+        for command in ("ci", "merge-state")
+    ]
+
+
+@pytest.mark.parametrize("answer", [(1, "unavailable\n", "boom"), OSError("x")])
+def test_phase6_gate_error_is_unavailable(tmp_path: Path, answer: Any) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = shell.answers[MERGE_GATE] = answer
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    r = rec(run_dir)
+    assert (r["notes"]["ci"], r["notes"]["merge_state"]) == ("unavailable",) * 2
+    assert any(w.startswith("pr gate ci: unavailable") for w in r["notes"]["warning"])
+    assert r["phase_state"]["phase6"] == "success"
+
+
+def test_phase6_gate_stderr_is_warned(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = (0, "inconclusive\n", "missing: build")
+    go6(tmp_path, shell)
+    notes = rec(run_dir)["notes"]
+    assert notes["ci"] == "inconclusive"
+    assert any(w.startswith("pr gate ci:") for w in notes["warning"])
+
+
+def test_ci_gate_timeout_exceeds_wait_limit(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    _, _, shell, _ = go6(tmp_path)
+    timeout = dict(shell.timeouts)["pr_gate.py ci"]
+    assert timeout is not None and timeout > pr_gate.CI_WAIT_MINUTES * 60
 
 
 def test_phase6_lint_runs_before_web_check_with_base(tmp_path: Path) -> None:
@@ -3673,7 +3731,8 @@ def test_auto_commit_timeout_reaches_both_call_sites(
         },
     )
     go(tmp_path, shell, launch, caps=caps)
-    assert shell.timeouts == [("auto_commit.py", seconds)] * 2
+    commits = [t for t in shell.timeouts if t[0] == "auto_commit.py"]
+    assert commits == [("auto_commit.py", seconds)] * 2
 
 
 def test_commit_test_timeout_skips_cleanup(tmp_path: Path) -> None:

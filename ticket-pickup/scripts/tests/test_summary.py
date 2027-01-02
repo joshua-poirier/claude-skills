@@ -36,6 +36,8 @@ _NOTES = {
     "rationale": "touches scripts",
     "acceptance_test": "committed: tests/test_issue_7_acceptance.py",
     "web_check": "PASS",
+    "ci": "passed",
+    "merge_state": "up-to-date",
 }
 _LOOP = {"tier": "opus", "trigger": "security", "rounds": 2, "outcome": "converged"}
 
@@ -65,6 +67,8 @@ Plan:    .context/implementation-plan.md
 Review profile: code — touches scripts
 {loop}
 Scope drift:    {drift}
+CI: passed
+Merge state: up-to-date
 
 Phases:
   Phase 1 — tickets read
@@ -168,6 +172,8 @@ Plan:    .context/implementation-plan.md
 Review profile: unavailable — unavailable
 Loop review:    unavailable this run
 Scope drift:    unavailable
+CI: unavailable
+Merge state: unavailable
 
 Phases:
   Phase 1 — tickets read
