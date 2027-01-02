@@ -1,4 +1,4 @@
-"""Request a GitHub Copilot review on a PR and wait for it."""
+"""Request a GitHub Copilot review on a PR, wait for it and fetch its comments."""
 
 import argparse
 import json
@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from build_self_improvement import _load_arrays
+from build_self_improvement import _load_arrays, _write
 from redact_secrets import redact
 from ticket_read import _default_run_shell
 
@@ -101,6 +101,31 @@ def wait(
         sleep(min(interval, remaining))
 
 
+def fetch(pr: int, repo: str, review_id: int, out: str, run_shell) -> dict:
+    comments = _load_arrays(
+        run_shell(
+            [
+                "gh",
+                "api",
+                "--paginate",
+                f"repos/{repo}/pulls/{pr}/comments?per_page=100",
+            ]
+        )
+    )
+    items = [
+        {
+            "id": c["id"],
+            "path": c["path"],
+            "line": c["line"] if c["line"] is not None else c["original_line"],
+            "body": redact(c["body"]),
+        }
+        for c in comments
+        if c["pull_request_review_id"] == review_id
+    ]
+    _write(out, json.dumps(items))
+    return {"status": "fetched", "count": len(items), "path": out}
+
+
 def _seconds(raw: str) -> float:
     value = float(raw)
     if not math.isfinite(value):
@@ -111,18 +136,24 @@ def _seconds(raw: str) -> float:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="copilot_review")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("request", "wait"):
+    for name in ("request", "wait", "fetch"):
         command = commands.add_parser(name)
         command.add_argument("--pr", required=True, type=int)
         command.add_argument("--repo", required=True)
     commands.choices["wait"].add_argument("--timeout", type=_seconds, default=900)
+    commands.choices["fetch"].add_argument("--review-id", required=True, type=int)
+    commands.choices["fetch"].add_argument("--out", required=True)
     args = parser.parse_args(argv)
 
     try:
         if args.command == "request":
             result = request(args.pr, args.repo, _default_run_shell)
-        else:
+        elif args.command == "wait":
             result = wait(args.pr, args.repo, _default_run_shell, args.timeout)
+        else:
+            result = fetch(
+                args.pr, args.repo, args.review_id, args.out, _default_run_shell
+            )
     except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors ticket_read.main
         reason = redact(f"{type(exc).__name__}: {exc}")
         print(json.dumps({"status": "failed", "reason": reason}))
