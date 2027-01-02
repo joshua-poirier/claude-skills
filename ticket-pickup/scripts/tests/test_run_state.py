@@ -980,6 +980,7 @@ def test_resume_run_after_clean_phase5_abort_reruns_phase5(
     record = json.loads(path.read_text())
     record["runner"] = {
         "loop": {"round": 1},
+        "copilot": {"head_sha": "abc", "step": "triage"},
         "steps": {"archive": "success", "scope_drift": "none", "acceptance": "success"},
     }
     path.write_text(json.dumps(record))
@@ -988,6 +989,7 @@ def test_resume_run_after_clean_phase5_abort_reruns_phase5(
     assert current_phase(d)["next"] == "phase5"
     runner = json.loads(path.read_text())["runner"]
     assert "loop" not in runner
+    assert "copilot" not in runner
     assert runner["steps"] == {"archive": "success", "scope_drift": "none"}
 
 

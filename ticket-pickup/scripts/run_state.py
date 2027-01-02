@@ -127,6 +127,7 @@ def resume_run(
         state.pop("phase6", None)
         runner: dict[str, Any] = record.get("runner") or {}
         runner.pop("loop", None)
+        runner.pop("copilot", None)
         steps: dict[str, Any] = runner.get("steps") or {}
         runner["steps"] = {
             k: v for k, v in steps.items() if k in ("archive", "scope_drift")

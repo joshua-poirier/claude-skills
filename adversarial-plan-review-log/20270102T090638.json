@@ -1,0 +1,82 @@
+{
+  "schema_version": "1",
+  "run_id": "20270102T090638",
+  "ts": "2027-01-02T09:18:18Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 9,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 7,
+      "by_severity": {
+        "critical": 0,
+        "high": 2,
+        "medium": 4,
+        "low": 1,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 0,
+      "modified": 4,
+      "rejected": 3,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20270102T090638-004",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-step",
+        "justification": "_phase6 records steps.copilot_review once the function returns and skips any step whose status is not None or 'started', so an acceptance halt does not re-enter _copilot_review. Re-entry happens only when the copilot step itself did not finish, where retrying the commit is intended.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T090638-005",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-rollback",
+        "justification": "The problem strings the hint carries already state the action: _unpushed says 'push them' and _dirty says 'commit and push, or discard them', and the runner appends the resume command to the hint.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T090638-007",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-observability",
+        "justification": "Each verdict and reason is already persisted in copilot_triage.json in the run directory, and surfacing them to users is the replies work assigned to T3. A count note would be an addition the ticket does not ask for.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 205,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}

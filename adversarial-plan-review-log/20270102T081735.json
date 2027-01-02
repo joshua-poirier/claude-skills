@@ -1,0 +1,89 @@
+{
+  "schema_version": "1",
+  "run_id": "20270102T081735",
+  "ts": "2027-01-02T08:25:54Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 10,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 6,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 2,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 1,
+      "modified": 1,
+      "rejected": 4,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20270102T081735-001",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "A returned warning records the sub-step as failure, and _phase6 treats any status other than none or started as done, so a rejected request is never re-entered. Saved wait state matters only after an exception, which the plan handles on purpose.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T081735-003",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-underspecified-interface",
+        "justification": "default_run_shell catches TimeoutExpired and returns exit 124 with empty stdout, which parses to {} and follows the failed-warning path. The plan's wait {} row already covers it.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T081735-005",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "After fetch the sub-step records success and is not re-entered on resume. Nothing in this ticket reads the comments; triage belongs to #939.",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T081735-006",
+        "verdict": "rejected",
+        "root_cause_category": "completeness-missing-observability",
+        "justification": "The plan already states that success is returned with or without comments until #939, which is one of the finding's own two remedies. A temporary note would be removed by #939.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 170,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
