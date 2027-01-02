@@ -269,6 +269,7 @@ NOTE_KEYS = frozenset(
         "web_check",
         "ci",
         "merge_state",
+        "pr_ready",
         "context_builder",
         "sibling_2a",
         "sibling_2b",

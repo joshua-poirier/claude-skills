@@ -247,6 +247,7 @@ def test_terminal_summary_delegates_to_summary_py() -> None:
         "web_check",
         "ci",
         "merge_state",
+        "pr_ready",
         "split_estimate_loc",
         "split_threshold",
         "plan_estimate_loc",

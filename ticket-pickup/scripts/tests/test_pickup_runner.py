@@ -168,6 +168,7 @@ class FakeShell:
             ("git", "status", "--porcelain"): (0, ""),
             ("python3", "pr_gate.py", "ci"): (0, "none\n"),
             ("python3", "pr_gate.py", "merge-state"): (0, "up-to-date\n"),
+            ("python3", "pr_gate.py", "ready"): (0, "ready\n"),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -387,7 +388,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 530 + 220 * ROUND_CAP
+        == 555 + 220 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -2956,6 +2957,7 @@ def test_phase6_lint_skipped_continues(tmp_path: Path, reason: str | None) -> No
 
 CI_GATE = ("python3", "pr_gate.py", "ci")
 MERGE_GATE = ("python3", "pr_gate.py", "merge-state")
+READY_GATE = ("python3", "pr_gate.py", "ready")
 
 
 def test_phase6_records_ci_and_merge_state(tmp_path: Path) -> None:
@@ -2969,7 +2971,7 @@ def test_phase6_records_ci_and_merge_state(tmp_path: Path) -> None:
     assert (notes["ci"], notes["merge_state"]) == ("failed", "stale")
     names = [a[1].rsplit("/", 1)[-1] for a in shell.calls if len(a) > 1]
     assert names.index("web_check.py") < names.index("pr_gate.py")
-    calls = [a for a in shell.calls if a[1].endswith("pr_gate.py")]
+    calls = [a for a in shell.calls if a[2:3] in (["ci"], ["merge-state"])]
     assert [a[2:] for a in calls] == [
         [command, "--repo", "o/r", "--branch", "625-x"]
         for command in ("ci", "merge-state")
@@ -2980,12 +2982,16 @@ def test_phase6_records_ci_and_merge_state(tmp_path: Path) -> None:
 def test_phase6_gate_error_is_unavailable(tmp_path: Path, answer: Any) -> None:
     run_dir = make_run(tmp_path, P5)
     shell = FakeShell()
-    shell.answers[CI_GATE] = shell.answers[MERGE_GATE] = answer
+    for gate in (CI_GATE, MERGE_GATE, READY_GATE):
+        shell.answers[gate] = answer
     _, code, _, _ = go6(tmp_path, shell)
     assert code == 0
     r = rec(run_dir)
     assert (r["notes"]["ci"], r["notes"]["merge_state"]) == ("unavailable",) * 2
-    assert any(w.startswith("pr gate ci: unavailable") for w in r["notes"]["warning"])
+    assert r["notes"]["pr_ready"] == "unavailable"
+    for command in ("ci", "ready"):
+        want = f"pr gate {command}: unavailable"
+        assert any(w.startswith(want) for w in r["notes"]["warning"])
     assert r["phase_state"]["phase6"] == "success"
 
 
@@ -3004,6 +3010,48 @@ def test_ci_gate_timeout_exceeds_wait_limit(tmp_path: Path) -> None:
     _, _, shell, _ = go6(tmp_path)
     timeout = dict(shell.timeouts)["pr_gate.py ci"]
     assert timeout is not None and timeout > pr_gate.CI_WAIT_MINUTES * 60
+
+
+def _gate_args(shell: FakeShell) -> list[str]:
+    return next(a for a in shell.calls if a[2:3] == ["ready"])[7:]
+
+
+def test_phase6_passes_gate_results_to_ready(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = (0, "failed\n")
+    shell.answers[MERGE_GATE] = (0, "stale\n")
+    shell.answers[READY_GATE] = (0, "not ready: CI is failed\n")
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    want = "--ci failed --merge-state stale --open-criteria 0"
+    assert _gate_args(shell) == want.split()
+    assert rec(run_dir)["notes"]["pr_ready"] == "not ready: CI is failed"
+
+
+def test_phase6_counts_not_met_criteria(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    out = met(tmp_path, "a")
+    for word in ("Not met", "Partial"):
+        out["rows"].append({"criterion": word, "status": word, "notes": ""})
+    _, _, shell, _ = go6(tmp_path, acceptance={"output": out})
+    assert _gate_args(shell)[-1] == "1"
+
+
+def test_phase6_empty_acceptance_omits_open_criteria(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    out = met(tmp_path, "a")
+    out["rows"] = []
+    _, _, shell, _ = go6(tmp_path, acceptance={"output": out})
+    assert "--open-criteria" not in _gate_args(shell)
+
+
+def test_resume_reruns_gates_until_ready_finishes(tmp_path: Path) -> None:
+    steps = {"ci": "success", "merge_state": "success", "pr_ready": "started"}
+    make_run(tmp_path, P5, runner={"steps": steps})
+    _, _, shell, _ = go6(tmp_path)
+    gates = [a[2] for a in shell.calls if a[1].endswith("pr_gate.py")]
+    assert gates == ["ci", "merge-state", "ready"]
 
 
 def test_phase6_lint_runs_before_web_check_with_base(tmp_path: Path) -> None:

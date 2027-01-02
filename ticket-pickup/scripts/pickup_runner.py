@@ -73,7 +73,7 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("auto_commit", 2 * ROUND_CAP + 1),
-    ("pr_gate", 2),
+    ("pr_gate", 3),
 )
 
 
@@ -2269,11 +2269,11 @@ def _web_check(ctx: Ctx) -> str:
     return token
 
 
-def _pr_gate(ctx: Ctx, command: str) -> str:
+def _pr_gate(ctx: Ctx, command: str, *extra: str) -> str:
     script = ["python3", str(SCRIPTS / "pr_gate.py"), command]
     try:
         argv = [*script, "--repo", ctx.inputs["github_repo"]]
-        argv += ["--branch", _current_branch(ctx)]
+        argv += ["--branch", _current_branch(ctx), *extra]
         result = ctx.run_shell(argv, timeout=ctx.caps["pr_gate"] * 60)
         reason = result.stderr.strip()[:200]
         if result.returncode == 0:
@@ -2284,6 +2284,16 @@ def _pr_gate(ctx: Ctx, command: str) -> str:
         reason = str(exc)[:200]
     _note(ctx, "warning", f"pr gate {command}: unavailable ({reason})")
     return "unavailable"
+
+
+def _ready(ctx: Ctx) -> str:
+    notes = _read(ctx.run_dir).get("notes", {})
+    extra = ["--ci", notes.get("ci", "unavailable")]
+    extra += ["--merge-state", notes.get("merge_state", "unavailable")]
+    if rows := (_final(ctx) or {}).get("rows"):
+        open_ = sum(r.get("status") == "Not met" for r in rows)
+        extra += ["--open-criteria", str(open_)]
+    return _pr_gate(ctx, "ready", *extra)
 
 
 def _context_builder(ctx: Ctx) -> str:
@@ -2369,6 +2379,7 @@ def _phase6(ctx: Ctx) -> None:
         ("web_check", _web_check, "web_check"),
         ("ci", partial(_pr_gate, command="ci"), "ci"),
         ("merge_state", partial(_pr_gate, command="merge-state"), "merge_state"),
+        ("pr_ready", _ready, "pr_ready"),
     ]
     if "improve-review" in _flags(ctx):
         subs += [
@@ -2383,8 +2394,11 @@ def _phase6(ctx: Ctx) -> None:
         ]
     try:
         for name, fn, key in subs:
-            status = _read(d).get("runner", {}).get("steps", {}).get(name)
-            done = status not in (None, "started")
+            steps = _read(d).get("runner", {}).get("steps", {})
+            done = steps.get(name) not in (None, "started")
+            # HEAD may have moved since an interrupted run recorded these.
+            if name in ("ci", "merge_state"):
+                done = done and steps.get("pr_ready") not in (None, "started")
             if done and (name != "acceptance" or _final(ctx) is not None):
                 continue
             # A push after the gate would leave its result on a superseded head.
