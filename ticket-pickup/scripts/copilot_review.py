@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import sys
 import time
 
@@ -11,6 +12,8 @@ from redact_secrets import redact
 from ticket_read import _default_run_shell
 
 BOT_LOGIN = "copilot-pull-request-reviewer[bot]"
+# Anchored so a real review that only quotes the phrase does not match.
+_NOTICE = re.compile(r"Copilot\b[^\n]*unable to review", re.IGNORECASE)
 _MUTATION = """mutation($pr: ID!) {
   requestCopilotCodeReview(input: {pullRequestId: $pr}) {
     success
@@ -72,14 +75,22 @@ def wait(
                     ]
                 )
             )
-            ids = [
-                r["id"]
+            on_head = [
+                r
                 for r in reviews
                 if (r.get("user") or {}).get("login") == BOT_LOGIN
                 and r.get("commit_id") == head
             ]
-            if ids:
-                return {"status": "reviewed", "review_id": max(ids), "head_sha": head}
+            if on_head:
+                latest = max(on_head, key=lambda r: r["id"])
+                body = latest.get("body") or ""
+                if _NOTICE.match(body):
+                    return {"status": "timeout", "reason": redact(body)}
+                return {
+                    "status": "reviewed",
+                    "review_id": latest["id"],
+                    "head_sha": head,
+                }
         except (RuntimeError, ValueError) as exc:
             error = redact(str(exc))
         remaining = deadline - clock()
