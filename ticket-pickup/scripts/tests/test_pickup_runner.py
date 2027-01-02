@@ -17,6 +17,7 @@ from typing import Any
 
 import loop_tier
 import pickup_runner
+import pr_gate
 import pytest
 import run_state
 import summary
@@ -39,7 +40,12 @@ from pickup_runner import (
     update_runner,
 )
 
-PR = {"url": "https://github.com/o/r/pull/9", "headRefName": "625-x", "state": "OPEN"}
+PR = {
+    "url": "https://github.com/o/r/pull/9",
+    "headRefName": "625-x",
+    "state": "OPEN",
+    "isDraft": True,
+}
 IMPLEMENT_OUT = {"branch": "625-x", "pr_url": PR["url"]}
 ACCEPT: dict[str, Any] = {
     "rows": [{"criterion": "crit", "status": "Partial", "notes": "n"}],
@@ -165,6 +171,9 @@ class FakeShell:
             ("git", "reset", "-q", "HEAD~1"): (0, ""),
             ("git", "diff", "--quiet"): (0, ""),
             ("git", "status", "--porcelain"): (0, ""),
+            ("python3", "pr_gate.py", "ci"): (0, "none\n"),
+            ("python3", "pr_gate.py", "merge-state"): (0, "up-to-date\n"),
+            ("python3", "pr_gate.py", "ready"): (0, "ready\n"),
         }
 
     def answer(self, key: tuple[str, ...], out: dict[str, Any]) -> None:
@@ -195,6 +204,8 @@ class FakeShell:
                 self.head += 1
             text = out if isinstance(out, str) else json.dumps(out, indent=2)
             return subprocess.CompletedProcess(argv, 0, text, "")
+        if norm[:2] == ["python3", "pr_gate.py"]:
+            self.timeouts.append((f"pr_gate.py {norm[2]}", timeout))
         if argv[:3] == ["gh", "pr", "comment"]:
             body = Path(argv[argv.index("--body-file") + 1])
             self.comments.append((body.stem.split("-")[-1], body.read_text()))
@@ -212,6 +223,9 @@ class FakeShell:
         if isinstance(ans, Exception):
             raise ans
         rc, out, *err = ans
+        # Pushed files are no longer untracked.
+        if argv == ["git", "push"] and rc == 0:
+            self.answers["git", "ls-files", "--others"] = (0, "")
         return subprocess.CompletedProcess(argv, rc, out, err[0] if err else "")
 
     def ran(self, name: str) -> int:
@@ -379,7 +393,7 @@ def test_max_run_minutes_is_sum_of_longest_path() -> None:
     assert (
         MAX_RUN_MINUTES
         == sum(STEP_CAPS[s] * n for s, n in LONGEST_PATH)
-        == 480 + 220 * ROUND_CAP
+        == 555 + 220 * ROUND_CAP
     )
     caps = {**STEP_CAPS, "phase5_fixer": 50}
     assert max_run_minutes(caps) == MAX_RUN_MINUTES + 2 * ROUND_CAP * 5
@@ -2237,7 +2251,9 @@ def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
     assert go(tmp_path, shell, launch)[1] == 0
     assert rec(run_dir)["phase_state"]["phase3"] == "success"
     assert rec(run_dir)["notes"]["variant"] == "no-pr"
+    assert not any("draft" in w for w in rec(run_dir)["notes"].get("warning", []))
     assert ["git", "diff", "--quiet", "origin/main...HEAD"] in shell.calls
+    assert shell.ran("pr_gate.py") == 0
 
 
 def test_no_pr_ignores_untracked_files_and_skips_log_commit(tmp_path: Path) -> None:
@@ -2343,6 +2359,38 @@ def test_phase3_doc_describes_no_pr_result() -> None:
     text = (pickup_runner.PHASE_DIR / "phase-3.md").read_text()
     for needle in ("no_pr", "no_pr_reason", "do not push", "`error`"):
         assert needle in text
+
+
+UNDO = ("gh", "pr", "ready", "625-x", "--repo", "o/r", "--undo")
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_phase3_converts_ready_pr_to_draft(tmp_path: Path, draft: bool) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    shell.pr["isDraft"] = draft
+    shell.answers[UNDO] = (0, "")
+    go(tmp_path, shell, FakeLaunch(shell))
+    assert (list(UNDO) in shell.calls) is not draft
+    warnings = str(rec(run_dir).get("notes", {}).get("warning"))
+    assert "could not convert" not in warnings
+    assert ("converted the PR to a draft" in warnings) is not draft
+
+
+def test_phase3_without_draft_support_warns_and_completes(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2)
+    shell = FakeShell()
+    shell.pr["isDraft"] = False
+    shell.answers[UNDO] = (1, "", "drafts not supported")
+    _, code = go(tmp_path, shell, FakeLaunch(shell))
+    assert code == 0
+    warnings = rec(run_dir)["notes"]["warning"]
+    assert "could not convert the PR to a draft: drafts not supported" in warnings
+
+
+def test_phase3_doc_creates_a_draft() -> None:
+    text = (pickup_runner.PHASE_DIR / "phase-3.md").read_text()
+    assert "gh pr create --draft" in text
 
 
 def test_implement_ancestry_uses_base_sha(tmp_path: Path) -> None:
@@ -2945,6 +2993,181 @@ def test_phase6_lint_skipped_continues(tmp_path: Path, reason: str | None) -> No
     assert r["runner"]["steps"]["lint"] == "success"
 
 
+CI_GATE = ("python3", "pr_gate.py", "ci")
+MERGE_GATE = ("python3", "pr_gate.py", "merge-state")
+READY_GATE = ("python3", "pr_gate.py", "ready")
+
+
+def test_phase6_records_ci_and_merge_state(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = (0, "failed\n")
+    shell.answers[MERGE_GATE] = (0, "stale\n")
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    notes = rec(run_dir)["notes"]
+    assert (notes["ci"], notes["merge_state"]) == ("failed", "stale")
+    names = [a[1].rsplit("/", 1)[-1] for a in shell.calls if len(a) > 1]
+    assert names.index("web_check.py") < names.index("pr_gate.py")
+    calls = [a for a in shell.calls if a[2:3] in (["ci"], ["merge-state"])]
+    assert [a[2:] for a in calls] == [
+        [command, "--repo", "o/r", "--branch", "625-x"]
+        for command in ("ci", "merge-state")
+    ]
+
+
+@pytest.mark.parametrize("answer", [(1, "unavailable\n", "boom"), OSError("x")])
+def test_phase6_gate_error_is_unavailable(tmp_path: Path, answer: Any) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    for gate in (CI_GATE, MERGE_GATE, READY_GATE):
+        shell.answers[gate] = answer
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    r = rec(run_dir)
+    assert (r["notes"]["ci"], r["notes"]["merge_state"]) == ("unavailable",) * 2
+    assert r["notes"]["pr_ready"] == "unavailable"
+    for command in ("ci", "ready"):
+        want = f"pr gate {command}: unavailable"
+        assert any(w.startswith(want) for w in r["notes"]["warning"])
+    assert r["phase_state"]["phase6"] == "success"
+
+
+def test_phase6_gate_stderr_is_warned(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = (0, "inconclusive\n", "missing: build")
+    go6(tmp_path, shell)
+    notes = rec(run_dir)["notes"]
+    assert notes["ci"] == "inconclusive"
+    assert any(w.startswith("pr gate ci:") for w in notes["warning"])
+
+
+def test_ci_gate_timeout_exceeds_wait_limit(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    _, _, shell, _ = go6(tmp_path)
+    timeout = dict(shell.timeouts)["pr_gate.py ci"]
+    assert timeout is not None and timeout > pr_gate.CI_WAIT_MINUTES * 60
+
+
+def _gate_args(shell: FakeShell) -> list[str]:
+    return next(a for a in shell.calls if a[2:3] == ["ready"])[7:]
+
+
+def test_phase6_passes_gate_results_to_ready(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[CI_GATE] = (0, "failed\n")
+    shell.answers[MERGE_GATE] = (0, "stale\n")
+    shell.answers[READY_GATE] = (0, "not ready: CI is failed\n")
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    want = "--ci failed --merge-state stale --open-criteria 0"
+    assert _gate_args(shell) == want.split()
+    assert rec(run_dir)["notes"]["pr_ready"] == "not ready: CI is failed"
+
+
+@pytest.mark.parametrize(
+    ("answer", "undone"),
+    [
+        ((0, "not ready: CI is failed\n"), True),
+        ((1, "unavailable\n", "boom"), True),
+        ((0, "ready\n"), False),
+    ],
+)
+def test_phase6_converts_pr_to_draft_unless_ready(
+    tmp_path: Path, answer: Any, undone: bool
+) -> None:
+    make_run(tmp_path, P5)
+    shell = FakeShell(pr_exists=True)
+    shell.pr["isDraft"] = False
+    shell.answers[UNDO] = (0, "")
+    shell.answers[READY_GATE] = answer
+    go6(tmp_path, shell)
+    assert (list(UNDO) in shell.calls) is undone
+
+
+def test_failed_draft_lookup_is_a_warning(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[READY_GATE] = (0, "not ready: CI is failed\n")
+    _, code, _, _ = go6(tmp_path, shell)
+    assert code == 0
+    warnings = rec(run_dir)["notes"]["warning"]
+    assert "could not check whether the PR is a draft" in warnings
+
+
+def test_phase6_counts_not_met_criteria(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    out = met(tmp_path, "a")
+    for word in ("Not met", "Partial"):
+        out["rows"].append({"criterion": word, "status": word, "notes": ""})
+    _, _, shell, _ = go6(tmp_path, acceptance={"output": out})
+    assert _gate_args(shell)[-1] == "1"
+
+
+def test_ready_blocks_on_web_check_fail_and_open_findings(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    row = {"criterion": "a", "status": "Partial", "notes": "web check FAIL"}
+    final = run_dir / "runner" / "acceptance-final.json"
+    final.parent.mkdir(exist_ok=True)
+    final.write_text(json.dumps({"rows": [row]}))
+    record = rec(run_dir)
+    record["loop_review"] = {"open_blocking": 2}
+    (run_dir / "run.json").write_text(json.dumps(record))
+    shell = FakeShell()
+    ctx = Ctx(
+        run_dir,
+        tmp_path,
+        {"github_repo": "o/r"},
+        dict(STEP_CAPS),
+        FakeLaunch(shell),
+        shell,
+        None,
+        None,
+        "claude",
+    )
+    pickup_runner._ready(ctx)
+    assert _gate_args(shell)[-4:] == ["--open-criteria", "1", "--open-findings", "2"]
+
+
+def test_ready_blocks_on_web_check_fail_without_a_matching_row(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    record = rec(run_dir)
+    record["notes"] = {"web_check": "FAIL"}
+    (run_dir / "run.json").write_text(json.dumps(record))
+    shell = FakeShell()
+    ctx = Ctx(
+        run_dir,
+        tmp_path,
+        {"github_repo": "o/r"},
+        dict(STEP_CAPS),
+        FakeLaunch(shell),
+        shell,
+        None,
+        None,
+        "claude",
+    )
+    pickup_runner._ready(ctx)
+    assert _gate_args(shell)[-1] == "--web-failed"
+
+
+def test_phase6_empty_acceptance_omits_open_criteria(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    out = met(tmp_path, "a")
+    out["rows"] = []
+    _, _, shell, _ = go6(tmp_path, acceptance={"output": out})
+    assert "--open-criteria" not in _gate_args(shell)
+
+
+def test_resume_reruns_gates_until_ready_finishes(tmp_path: Path) -> None:
+    steps = {"ci": "success", "merge_state": "success", "pr_ready": "started"}
+    make_run(tmp_path, P5, runner={"steps": steps})
+    _, _, shell, _ = go6(tmp_path)
+    gates = [a[2] for a in shell.calls if a[1].endswith("pr_gate.py")]
+    assert gates == ["ci", "merge-state", "ready"]
+
+
 def test_phase6_lint_runs_before_web_check_with_base(tmp_path: Path) -> None:
     _, _, _, shell = _lint_run(
         tmp_path, (0, '{"status":"ok","new":[],"preexisting":0}')
@@ -3251,6 +3474,7 @@ def test_invalid_acceptance_json_sets_phase6_failure(
     r = rec(run_dir)
     assert r["phase_state"]["phase6"] == "failure"
     assert r["runner"]["steps"]["acceptance"] == "failure"
+    assert r["notes"]["pr_ready"] == "not ready: acceptance result is unavailable"
     assert "acceptance_persistence" not in launch.steps
     _, code, _, launch = go6(tmp_path, shell)
     assert (code, launch.steps) == (0, [])
@@ -3323,6 +3547,7 @@ def test_not_met_halts_needs_attention_with_refs_pr(tmp_path: Path) -> None:
     assert code != 0
     assert result["halt_reason"] == "needs-attention"
     assert "Not met: The times are posted" in result["hint"]
+    assert "mark the PR ready with `gh pr ready`, then merge it." in result["hint"]
     assert rec(run_dir)["runner"]["state"] == "halted"
     edit = next(a for a in shell.calls if a[:3] == ["gh", "pr", "edit"])
     assert edit[edit.index("--body") + 1] == "Refs #625\n"
@@ -3673,7 +3898,8 @@ def test_auto_commit_timeout_reaches_both_call_sites(
         },
     )
     go(tmp_path, shell, launch, caps=caps)
-    assert shell.timeouts == [("auto_commit.py", seconds)] * 2
+    commits = [t for t in shell.timeouts if t[0] == "auto_commit.py"]
+    assert commits == [("auto_commit.py", seconds)] * 2
 
 
 def test_commit_test_timeout_skips_cleanup(tmp_path: Path) -> None:
@@ -4751,6 +4977,15 @@ def _logs_run(tmp_path: Path) -> tuple[Path, FakeShell]:
     shell = FakeShell()
     shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
     return run_dir, shell
+
+
+def test_review_logs_pushed_before_ci_gate(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
+    go6(tmp_path, shell)
+    gate = next(i for i, a in enumerate(shell.calls) if a[2:3] == ["ci"])
+    assert ["git", "push"] in shell.calls[:gate]
 
 
 def _warnings(run_dir: Path) -> str:
