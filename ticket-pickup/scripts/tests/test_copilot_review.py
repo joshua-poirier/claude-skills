@@ -202,3 +202,75 @@ def test_main_wait_prints_timeout(monkeypatch, capsys):
     monkeypatch.setattr(cr, "_default_run_shell", shell)
     assert cr.main(["wait", "--pr", "7", "--repo", "o/r", "--timeout", "0"]) == 0
     assert json.loads(capsys.readouterr().out) == {"status": "timeout", "reason": None}
+
+
+COMMENTS = "--paginate repos/o/r/pulls/7/comments"
+
+
+def inline(id, review_id=3, line=5, body="text"):
+    return {
+        "id": id,
+        "pull_request_review_id": review_id,
+        "path": "a.py",
+        "line": line,
+        "original_line": 9,
+        "body": body,
+    }
+
+
+def run_fetch(tmp_path, raw):
+    out = tmp_path / "comments.json"
+    result = cr.fetch(7, "o/r", 3, str(out), make_shell({COMMENTS: raw}))
+    items = json.loads(out.read_text())
+    assert result == {"status": "fetched", "count": len(items), "path": str(out)}
+    return items
+
+
+def test_fetch_keeps_only_this_review_across_pages(tmp_path):
+    raw = json.dumps([inline(1), inline(2, review_id=99)]) + json.dumps(
+        [inline(3, line=None)]
+    )
+    assert run_fetch(tmp_path, raw) == [
+        {"id": 1, "path": "a.py", "line": 5, "body": "text"},
+        {"id": 3, "path": "a.py", "line": 9, "body": "text"},
+    ]
+
+
+def test_fetch_file_level_comment_has_null_line(tmp_path):
+    comment = {**inline(1, line=None), "original_line": None}
+    [item] = run_fetch(tmp_path, json.dumps([comment]))
+    assert item["line"] is None
+
+
+def test_fetch_no_comments(tmp_path):
+    assert run_fetch(tmp_path, "[]") == []
+
+
+def test_fetch_redacts_body(tmp_path):
+    [item] = run_fetch(tmp_path, json.dumps([inline(1, body=f"leaked {TOKEN}")]))
+    assert item["body"] == "leaked [REDACTED]"
+
+
+def test_main_fetch_writes_file_and_prints_result(tmp_path, monkeypatch, capsys):
+    shell = make_shell({COMMENTS: json.dumps([inline(1), inline(2, review_id=99)])})
+    monkeypatch.setattr(cr, "_default_run_shell", shell)
+    out = tmp_path / "comments.json"
+    argv = ["fetch", "--pr", "7", "--repo", "o/r", "--review-id", "3"]
+    assert cr.main([*argv, "--out", str(out)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "fetched",
+        "count": 1,
+        "path": str(out),
+    }
+    assert [c["id"] for c in json.loads(out.read_text())] == [1]
+
+
+def test_fetch_failure_exits_1_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cr, "_default_run_shell", make_shell({COMMENTS: RuntimeError("HTTP 502")})
+    )
+    out = tmp_path / "comments.json"
+    argv = ["fetch", "--pr", "7", "--repo", "o/r", "--review-id", "3"]
+    assert cr.main([*argv, "--out", str(out)]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "failed"
+    assert not out.exists()
