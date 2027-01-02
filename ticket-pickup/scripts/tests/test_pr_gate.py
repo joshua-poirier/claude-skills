@@ -177,7 +177,9 @@ def test_ci_duplicate_name(capsys):
     assert "build" in capsys.readouterr().err
 
 
-def _ready(ci="passed", merge="up-to-date", open_=0, views=None, status=""):
+def _ready(
+    ci="passed", merge="up-to-date", open_=0, views=None, status="", findings=None
+):
     calls = []
     views = list(views or [_view()])
 
@@ -189,7 +191,9 @@ def _ready(ci="passed", merge="up-to-date", open_=0, views=None, status=""):
             return _result(HEAD + "\n")
         return _result(status if argv[:2] == ["git", "status"] else "")
 
-    word = pr_gate.ready("o/r", "b", ci, merge, open_, shell, lambda _: None)
+    word = pr_gate.ready(
+        "o/r", "b", ci, merge, open_, shell, lambda _: None, open_findings=findings
+    )
     return word, ["gh", "pr", "ready", "b", "--repo", "o/r"] in calls
 
 
@@ -207,6 +211,7 @@ def test_ready_marks_pr_ready(ci):
         ({"merge": "stale"}, "merge state is stale"),
         ({"open_": 2}, "criteria not met: 2"),
         ({"open_": None}, "acceptance result is unavailable"),
+        ({"findings": 2}, "loop review findings open: 2"),
         ({"status": " M a.py\n"}, "working tree is not clean"),
         ({"status": "?? log\n"}, "working tree is not clean"),
         ({"views": [_view(OTHER)]}, "local HEAD is not the PR head"),

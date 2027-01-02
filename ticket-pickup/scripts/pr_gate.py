@@ -163,12 +163,15 @@ def ready(
     open_criteria: int | None,
     run_shell=_shell,
     sleep=time.sleep,
+    open_findings: int | None = None,
 ) -> str:
     reasons = []
     if open_criteria is None:
         reasons.append("acceptance result is unavailable")
     elif open_criteria:
         reasons.append(f"criteria not met: {open_criteria}")
+    if open_findings:
+        reasons.append(f"loop review findings open: {open_findings}")
     if ci_word not in ("passed", "none"):
         reasons.append(f"CI is {ci_word}")
     if merge_word != "up-to-date":
@@ -198,6 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ci", default="unavailable")
     parser.add_argument("--merge-state", default="unavailable")
     parser.add_argument("--open-criteria", type=int)
+    parser.add_argument("--open-findings", type=int)
     args = parser.parse_args(argv)
     try:
         if args.command == "ready":
@@ -208,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.merge_state,
                 args.open_criteria,
                 run_shell=_shell,
+                open_findings=args.open_findings,
             )
         else:
             gate = ci if args.command == "ci" else merge_state

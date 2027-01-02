@@ -2306,12 +2306,18 @@ def _pr_gate(ctx: Ctx, command: str, *extra: str) -> str:
 
 
 def _ready(ctx: Ctx) -> str:
-    notes = _read(ctx.run_dir).get("notes", {})
+    record = _read(ctx.run_dir)
+    notes = record.get("notes", {})
     extra = ["--ci", notes.get("ci", "unavailable")]
     extra += ["--merge-state", notes.get("merge_state", "unavailable")]
     if rows := (_final(ctx) or {}).get("rows"):
-        open_ = sum(r.get("status") == "Not met" for r in rows)
+        open_ = sum(
+            r.get("status") == "Not met" or r.get("notes") == "web check FAIL"
+            for r in rows
+        )
         extra += ["--open-criteria", str(open_)]
+    if findings := record.get("loop_review", {}).get("open_blocking"):
+        extra += ["--open-findings", str(findings)]
     result = _pr_gate(ctx, "ready", *extra)
     if result != "ready":
         _ensure_draft(ctx)
