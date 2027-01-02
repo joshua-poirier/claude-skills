@@ -618,7 +618,7 @@ def _phase1(ctx: Ctx) -> None:
     d, n, repo = ctx.run_dir, str(ctx.inputs["ticket"]), ctx.inputs["github_repo"]
     _locked(d, run_state.update_phase, "phase1", "started")
     argv = ["python3", str(SCRIPTS / "ticket_read.py"), "--ticket", n, "--repo", repo]
-    argv += ["--out", TICKET]
+    argv += ["--out", TICKET, "--source", ctx.inputs["source"]]
     if ctx.inputs["epic"]:
         argv += ["--epic", str(ctx.inputs["epic"])]
     rc, out = _call(ctx, argv)
@@ -629,10 +629,14 @@ def _phase1(ctx: Ctx) -> None:
             if rc == 0 and out.get("status") == "success"
             else _error_text(rc, out)
         )
-        _note(ctx, "warning", f"could not read #{n}: {why}")
-        raise Halt("phase1-failed")
+        name = ticket_read.label(ctx.inputs["ticket"])
+        _note(ctx, "warning", f"could not read {name}: {why}")
+        raise Halt("phase1-failed", hint=why)
     _locked(d, run_state.update_phase, "phase1", "success")
     _locked(d, run_state.record_artifact_hash, "ticket.md", str(ctx.cwd / TICKET))
+    if ctx.inputs["source"] == "jira":
+        _note(ctx, "warning", "ticket claim skipped: not supported for Jira yet")
+        return
     claim = ["python3", str(SCRIPTS / "ticket_claim.py"), "--ticket", n, "--repo", repo]
     rc, out = _call(ctx, claim)
     if rc or out.get("status") != "success":
@@ -774,23 +778,36 @@ def _phase2(ctx: Ctx) -> None:
     notes = record.get("notes", {})
     if "variant" in notes or "sub_issue_count" in notes:
         raise Halt("phase2-reconcile")
-    if "phase2" in record["phase_state"] and _resume_guard(ctx):
+    jira = ctx.inputs.get("source") == "jira"
+    if not jira and "phase2" in record["phase_state"] and _resume_guard(ctx):
         return
     (ctx.cwd / PLAN).unlink(missing_ok=True)
     (ctx.cwd / ".adversarial-plan-review" / "run.json").unlink(missing_ok=True)
     (ctx.cwd / ".adversarial-plan-review" / "gate.json").unlink(missing_ok=True)
     out = ctx.run_dir / "runner" / "plan.json"
     flags = ", ".join(f"--{f}" for f in _flags(ctx) if f in FLAGS) or "none"
+    name = ticket_read.label(ctx.inputs["ticket"])
+    if jira:
+        name += " (source: jira)"
+        step_7 = (
+            " Run the plan review without --ticket and with --allow-large, do not"
+            " run breakdown.py, never invoke /epic-pickup, and do not run the"
+            " Terminal summary."
+        )
+    else:
+        step_7 = (
+            " At step 7d run breakdown.py as written, but never invoke /epic-pickup,"
+            " whether or not --epic was passed, and do not run the Terminal summary."
+        )
     step_text = (
-        f"steps 1-7 for ticket #{ctx.inputs['ticket']} in {ctx.inputs['github_repo']}"
+        f"steps 1-7 for ticket {name} in {ctx.inputs['github_repo']}"
         f" with base '{ctx.inputs['pr_base']}'. The input is {TICKET}; write the"
         f" plan to {PLAN}. This run's flags: {flags};"
         f" --epic: {ctx.inputs['epic'] or 'not passed'};"
         f" RUN_ID is {ctx.run_dir.name}."
         " If plan review ran but left no readable record, stop rather than"
         " continue: this run requires the record."
-        " At step 7d run breakdown.py as written, but never invoke /epic-pickup,"
-        " whether or not --epic was passed, and do not run the Terminal summary."
+        f"{step_7}"
         " Skip every record-note, record-plan-lint and run-state line."
         " Do not stop to ask questions or offer choices; continue through step 7."
     )
@@ -808,6 +825,14 @@ def _phase2(ctx: Ctx) -> None:
         f" to {out} instead, naming the step and any sub-issues already created."
     )
     prompt = _prompt(ctx, "phase-2.md", step_text, output_line)
+    warned = notes.get("warning", [])
+    if jira and not any(w.startswith("auto-decompose skipped") for w in warned):
+        _note(
+            ctx,
+            "warning",
+            "auto-decompose skipped: not supported for Jira yet; the plan review ran"
+            " with --allow-large and without the ticket text",
+        )
     run_child(ctx, "plan", "phase2", "opus", prompt, out, lambda: _plan_valid(ctx, out))
 
 
@@ -847,6 +872,8 @@ def _refs_body(body: str, ticket: int | str, repo: str) -> str:
 
 
 def _downgrade_pr(ctx: Ctx) -> str | None:
+    if ctx.inputs["source"] == "jira":
+        return None
     ticket = ctx.inputs["ticket"]
     repo = ctx.inputs["github_repo"]
     problem = (
@@ -976,7 +1003,8 @@ def _implement(ctx: Ctx) -> None:
         )
     output = _implement_output(ctx)
     step_text = (
-        f'the "Implementation" section for ticket #{ctx.inputs["ticket"]},'
+        'the "Implementation" section for ticket'
+        f" {ticket_read.label(ctx.inputs['ticket'])},"
         f" base {ctx.inputs['pr_base']} (plan: {PLAN})."
     )
     output_line = (
@@ -1015,20 +1043,27 @@ def _phase3(ctx: Ctx) -> None:
     with ThreadPoolExecutor(max_workers=1) as pool:
         archive = None
         if steps.get("archive") not in ("success", "failure"):
-            update_runner(d, steps={"archive": "started"})
-            argv = [
-                "python3",
-                str(SCRIPTS / "archive_plan.py"),
-                "--ticket",
-                str(ctx.inputs["ticket"]),
-                "--repo",
-                ctx.inputs["github_repo"],
-                "--plan-file",
-                PLAN,
-                "--tmp-dir",
-                str(d),
-            ]
-            archive = pool.submit(ctx.run_shell, argv)
+            if ctx.inputs["source"] == "jira":
+                _note(
+                    ctx, "warning", "plan archive skipped: not supported for Jira yet"
+                )
+                steps["archive"] = "failure"
+                update_runner(d, steps={"archive": "failure"})
+            else:
+                update_runner(d, steps={"archive": "started"})
+                argv = [
+                    "python3",
+                    str(SCRIPTS / "archive_plan.py"),
+                    "--ticket",
+                    str(ctx.inputs["ticket"]),
+                    "--repo",
+                    ctx.inputs["github_repo"],
+                    "--plan-file",
+                    PLAN,
+                    "--tmp-dir",
+                    str(d),
+                ]
+                archive = pool.submit(ctx.run_shell, argv)
         try:
             _implement(ctx)
             if _load(_implement_output(ctx)).get("no_pr") is True:

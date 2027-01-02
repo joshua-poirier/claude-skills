@@ -375,11 +375,16 @@ def rec(run_dir: Path) -> dict[str, Any]:
 
 
 def go_new(
-    tmp_path: Path, shell: Any, launch: Any, **new_kw: Any
+    tmp_path: Path,
+    shell: Any,
+    launch: Any,
+    *,
+    ticket: int | str = 625,
+    **new_kw: Any,
 ) -> tuple[dict[str, Any], int, Path]:
     (tmp_path / ".context").mkdir(exist_ok=True)
     (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
-    run_id = new_run(625, run_shell=shell, cwd=tmp_path, **new_kw)
+    run_id = new_run(ticket, run_shell=shell, cwd=tmp_path, **new_kw)
     result, code = run(
         run_id, cwd=tmp_path, launch=launch, run_shell=shell, binary="claude"
     )
@@ -3631,12 +3636,103 @@ def test_refs_body(body: str, want: str) -> None:
     assert pickup_runner._refs_body(body, 882, "o/r") == want  # pyright: ignore[reportPrivateUsage]
 
 
-def not_met_run(tmp_path: Path, shell: FakeShell) -> tuple[Path, dict[str, Any], int]:
-    run_dir = make_run(tmp_path, P5)
+def not_met_run(
+    tmp_path: Path, shell: FakeShell, **fields: Any
+) -> tuple[Path, dict[str, Any], int]:
+    run_dir = make_run(tmp_path, P5, **fields)
     out = met(tmp_path, "The times are posted as a comment on the epic.")
     out["rows"][0]["outward"] = True
     result, code, _, _ = go6(tmp_path, shell, acceptance={"output": out})
     return run_dir, result, code
+
+
+JIRA: dict[str, Any] = {"ticket": "PROJ-123", "ticket_source": "jira"}
+
+
+def test_jira_run_end_to_end_skips_ticket_writes(tmp_path: Path) -> None:
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    _, code, run_dir = go_new(
+        tmp_path, shell, launch, ticket="PROJ-123", epic="PROJ-1", source="jira"
+    )
+    assert code == 0
+    read = next(a for a in shell.calls if a[1].endswith("ticket_read.py"))
+    assert read[read.index("--source") + 1] == "jira"
+    assert read[read.index("--epic") + 1] == "PROJ-1"
+    assert not [a for a in shell.calls if a[:2] in (["gh", "issue"], ["gh", "api"])]
+    assert shell.ran("ticket_claim.py") == shell.ran("archive_plan.py") == 0
+    assert rec(run_dir)["notes"]["warning"][:3] == [
+        "ticket claim skipped: not supported for Jira yet",
+        "auto-decompose skipped: not supported for Jira yet; the plan review ran"
+        " with --allow-large and without the ticket text",
+        "plan archive skipped: not supported for Jira yet",
+    ]
+    plan, implement = launch.calls[0][1], launch.calls[1][1]
+    assert "ticket PROJ-123 (source: jira)" in plan
+    assert "without --ticket and with --allow-large, do not run breakdown.py" in plan
+    assert "ticket PROJ-123" in implement and "#PROJ-123" not in plan + implement
+
+
+def test_jira_phase2_resume_makes_no_sub_issue_call(tmp_path: Path) -> None:
+    make_run(tmp_path, {"phase1": "success", "phase2": "started"}, **JIRA)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    shell = FakeShell()
+    launch = FakeLaunch(shell)
+    _, code = go(tmp_path, shell, launch)
+    assert code == 0 and launch.steps[0] == "plan"
+    assert not any(tuple(a[:2]) == SUB_ISSUES for a in shell.calls)
+
+
+def test_jira_decompose_skip_noted_once_across_resume(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, {"phase1": "success", "phase2": "started"}, **JIRA)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    record = rec(run_dir)
+    record["notes"] = {"warning": ["auto-decompose skipped: earlier attempt"]}
+    (run_dir / "run.json").write_text(json.dumps(record))
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    notes = rec(run_dir)["notes"]["warning"]
+    assert sum(w.startswith("auto-decompose skipped") for w in notes) == 1
+
+
+def test_jira_archive_skip_noted_once_across_resume(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P2, **JIRA)
+    behaviour: dict[str, Any] = {"denials": [{"tool_name": "Bash"}], "output": {}}
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell, {"implement": behaviour}))[1] == 1
+    record = rec(run_dir)
+    del record["phase_state"]["phase3"]
+    (run_dir / "run.json").write_text(json.dumps(record))
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    r = rec(run_dir)
+    notes = r["notes"]["warning"]
+    assert sum(w.startswith("plan archive skipped") for w in notes) == 1
+    assert r["phase_state"]["phase3archive"] == "failure"
+
+
+def test_phase1_failure_hint_carries_the_read_error(tmp_path: Path) -> None:
+    shell = FakeShell()
+    error = "RuntimeError: missing environment variable(s): JIRA_API_TOKEN"
+    shell.answers[("python3", "ticket_read.py")] = (
+        1,
+        json.dumps({"status": "failed", "error": error}),
+    )
+    result, code, run_dir = go_new(
+        tmp_path, shell, FakeLaunch(shell), ticket="PROJ-123", source="jira"
+    )
+    assert (code, result["halt_reason"]) == (1, "phase1-failed")
+    assert "JIRA_API_TOKEN" in result["hint"]
+    assert rec(run_dir)["notes"]["warning"] == [f"could not read PROJ-123: {error}"]
+
+
+def test_jira_not_met_leaves_pr_body_alone(tmp_path: Path) -> None:
+    shell = FakeShell(pr_exists=True)
+    shell.pr["body"] = "Closes #PROJ-123\n"
+    _, result, _ = not_met_run(tmp_path, shell, **JIRA)
+    assert result["halt_reason"] == "needs-attention"
+    assert "closing keyword" not in result["hint"]
+    assert not any(a[:3] == ["gh", "pr", "edit"] for a in shell.calls)
 
 
 def test_not_met_halts_needs_attention_with_refs_pr(tmp_path: Path) -> None:
