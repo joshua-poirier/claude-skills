@@ -33,8 +33,8 @@ def run_request(response):
     return cr.request(7, "o/r", shell)
 
 
-def review(id, sha, login=BOT):
-    return {"id": id, "commit_id": sha, "user": {"login": login}}
+def review(id, sha, login=BOT, body=""):
+    return {"id": id, "commit_id": sha, "user": {"login": login}, "body": body}
 
 
 def run_wait(reviews, timeout=60):
@@ -79,6 +79,29 @@ def test_wait_returns_latest_review_of_head_across_pages():
     )
     out, _ = run_wait(pages)
     assert out == {"status": "reviewed", "review_id": 3, "head_sha": "new"}
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "Copilot was unable to review this pull request: quota limit.",
+        "Copilot encountered an error and was unable to review this pull request.",
+    ],
+)
+def test_wait_reports_an_unable_to_review_notice_at_once(notice):
+    out, sleeps = run_wait(json.dumps([review(2, "new", body=notice)]))
+    assert out == {"status": "timeout", "reason": notice}
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["## Overview\nHandles Copilot being unable to review.", None],
+)
+def test_wait_accepts_a_real_review_after_a_notice(body):
+    notice = review(2, "new", body="Copilot was unable to review this pull request.")
+    out, _ = run_wait(json.dumps([notice, review(3, "new", body=body)]))
+    assert out["review_id"] == 3
 
 
 def test_wait_ignores_old_commits_and_other_reviewers():
