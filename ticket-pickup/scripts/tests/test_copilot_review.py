@@ -5,7 +5,7 @@ import pytest
 
 BOT = "copilot-pull-request-reviewer[bot]"
 PULL = "pulls/7 "
-REVIEWS = "pulls/7/reviews"
+REVIEWS = "--paginate repos/o/r/pulls/7/reviews"
 TOKEN = "ghp_" + "a" * 36
 
 
