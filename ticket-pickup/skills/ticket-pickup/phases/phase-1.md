@@ -8,7 +8,7 @@ Phase 1 / 6 — reading ticket(s) from <github_repo>…
 Run `ticket_read.py` directly in this session, not as a sub-agent:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_read.py" --ticket <ticket> --repo <github_repo> --out .context/ticket.md \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_read.py" --ticket <ticket> --source <source> --repo <github_repo> --out .context/ticket.md \
   $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" )
 ```
 
@@ -21,7 +21,10 @@ exit. Verify `.context/ticket.md` exists and the script reported
 
 ```
 Error: Phase 1 failed — .context/ticket.md was not written.
+<error>
 ```
+
+`<error>` is the script's `error`, printed verbatim (for Jira it can hold setup steps).
 
 Record run state:
 
@@ -38,7 +41,11 @@ was never written, so there is nothing to hash).
 ### Claim the ticket [controller step — best-effort]
 
 Assign `<ticket>` to the signed-in `gh` user and move its GitHub Project
-Status to "In Progress". Run:
+Status to "In Progress".
+
+Under `--source jira`, do not run `ticket_claim.py`; record the `warning` note `ticket claim skipped: not supported for Jira yet` (Phase 2 step 4's `record-note` rule) and skip the rest of this section.
+
+Otherwise run:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ticket_claim.py" --ticket <ticket> --repo <github_repo>

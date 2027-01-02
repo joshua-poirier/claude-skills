@@ -1,15 +1,15 @@
 ---
 name: ticket-pickup
-description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review] [--no-skip-small] [--allow-large] [--skip-web-check] [--copilot-review] [--detach].
+description: End-to-end ticket pickup workflow — read GitHub or Jira ticket(s) → plan → implement → review → verify. Use with --ticket <id> [--epic <id>] [--source github|jira] [--improve-review] [--full-review] [--no-skip-small] [--allow-large] [--skip-web-check] [--copilot-review] [--detach].
 ---
 
 ## Overview
 
-Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementation plan, lints it for over-engineering, adversarially reviews it, and archives it to the ticket. `pickup_runner.py` then implements it, runs adversarial + loop review, and verifies acceptance criteria as headless children (Phases 3-6). All ephemeral artifacts live under `.context/`.
+Full-lifecycle ticket orchestrator. Reads GitHub or Jira issue(s), writes an implementation plan, lints it for over-engineering, adversarially reviews it, and archives it to the ticket. `pickup_runner.py` then implements it, runs adversarial + loop review, and verifies acceptance criteria as headless children (Phases 3-6). All ephemeral artifacts live under `.context/`.
 
 **Depends on:** `superpowers` plugin (writing-plans, subagent-driven-development, finishing-a-development-branch, requesting-code-review, receiving-code-review), `adversarial-plan-review` plugin, `adversarial-review` plugin, `ponytail` plugin (ponytail-review).
 
-**Run variables:** `ticket`, `epic`, `github_repo`, `pr_base`, `RUN_ID`, and the flags passed this run (`--improve-review`, `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`, `--copilot-review`). Step 3's `init` stores all of them in `.context/runs/$RUN_ID/run.json` (`RUN_ID` is that directory's name); later phases and the runner re-read them from there.
+**Run variables:** `ticket`, `epic`, `source`, `github_repo`, `pr_base`, `RUN_ID`, and the flags passed this run (`--improve-review`, `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`, `--copilot-review`). Step 3's `init` stores all of them in `.context/runs/$RUN_ID/run.json` (`RUN_ID` is that directory's name); later phases and the runner re-read them from there. `init` stores `source` as `ticket_source`, only for `jira` (absent means `github`).
 
 ---
 
@@ -17,8 +17,9 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementat
 
 | Argument | Type | Effect |
 |----------|------|--------|
-| `--ticket <N>` | required | GitHub issue number for the task ticket |
-| `--epic <N>` | optional | GitHub issue number for the parent epic |
+| `--ticket <id>` | required | GitHub issue number, or a Jira key with `--source jira`, for the task ticket |
+| `--epic <id>` | optional | Same, for the parent epic |
+| `--source <github\|jira>` | optional | Where the ticket and epic live; default `github`, any other value is an error. `jira` needs `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` |
 | `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
 | `--full-review` | optional flag | Force the full five-reviewer profile (`architecture`) in Phase 2's plan review, bypassing ticket-based classification |
 | `--no-skip-small` | optional flag | Never pass `--skip-below` to `/adversarial-plan-review` in Phase 2, so a small standard-profile plan still gets the full plan review |
@@ -31,14 +32,13 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementat
 If `--ticket` is not provided, prompt interactively:
 
 ```
-No ticket number provided. Enter the GitHub issue number for the task ticket:
+No ticket provided. Enter the GitHub issue number for the task ticket (with --source jira, the Jira key):
 ```
 
-Accept only a positive integer. On invalid input, fail with:
+Hold `<source>` as the `--source` value, or `github` if it was not passed. Validate `--ticket`, and `--epic` by the same rules:
 
-```
-Error: ticket number must be a positive integer (e.g. --ticket 697).
-```
+- `github`: accept only a positive integer. A value that matches the Jira pattern below once upper-cased fails with `Error: <ticket> looks like a Jira key. Pass --source jira to read it from Jira.`; any other invalid input fails with `Error: ticket number must be a positive integer (e.g. --ticket 697).`
+- `jira`: upper-case the value and accept only `^[A-Z][A-Z0-9_]*-[0-9]+$`, otherwise fail with `Error: with --source jira the ticket must be a Jira key (e.g. --ticket PROJ-123).` Use the upper-cased key everywhere below.
 
 Hold the resolved value — `<ref>` if `--base` was passed, `origin/main` otherwise — as `<pr_base>` for the rest of this run. If `--base` was passed, validate it BEFORE running any command with it: reject any value that does not match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` (no leading `-`, `.`, or `/`). Do this allowlist check first, since the verification command is itself a shell command built from `<ref>`. Only once `<ref>` passes the allowlist, verify it resolves via `git rev-parse --verify "<ref>" --` (always double-quoted, with `--` AFTER `<ref>`; before it, rev-parse treats `<ref>` as a pathspec and always fails); abort the run with a clear error before Phase 2 begins if either check fails.
 
@@ -84,7 +84,7 @@ BASE_SHA="$(git rev-parse HEAD)"
 Check for a resumable prior run before creating a new one:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-dir .context --ticket <ticket> --base-sha "$BASE_SHA"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" find-resumable --context-dir .context --ticket <ticket> --ticket-source <source> --base-sha "$BASE_SHA"
 ```
 
 - If the result has `"resumable": true`: a previous run for this ticket
@@ -115,7 +115,7 @@ esac
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-ticket-${TICKET_ID_SAFE}-$$"
 mkdir -p ".context/runs/$RUN_ID"
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" init --run-dir ".context/runs/$RUN_ID" \
-  --source ticket-pickup --ticket <ticket> \
+  --source ticket-pickup --ticket <ticket> --ticket-source <source> \
   $( [ -n "<epic>" ] && printf -- '--epic %s' "<epic>" ) \
   --base-sha "$BASE_SHA" --github-repo <github_repo> --pr-base "<pr_base>"
 ```
@@ -124,7 +124,7 @@ Append one `--flag <name>` per flag passed this run except `--detach`, the name 
 
 When `--epic` was not passed this run, substitute `<epic>` as the empty string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates false and the `--epic` segment is omitted; `init` validates `--epic` as a ticket id for the source, so the literal text `<epic>` makes `init` warn and write no `run.json`.
 
-`RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every run-state call below and the phases that follow. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide. `RUN_ID` is computed once in Step 3 and held in your own context, not a persisted shell variable — substitute its literal value into every later command that references it. One writer per ticket: concurrent `/ticket-pickup` invocations for the same ticket are unsupported.
+`.context/runs/$RUN_ID` is the **run directory**. The ticket value is restricted to `[A-Za-z0-9_-]` (else `unknown`) to prevent path traversal; `$$` keeps same-second runs from colliding. Hold `RUN_ID` in your own context (shell variables do not persist) and substitute its literal value into later commands. Concurrent `/ticket-pickup` runs for one ticket are unsupported.
 
 ---
 
