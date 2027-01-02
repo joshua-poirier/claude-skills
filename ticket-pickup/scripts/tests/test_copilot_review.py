@@ -88,10 +88,16 @@ def test_wait_returns_latest_review_of_head_across_pages():
         "Copilot encountered an error and was unable to review this pull request.",
     ],
 )
-def test_wait_reports_an_unable_to_review_notice_at_once(notice):
+def test_wait_reports_an_unable_to_review_notice_at_the_deadline(notice):
     out, sleeps = run_wait(json.dumps([review(2, "new", body=notice)]))
     assert out == {"status": "timeout", "reason": notice}
-    assert sleeps == []
+    assert sleeps == [30, 30]
+
+
+def test_wait_accepts_a_review_that_arrives_after_a_stale_notice():
+    notice = review(2, "new", body="Copilot was unable to review this pull request.")
+    out, _ = run_wait([json.dumps([notice]), json.dumps([notice, review(3, "new")])])
+    assert out["review_id"] == 3
 
 
 @pytest.mark.parametrize(
