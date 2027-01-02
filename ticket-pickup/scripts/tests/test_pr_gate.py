@@ -150,6 +150,13 @@ def test_ci_config_error_is_not_none(call):
         Fake(**answers).ci()
 
 
+@pytest.mark.parametrize("contexts", ["", REQUIRED_RULES])
+def test_ci_required_workflows_are_unsupported(contexts):
+    rules = _result(f"{contexts}::workflow .github/workflows/ci.yml\n")
+    with pytest.raises(ValueError, match="ci.yml"):
+        Fake(rules=rules).ci()
+
+
 def test_merge_state_git_failure_raises():
     def shell(argv):
         if argv[0] == "gh":

@@ -217,6 +217,9 @@ class FakeShell:
         if isinstance(ans, Exception):
             raise ans
         rc, out, *err = ans
+        # Pushed files are no longer untracked.
+        if argv == ["git", "push"] and rc == 0:
+            self.answers["git", "ls-files", "--others"] = (0, "")
         return subprocess.CompletedProcess(argv, rc, out, err[0] if err else "")
 
     def ran(self, name: str) -> int:
@@ -4810,6 +4813,15 @@ def _logs_run(tmp_path: Path) -> tuple[Path, FakeShell]:
     shell = FakeShell()
     shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
     return run_dir, shell
+
+
+def test_review_logs_pushed_before_ci_gate(tmp_path: Path) -> None:
+    make_run(tmp_path, P5)
+    shell = FakeShell()
+    shell.answers[("git", "ls-files", "--others")] = LOGS_OUT
+    go6(tmp_path, shell)
+    gate = next(i for i, a in enumerate(shell.calls) if a[2:3] == ["ci"])
+    assert ["git", "push"] in shell.calls[:gate]
 
 
 def _warnings(run_dir: Path) -> str:

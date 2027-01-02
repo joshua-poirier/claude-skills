@@ -2387,6 +2387,9 @@ def _phase6(ctx: Ctx) -> None:
             done = status not in (None, "started")
             if done and (name != "acceptance" or _final(ctx) is not None):
                 continue
+            # A push after the gate would leave its result on a superseded head.
+            if name == "ci" and not _dirty(ctx):
+                _commit_review_logs(ctx)
             update_runner(d, steps={name: "started"})
             sweep = name in ("acceptance", "persistence")
             before = _snapshot(ctx) if sweep else None

@@ -48,8 +48,10 @@ def _required_contexts(repo: str, base: str, run_shell) -> set[str]:
             "--paginate",
             f"repos/{repo}/rules/branches/{base}",
             "--jq",
-            '.[] | select(.type=="required_status_checks")'
-            " | .parameters.required_status_checks[].context",
+            '.[] | if .type=="required_status_checks"'
+            " then .parameters.required_status_checks[].context"
+            ' elif .type=="workflows"'
+            ' then "::workflow " + .parameters.workflows[].path else empty end',
         ],
     )
     # No `?` in the filter: a missing key must fail rather than read as "none".
@@ -63,6 +65,9 @@ def _required_contexts(repo: str, base: str, run_shell) -> set[str]:
             ".protection.required_status_checks.contexts[]",
         ],
     )
+    # Required workflows name files, not checks, so their result can't be gated.
+    if "::workflow " in rules:
+        raise ValueError(f"required workflows are not supported: {rules}")
     return {line for line in f"{rules}\n{classic}".splitlines() if line}
 
 
