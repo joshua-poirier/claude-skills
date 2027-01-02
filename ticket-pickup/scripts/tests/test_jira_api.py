@@ -1,7 +1,10 @@
 import base64
 import http.client
+import io
 import json
 import urllib.error
+import urllib.request
+import urllib.response
 from email.message import Message
 
 import jira_api
@@ -115,6 +118,18 @@ def test_missing_variables_are_all_named(env, fake_open, monkeypatch, missing):
     assert SETUP_STEPS in message
 
 
+def test_values_are_stripped(env, fake_open, monkeypatch):
+    monkeypatch.setenv("JIRA_API_TOKEN", f" {_TOKEN}\n")
+    get_issue("AB-1")
+    auth = fake_open.requests[0].unredirected_hdrs["Authorization"]
+    assert auth == f"Basic {_BASIC}"
+
+
+def test_whitespace_value_is_missing(env, fake_open, monkeypatch):
+    monkeypatch.setenv("JIRA_EMAIL", "  ")
+    _error("missing environment variable.*JIRA_EMAIL")
+
+
 def test_base_url_must_be_https(env, fake_open, monkeypatch):
     monkeypatch.setenv("JIRA_BASE_URL", "http://example.atlassian.net")
     _error("https://")
@@ -148,9 +163,23 @@ def test_other_http_status(env, fake_open):
     _error("Jira returned HTTP 500")
 
 
-def test_redirect_not_followed():
-    handler = jira_api._NoRedirect()
-    assert handler.redirect_request(None, None, 302, "msg", Message(), "u") is None
+def test_redirect_not_followed(env, monkeypatch):
+    requested = []
+
+    def redirect(handler, request):
+        requested.append(request.full_url)
+        headers = Message()
+        headers["Location"] = "http://elsewhere.invalid/"
+        response = urllib.response.addinfourl(
+            io.BytesIO(), headers, request.full_url, 302
+        )
+        response.msg = "Found"
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", redirect)
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", redirect)
+    _error("redirect not followed")
+    assert len(requested) == 1
 
 
 def test_redirect_status(env, fake_open):
