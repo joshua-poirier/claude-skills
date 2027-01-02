@@ -113,6 +113,17 @@ def test_wait_never_sleeps_past_the_deadline(timeout, expected):
     assert sleeps == expected
 
 
+def test_wait_never_sleeps_negative_when_clock_advances_between_reads():
+    ticks = iter([0.0, 59.0, 61.0])
+    sleeps = []
+    shell = make_shell({REVIEWS: "[]", PULL: '{"head": {"sha": "new"}}'})
+    out = cr.wait(
+        7, "o/r", shell, timeout=60, sleep=sleeps.append, clock=lambda: next(ticks)
+    )
+    assert out["status"] == "timeout"
+    assert sleeps == [1]
+
+
 def test_wait_polls_once_more_at_the_deadline():
     out, sleeps = run_wait(["[]", "[]", json.dumps([review(2, "new")])], timeout=45)
     assert out["status"] == "reviewed"
