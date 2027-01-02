@@ -2366,7 +2366,7 @@ def _copilot_review(ctx: Ctx) -> str:
 
     pr = _pr(ctx, _current_branch(ctx))
     if pr is None:
-        return warn(" skipped: no open PR", "skipped: no open PR")
+        return warn(" skipped: no open PR, or gh pr view failed", "skipped: no open PR")
     number = pr["number"]
     state = _read(ctx.run_dir).get("runner", {}).get("copilot")
     if not state or (state["step"] == "wait" and state["head_sha"] != _head(ctx)):
