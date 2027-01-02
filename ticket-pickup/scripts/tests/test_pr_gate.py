@@ -150,6 +150,16 @@ def test_ci_config_error_is_not_none(call):
         Fake(**answers).ci()
 
 
+def test_merge_state_git_failure_raises():
+    def shell(argv):
+        if argv[0] == "gh":
+            return _view()
+        return _result(rc=128 if "merge-base" in argv else 0, stderr="bad object")
+
+    with pytest.raises(RuntimeError, match="bad object"):
+        pr_gate.merge_state("o/r", "b", shell)
+
+
 def test_ci_duplicate_name(capsys):
     fake = Fake(
         [_checks(("build", "pass"), ("build", "pending"), rc=8)],

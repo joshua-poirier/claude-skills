@@ -73,7 +73,7 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("auto_commit", 2 * ROUND_CAP + 1),
-    ("pr_gate", 1),
+    ("pr_gate", 2),
 )
 
 
