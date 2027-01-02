@@ -122,7 +122,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run_state.py" init --run-dir ".context/ru
 
 Append one `--flag <name>` per flag passed this run except `--detach`, the name without its leading `--` (e.g. `--flag allow-large`).
 
-When `--epic` was not passed this run, substitute `<epic>` as the empty string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates false and the `--epic` segment is omitted; `init`'s `--epic` is an `int`, so the literal text `<epic>` makes `init` warn and write no `run.json`.
+When `--epic` was not passed this run, substitute `<epic>` as the empty string (never the literal placeholder text) so `[ -n "<epic>" ]` evaluates false and the `--epic` segment is omitted; `init` validates `--epic` as a ticket id for the source, so the literal text `<epic>` makes `init` warn and write no `run.json`.
 
 `RUN_ID` and `.context/runs/$RUN_ID` (the **run directory**) are referenced by every run-state call below and the phases that follow. The ticket value is restricted to `[A-Za-z0-9_-]` before being interpolated into a filesystem path (falls back to the literal string `unknown` otherwise) to prevent path traversal, and the shell PID (`$$`) is appended so two runs starting within the same UTC second never collide. `RUN_ID` is computed once in Step 3 and held in your own context, not a persisted shell variable — substitute its literal value into every later command that references it. One writer per ticket: concurrent `/ticket-pickup` invocations for the same ticket are unsupported.
 

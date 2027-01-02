@@ -12,6 +12,7 @@ import pathlib
 from typing import Any
 
 from loop_tier import DEFAULT_TIER, ESCALATED_TIER
+from ticket_read import parse_ticket
 
 SCHEMA_VERSION = 1
 _RUN_JSON_FILENAME = "run.json"
@@ -49,12 +50,13 @@ def _write_run(run_dir: str, record: dict[str, Any]) -> None:
 def init_run(
     run_dir: str,
     source: str,
-    ticket: int,
-    epic: int | None,
+    ticket: int | str,
+    epic: int | str | None,
     base_sha: str,
     github_repo: str | None = None,
     pr_base: str | None = None,
     flags: list[str] | None = None,
+    ticket_source: str = "github",
 ) -> dict[str, Any]:
     """Write a fresh run.json. Only called once per run directory — RUN_ID
     already embeds a timestamp + PID, so a fresh run never collides with an
@@ -73,6 +75,8 @@ def init_run(
         "phase_state": {},
         "artifact_hashes": {},
     }
+    if ticket_source != "github":
+        record["ticket_source"] = ticket_source
     _write_run(run_dir, record)
     return record
 
@@ -371,7 +375,7 @@ def _artifact_hashes_match(context_dir: str, artifact_hashes: dict[str, str]) ->
 
 
 def find_resumable_run(
-    context_dir: str, ticket: int, base_sha: str
+    context_dir: str, ticket: int | str, base_sha: str
 ) -> dict[str, Any] | None:
     """Find the most recent run dir under context_dir/runs/ that is safe to
     resume for `ticket` at the current `base_sha`: same ticket, schema
@@ -447,8 +451,9 @@ def main(argv: list[str] | None = None) -> int:
     p_init = sub.add_parser("init")
     p_init.add_argument("--run-dir", required=True)
     p_init.add_argument("--source", required=True)
-    p_init.add_argument("--ticket", required=True, type=int)
-    p_init.add_argument("--epic", type=int, default=None)
+    p_init.add_argument("--ticket", required=True)
+    p_init.add_argument("--epic", default=None)
+    p_init.add_argument("--ticket-source", choices=["github", "jira"], default="github")
     p_init.add_argument("--base-sha", required=True)
     p_init.add_argument("--github-repo", default=None)
     p_init.add_argument("--pr-base", default=None)
@@ -505,7 +510,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_find = sub.add_parser("find-resumable")
     p_find.add_argument("--context-dir", required=True)
-    p_find.add_argument("--ticket", required=True, type=int)
+    p_find.add_argument("--ticket", required=True)
+    p_find.add_argument("--ticket-source", choices=["github", "jira"], default="github")
     p_find.add_argument("--base-sha", required=True)
 
     argv = sys.argv[1:] if argv is None else argv
@@ -524,7 +530,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
+        if args.command in ("init", "find-resumable"):
+            args.ticket = parse_ticket(
+                args.ticket, args.ticket_source, flag="--ticket-source"
+            )
         if args.command == "init":
+            if args.epic is not None:
+                args.epic = parse_ticket(
+                    args.epic, args.ticket_source, flag="--ticket-source"
+                )
             result = init_run(
                 args.run_dir,
                 args.source,
@@ -534,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.github_repo,
                 args.pr_base,
                 args.flag,
+                args.ticket_source,
             )
         elif args.command == "resume":
             result = resume_run(args.run_dir, args.pr_base, args.flag)
