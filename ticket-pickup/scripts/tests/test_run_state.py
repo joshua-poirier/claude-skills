@@ -27,14 +27,24 @@ _BASE_SHA = "abc123"
 
 
 def _make_aborted_run(
-    context_dir: pathlib.Path, run_id: str, ticket: int, phase5_status: str = "failure"
+    context_dir: pathlib.Path,
+    run_id: str,
+    ticket: int | str,
+    phase5_status: str = "failure",
 ) -> pathlib.Path:
     """A run dir in the shape find_resumable_run expects to resume: ticket.md
     and implementation-plan.md written and hashed, then Phase 5 recorded as
     `phase5_status` (default "failure" — a clean abort; pass "started" to
     simulate a hard abort that never reached a terminal status)."""
     run_dir = context_dir / "runs" / run_id
-    init_run(str(run_dir), "ticket-pickup", ticket, None, _BASE_SHA)
+    init_run(
+        str(run_dir),
+        "ticket-pickup",
+        ticket,
+        None,
+        _BASE_SHA,
+        **({"ticket_source": "jira"} if isinstance(ticket, str) else {}),
+    )
     ticket_md = context_dir / "ticket.md"
     ticket_md.write_text("ticket body")
     record_artifact_hash(str(run_dir), "ticket.md", str(ticket_md))
@@ -1200,3 +1210,107 @@ def test_record_loop_decision_stores_open_blocking(tmp_path: pathlib.Path) -> No
     assert record["loop_review"]["open_blocking"] == 0
     record = record_loop_decision(run_dir, "sonnet", None, 1, "aborted")
     assert "open_blocking" not in record["loop_review"]
+
+
+def test_cli_init_records_jira_ticket(tmp_path: pathlib.Path) -> None:
+    _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "ticket-pickup",
+            "--ticket",
+            "proj-123",
+            "--epic",
+            "proj-1",
+            "--ticket-source",
+            "jira",
+            "--base-sha",
+            "x",
+        ],
+    )
+    data = json.loads((tmp_path / "run" / "run.json").read_text())
+    assert (data["ticket"], data["epic"]) == ("PROJ-123", "PROJ-1")
+    assert (data["ticket_source"], data["source"]) == ("jira", "ticket-pickup")
+
+
+def test_cli_find_resumable_matches_jira_key_only(tmp_path: pathlib.Path) -> None:
+    _make_aborted_run(tmp_path, "r1", "PROJ-123")
+
+    def found_for(key: str) -> dict[str, object]:
+        result = _run_cli(
+            tmp_path,
+            [
+                "find-resumable",
+                "--context-dir",
+                ".",
+                "--ticket",
+                key,
+                "--ticket-source",
+                "jira",
+                "--base-sha",
+                _BASE_SHA,
+            ],
+        )
+        return json.loads(result.stdout)
+
+    assert found_for("proj-123")["resumable"] is True
+    assert found_for("PROJ-12") == {"resumable": False}
+
+
+def test_github_run_without_ticket_source_resumes(tmp_path: pathlib.Path) -> None:
+    run_dir = _make_aborted_run(tmp_path, "r1", 429)
+    assert "ticket_source" not in json.loads((run_dir / "run.json").read_text())
+    assert find_resumable_run(str(tmp_path), 429, _BASE_SHA) is not None
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--ticket", "PROJ-123"], "--ticket-source jira"),
+        (["--ticket", "429", "--epic", "PROJ-1"], "--ticket-source jira"),
+        (["--ticket", "0"], "must be a positive integer, got '0'"),
+        (["--ticket", "429", "--ticket-source", "jira"], "expected a key like"),
+    ],
+)
+def test_cli_init_bad_ticket_warns(
+    tmp_path: pathlib.Path, args: list[str], expected: str
+) -> None:
+    result = _run_cli(
+        tmp_path,
+        [
+            "init",
+            "--run-dir",
+            "run",
+            "--source",
+            "ticket-pickup",
+            "--base-sha",
+            "x",
+            *args,
+        ],
+    )
+    out = json.loads(result.stdout)
+    assert result.returncode == 0 and out["status"] == "warning"
+    assert expected in out["error"]
+    assert not (tmp_path / "run").exists()
+
+
+def test_cli_find_resumable_malformed_jira_key_fails(tmp_path: pathlib.Path) -> None:
+    result = _run_cli(
+        tmp_path,
+        [
+            "find-resumable",
+            "--context-dir",
+            ".",
+            "--ticket",
+            "AB1",
+            "--ticket-source",
+            "jira",
+            "--base-sha",
+            "x",
+        ],
+    )
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["status"] == "failed"
