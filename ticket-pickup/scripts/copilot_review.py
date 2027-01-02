@@ -61,7 +61,7 @@ def wait(
 ) -> dict:
     deadline = clock() + timeout
     while True:
-        error = None
+        error = notice = None
         try:
             pull = json.loads(run_shell(["gh", "api", f"repos/{repo}/pulls/{pr}"]))
             head = pull["head"]["sha"]
@@ -84,18 +84,20 @@ def wait(
             if on_head:
                 latest = max(on_head, key=lambda r: r["id"])
                 body = latest.get("body") or ""
+                # A notice may predate a re-request on the same commit, so keep polling.
                 if _NOTICE.match(body):
-                    return {"status": "timeout", "reason": redact(body)}
-                return {
-                    "status": "reviewed",
-                    "review_id": latest["id"],
-                    "head_sha": head,
-                }
+                    notice = redact(body)
+                else:
+                    return {
+                        "status": "reviewed",
+                        "review_id": latest["id"],
+                        "head_sha": head,
+                    }
         except (RuntimeError, ValueError) as exc:
             error = redact(str(exc))
         remaining = deadline - clock()
         if remaining <= 0:
-            return {"status": "timeout", "reason": error}
+            return {"status": "timeout", "reason": error or notice}
         sleep(min(interval, remaining))
 
 
