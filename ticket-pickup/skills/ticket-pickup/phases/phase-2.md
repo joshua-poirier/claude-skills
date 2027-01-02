@@ -141,6 +141,12 @@ This phase runs in the current session.
    `--full-review` nor `--no-skip-small` was passed to this invocation of
    `/ticket-pickup`. The other three profiles never pass it: that is the
    security floor, so tickets matching risk keywords are always reviewed.
+
+   For a Jira ticket (`--source jira`), omit `--ticket` (it reads a GitHub
+   issue) and always pass `--allow-large`, so the change-size gate cannot fire
+   and `breakdown.py` never runs. Record the `warning` note `auto-decompose
+   skipped: not supported for Jira yet; the plan review ran with --allow-large
+   and without the ticket text` (the `record-note` rule).
 7. Check the plan-review outcome before continuing.
 
    **Primary signal — what you saw.** `/adversarial-plan-review` ran in this

@@ -10,6 +10,7 @@ import unicodedata
 from typing import Any, cast
 
 from telemetry import summarize
+from ticket_read import label, parse_ticket
 
 _UNAVAILABLE = "unavailable"
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -99,7 +100,7 @@ def _warnings_block(notes: dict[str, Any], attempt: Any) -> list[str]:
 
 def _stopped_variant(
     heading: str,
-    ticket: int,
+    ticket: int | str,
     phase2: str,
     phases36: str,
     notes: dict[str, Any],
@@ -109,7 +110,7 @@ def _stopped_variant(
     return [
         heading,
         "",
-        f"Ticket:  #{ticket} — auto-decomposed into {count} sub-issue(s)",
+        f"Ticket:  {label(ticket)} — auto-decomposed into {count} sub-issue(s)",
         "Phases:",
         "  Phase 1 — tickets read",
         phase2,
@@ -121,8 +122,8 @@ def _stopped_variant(
 def render(
     record: dict[str, Any],
     summary: dict[str, Any] | None,
-    ticket: int,
-    epic: int | None,
+    ticket: int | str,
+    epic: int | str | None,
     improve_review: bool,
 ) -> str:
     record = _dict(record)
@@ -132,7 +133,7 @@ def render(
         epic = (
             stored if isinstance(stored, int) and not isinstance(stored, bool) else None
         )
-    epic_ref = f"#{epic}" if epic is not None else "n/a"
+    epic_ref = label(epic) if epic is not None else "n/a"
     variant = notes.get("variant")
 
     if variant == "handed-off":
@@ -163,7 +164,7 @@ def render(
         lines = [
             "Ticket pickup complete — no tracked change, no PR.",
             "",
-            f"Ticket:  #{ticket}",
+            f"Ticket:  {label(ticket)}",
             "Phases:",
             "  Phase 1 — tickets read",
             "  Phases 2-3 — run; the ticket needed no tracked change",
@@ -182,7 +183,7 @@ def render(
     lines += [
         "Ticket pickup complete.",
         "",
-        f"Ticket:  #{ticket}",
+        f"Ticket:  {label(ticket)}",
         f"Epic:    {epic_ref}",
         "Plan:    .context/implementation-plan.md",
     ]
@@ -258,12 +259,16 @@ def _load_record(run_dir: str) -> dict[str, Any]:
         return {}
 
 
+def _ticket(value: str) -> int | str:
+    return parse_ticket(value, "github" if value.isdigit() else "jira")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="summary")
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--context-dir", required=True)
-    parser.add_argument("--ticket", required=True, type=int)
-    parser.add_argument("--epic", type=int, default=None)
+    parser.add_argument("--ticket", required=True, type=_ticket)
+    parser.add_argument("--epic", type=_ticket, default=None)
     parser.add_argument("--improve-review", action="store_true")
     try:
         args = parser.parse_args(argv)
