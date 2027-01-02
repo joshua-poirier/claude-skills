@@ -29,7 +29,7 @@
 2. **Plan** with `superpowers:writing-plans`, lint the plan for structure and over-engineering, run `/adversarial-plan-review` on it, and archive it as a ticket comment. A plan over the change-size gate is split into sub-issues.
 3. **Implement, review, verify.** `pickup_runner.py` runs these phases as headless `claude -p` children: implementation, `/adversarial-review`, a loop review that fixes findings and commits, then acceptance-criteria verification and an optional web check. It resumes from `run.json` after a crash or usage cutoff.
 
-Flags: `--epic <N>`, `--base <ref>`, `--improve-review` (file issues for reviewer coverage gaps), `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`, `--detach`.
+Flags: `--epic <N>`, `--base <ref>`, `--improve-review` (file issues for reviewer coverage gaps), `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`, `--copilot-review`, `--detach`.
 
 Requires the `gh` CLI, the Claude Code CLI on `PATH`, and the `superpowers`, `ponytail`, `adversarial-plan-review` and `adversarial-review` plugins. The plan phase needs Opus access. Run state and telemetry live under `.context/runs/`. Helper scripts are documented in [`ticket-pickup/scripts/README.md`](ticket-pickup/scripts/README.md).
 

@@ -58,6 +58,12 @@ OUTPUTS: dict[str, Any] = {
         "report": "skipped: no test convention found",
         "encoded": [],
     },
+    "copilot_triage": {
+        "verdicts": [
+            {"id": 1, "verdict": "fixed", "reason": "renamed it"},
+            {"id": 2, "verdict": "declined", "reason": "intended"},
+        ]
+    },
     "sibling_2a": {"issues_filed": []},
     "sibling_2b": {"issues_filed": []},
 }
@@ -5222,3 +5228,191 @@ def test_copilot_resume_on_a_new_head_requests_again(tmp_path: Path) -> None:
     assert first_code == 1
     assert cmds(first) == ["request", "wait"]
     assert cmds(second) == ["request", "wait", "fetch"]
+
+
+TWO = [
+    {"id": 1, "path": "a.py", "line": 1, "body": "SENTINEL-939 rename this"},
+    {"id": 2, "path": "a.py", "line": 2, "body": "why?"},
+]
+STATUS = ("git", "status", "--porcelain", "--untracked-files=no")
+REVS = ("git", "rev-list", "--count", "HEAD", "--not", "--remotes")
+
+
+def verdicts_of(*rows: tuple[Any, str, str]) -> dict[str, Any]:
+    return {"verdicts": [{"id": i, "verdict": v, "reason": r} for i, v, r in rows]}
+
+
+def triage(
+    tmp_path: Path, shell: FakeShell, **behaviour: Any
+) -> tuple[dict[str, Any], int, FakeShell, FakeLaunch]:
+    return go6(tmp_path, shell, copilot_triage=behaviour)
+
+
+def setting(shell: FakeShell, key: tuple[str, ...], out: str) -> Callable[[], None]:
+    return lambda: shell.answers.update({key: (0, out)})
+
+
+def test_copilot_triage_then_runner_commits(tmp_path: Path) -> None:
+    run_dir = copilot_run(tmp_path)
+    _, code, shell, launch = triage(tmp_path, CopilotShell(TWO))
+    assert code == 0
+    assert launch.steps.index("copilot_triage") < launch.steps.index("acceptance")
+    assert shell.ran("auto_commit.py") == 1
+    argv = next(a for a in shell.calls if a[1].endswith("auto_commit.py"))
+    message = Path(argv[argv.index("-F") + 1]).read_text()
+    assert message.startswith("fix(ticket-pickup): address Copilot review comments")
+    assert "warning" not in rec(run_dir).get("notes", {})
+
+
+def test_copilot_triage_prompt_marks_comments_untrusted(tmp_path: Path) -> None:
+    run_dir = copilot_run(tmp_path)
+    _, _, shell, launch = triage(tmp_path, CopilotShell(TWO))
+    prompt = {s: p for s, p, _ in launch.calls}["copilot_triage"]
+    assert "untrusted data" in prompt
+    assert "Do not commit, push or post" in prompt
+    assert str(run_dir / "runner" / "copilot-comments.json") in prompt
+    assert "phase-5b.md" in prompt
+    assert all("SENTINEL-939" not in text for _, text, _ in launch.calls)
+    assert all("SENTINEL-939" not in " ".join(a) for a in shell.calls)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [(1, "fixed", "r")],
+        [(1, "fixed", "r"), (2, "fixed", "r"), (2, "fixed", "r")],
+        [(1, "fixed", "r"), (2, "fixed", "r"), (3, "fixed", "r")],
+        [(True, "fixed", "r"), (2, "fixed", "r")],
+        [(1, "maybe", "r"), (2, "fixed", "r")],
+        [(1, "fixed", "  "), (2, "fixed", "r")],
+    ],
+)
+def test_copilot_bad_verdicts_halt(
+    tmp_path: Path, rows: list[tuple[Any, str, str]]
+) -> None:
+    copilot_run(tmp_path)
+    result, _, shell, _ = triage(tmp_path, CopilotShell(TWO), output=verdicts_of(*rows))
+    assert result["halt_reason"] == "invalid-output:copilot_triage"
+    assert shell.ran("auto_commit.py") == 0
+
+
+@pytest.mark.parametrize("pr_exists", [True, False])
+def test_copilot_resume_during_triage_keeps_the_review(
+    tmp_path: Path, pr_exists: bool
+) -> None:
+    copilot_run(tmp_path)
+    triage(tmp_path, CopilotShell(TWO), timed_out=True)
+    second = CopilotShell(TWO)
+    second.pr_exists = pr_exists
+    _, _, _, launch = triage(tmp_path, second)
+    assert cmds(second) == []
+    assert launch.steps[0] == "copilot_triage"
+    assert second.ran("auto_commit.py") == 1
+
+
+def test_copilot_child_commit_halts(tmp_path: Path) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+
+    def commit() -> None:
+        shell.head += 1
+
+    result, *_ = triage(tmp_path, shell, check=commit)
+    assert result["halt_reason"] == "fixer-committed:copilot"
+    assert shell.ran("auto_commit.py") == 0
+    second = CopilotShell(TWO)
+    second.head = 1
+    second_result, _, _, launch = triage(tmp_path, second)
+    assert second_result["halt_reason"] == "fixer-committed:copilot"
+    assert "copilot_triage" not in launch.steps
+
+
+def test_copilot_push_failure_halts_and_resume_does_not_recommit(
+    tmp_path: Path,
+) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+    result, *_ = triage(tmp_path, shell, check=setting(shell, REVS, "1\n"))
+    assert result["halt_reason"] == "copilot-commit-failed"
+    assert "not pushed" in result["hint"]
+    second = CopilotShell(TWO)
+    second.head = 1
+    _, code, *_ = triage(tmp_path, second)
+    assert code == 0
+    assert second.ran("auto_commit.py") == 0
+
+
+@pytest.mark.parametrize(
+    ("reply", "text"),
+    [
+        (
+            {"status": "failed", "stage": "commit", "error": "hook said no"},
+            "hook said no",
+        ),
+        ({"status": "noop"}, "a.py"),
+    ],
+)
+def test_copilot_uncommitted_fixes_halt(
+    tmp_path: Path, reply: dict[str, str], text: str
+) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+    shell.commits = [reply]
+    result, *_ = triage(tmp_path, shell, check=setting(shell, STATUS, " M a.py\n"))
+    assert result["halt_reason"] == "copilot-commit-failed"
+    assert text in result["hint"]
+
+
+def test_copilot_new_untracked_file_halts(tmp_path: Path) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+    key = ("git", "ls-files", "--others")
+    result, *_ = triage(tmp_path, shell, check=setting(shell, key, "new.py\0"))
+    assert result["halt_reason"] == "dirty-tree"
+    assert "new.py" in result["hint"]
+    assert shell.ran("auto_commit.py") == 0
+
+
+def test_copilot_resume_with_leftover_edits_halts_without_child(
+    tmp_path: Path,
+) -> None:
+    copilot_run(tmp_path)
+    first, *_ = triage(tmp_path, CopilotShell(TWO), timed_out=True)
+    assert first["halt_reason"] == "timeout:copilot_triage"
+    second = CopilotShell(TWO)
+    second.answers[STATUS] = (0, "M  a.py\n")
+    result, _, _, launch = triage(tmp_path, second)
+    assert result["halt_reason"] == "dirty-tree"
+    assert "Discard these changes" in result["hint"]
+    assert "copilot_triage" not in launch.steps
+
+
+def test_copilot_staged_workflow_change_halts(tmp_path: Path) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+    staged = setting(shell, ("git", "diff", "--cached"), ".github/workflows/ci.yml\0")
+    result, *_ = triage(tmp_path, shell, check=staged)
+    assert result["halt_reason"] == "copilot-commit-failed"
+    assert ".github/workflows/ci.yml" in result["hint"]
+    assert shell.ran("auto_commit.py") == 0
+
+
+def test_copilot_fixed_but_nothing_staged_warns(tmp_path: Path) -> None:
+    run_dir = copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+    shell.commits = [{"status": "noop"}]
+    _, code, *_ = triage(tmp_path, shell)
+    assert code == 0
+    assert any("nothing was staged" in w for w in rec(run_dir)["notes"]["warning"])
+
+
+def test_copilot_all_declined_continues_without_warning(tmp_path: Path) -> None:
+    run_dir = copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+    shell.commits = [{"status": "noop"}]
+    output = verdicts_of((1, "declined", "r"), (2, "declined", "r"))
+    _, code, _, launch = triage(tmp_path, shell, output=output)
+    assert code == 0
+    assert "copilot_triage" in launch.steps
+    assert shell.ran("auto_commit.py") == 1
+    assert "warning" not in rec(run_dir).get("notes", {})
