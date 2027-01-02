@@ -392,11 +392,12 @@ def test_phase_file_script_calls_use_plugin_root() -> None:
             )
 
 
-def test_skill_passes_ticket_source_to_every_ticket_script() -> None:
+def test_skill_documents_ticket_source_flags() -> None:
     skill = (_SKILL_DIR / "SKILL.md").read_text()
     phase1 = (_SKILL_DIR / "phases" / "phase-1.md").read_text()
     assert "`--source <github\\|jira>`" in skill
     assert skill.count("--ticket-source <source>") == 2
+    assert "Error: --source must be github or jira." in skill
     assert "looks like a Jira key. Pass --source jira to read it from Jira." in skill
     assert "with --source jira the ticket must be a Jira key" in skill
     assert "--source <source>" in phase1

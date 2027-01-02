@@ -43,7 +43,7 @@ was never written, so there is nothing to hash).
 Assign `<ticket>` to the signed-in `gh` user and move its GitHub Project
 Status to "In Progress".
 
-Under `--source jira`, do not run `ticket_claim.py`; record the `warning` note `ticket claim skipped: not supported for Jira yet` (Phase 2 step 4's `record-note` rule) and skip the rest of this section.
+Under `--source jira`, do not run `ticket_claim.py`; record the `warning` note `ticket claim skipped: not supported for Jira yet` (Phase 2 step 4's `record-note` rule) and skip to the **Progress signal** below.
 
 Otherwise run:
 

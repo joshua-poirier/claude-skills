@@ -19,7 +19,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub or Jira issue(s), writes an imp
 |----------|------|--------|
 | `--ticket <id>` | required | GitHub issue number, or a Jira key with `--source jira`, for the task ticket |
 | `--epic <id>` | optional | Same, for the parent epic |
-| `--source <github\|jira>` | optional | Where the ticket and epic live; default `github`, any other value is an error. `jira` needs `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` |
+| `--source <github\|jira>` | optional | Ticket/epic source; default `github`. `jira` needs `JIRA_BASE_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN` |
 | `--improve-review` | optional flag | After review, improve **all** aspects of the review orchestration — file GitHub issues for reproducible coverage gaps in both `/adversarial-review` (from PR comments) and `/adversarial-plan-review` (from plan deviations, plan-attributable PR findings, and verdict patterns) |
 | `--full-review` | optional flag | Force the full five-reviewer profile (`architecture`) in Phase 2's plan review, bypassing ticket-based classification |
 | `--no-skip-small` | optional flag | Never pass `--skip-below` to `/adversarial-plan-review` in Phase 2, so a small standard-profile plan still gets the full plan review |
@@ -35,9 +35,9 @@ If `--ticket` is not provided, prompt interactively:
 No ticket provided. Enter the GitHub issue number for the task ticket (with --source jira, the Jira key):
 ```
 
-Hold `<source>` as the `--source` value, or `github` if it was not passed. Validate `--ticket`, and `--epic` by the same rules:
+`<source>` is the `--source` value, default `github`. Reject any other value with `Error: --source must be github or jira.` Validate `--ticket`, and `--epic` by the same rules:
 
-- `github`: accept only a positive integer. A value that matches the Jira pattern below once upper-cased fails with `Error: <ticket> looks like a Jira key. Pass --source jira to read it from Jira.`; any other invalid input fails with `Error: ticket number must be a positive integer (e.g. --ticket 697).`
+- `github`: accept only a positive integer. A value matching the Jira pattern below once upper-cased fails with `Error: <ticket> looks like a Jira key. Pass --source jira to read it from Jira.`; any other invalid input fails with `Error: ticket number must be a positive integer (e.g. --ticket 697).`
 - `jira`: upper-case the value and accept only `^[A-Z][A-Z0-9_]*-[0-9]+$`, otherwise fail with `Error: with --source jira the ticket must be a Jira key (e.g. --ticket PROJ-123).` Use the upper-cased key everywhere below.
 
 Hold the resolved value — `<ref>` if `--base` was passed, `origin/main` otherwise — as `<pr_base>` for the rest of this run. If `--base` was passed, validate it BEFORE running any command with it: reject any value that does not match `^[A-Za-z0-9_][A-Za-z0-9._/-]*$` (no leading `-`, `.`, or `/`). Do this allowlist check first, since the verification command is itself a shell command built from `<ref>`. Only once `<ref>` passes the allowlist, verify it resolves via `git rev-parse --verify "<ref>" --` (always double-quoted, with `--` AFTER `<ref>`; before it, rev-parse treats `<ref>` as a pathspec and always fails); abort the run with a clear error before Phase 2 begins if either check fails.
