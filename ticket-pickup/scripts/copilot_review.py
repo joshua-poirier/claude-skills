@@ -82,9 +82,10 @@ def wait(
                 return {"status": "reviewed", "review_id": max(ids), "head_sha": head}
         except (RuntimeError, ValueError) as exc:
             error = redact(str(exc))
-        if clock() >= deadline:
+        remaining = deadline - clock()
+        if remaining <= 0:
             return {"status": "timeout", "reason": error}
-        sleep(min(interval, deadline - clock()))
+        sleep(min(interval, remaining))
 
 
 def _seconds(raw: str) -> float:
