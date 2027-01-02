@@ -15,7 +15,8 @@ def _result(stdout="", rc=0, stderr=""):
 
 
 def _view(sha=HEAD):
-    return _result(json.dumps({"baseRefName": "main", "headRefOid": sha}))
+    view = {"baseRefName": "main", "headRefOid": sha, "isDraft": False}
+    return _result(json.dumps(view))
 
 
 def _checks(*pairs, rc=0):
@@ -176,7 +177,66 @@ def test_ci_duplicate_name(capsys):
     assert "build" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("command", ["ci", "merge-state"])
+def _ready(ci="passed", merge="up-to-date", open_=0, views=None, status=""):
+    calls = []
+    views = list(views or [_view()])
+
+    def shell(argv):
+        calls.append(argv)
+        if argv[:3] == ["gh", "pr", "view"]:
+            return views.pop(0) if len(views) > 1 else views[0]
+        if argv[:2] == ["git", "rev-parse"]:
+            return _result(HEAD + "\n")
+        return _result(status if argv[:2] == ["git", "status"] else "")
+
+    word = pr_gate.ready("o/r", "b", ci, merge, open_, shell, lambda _: None)
+    return word, ["gh", "pr", "ready", "b", "--repo", "o/r"] in calls
+
+
+@pytest.mark.parametrize("ci", ["passed", "none"])
+def test_ready_marks_pr_ready(ci):
+    assert _ready(ci=ci) == ("ready", True)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"ci": "failed"}, "CI is failed"),
+        ({"ci": "inconclusive"}, "CI is inconclusive"),
+        ({"ci": "unavailable"}, "CI is unavailable"),
+        ({"merge": "stale"}, "merge state is stale"),
+        ({"open_": 2}, "criteria not met: 2"),
+        ({"open_": None}, "acceptance result is unavailable"),
+        ({"status": " M a.py\n"}, "working tree is not clean"),
+        ({"status": "?? log\n"}, "working tree is not clean"),
+        ({"views": [_view(OTHER)]}, "local HEAD is not the PR head"),
+    ],
+)
+def test_ready_keeps_draft(kwargs, reason):
+    assert _ready(**kwargs) == (f"not ready: {reason}", False)
+
+
+def test_ready_lists_every_reason():
+    word, _ = _ready(ci="failed", merge="stale", open_=1)
+    assert word == (
+        "not ready: criteria not met: 1; CI is failed; merge state is stale"
+    )
+
+
+def test_ready_waits_for_pr_head():
+    assert _ready(views=[_view(OTHER), _view()]) == ("ready", True)
+
+
+def test_ci_skipped_check_on_draft_is_inconclusive(capsys):
+    view = {"baseRefName": "main", "headRefOid": HEAD, "isDraft": True}
+    checks = _checks(("build", "pass"), ("lint", "skipping"))
+    fake = Fake([checks], view=[_result(json.dumps(view))])
+    assert fake.ci() == "inconclusive"
+    assert fake.sleeps == 0
+    assert "lint" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["ci", "merge-state", "ready"])
 def test_main_error_is_unavailable(command, monkeypatch, capsys):
     monkeypatch.setattr(pr_gate, "_shell", lambda argv: _result(rc=1, stderr="boom"))
     assert pr_gate.main([command, "--repo", "o/r", "--branch", "b"]) == 1
