@@ -135,9 +135,23 @@ def test_main_prints_one_json_line(monkeypatch, capsys, error, status, code):
     assert TOKEN not in lines[0]
 
 
-def test_main_rejects_nan_timeout(monkeypatch):
+def test_wait_defaults_to_900_seconds():
+    now = [0.0]
+    shell = make_shell({REVIEWS: "[]", PULL: '{"head": {"sha": "new"}}'})
+    cr.wait(
+        7,
+        "o/r",
+        shell,
+        sleep=lambda s: now.__setitem__(0, now[0] + s),
+        clock=lambda: now[0],
+    )
+    assert now[0] == 900
+
+
+@pytest.mark.parametrize("timeout", ["nan", "inf"])
+def test_main_rejects_non_finite_timeout(monkeypatch, timeout):
     monkeypatch.setattr(cr, "_default_run_shell", make_shell({}))
-    argv = ["wait", "--pr", "7", "--repo", "o/r", "--timeout", "nan"]
+    argv = ["wait", "--pr", "7", "--repo", "o/r", "--timeout", timeout]
     with pytest.raises(SystemExit) as exc:
         cr.main(argv)
     assert exc.value.code == 2

@@ -89,8 +89,8 @@ def wait(
 
 def _seconds(raw: str) -> float:
     value = float(raw)
-    if math.isnan(value):
-        raise argparse.ArgumentTypeError("must not be NaN")
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError("must be finite")
     return value
 
 
