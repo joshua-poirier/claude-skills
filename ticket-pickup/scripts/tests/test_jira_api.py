@@ -2,6 +2,7 @@ import base64
 import http.client
 import io
 import json
+import traceback
 import urllib.error
 import urllib.request
 import urllib.response
@@ -17,7 +18,9 @@ _VARS = ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
 
 
 def _http_error(code):
-    return urllib.error.HTTPError("https://x.invalid", code, "msg", Message(), None)
+    return urllib.error.HTTPError(
+        "https://x.invalid", code, "bad-value", Message(), None
+    )
 
 
 def _payload(fields):
@@ -53,6 +56,8 @@ def fake_open(monkeypatch):
 def _error(match=None):
     with pytest.raises(RuntimeError, match=match) as excinfo:
         get_issue("AB-1")
+    # Chained causes can echo the URL or headers, so check the whole traceback.
+    assert "bad-value" not in "".join(traceback.format_exception(excinfo.value))
     return str(excinfo.value)
 
 
@@ -198,17 +203,17 @@ def test_redirect_status(env, fake_open):
 )
 def test_unbuildable_request(env, fake_open, exc):
     fake_open.result = exc
-    assert "bad-value" not in _error("JIRA_BASE_URL")
+    _error("JIRA_BASE_URL")
 
 
 @pytest.mark.parametrize(
     "exc",
     [
-        urllib.error.URLError("down"),
+        urllib.error.URLError("bad-value"),
         TimeoutError(),
         http.client.InvalidURL("bad-value"),
     ],
 )
 def test_network_error(env, fake_open, exc):
     fake_open.result = exc
-    assert "bad-value" not in _error("could not reach Jira")
+    _error("could not reach Jira")
