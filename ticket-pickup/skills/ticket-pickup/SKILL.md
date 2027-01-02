@@ -1,6 +1,6 @@
 ---
 name: ticket-pickup
-description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review] [--no-skip-small] [--allow-large] [--skip-web-check] [--detach].
+description: End-to-end ticket pickup workflow — read GitHub ticket(s) → plan → implement → review → verify. Use with --ticket <N> [--epic <N>] [--improve-review] [--full-review] [--no-skip-small] [--allow-large] [--skip-web-check] [--copilot-review] [--detach].
 ---
 
 ## Overview
@@ -9,7 +9,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementat
 
 **Depends on:** `superpowers` plugin (writing-plans, subagent-driven-development, finishing-a-development-branch, requesting-code-review, receiving-code-review), `adversarial-plan-review` plugin, `adversarial-review` plugin, `ponytail` plugin (ponytail-review).
 
-**Run variables:** `ticket`, `epic`, `github_repo`, `pr_base`, `RUN_ID`, and the flags passed this run (`--improve-review`, `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`). Step 3's `init` stores all of them in `.context/runs/$RUN_ID/run.json` (`RUN_ID` is that directory's name); later phases and the runner re-read them from there.
+**Run variables:** `ticket`, `epic`, `github_repo`, `pr_base`, `RUN_ID`, and the flags passed this run (`--improve-review`, `--full-review`, `--no-skip-small`, `--allow-large`, `--skip-web-check`, `--copilot-review`). Step 3's `init` stores all of them in `.context/runs/$RUN_ID/run.json` (`RUN_ID` is that directory's name); later phases and the runner re-read them from there.
 
 ---
 
@@ -25,6 +25,7 @@ Full-lifecycle ticket orchestrator. Reads GitHub issue(s), writes an implementat
 | `--allow-large` | optional flag | Passed through to `/adversarial-plan-review` in Phase 2 as `--allow-large`, bypassing its Step 6 change-size gate for this run |
 | `--base <ref>` | optional | Base ref for review/self-improvement diffs and the eventual PR — default `origin/main`. Set by `/epic-pickup` to the previous node's branch when stacking; unattended runs should pass this explicitly to pre-answer `finishing-a-development-branch`'s interactive base-confirmation prompt (Phase 3) rather than leaving it to guess `main`/`master` via `git merge-base`. |
 | `--skip-web-check` | optional flag | Skip Phase 6's `/web-check` step even when the repo has the skill and the diff touches UI code |
+| `--copilot-review` | optional flag | After loop review, request a GitHub Copilot review of the PR, fix or decline each comment, and push the fixes. Needs an open PR; a repo without Copilot review gets a warning |
 | `--detach` | optional flag | End the turn after the runner starts instead of following it. Not recorded with `--flag`. |
 
 If `--ticket` is not provided, prompt interactively:
@@ -129,7 +130,7 @@ When `--epic` was not passed this run, substitute `<epic>` as the empty string (
 
 ## Phase-file loop
 
-Phases 1 and 2 live in `${CLAUDE_SKILL_DIR}/phases/`: `phase-1.md` and `phase-2.md`; `summary.md` is the Terminal summary Phase 2's step 7 stops use. At the start of each phase, Read its file and follow it, even if you read it earlier in this session. `phase-3.md`, `phase-4.md`, `phase-5.md` and `phase-6.md` (which continues in `phase-6b.md`) are read by the runner's children, never this session: when Phase 2 records `success` and continues to Phase 3, go straight to **Launch the runner**.
+Phases 1 and 2 live in `${CLAUDE_SKILL_DIR}/phases/`: `phase-1.md` and `phase-2.md`; `summary.md` is the Terminal summary Phase 2's step 7 stops use. At the start of each phase, Read its file and follow it, even if you read it earlier in this session. `phase-3.md`, `phase-4.md`, `phase-5.md`, `phase-5b.md` and `phase-6.md` (which continues in `phase-6b.md`) are read by the runner's children, never this session: when Phase 2 records `success` and continues to Phase 3, go straight to **Launch the runner**.
 
 Phase files are read as-is, without this file's substitution: in their commands, in sub-agent prompts you dispatch from them (substitute before sending) and in prompt input values, replace each `{CLAUDE_PLUGIN_ROOT}` placeholder (with its leading `$`) with `${CLAUDE_PLUGIN_ROOT}` and each `{CLAUDE_SKILL_DIR}` placeholder (with its leading `$`) with `${CLAUDE_SKILL_DIR}`, before applying any phase instruction to change nothing else in a command. A command that still contains the literal `{CLAUDE_PLUGIN_ROOT}` is wrong: replace it before running. When a step cites a rule in another phase (e.g. Phase 2 step 4's `record-note` rule), Read that phase file.
 
