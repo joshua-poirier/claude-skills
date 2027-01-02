@@ -1501,8 +1501,9 @@ def _fixer_committed(ctx: Ctx, reason: str, who: str, pre: str) -> Halt:
         hint=(
             f"The {who} committed on its own: HEAD moved from"
             f" {pre} to {_head(ctx)}. Review that commit (it may be unpushed or"
-            f" partial), then run `git reset --soft {pre}` and resume so the"
-            " fixer re-runs. Every resume with HEAD still moved halts the same way."
+            f" partial), then run `git reset --soft {pre}`, discard the edits it"
+            " leaves staged (save a copy if wanted) and resume so the fixer"
+            " re-runs. Every resume with HEAD still moved halts the same way."
         ),
     )
 
@@ -2436,6 +2437,18 @@ def _copilot_triage(ctx: Ctx, state: dict[str, Any], ids: list[int]) -> None:
             )
 
 
+_RUNS_ITSELF: frozenset[str] = frozenset(
+    ".github .githooks .husky .claude .circleci .buildkite .vscode .devcontainer"
+    " .mcp.json .pre-commit-config.yaml .gitlab-ci.yml jenkinsfile .envrc"
+    " lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml lefthook-local.yml"
+    " azure-pipelines.yml bitbucket-pipelines.yml".split()
+)
+
+
+def _runs_itself(path: str) -> bool:
+    return not _RUNS_ITSELF.isdisjoint(path.lower().split("/"))
+
+
 def _copilot_commit(ctx: Ctx, head: str, ids: list[int]) -> None:
     error = None
     if _head(ctx) == head:
@@ -2448,8 +2461,12 @@ def _copilot_commit(ctx: Ctx, head: str, ids: list[int]) -> None:
                 raise Halt("git-diff-failed")
             changed.update(filter(None, proc.stdout.split("\0")))
         # Comment text is untrusted and these files run once committed or pushed.
-        hooks = (".github/", ".githooks/", ".husky/")
-        if bad := sorted(p for p in changed if p.startswith(hooks)):
+        argv = ["git", "config", "--type=path", "--get", "core.hooksPath"]
+        if hooks := ctx.run_shell(argv).stdout.strip():
+            hooks = os.path.relpath(ctx.cwd / hooks, ctx.cwd) + "/"
+        if bad := sorted(
+            p for p in changed if _runs_itself(p) or (hooks and p.startswith(hooks))
+        ):
             raise Halt(
                 "copilot-commit-failed",
                 hint=(

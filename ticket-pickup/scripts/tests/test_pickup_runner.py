@@ -156,6 +156,7 @@ class FakeShell:
             ("git", "log"): (0, "feat(ticket-pickup): x\n"),
             ("git", "diff", "--cached"): (0, ""),
             ("git", "diff", "--name-only"): (0, ""),
+            ("git", "config", "--type=path"): (1, ""),
             ("git", "--literal-pathspecs", "rm"): (0, ""),
             ("gh", "repo", "view"): (0, "o/r\n"),
             ("gh", "api"): (0, "0\n"),
@@ -5393,6 +5394,12 @@ def test_copilot_resume_with_leftover_edits_halts_without_child(
     [
         (".github/workflows/ci.yml", "M ", "--cached"),
         (".husky/pre-commit", " M", "--name-only"),
+        (".claude/settings.json", "M ", "--cached"),
+        (".pre-commit-config.yaml", "M ", "--cached"),
+        ("sub/.Husky/pre-commit", "A ", "--cached"),
+        ("lefthook-local.yml", "M ", "--cached"),
+        ("azure-pipelines.yml", "M ", "--cached"),
+        ("githooks/pre-commit", "M ", "--cached"),
     ],
 )
 def test_copilot_hook_change_halts(
@@ -5400,6 +5407,8 @@ def test_copilot_hook_change_halts(
 ) -> None:
     copilot_run(tmp_path)
     shell = CopilotShell(TWO)
+    key = ("git", "config", "--type=path")
+    shell.answers[key] = (0, "./githooks\n")
 
     def edit() -> None:
         shell.answers[("git", "diff", diff)] = (0, f"{path}\0")
@@ -5409,6 +5418,19 @@ def test_copilot_hook_change_halts(
     assert result["halt_reason"] == "copilot-commit-failed"
     assert path in result["hint"]
     assert "index and the worktree" in result["hint"]
+    assert shell.ran("auto_commit.py") == 0
+
+
+@pytest.mark.parametrize("diff", ["--cached", "--name-only"])
+def test_copilot_guard_diff_failure_halts(tmp_path: Path, diff: str) -> None:
+    copilot_run(tmp_path)
+    shell = CopilotShell(TWO)
+
+    def fail() -> None:
+        shell.answers[("git", "diff", diff)] = (128, "")
+
+    result, *_ = triage(tmp_path, shell, check=fail)
+    assert result["halt_reason"] == "git-diff-failed"
     assert shell.ran("auto_commit.py") == 0
 
 
