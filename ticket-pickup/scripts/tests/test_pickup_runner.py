@@ -3131,6 +3131,27 @@ def test_ready_blocks_on_web_check_fail_and_open_findings(tmp_path: Path) -> Non
     assert _gate_args(shell)[-4:] == ["--open-criteria", "1", "--open-findings", "2"]
 
 
+def test_ready_blocks_on_web_check_fail_without_a_matching_row(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, P5)
+    record = rec(run_dir)
+    record["notes"] = {"web_check": "FAIL"}
+    (run_dir / "run.json").write_text(json.dumps(record))
+    shell = FakeShell()
+    ctx = Ctx(
+        run_dir,
+        tmp_path,
+        {"github_repo": "o/r"},
+        dict(STEP_CAPS),
+        FakeLaunch(shell),
+        shell,
+        None,
+        None,
+        "claude",
+    )
+    pickup_runner._ready(ctx)
+    assert _gate_args(shell)[-1] == "--web-failed"
+
+
 def test_phase6_empty_acceptance_omits_open_criteria(tmp_path: Path) -> None:
     make_run(tmp_path, P5)
     out = met(tmp_path, "a")

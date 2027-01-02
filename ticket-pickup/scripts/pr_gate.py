@@ -164,6 +164,7 @@ def ready(
     run_shell=_shell,
     sleep=time.sleep,
     open_findings: int | None = None,
+    web_failed: bool = False,
 ) -> str:
     reasons = []
     if open_criteria is None:
@@ -172,6 +173,8 @@ def ready(
         reasons.append(f"criteria not met: {open_criteria}")
     if open_findings:
         reasons.append(f"loop review findings open: {open_findings}")
+    if web_failed:
+        reasons.append("web check failed")
     if ci_word not in ("passed", "none"):
         reasons.append(f"CI is {ci_word}")
     if merge_word != "up-to-date":
@@ -202,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--merge-state", default="unavailable")
     parser.add_argument("--open-criteria", type=int)
     parser.add_argument("--open-findings", type=int)
+    parser.add_argument("--web-failed", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "ready":
@@ -213,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.open_criteria,
                 run_shell=_shell,
                 open_findings=args.open_findings,
+                web_failed=args.web_failed,
             )
         else:
             gate = ci if args.command == "ci" else merge_state

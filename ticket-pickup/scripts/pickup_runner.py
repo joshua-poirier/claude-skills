@@ -2318,6 +2318,9 @@ def _ready(ctx: Ctx) -> str:
         extra += ["--open-criteria", str(open_)]
     if findings := record.get("loop_review", {}).get("open_blocking"):
         extra += ["--open-findings", str(findings)]
+    # A failed web row need not match any acceptance criterion.
+    if notes.get("web_check") == "FAIL":
+        extra.append("--web-failed")
     result = _pr_gate(ctx, "ready", *extra)
     if result != "ready":
         _ensure_draft(ctx)
