@@ -1,0 +1,135 @@
+import json
+
+import copilot_review as cr
+import pytest
+
+BOT = "copilot-pull-request-reviewer[bot]"
+PULL = "pulls/7 "
+REVIEWS = "pulls/7/reviews"
+TOKEN = "ghp_" + "a" * 36
+
+
+def make_shell(responses):
+    def run(cmd):
+        joined = " ".join(cmd) + " "
+        for key, value in responses.items():
+            if key in joined:
+                value = value.pop(0) if isinstance(value, list) else value
+                if isinstance(value, Exception):
+                    raise value
+                return value
+        raise AssertionError(f"unexpected command {cmd}")
+
+    return run
+
+
+def outcome(success, reason=None):
+    payload = {"success": success, "failureReason": reason}
+    return json.dumps({"data": {"requestCopilotCodeReview": payload}})
+
+
+def run_request(response):
+    shell = make_shell({"graphql": response, PULL: '{"node_id": "PR_x"}'})
+    return cr.request(7, "o/r", shell)
+
+
+def review(id, sha, login=BOT):
+    return {"id": id, "commit_id": sha, "user": {"login": login}}
+
+
+def run_wait(reviews, timeout=60):
+    now = [0.0]
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    shell = make_shell({REVIEWS: reviews, PULL: '{"head": {"sha": "new"}}'})
+    out = cr.wait(
+        7, "o/r", shell, timeout=timeout, interval=30, sleep=sleep, clock=lambda: now[0]
+    )
+    return out, sleeps
+
+
+@pytest.mark.parametrize(
+    "response", [outcome(True), outcome(False, "REQUEST_CONFLICT")]
+)
+def test_request_requested(response):
+    assert run_request(response) == {"status": "requested"}
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (outcome(False, "APP_NOT_INSTALLED"), "APP_NOT_INSTALLED"),
+        (RuntimeError(f"not enabled {TOKEN}"), "not enabled"),
+    ],
+)
+def test_request_unavailable(response, reason):
+    out = run_request(response)
+    assert out["status"] == "unavailable"
+    assert reason in out["reason"]
+    assert TOKEN not in out["reason"]
+
+
+def test_wait_returns_latest_review_of_head_across_pages():
+    pages = json.dumps([review(1, "old"), review(3, "new")]) + json.dumps(
+        [review(2, "new")]
+    )
+    out, _ = run_wait(pages)
+    assert out == {"status": "reviewed", "review_id": 3, "head_sha": "new"}
+
+
+def test_wait_ignores_old_commits_and_other_reviewers():
+    deleted = {"id": 3, "commit_id": "new", "user": None}
+    out, _ = run_wait(
+        json.dumps([review(1, "old"), review(2, "new", "human"), deleted])
+    )
+    assert out == {"status": "timeout", "reason": None}
+
+
+def test_wait_survives_a_failed_poll():
+    out, _ = run_wait([RuntimeError("HTTP 502"), json.dumps([review(2, "new")])])
+    assert out["status"] == "reviewed"
+
+
+def test_wait_timeout_reports_last_error():
+    out, _ = run_wait(RuntimeError(f"HTTP 502 {TOKEN}"))
+    assert out["status"] == "timeout"
+    assert "HTTP 502" in out["reason"]
+    assert TOKEN not in out["reason"]
+
+
+def test_wait_successful_poll_clears_the_error():
+    out, _ = run_wait([RuntimeError("HTTP 502"), "[]", "[]"])
+    assert out == {"status": "timeout", "reason": None}
+
+
+@pytest.mark.parametrize(("timeout", "expected"), [(45, [30, 15]), (0, [])])
+def test_wait_never_sleeps_past_the_deadline(timeout, expected):
+    out, sleeps = run_wait("[]", timeout=timeout)
+    assert out["status"] == "timeout"
+    assert sleeps == expected
+
+
+def test_wait_polls_once_more_at_the_deadline():
+    out, sleeps = run_wait(["[]", "[]", json.dumps([review(2, "new")])], timeout=45)
+    assert out["status"] == "reviewed"
+    assert sleeps == [30, 15]
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (RuntimeError(f"x {TOKEN}"), "unavailable", 0),
+        (KeyError(TOKEN), "failed", 1),
+    ],
+)
+def test_main_prints_one_json_line(monkeypatch, capsys, error, status, code):
+    monkeypatch.setattr(cr, "_default_run_shell", make_shell({PULL: error}))
+    assert cr.main(["request", "--pr", "7", "--repo", "o/r"]) == code
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["status"] == status
+    assert TOKEN not in lines[0]

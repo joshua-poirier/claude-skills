@@ -1,0 +1,114 @@
+"""Request a GitHub Copilot review on a PR and wait for it."""
+
+import argparse
+import json
+import sys
+import time
+
+from build_self_improvement import _load_arrays
+from redact_secrets import redact
+from ticket_read import _default_run_shell
+
+BOT_LOGIN = "copilot-pull-request-reviewer[bot]"
+_MUTATION = """mutation($pr: ID!) {
+  requestCopilotCodeReview(input: {pullRequestId: $pr}) {
+    success
+    failureReason
+  }
+}"""
+
+
+def request(pr: int, repo: str, run_shell) -> dict:
+    try:
+        node_id = json.loads(run_shell(["gh", "api", f"repos/{repo}/pulls/{pr}"]))[
+            "node_id"
+        ]
+        raw = run_shell(
+            [
+                "gh",
+                "api",
+                "graphql",
+                "-f",
+                f"query={_MUTATION}",
+                "-f",
+                f"pr={node_id}",
+            ]
+        )
+    except RuntimeError as exc:
+        return {"status": "unavailable", "reason": redact(str(exc))}
+    result = json.loads(raw)["data"]["requestCopilotCodeReview"]
+    failure = result["failureReason"]
+    if result["success"] or failure == "REQUEST_CONFLICT":
+        return {"status": "requested"}
+    return {
+        "status": "unavailable",
+        "reason": redact(failure or "no failureReason given"),
+    }
+
+
+def wait(
+    pr: int,
+    repo: str,
+    run_shell,
+    timeout: float = 900,
+    interval: float = 30,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> dict:
+    deadline = clock() + timeout
+    while True:
+        error = None
+        try:
+            pull = json.loads(run_shell(["gh", "api", f"repos/{repo}/pulls/{pr}"]))
+            head = pull["head"]["sha"]
+            reviews = _load_arrays(
+                run_shell(
+                    [
+                        "gh",
+                        "api",
+                        "--paginate",
+                        f"repos/{repo}/pulls/{pr}/reviews?per_page=100",
+                    ]
+                )
+            )
+            ids = [
+                r["id"]
+                for r in reviews
+                if (r.get("user") or {}).get("login") == BOT_LOGIN
+                and r.get("commit_id") == head
+            ]
+            if ids:
+                return {"status": "reviewed", "review_id": max(ids), "head_sha": head}
+        except (RuntimeError, ValueError) as exc:
+            error = redact(str(exc))
+        if clock() >= deadline:
+            return {"status": "timeout", "reason": error}
+        sleep(min(interval, deadline - clock()))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="copilot_review")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("request", "wait"):
+        command = commands.add_parser(name)
+        command.add_argument("--pr", required=True, type=int)
+        command.add_argument("--repo", required=True)
+    commands.choices["wait"].add_argument("--timeout", type=float, default=900)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "request":
+            result = request(args.pr, args.repo, _default_run_shell)
+        else:
+            result = wait(args.pr, args.repo, _default_run_shell, args.timeout)
+    except Exception as exc:  # noqa: BLE001 — never-crash backstop, mirrors ticket_read.main
+        reason = redact(f"{type(exc).__name__}: {exc}")
+        print(json.dumps({"status": "failed", "reason": reason}))
+        return 1
+
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
