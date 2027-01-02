@@ -155,7 +155,7 @@ class FakeShell:
             ("python3", "summary.py"): (0, "SUMMARY-627\n"),
             ("git", "log"): (0, "feat(ticket-pickup): x\n"),
             ("git", "diff", "--cached"): (0, ""),
-            ("git", "diff", "HEAD"): (0, ""),
+            ("git", "diff", "--name-only"): (0, ""),
             ("git", "--literal-pathspecs", "rm"): (0, ""),
             ("gh", "repo", "view"): (0, "o/r\n"),
             ("gh", "api"): (0, "0\n"),
@@ -5389,15 +5389,20 @@ def test_copilot_resume_with_leftover_edits_halts_without_child(
 
 
 @pytest.mark.parametrize(
-    ("path", "status"),
-    [(".github/workflows/ci.yml", "M "), (".husky/pre-commit", " M")],
+    ("path", "status", "diff"),
+    [
+        (".github/workflows/ci.yml", "M ", "--cached"),
+        (".husky/pre-commit", " M", "--name-only"),
+    ],
 )
-def test_copilot_hook_change_halts(tmp_path: Path, path: str, status: str) -> None:
+def test_copilot_hook_change_halts(
+    tmp_path: Path, path: str, status: str, diff: str
+) -> None:
     copilot_run(tmp_path)
     shell = CopilotShell(TWO)
 
     def edit() -> None:
-        shell.answers[("git", "diff", "HEAD")] = (0, f"{path}\0")
+        shell.answers[("git", "diff", diff)] = (0, f"{path}\0")
         shell.answers[STATUS] = (0, f"{status} {path}\n")
 
     result, *_ = triage(tmp_path, shell, check=edit)

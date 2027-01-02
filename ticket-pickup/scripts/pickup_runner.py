@@ -2439,13 +2439,17 @@ def _copilot_triage(ctx: Ctx, state: dict[str, Any], ids: list[int]) -> None:
 def _copilot_commit(ctx: Ctx, head: str, ids: list[int]) -> None:
     error = None
     if _head(ctx) == head:
-        argv = ["git", "diff", "HEAD", "--name-only", "--no-renames", "-z"]
-        proc = ctx.run_shell(argv)
-        if proc.returncode != 0:
-            raise Halt("git-diff-failed")
+        # Both diffs: `git diff HEAD` hides a staged change reverted in the worktree.
+        changed: set[str] = set()
+        for scope in (["--cached"], []):
+            argv = ["git", "diff", *scope, "--name-only", "--no-renames", "-z"]
+            proc = ctx.run_shell(argv)
+            if proc.returncode != 0:
+                raise Halt("git-diff-failed")
+            changed.update(filter(None, proc.stdout.split("\0")))
         # Comment text is untrusted and these files run once committed or pushed.
         hooks = (".github/", ".githooks/", ".husky/")
-        if bad := [p for p in proc.stdout.split("\0") if p.startswith(hooks)]:
+        if bad := sorted(p for p in changed if p.startswith(hooks)):
             raise Halt(
                 "copilot-commit-failed",
                 hint=(
