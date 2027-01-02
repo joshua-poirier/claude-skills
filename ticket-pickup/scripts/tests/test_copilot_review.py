@@ -237,7 +237,7 @@ def test_fetch_keeps_only_this_review_across_pages(tmp_path):
 
 
 def test_fetch_file_level_comment_has_null_line(tmp_path):
-    comment = {**inline(1, line=None), "original_line": None}
+    comment = {**inline(1, line=1), "original_line": 1, "subject_type": "file"}
     [item] = run_fetch(tmp_path, json.dumps([comment]))
     assert item["line"] is None
 
