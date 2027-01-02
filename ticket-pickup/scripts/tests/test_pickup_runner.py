@@ -3459,6 +3459,18 @@ def test_jira_phase2_resume_makes_no_sub_issue_call(tmp_path: Path) -> None:
     assert not any(tuple(a[:2]) == SUB_ISSUES for a in shell.calls)
 
 
+def test_jira_decompose_skip_noted_once_across_resume(tmp_path: Path) -> None:
+    run_dir = make_run(tmp_path, {"phase1": "success", "phase2": "started"}, **JIRA)
+    (tmp_path / ".context" / "ticket.md").write_text("ticket\n")
+    record = rec(run_dir)
+    record["notes"] = {"warning": ["auto-decompose skipped: earlier attempt"]}
+    (run_dir / "run.json").write_text(json.dumps(record))
+    shell = FakeShell()
+    assert go(tmp_path, shell, FakeLaunch(shell))[1] == 0
+    notes = rec(run_dir)["notes"]["warning"]
+    assert sum(w.startswith("auto-decompose skipped") for w in notes) == 1
+
+
 def test_jira_archive_skip_noted_once_across_resume(tmp_path: Path) -> None:
     run_dir = make_run(tmp_path, P2, **JIRA)
     behaviour: dict[str, Any] = {"denials": [{"tool_name": "Bash"}], "output": {}}

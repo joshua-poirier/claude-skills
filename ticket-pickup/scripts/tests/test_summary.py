@@ -404,6 +404,12 @@ def test_main_renders_jira_ticket_and_warnings(
     assert "  - ticket claim skipped: x\n" in out
 
 
+def test_render_keeps_stored_jira_epic() -> None:
+    record = {**_record(), "epic": "PROJ-1"}
+    out = render(record, _SUMMARY, "PROJ-123", None, False)
+    assert "Epic:    PROJ-1\n" in out
+
+
 @pytest.mark.parametrize("ticket", ["x", "", "0"])
 def test_main_invalid_ticket_prints_fallback(
     tmp_path: pathlib.Path, ticket: str, capsys: pytest.CaptureFixture[str]

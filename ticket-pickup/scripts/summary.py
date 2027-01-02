@@ -131,7 +131,9 @@ def render(
     if epic is None:
         stored = record.get("epic")
         epic = (
-            stored if isinstance(stored, int) and not isinstance(stored, bool) else None
+            stored
+            if isinstance(stored, (int, str)) and not isinstance(stored, bool)
+            else None
         )
     epic_ref = label(epic) if epic is not None else "n/a"
     variant = notes.get("variant")

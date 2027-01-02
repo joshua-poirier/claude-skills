@@ -822,7 +822,8 @@ def _phase2(ctx: Ctx) -> None:
         f" to {out} instead, naming the step and any sub-issues already created."
     )
     prompt = _prompt(ctx, "phase-2.md", step_text, output_line)
-    if jira:
+    warned = notes.get("warning", [])
+    if jira and not any(w.startswith("auto-decompose skipped") for w in warned):
         _note(
             ctx,
             "warning",
