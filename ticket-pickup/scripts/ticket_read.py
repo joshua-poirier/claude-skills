@@ -58,8 +58,7 @@ def format_ticket_md(
     epic_number: int | str | None = None,
     epic: dict[str, Any] | None = None,
 ) -> str:
-    """Preserve the exact format the Phase 1 sub-agent prompt previously
-    produced: `# Ticket: #<N> — <title>\\n\\n<body>\\n`, with an `# Epic: ...`
+    """Format: `# Ticket: #<N> — <title>\\n\\n<body>\\n`, with an `# Epic: ...`
     section and a `---` separator prepended when an epic is present. Jira keys
     get no `#`. Bodies are transcribed verbatim — never summarized or
     reformatted."""
@@ -114,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             ticket = fetch_issue(args.ticket, args.repo, _default_run_shell)
             epic = (
                 fetch_issue(args.epic, args.repo, _default_run_shell)
-                if args.epic
+                if args.epic is not None
                 else None
             )
         content = format_ticket_md(args.ticket, ticket, args.epic, epic)
