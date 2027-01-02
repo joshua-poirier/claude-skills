@@ -133,3 +133,18 @@ def test_main_prints_one_json_line(monkeypatch, capsys, error, status, code):
     assert len(lines) == 1
     assert json.loads(lines[0])["status"] == status
     assert TOKEN not in lines[0]
+
+
+def test_main_rejects_nan_timeout(monkeypatch):
+    monkeypatch.setattr(cr, "_default_run_shell", make_shell({}))
+    argv = ["wait", "--pr", "7", "--repo", "o/r", "--timeout", "nan"]
+    with pytest.raises(SystemExit) as exc:
+        cr.main(argv)
+    assert exc.value.code == 2
+
+
+def test_main_wait_prints_timeout(monkeypatch, capsys):
+    shell = make_shell({REVIEWS: "[]", PULL: '{"head": {"sha": "new"}}'})
+    monkeypatch.setattr(cr, "_default_run_shell", shell)
+    assert cr.main(["wait", "--pr", "7", "--repo", "o/r", "--timeout", "0"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "timeout", "reason": None}

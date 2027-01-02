@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import sys
 import time
 
@@ -86,6 +87,13 @@ def wait(
         sleep(min(interval, deadline - clock()))
 
 
+def _seconds(raw: str) -> float:
+    value = float(raw)
+    if math.isnan(value):
+        raise argparse.ArgumentTypeError("must not be NaN")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="copilot_review")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -93,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         command = commands.add_parser(name)
         command.add_argument("--pr", required=True, type=int)
         command.add_argument("--repo", required=True)
-    commands.choices["wait"].add_argument("--timeout", type=float, default=900)
+    commands.choices["wait"].add_argument("--timeout", type=_seconds, default=900)
     args = parser.parse_args(argv)
 
     try:
