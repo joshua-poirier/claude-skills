@@ -2312,7 +2312,7 @@ def _ready(ctx: Ctx) -> str:
         open_ = sum(r.get("status") == "Not met" for r in rows)
         extra += ["--open-criteria", str(open_)]
     result = _pr_gate(ctx, "ready", *extra)
-    if result.startswith("not ready"):
+    if result != "ready":
         _ensure_draft(ctx)
     return result
 
@@ -2453,6 +2453,7 @@ def _phase6(ctx: Ctx) -> None:
         _locked(d, run_state.update_phase, "phase6", "failure" if failed else "started")
         if failed:
             update_runner(d, steps={"acceptance": "failure"})
+            _note(ctx, "pr_ready", "not ready: acceptance result is unavailable")
         raise
     _note(ctx, "variant", "complete")
     _locked(d, run_state.update_phase, "phase6", "success")
@@ -2586,7 +2587,8 @@ def run(
                             for x in (
                                 "Not met: " + "; ".join(open_) + ".",
                                 problem and problem + ".",
-                                "Fix the criteria by hand, then merge the PR.",
+                                "Fix the criteria by hand, mark the PR ready with"
+                                " `gh pr ready`, then merge it.",
                             )
                             if x
                         ),

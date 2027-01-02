@@ -2251,6 +2251,7 @@ def test_no_pr_implement_with_empty_diff_is_done(tmp_path: Path) -> None:
     assert go(tmp_path, shell, launch)[1] == 0
     assert rec(run_dir)["phase_state"]["phase3"] == "success"
     assert rec(run_dir)["notes"]["variant"] == "no-pr"
+    assert not any("draft" in w for w in rec(run_dir)["notes"].get("warning", []))
     assert ["git", "diff", "--quiet", "origin/main...HEAD"] in shell.calls
     assert shell.ran("pr_gate.py") == 0
 
@@ -3066,14 +3067,24 @@ def test_phase6_passes_gate_results_to_ready(tmp_path: Path) -> None:
     assert rec(run_dir)["notes"]["pr_ready"] == "not ready: CI is failed"
 
 
-def test_phase6_not_ready_converts_ready_pr_to_draft(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("answer", "undone"),
+    [
+        ((0, "not ready: CI is failed\n"), True),
+        ((1, "unavailable\n", "boom"), True),
+        ((0, "ready\n"), False),
+    ],
+)
+def test_phase6_converts_pr_to_draft_unless_ready(
+    tmp_path: Path, answer: Any, undone: bool
+) -> None:
     make_run(tmp_path, P5)
     shell = FakeShell(pr_exists=True)
     shell.pr["isDraft"] = False
     shell.answers[UNDO] = (0, "")
-    shell.answers[READY_GATE] = (0, "not ready: CI is failed\n")
+    shell.answers[READY_GATE] = answer
     go6(tmp_path, shell)
-    assert list(UNDO) in shell.calls
+    assert (list(UNDO) in shell.calls) is undone
 
 
 def test_failed_draft_lookup_is_a_warning(tmp_path: Path) -> None:
@@ -3417,6 +3428,7 @@ def test_invalid_acceptance_json_sets_phase6_failure(
     r = rec(run_dir)
     assert r["phase_state"]["phase6"] == "failure"
     assert r["runner"]["steps"]["acceptance"] == "failure"
+    assert r["notes"]["pr_ready"] == "not ready: acceptance result is unavailable"
     assert "acceptance_persistence" not in launch.steps
     _, code, _, launch = go6(tmp_path, shell)
     assert (code, launch.steps) == (0, [])
@@ -3489,6 +3501,7 @@ def test_not_met_halts_needs_attention_with_refs_pr(tmp_path: Path) -> None:
     assert code != 0
     assert result["halt_reason"] == "needs-attention"
     assert "Not met: The times are posted" in result["hint"]
+    assert "mark the PR ready with `gh pr ready`, then merge it." in result["hint"]
     assert rec(run_dir)["runner"]["state"] == "halted"
     edit = next(a for a in shell.calls if a[:3] == ["gh", "pr", "edit"])
     assert edit[edit.index("--body") + 1] == "Refs #625\n"
