@@ -2439,7 +2439,7 @@ def _copilot_triage(ctx: Ctx, state: dict[str, Any], ids: list[int]) -> None:
 def _copilot_commit(ctx: Ctx, head: str, ids: list[int]) -> None:
     error = None
     if _head(ctx) == head:
-        argv = ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"]
+        argv = ["git", "diff", "HEAD", "--name-only", "--no-renames", "-z"]
         proc = ctx.run_shell(argv)
         if proc.returncode != 0:
             raise Halt("git-diff-failed")
@@ -2449,8 +2449,8 @@ def _copilot_commit(ctx: Ctx, head: str, ids: list[int]) -> None:
             raise Halt(
                 "copilot-commit-failed",
                 hint=(
-                    f"the triage staged {' '.join(map(_q, bad))}; unstage and"
-                    " discard it, then resume."
+                    f"the triage changed {' '.join(map(_q, bad))}; discard it from"
+                    " both the index and the worktree, then resume."
                 ),
             )
         msg = ctx.run_dir / "runner" / "copilot-commit-message.txt"

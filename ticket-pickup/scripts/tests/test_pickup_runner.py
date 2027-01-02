@@ -155,6 +155,7 @@ class FakeShell:
             ("python3", "summary.py"): (0, "SUMMARY-627\n"),
             ("git", "log"): (0, "feat(ticket-pickup): x\n"),
             ("git", "diff", "--cached"): (0, ""),
+            ("git", "diff", "HEAD"): (0, ""),
             ("git", "--literal-pathspecs", "rm"): (0, ""),
             ("gh", "repo", "view"): (0, "o/r\n"),
             ("gh", "api"): (0, "0\n"),
@@ -5387,13 +5388,22 @@ def test_copilot_resume_with_leftover_edits_halts_without_child(
     assert "copilot_triage" not in launch.steps
 
 
-def test_copilot_staged_workflow_change_halts(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [(".github/workflows/ci.yml", "M "), (".husky/pre-commit", " M")],
+)
+def test_copilot_hook_change_halts(tmp_path: Path, path: str, status: str) -> None:
     copilot_run(tmp_path)
     shell = CopilotShell(TWO)
-    staged = setting(shell, ("git", "diff", "--cached"), ".github/workflows/ci.yml\0")
-    result, *_ = triage(tmp_path, shell, check=staged)
+
+    def edit() -> None:
+        shell.answers[("git", "diff", "HEAD")] = (0, f"{path}\0")
+        shell.answers[STATUS] = (0, f"{status} {path}\n")
+
+    result, *_ = triage(tmp_path, shell, check=edit)
     assert result["halt_reason"] == "copilot-commit-failed"
-    assert ".github/workflows/ci.yml" in result["hint"]
+    assert path in result["hint"]
+    assert "index and the worktree" in result["hint"]
     assert shell.ran("auto_commit.py") == 0
 
 
