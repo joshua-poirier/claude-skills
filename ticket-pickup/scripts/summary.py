@@ -213,6 +213,9 @@ def render(
         lines.append("Scope drift:    none")
     else:
         lines.append(f"Scope drift:    {undeclared} undeclared file(s)")
+    lines.append(f"CI: {_text(notes.get('ci'))}")
+    lines.append(f"Merge state: {_text(notes.get('merge_state'))}")
+    lines.append(f"PR: {_text(notes.get('pr_ready'))}")
 
     if not isinstance(outcome, str):
         phase5 = "outcome unavailable"
