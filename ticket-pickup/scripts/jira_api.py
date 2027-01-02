@@ -28,7 +28,7 @@ def normalize_key(raw: str) -> str:
 
 def _config() -> tuple[str, str, str]:
     names = ("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
-    values = [os.environ.get(name, "") for name in names]
+    values = [os.environ.get(name, "").strip() for name in names]
     missing = [name for name, value in zip(names, values, strict=True) if not value]
     if missing:
         raise RuntimeError(
