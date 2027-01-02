@@ -1580,3 +1580,16 @@ def test_status_reports_halt_result_before_any_node(env):
     got = epic_runner.status(621, deps=deps(fake))
     assert got["result"]["status"] == "halted"
     assert got["result"]["message"].startswith("Halt: working tree is not clean")
+
+
+def test_link_keeps_draft_prs_as_drafts():
+    calls: list[list[str]] = []
+
+    def sh(cmd):
+        calls.append(cmd)
+        # GitHub reports a draft PR's state as OPEN.
+        return "OPEN\n" if cmd[:3] == ["gh", "pr", "view"] else "github/gh-stack"
+
+    assert epic_runner._link([_pr(1), _pr(2)], sh) == "Stack link: linked"
+    assert calls[-1] == ["gh", "stack", "link", "--base", "main", _pr(1), _pr(2)]
+    assert not any(c[:3] == ["gh", "pr", "ready"] for c in calls)
