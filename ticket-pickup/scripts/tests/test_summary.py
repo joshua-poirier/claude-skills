@@ -38,6 +38,7 @@ _NOTES = {
     "web_check": "PASS",
     "ci": "passed",
     "merge_state": "up-to-date",
+    "pr_ready": "not ready: CI is failed; merge state is stale",
 }
 _LOOP = {"tier": "opus", "trigger": "security", "rounds": 2, "outcome": "converged"}
 
@@ -69,6 +70,7 @@ Review profile: code — touches scripts
 Scope drift:    {drift}
 CI: passed
 Merge state: up-to-date
+PR: not ready: CI is failed; merge state is stale
 
 Phases:
   Phase 1 — tickets read
@@ -174,6 +176,7 @@ Loop review:    unavailable this run
 Scope drift:    unavailable
 CI: unavailable
 Merge state: unavailable
+PR: unavailable
 
 Phases:
   Phase 1 — tickets read

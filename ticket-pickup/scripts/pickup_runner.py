@@ -73,7 +73,7 @@ LONGEST_PATH: tuple[tuple[str, int], ...] = (
     ("other", 1),
     ("other", 1),
     ("auto_commit", 2 * ROUND_CAP + 1),
-    ("pr_gate", 2),
+    ("pr_gate", 3),
 )
 
 
@@ -792,11 +792,28 @@ def _phase2(ctx: Ctx) -> None:
 
 def _pr(ctx: Ctx, branch: str) -> dict[str, Any] | None:
     repo = ctx.inputs["github_repo"]
-    fields = "url,headRefName,state"
+    fields = "url,headRefName,state,isDraft"
     argv = ["gh", "pr", "view", branch, "--repo", repo, "--json", fields]
     proc = ctx.run_shell(argv)
     pr = _json(proc.stdout) if proc.returncode == 0 else {}
     return pr if pr.get("state") == "OPEN" else None
+
+
+def _ensure_draft(ctx: Ctx) -> None:
+    branch = _current_branch(ctx)
+    draft = (_pr(ctx, branch) or {}).get("isDraft")
+    if draft is True:
+        return
+    if draft is not False:
+        _note(ctx, "warning", "could not check whether the PR is a draft")
+        return
+    repo = ctx.inputs["github_repo"]
+    proc = ctx.run_shell(["gh", "pr", "ready", branch, "--repo", repo, "--undo"])
+    if proc.returncode == 0:
+        _note(ctx, "warning", "converted the PR to a draft")
+    else:
+        err = proc.stderr.strip()[:200]
+        _note(ctx, "warning", f"could not convert the PR to a draft: {err}")
 
 
 def _refs_body(body: str, ticket: int, repo: str) -> str:
@@ -995,6 +1012,8 @@ def _phase3(ctx: Ctx) -> None:
             _implement(ctx)
             if _load(_implement_output(ctx)).get("no_pr") is True:
                 _locked(d, run_state.record_note, "variant", "no-pr")
+            else:
+                _ensure_draft(ctx)
         except BaseException:
             # A child can still run run_state.py despite the prompt; a leftover
             # success/failure would let resume skip Phase 3.
@@ -2269,11 +2288,11 @@ def _web_check(ctx: Ctx) -> str:
     return token
 
 
-def _pr_gate(ctx: Ctx, command: str) -> str:
+def _pr_gate(ctx: Ctx, command: str, *extra: str) -> str:
     script = ["python3", str(SCRIPTS / "pr_gate.py"), command]
     try:
         argv = [*script, "--repo", ctx.inputs["github_repo"]]
-        argv += ["--branch", _current_branch(ctx)]
+        argv += ["--branch", _current_branch(ctx), *extra]
         result = ctx.run_shell(argv, timeout=ctx.caps["pr_gate"] * 60)
         reason = result.stderr.strip()[:200]
         if result.returncode == 0:
@@ -2284,6 +2303,28 @@ def _pr_gate(ctx: Ctx, command: str) -> str:
         reason = str(exc)[:200]
     _note(ctx, "warning", f"pr gate {command}: unavailable ({reason})")
     return "unavailable"
+
+
+def _ready(ctx: Ctx) -> str:
+    record = _read(ctx.run_dir)
+    notes = record.get("notes", {})
+    extra = ["--ci", notes.get("ci", "unavailable")]
+    extra += ["--merge-state", notes.get("merge_state", "unavailable")]
+    if rows := (_final(ctx) or {}).get("rows"):
+        open_ = sum(
+            r.get("status") == "Not met" or r.get("notes") == "web check FAIL"
+            for r in rows
+        )
+        extra += ["--open-criteria", str(open_)]
+    if findings := record.get("loop_review", {}).get("open_blocking"):
+        extra += ["--open-findings", str(findings)]
+    # A failed web row need not match any acceptance criterion.
+    if notes.get("web_check") == "FAIL":
+        extra.append("--web-failed")
+    result = _pr_gate(ctx, "ready", *extra)
+    if result != "ready":
+        _ensure_draft(ctx)
+    return result
 
 
 def _context_builder(ctx: Ctx) -> str:
@@ -2369,6 +2410,7 @@ def _phase6(ctx: Ctx) -> None:
         ("web_check", _web_check, "web_check"),
         ("ci", partial(_pr_gate, command="ci"), "ci"),
         ("merge_state", partial(_pr_gate, command="merge-state"), "merge_state"),
+        ("pr_ready", _ready, "pr_ready"),
     ]
     if "improve-review" in _flags(ctx):
         subs += [
@@ -2383,8 +2425,11 @@ def _phase6(ctx: Ctx) -> None:
         ]
     try:
         for name, fn, key in subs:
-            status = _read(d).get("runner", {}).get("steps", {}).get(name)
-            done = status not in (None, "started")
+            steps = _read(d).get("runner", {}).get("steps", {})
+            done = steps.get(name) not in (None, "started")
+            # HEAD may have moved since an interrupted run recorded these.
+            if name in ("ci", "merge_state"):
+                done = done and steps.get("pr_ready") not in (None, "started")
             if done and (name != "acceptance" or _final(ctx) is not None):
                 continue
             # A push after the gate would leave its result on a superseded head.
@@ -2418,6 +2463,7 @@ def _phase6(ctx: Ctx) -> None:
         _locked(d, run_state.update_phase, "phase6", "failure" if failed else "started")
         if failed:
             update_runner(d, steps={"acceptance": "failure"})
+            _note(ctx, "pr_ready", "not ready: acceptance result is unavailable")
         raise
     _note(ctx, "variant", "complete")
     _locked(d, run_state.update_phase, "phase6", "success")
@@ -2551,7 +2597,8 @@ def run(
                             for x in (
                                 "Not met: " + "; ".join(open_) + ".",
                                 problem and problem + ".",
-                                "Fix the criteria by hand, then merge the PR.",
+                                "Fix the criteria by hand, mark the PR ready with"
+                                " `gh pr ready`, then merge it.",
                             )
                             if x
                         ),

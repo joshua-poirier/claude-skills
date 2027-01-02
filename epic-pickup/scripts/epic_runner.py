@@ -46,7 +46,9 @@ land them all, merge the top PR ({top}): GitHub merges every PR below it
 into `main` with it. Merging a lower PR lands only that PR and those below.
 Every PR being merged needs its approvals and passing checks, and the stack
 needs a linear history. If GitHub shows "Rebase stack", that button force-pushes
-the branches. After merging, run the reconcile check printed below.
+the branches. After merging, run the reconcile check printed below. A draft PR
+cannot merge: fix the reasons in its run's summary, then mark it ready with
+`gh pr ready`.
 """
 _NOT_LINKED = """\
 Review in order starting at #{first}. Closing keywords (`closes #N`) only fire
@@ -60,7 +62,8 @@ merged: GitHub closes the dependent PR instead of retargeting it. Merging a
 mid-stack PR into its base silently disables its keyword; after the stack has
 merged, run the reconcile check printed below. Merging the final node closes
 epic #{epic} (if its ticket body says so and the node merges into the default
-branch).
+branch). A draft PR cannot merge: fix the reasons in its run's summary, then
+mark it ready with `gh pr ready`.
 """
 _CASCADE = (
     "From a clean tree, merge `origin/main` into the bottom branch, then merge "

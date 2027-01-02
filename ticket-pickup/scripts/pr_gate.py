@@ -1,17 +1,20 @@
-"""CI and merge-state gate for /ticket-pickup. Prints one word; on any error
-prints `unavailable` and exits 1. Must run from the repo root on the PR's branch."""
+"""CI, merge-state and ready gates for /ticket-pickup. `ci` and `merge-state` print
+one word; `ready` prints `ready` or `not ready: <reasons>`. On any error prints
+`unavailable` and exits 1. Must run from the repo root on the PR's branch."""
 
 import argparse
 import json
 import subprocess  # nosec B404
 import sys
 import time
+from typing import Any
 from urllib.parse import quote
 
 CI_WAIT_MINUTES = 20
 POLL_SECONDS = 15
 _CALL_TIMEOUT_SECONDS = 60
 _MAX_POLL_ERRORS = 3
+_HEAD_POLL_ATTEMPTS = 3
 
 
 def _shell(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -33,9 +36,11 @@ def _out(run_shell, argv: list[str]) -> str:
     return result.stdout.strip()
 
 
-def _pr(repo: str, branch: str, run_shell) -> dict[str, str]:
+def _pr(repo: str, branch: str, run_shell) -> dict[str, Any]:
     argv = ["gh", "pr", "view", branch, "--repo", repo]
-    return json.loads(_out(run_shell, [*argv, "--json", "baseRefName,headRefOid"]))
+    return json.loads(
+        _out(run_shell, [*argv, "--json", "baseRefName,headRefOid,isDraft"])
+    )
 
 
 def _required_contexts(repo: str, base: str, run_shell) -> set[str]:
@@ -98,8 +103,8 @@ def ci(
     repo: str, branch: str, run_shell=_shell, sleep=time.sleep, clock=time.monotonic
 ) -> str:
     deadline = clock() + CI_WAIT_MINUTES * 60
-    base = _pr(repo, branch, run_shell)["baseRefName"]
-    required = _required_contexts(repo, base, run_shell)
+    pr = _pr(repo, branch, run_shell)
+    required = _required_contexts(repo, pr["baseRefName"], run_shell)
     if not required:
         return "none"
     outstanding = sorted(required)
@@ -118,6 +123,13 @@ def ci(
             if failed:
                 print(f"failing: {', '.join(failed)}", file=sys.stderr)
                 return "failed"
+            skipped = sorted(
+                {c["name"] for c in checks if c["bucket"] == "skipping"} & required
+            )
+            # A job that skips drafts has not run, and waiting won't start it.
+            if skipped and pr["isDraft"]:
+                print(f"skipped on draft: {', '.join(skipped)}", file=sys.stderr)
+                return "inconclusive"
             reported = {c["name"] for c in checks}
             unfinished = {
                 c["name"] for c in checks if c["bucket"] not in ("pass", "skipping")
@@ -143,15 +155,73 @@ def merge_state(repo: str, branch: str, run_shell=_shell) -> str:
     return "stale" if result.returncode else "up-to-date"
 
 
+def ready(
+    repo: str,
+    branch: str,
+    ci_word: str,
+    merge_word: str,
+    open_criteria: int | None,
+    run_shell=_shell,
+    sleep=time.sleep,
+    open_findings: int | None = None,
+    web_failed: bool = False,
+) -> str:
+    reasons = []
+    if open_criteria is None:
+        reasons.append("acceptance result is unavailable")
+    elif open_criteria:
+        reasons.append(f"criteria not met: {open_criteria}")
+    if open_findings:
+        reasons.append(f"loop review findings open: {open_findings}")
+    if web_failed:
+        reasons.append("web check failed")
+    if ci_word not in ("passed", "none"):
+        reasons.append(f"CI is {ci_word}")
+    if merge_word != "up-to-date":
+        reasons.append(f"merge state is {merge_word}")
+    if _out(run_shell, ["git", "status", "--porcelain", "--untracked-files=all"]):
+        reasons.append("working tree is not clean")
+    head = _out(run_shell, ["git", "rev-parse", "HEAD"])
+    # GitHub can lag a push before the PR shows the new head.
+    for attempt in range(_HEAD_POLL_ATTEMPTS):
+        if attempt:
+            sleep(POLL_SECONDS)
+        if _pr(repo, branch, run_shell)["headRefOid"] == head:
+            break
+    else:
+        reasons.append("local HEAD is not the PR head")
+    if reasons:
+        return f"not ready: {'; '.join(reasons)}"
+    _out(run_shell, ["gh", "pr", "ready", branch, "--repo", repo])
+    return "ready"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["ci", "merge-state"])
+    parser.add_argument("command", choices=["ci", "merge-state", "ready"])
     parser.add_argument("--repo", required=True)
     parser.add_argument("--branch", required=True)
+    parser.add_argument("--ci", default="unavailable")
+    parser.add_argument("--merge-state", default="unavailable")
+    parser.add_argument("--open-criteria", type=int)
+    parser.add_argument("--open-findings", type=int)
+    parser.add_argument("--web-failed", action="store_true")
     args = parser.parse_args(argv)
-    gate = ci if args.command == "ci" else merge_state
     try:
-        word = gate(args.repo, args.branch, run_shell=_shell)
+        if args.command == "ready":
+            word = ready(
+                args.repo,
+                args.branch,
+                args.ci,
+                args.merge_state,
+                args.open_criteria,
+                run_shell=_shell,
+                open_findings=args.open_findings,
+                web_failed=args.web_failed,
+            )
+        else:
+            gate = ci if args.command == "ci" else merge_state
+            word = gate(args.repo, args.branch, run_shell=_shell)
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)
         print("unavailable")
