@@ -2,11 +2,15 @@
 
 ## Commit messages
 
-Releases are cut by `python-semantic-release` on every merge to `main`
-(`.github/workflows/release.yml`), using the conventional commit parser. A
-release happens only if a commit since the last tag has a `feat`, `fix`,
-`perf`, or `refactor` type. Commits like `epic-pickup: do thing` are ignored,
-and the run succeeds having released nothing.
+Merging to `main` does not cut a release. `.github/workflows/release.yml` runs
+`python-semantic-release` once a day (scheduled for 09:17 UTC, but GitHub often
+starts it hours late) and batches everything merged since the last tag into one
+release. To release sooner, run `gh workflow run release.yml`.
+
+A release happens only if a commit since the last tag has a `feat`, `fix`,
+`perf`, or `refactor` type, as read by the conventional commit parser. Commits
+like `epic-pickup: do thing` are ignored, and the run succeeds having released
+nothing.
 
 - Start every commit subject with `<type>(<scope>): `, e.g.
   `fix(epic-pickup): detach at origin/main for first node`. Scope is the plugin

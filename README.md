@@ -130,7 +130,7 @@ make lint      # ruff, typos, yamllint, bandit, pyright
 make test      # pytest across every plugin plus tests/
 ```
 
-Releases are cut by `python-semantic-release` on merge to `main`. Commit subjects and PR titles must follow `<type>(<scope>): <subject>`, where the scope is the plugin directory. Only `feat`, `fix`, `perf` and `refactor` commits trigger a release. See [`CLAUDE.md`](CLAUDE.md) and [`CHANGELOG.md`](CHANGELOG.md).
+Releases are cut by `python-semantic-release` in a daily scheduled run that batches everything merged to `main` since the last tag. Commit subjects and PR titles must follow `<type>(<scope>): <subject>`, where the scope is the plugin directory. Only `feat`, `fix`, `perf` and `refactor` commits trigger a release. See [`CLAUDE.md`](CLAUDE.md) and [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 © 2025 Lubricate-AI. All rights reserved.
