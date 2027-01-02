@@ -390,3 +390,16 @@ def test_phase_file_script_calls_use_plugin_root() -> None:
                 path.name,
                 text[m.start() : m.start() + 60],
             )
+
+
+def test_skill_documents_ticket_source_flags() -> None:
+    skill = (_SKILL_DIR / "SKILL.md").read_text()
+    phase1 = (_SKILL_DIR / "phases" / "phase-1.md").read_text()
+    assert "`--source <github\\|jira>`" in skill
+    assert skill.count("--ticket-source <source>") == 2
+    assert "Error: --source must be github or jira." in skill
+    assert "looks like a Jira key. Pass --source jira to read it from Jira." in skill
+    assert "with --source jira the ticket must be a Jira key" in skill
+    assert "--source <source>" in phase1
+    assert "was not written.\n<error>" in phase1
+    assert "ticket claim skipped: not supported for Jira yet" in phase1
