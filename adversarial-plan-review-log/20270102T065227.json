@@ -1,0 +1,75 @@
+{
+  "schema_version": "1",
+  "run_id": "20270102T065227",
+  "ts": "2027-01-02T07:00:30Z",
+  "plugin": "adversarial-plan-review",
+  "mode": "apply",
+  "outcome": "revised",
+  "tokens": null,
+  "detail": {
+    "plan_path": ".context/implementation-plan.md",
+    "reviewers_configured": [
+      "completeness",
+      "risk"
+    ],
+    "skipped_reviewers": [],
+    "triage_findings": 5,
+    "agent_dispatches": 6,
+    "issue_counts": {
+      "total": 9,
+      "by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 5,
+        "low": 4,
+        "info": 0
+      }
+    },
+    "verdicts": {
+      "accepted": 4,
+      "modified": 3,
+      "rejected": 2,
+      "deferred": 0
+    },
+    "verdict_detail": [
+      {
+        "issue_id": "APR-20270102T065227-003",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "The plan re-reads the head on each poll so that wait answers for the current head. Returning early would abandon a wait in which the new head still gets reviewed (the plan does not establish that it cannot), and it would report a push as a timeout. Deciding when to re-request belongs to the later\u2026",
+        "evidence_ok": true
+      },
+      {
+        "issue_id": "APR-20270102T065227-005",
+        "verdict": "rejected",
+        "root_cause_category": "risk-implementation-fragility",
+        "justification": "request reads the same pulls/{pr} endpoint and reports a bad token, repo or PR as unavailable at once, so a caller that requests before waiting does not normally reach wait with them. The suggested fix would classify errors by parsing error text the plan has not verified to carry an HTTP status.",
+        "evidence_ok": true
+      }
+    ],
+    "unsupported_rejections": 0,
+    "gate": {
+      "estimated_loc_total": 243,
+      "threshold": 300,
+      "allow_large": false,
+      "skip_below": 60,
+      "gated": false,
+      "overridden": false,
+      "skipped": false,
+      "estimator_failed": false
+    },
+    "models_resolved": {
+      "estimator": "haiku",
+      "triage": "haiku",
+      "completeness": "sonnet",
+      "feasibility": "sonnet",
+      "alternatives": "sonnet",
+      "scope": "sonnet",
+      "risk": "sonnet",
+      "plan_reviser": "sonnet",
+      "meta_critic": "opus"
+    },
+    "config_warnings": [],
+    "models_resolution_source": "config"
+  }
+}
