@@ -2373,7 +2373,7 @@ def test_phase3_converts_ready_pr_to_draft(tmp_path: Path, draft: bool) -> None:
     go(tmp_path, shell, FakeLaunch(shell))
     assert (list(UNDO) in shell.calls) is not draft
     warnings = str(rec(run_dir).get("notes", {}).get("warning"))
-    assert "not a draft" not in warnings
+    assert "could not convert" not in warnings
     assert ("converted the PR to a draft" in warnings) is not draft
 
 
@@ -2385,7 +2385,7 @@ def test_phase3_without_draft_support_warns_and_completes(tmp_path: Path) -> Non
     _, code = go(tmp_path, shell, FakeLaunch(shell))
     assert code == 0
     warnings = rec(run_dir)["notes"]["warning"]
-    assert "PR is not a draft: drafts not supported" in warnings
+    assert "could not convert the PR to a draft: drafts not supported" in warnings
 
 
 def test_phase3_doc_creates_a_draft() -> None:

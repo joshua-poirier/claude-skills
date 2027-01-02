@@ -1592,3 +1592,4 @@ def test_link_keeps_draft_prs_as_drafts():
 
     assert epic_runner._link([_pr(1), _pr(2)], sh) == "Stack link: linked"
     assert calls[-1] == ["gh", "stack", "link", "--base", "main", _pr(1), _pr(2)]
+    assert not any(c[:3] == ["gh", "pr", "ready"] for c in calls)

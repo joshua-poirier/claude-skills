@@ -14,6 +14,7 @@ CI_WAIT_MINUTES = 20
 POLL_SECONDS = 15
 _CALL_TIMEOUT_SECONDS = 60
 _MAX_POLL_ERRORS = 3
+_HEAD_POLL_ATTEMPTS = 3
 
 
 def _shell(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -176,7 +177,7 @@ def ready(
         reasons.append("working tree is not clean")
     head = _out(run_shell, ["git", "rev-parse", "HEAD"])
     # GitHub can lag a push before the PR shows the new head.
-    for attempt in range(_MAX_POLL_ERRORS):
+    for attempt in range(_HEAD_POLL_ATTEMPTS):
         if attempt:
             sleep(POLL_SECONDS)
         if _pr(repo, branch, run_shell)["headRefOid"] == head:

@@ -812,7 +812,8 @@ def _ensure_draft(ctx: Ctx) -> None:
     if proc.returncode == 0:
         _note(ctx, "warning", "converted the PR to a draft")
     else:
-        _note(ctx, "warning", f"PR is not a draft: {proc.stderr.strip()[:200]}")
+        err = proc.stderr.strip()[:200]
+        _note(ctx, "warning", f"could not convert the PR to a draft: {err}")
 
 
 def _refs_body(body: str, ticket: int, repo: str) -> str:
