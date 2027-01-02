@@ -116,7 +116,11 @@ def fetch(pr: int, repo: str, review_id: int, out: str, run_shell) -> dict:
         {
             "id": c["id"],
             "path": c["path"],
-            "line": c["line"] if c["line"] is not None else c["original_line"],
+            "line": None
+            if c.get("subject_type") == "file"
+            else c["line"]
+            if c["line"] is not None
+            else c["original_line"],
             "body": redact(c["body"]),
         }
         for c in comments
